@@ -45,6 +45,20 @@ import renamed modules (pipeline_plots, analysis_figures, exposure_grid, ...) ne
 
 ## Solver
 
+- **SFINCS calibration post shards are I/O-bound:** [compute_calibration_result_dedup.py](sfincs_tiles/compute_calibration_result_dedup.py)
+  reloads each tile's SFINCS model, 55 run rasters and population and rescores (shard 0/4: 2.5 h of 2.8 h,
+  ~380 s per tile per worker on 16 cores vs 20-100 s for the same scoring in the tile job). Ownership
+  (`sfincs_grid.core_mask`) only needs `tile_selection.gpkg`, so score owned land in the same pass in
+  `compute_calibration_result` (run_final_tile.sh) and move `compute_tile_drivers` per tile; the post chain
+  then is the two analyses on 4-8 cores. Do it between batches (running tile jobs execute these files).
+
+- **Check first-pass inner-cap hits in the SFINCS calibration's sensitivity analysis:** in the 80/80-round,
+  10-outer rerun (1387 of 1500 tiles), every outer loop converged, but 8-9 % of eikonal runs hit the
+  80-round cap in an inner solve, almost always the first outer iteration, on a fixed set of ~140 large
+  tiles. The last inner solve reaches the cap only at low attenuation (landcover fsf 0.10: 4.1 %,
+  0.15: 2.2 %; uniform 0.05: 5.3 %, 0.075: 3.5 %, 0.1: 2.8 %; otherwise < 1 %). Blocking is derived from
+  the first pass's depths, so a capped first pass can shift which cells get blocked. Check whether those
+  tiles score worse or pull the selected fsf/rate (`variant_runs_solver.csv`, `all_inner_converged`).
 - **Production eikonal outputs predate the rectangular-cell solver ([src/rasters.py](src/rasters.py) `grid_spacing_m`):**
   degree-grid tiles were solved as 30 m squares; north of ~55 deg their flood extent changes (tile 2711,
   66 deg, uniform 0.1 m/km: +9 % area, CSI vs its UTM-grid run 0.845 -> 0.912). The SFINCS calibration ran

@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import SELECTION_NAME  # noqa: E402
+from calibration_paths import PER_TILE_NAME, SELECTION_NAME  # noqa: E402
 from calibration_results import SELECT_BY, depth_accuracy_table, load_results, run_tables, select_runs  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
@@ -47,7 +47,7 @@ def main() -> None:
         raise SystemExit("nothing to score yet")
 
     per_tile, pooled = run_tables(results)
-    retry_transient_io(per_tile.to_csv, base_dir / "variant_runs_per_tile.csv", index=False)
+    retry_transient_io(per_tile.to_csv, base_dir / PER_TILE_NAME, index=False)
     retry_transient_io(pooled.to_csv, base_dir / "variant_runs_pooled.csv", index=False)
     cal = pooled[pooled.group == "calibration"].sort_values(["variant", "parameter", "alpha"])
     for r in cal.itertuples():

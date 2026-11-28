@@ -23,10 +23,9 @@ preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   R=$(gfm_hpc config production --hpc --key paths.root)
-  # SFINCS post job: the analysis and the owned-area rescoring of every run on 1,500 tiles:
-  # 16 workers, 2-day limit.
-  SFINCS_POST="--profile-set sfincs_post.partition=16vcpu --profile-set sfincs_post.cpus_per_task=16
-    --profile-set sfincs_post.mem=120G --profile-set sfincs_post.time=2-00:00:00"
+  # SFINCS post jobs: 4 shards of the owned-area rescoring (I/O-bound on the share, so more
+  # workers per shard barely help) and the two analyses; the profile default plus a 1-day limit.
+  SFINCS_POST="--profile-set sfincs_post.time=1-00:00:00"
 
 steps:
   # ── storm-tide product (2026-11-08 decisions, basin shifts fitted in the build) ──
