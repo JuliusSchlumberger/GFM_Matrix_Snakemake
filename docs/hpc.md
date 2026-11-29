@@ -185,6 +185,9 @@ The raw analysis also writes `variant_runs_solver.csv` (per tile and run: inner 
 The phases and the calibration/validation split are in [methods_04a](methods_04a_SFINCSvalidation.md#flood-model-variants).
 `run_final_tile.sh` takes the roots, interpreters, container and `hpc.sfincs_timeout_s` from the exports of its job header.
 
+`python sfincs_tiles/generate_window_test_jobs.py --submit` reruns SFINCS on a few finished tiles with a longer simulated window (an earlier start, a later end, both) and the run's own window as a control, in `<data_root>/calibration_window_test/<window>/<tile>/`; the calibration itself is only read.
+A last job (`compare_window_test.py`) writes `window_test_{tiles,runs,pooled}.csv` there: SFINCS flooded area and exposed people per window, and every calibration run's scores against each window's SFINCS.
+
 The solver studies run on `calibration_500_tiles`: `studies sweep`, then `studies wet-tiles` (the tiles the obstacle study uses), `studies obstacle`, `studies figures`.
 
 ## Validation
@@ -199,7 +202,7 @@ python hpc/gfm_hpc.py check-run --scenario wales_local_input [--variant eikonal_
 python hpc/gfm_hpc.py validate --scenario wales_local_input [--variant eikonal_uniform] [--only scores] [--submit]
 ```
 
-`hpc/plans/local_validation.yml` runs England, Wales and SF Bay with local and global input, base and three variants, through these checks to the scores and the local-vs-global exposure table.
+`hpc/plans/local_validation.yml` runs England, Wales and SF Bay with local and global input, base and three variants, through these checks to the scores and the local-vs-global exposure table. `hpc/plans/sf_bay_navd88.yml` runs SF Bay with DEM and levels in NAVD88, forced by the storm-tide product and by the CoSMoS shoreline levels.
 
 ## One core budget for several runs
 

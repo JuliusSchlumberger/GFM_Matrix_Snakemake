@@ -469,10 +469,16 @@ def main() -> None:
     parser.add_argument("--subgrid-nr-pixels", type=int, default=SUBGRID_NR_PIXELS_DEFAULT, help="subgrid refinement factor (must be a multiple of 2) - subgrid res = resolution-m / this")
     parser.add_argument("--subgrid-nr-levels", type=int, default=SUBGRID_NR_LEVELS_DEFAULT)
     parser.add_argument("--subgrid-nrmax", type=int, default=SUBGRID_NRMAX_DEFAULT)
-    parser.add_argument(
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument(
         "--no-truncate", action="store_true",
         help="use the full ~148.8h forcing hydrograph instead of the default "
              f"{TRUNCATE_WINDOW_HR_DEFAULT} window - for A/B comparison only.",
+    )
+    window.add_argument(
+        "--window-hr", type=float, nargs=2, metavar=("START", "END"), default=None,
+        help="simulated window in hours on the forcing time axis (peak at 74.5); the storm-tide product's "
+             "series span 2.5-146.5 and are constant outside",
     )
     parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS", help="output root directory name under paths.root (default: calibration_roughness_SFINCS)")
     parser.add_argument(
@@ -491,7 +497,9 @@ def main() -> None:
     args = parser.parse_args()
 
     root = read_root(Path(args.config))
-    truncate_window_hr = None if args.no_truncate else TRUNCATE_WINDOW_HR_DEFAULT
+    truncate_window_hr = None if args.no_truncate else tuple(args.window_hr or TRUNCATE_WINDOW_HR_DEFAULT)
+    if truncate_window_hr is not None and truncate_window_hr[0] >= truncate_window_hr[1]:
+        parser.error(f"--window-hr START must be before END, got {truncate_window_hr}")
     seed_rule = hydrograph_nc = None
     if args.boundary_mode == "coast":
         with open(args.config, encoding="utf-8") as f:

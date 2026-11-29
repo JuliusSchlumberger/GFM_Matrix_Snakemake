@@ -87,7 +87,7 @@ def _compare(depth: np.ndarray, wet: np.ndarray, ref: dict) -> dict:
 
 
 def compute_result(tile_dir: Path, flooding: dict, core_mask: np.ndarray | None = None,
-                   pop_path: Path | None = None) -> tuple[dict, dict[str, np.ndarray], dict[str, np.ndarray]]:
+                   pop_path: Path | None = None, runs_dir: Path | None = None) -> tuple[dict, dict[str, np.ndarray], dict[str, np.ndarray]]:
     """Build one tile's calibration_result dict vs SFINCS's hmax_subgrid.tif, and its depth histograms.
 
     Scoring area: real land (mask.tif == LAND_CODE) active in SFINCS
@@ -107,12 +107,14 @@ def compute_result(tile_dir: Path, flooding: dict, core_mask: np.ndarray | None 
         WorldPop counts. When given, each run also gets population-weighted extent counts
         (``matched_pop`` ...) and its histograms a population weight (people per subgrid pixel,
         population_grid.population_per_pixel).
+    runs_dir : Path, optional
+        Directory of the flood-model runs (default ``tile_dir/outputs``).
 
     The histograms map ``"<run key>__area"`` (km2) and ``"<run key>__pop"`` (people) to
     flood_agreement.depth_diff_hists over the scoring area.
     """
     sfincs_dir = tile_dir / "sfincs_model"
-    out_dir = tile_dir / "outputs"
+    out_dir = runs_dir or tile_dir / "outputs"
     with retry_transient_io(rasterio.open, sfincs_dir / "hmax_subgrid.tif") as src:
         sfincs_depth = src.read(1).astype(np.float32)
         nodata, transform, crs, shape = src.nodata, src.transform, src.crs, src.shape
