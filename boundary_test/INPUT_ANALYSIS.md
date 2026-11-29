@@ -783,39 +783,44 @@ and on the extremes site set of test 1:
   larger than that of GTSM's own events (0.10-0.22, §5.2);
 - the T(0.25) ratio between RP classes reproduced (1.2-1.6, §5.3).
 
-**Result** (`boundary_test/generator_validation.py`, `src/storm_tide_hydrograph.rp_hydrograph`;
-`generator_acceptance.csv`, `generator_scores.parquet`; summary fig10, fig11). All 698 quality
-sites, RP 2-100, gauge reference = the gauge's own annual maxima of the matching RP window (RP 50
-and 100: its RP 20-45 events). Cells are tidal class x RP (20); a cell passes when T(0.25), T(0.5)
-and nb24 all lie within ±15% of the gauge medians.
+**Result** (`boundary_test/generator_validation.py --record-cache <cache_dir> --tag _1950`,
+`src/storm_tide_hydrograph.rp_hydrograph`; `generator_acceptance_1950.csv`,
+`generator_scores_1950.parquet`; summary fig10, fig11). All 698 quality sites, RP 2-100, on
+production's 1950-2024 GTSM record. The gauge reference is the gauge's own annual maxima of the
+matching RP window; where the RP exceeds the record's largest empirical RP, its two largest events.
+Cells are tidal class x RP (20); a cell passes when T(0.25), T(0.5) and nb24 all lie within ±15% of
+the gauge medians. Hydrographs are scaled to COAST-RP, not to the product's levels, and without
+production's ceiling on the high water (§8.4).
 
 | Variant | Cells passing | Median deviation from the gauge, T(0.25) / T(0.5) / nb24 |
 |---|---|---|
-| generator, smoothed surge (adopted) | 14 of 20 | 8% / 5% / 3% |
-| generator, raw residual | 10 of 20 | 9% / 8% / 3% |
-| generator, observed surge-tide phasing | 10 of 20 | 12% / 7% / 4% |
-| generator, shape from mean limb durations | 1 of 20 | 21% / 11% / 5% |
-| HGRAPHER port | 0 of 20 | 46% / 17% / 15% |
-| COAST-HG (RP100 only) | 0 of 4 | 53% / 26% / 8% |
+| generator, smoothed surge (adopted) | 12 of 20 | 13% / 6% / 2% |
+| generator, raw residual | 7 of 20 | 15% / 9% / 3% |
+| generator, observed surge-tide phasing | 5 of 20 | 17% / 10% / 4% |
+| generator, shape from mean limb durations | 0 of 20 | 29% / 15% / 6% |
+| HGRAPHER port | 0 of 20 | 54% / 18% / 16% |
+| COAST-HG (RP100 only) | 0 of 4 | 57% / 31% / 11% |
 
-- **COAST-HG's main error is fixed.** The next-day high water matches the gauges in every class
-  (within 6% except microtidal RP 25), and T(0.25) rises from 5-6 h (COAST-HG, HGRAPHER) to within
-  about 10% of the gauges, falling with RP as observed. The T(0.25) ratio RP 2 / RP 10 is 1.0-1.25
-  against the gauges' 1.13-1.19.
-- **Remaining misses:** T(0.25) at RP 2 is about 30% too short on microtidal (10 vs 14.5 h) and
-  macrotidal coasts (16 vs 22 h); microtidal RP 25 is 18-20% too long; the RP 100 point of the
-  1-2 m class is ~15% short, partly because it is compared with RP 20-45 events. Scaling the
-  generator to the gauge events' own peaks instead of COAST-RP leaves the RP 2 deficit unchanged,
-  so it lies in the shape, not in COAST-RP. On microtidal coasts all synthetic hydrographs drain
+- **COAST-HG's main error is fixed.** The next-day high water lies within 10% of the gauges in every
+  cell except microtidal RP 25 (+20%), and T(0.25) is 8-17 h against the gauges' 9-22 h (COAST-HG
+  5-6 h, HGRAPHER 5-9 h). T(0.25) falls with RP less than observed between RP 2 and RP 10: the
+  ratio is 0.94-1.08 against the gauges' 1.13-1.19.
+- **Remaining misses:** T(0.25) at RP 2 is too short in every class (10 vs 14.5 h on 0-1 m, 13 vs
+  15.5 h on 1-2 m, 14 vs 16.5 h on 2-4 m, 16 vs 22 h above 4 m; T(0.5) also on 0-1 m, -16%). It is
+  also short at RP 10 (-20%) and RP 100 (-20%) on 0-1 m and at RP 100 above 4 m (-15%). Microtidal
+  RP 25 misses on the next-day high water. Scaling the raw-residual generator to the gauge events'
+  own peaks instead of COAST-RP leaves the RP 2 deficit unchanged below 2 m (T(0.25) 0.62 and 0.84
+  of the gauges), so it lies in the shape there; on 2-4 m coasts it recovers most of it (0.85 to
+  0.97) and above 4 m little (0.82 to 0.86). On microtidal coasts all synthetic hydrographs drain
   lower between high waters than the gauges (generator about -0.15 of the peak, COAST-HG -0.3):
   the observed surge tail of test 7 is missing.
-- **Profile RMSE criterion:** passed in 4 of 20 cells for every variant. The benchmark, GTSM's own
-  events, is a median over many events and therefore smoother than any single hydrograph; the
+- **Profile RMSE criterion:** passed in 4 of 20 cells by the adopted variant. The benchmark, GTSM's
+  own events, is a median over many events and therefore smoother than any single hydrograph; the
   generator exceeds it by a median 0.02 of the peak. The criterion as written is too strict for a
   single synthetic event and should be restated (e.g. no more than 0.03 of the peak above GTSM's).
-- **Profile RMSE in metres** (x COAST-RP peak, per site, median): generator 10-19 cm on 0-1 m
-  coasts, 16-26 cm on 1-2 m, 25-36 cm on 2-4 m, 36-56 cm above 4 m; above GTSM's own events by
-  0-4 cm except RP 2 on 2-4 m coasts (8 cm) and above 4 m (9-13 cm). The RMSE over +-48 h weighs
+- **Profile RMSE in metres** (x COAST-RP peak, per site, median): generator 9-18 cm on 0-1 m
+  coasts, 17-24 cm on 1-2 m, 25-35 cm on 2-4 m, 42-58 cm above 4 m; above GTSM's own events by
+  0-4 cm except RP 2 on 2-4 m coasts (8 cm) and above 4 m (6-16 cm). The RMSE over +-48 h weighs
   low water as much as the peak, so on macrotidal coasts it is dominated by tidal phase; it says
   little about the part of the hydrograph that floods.
 - **Surge tail and RP 2 (test 7b, `boundary_test/surge_tail_check.py`; `surge_tail_check.csv`).**
@@ -841,7 +846,8 @@ and nb24 all lie within ±15% of the gauge medians.
   coasts) and, on microtidal coasts, placing the surge maximum on the high water (~1.5 h). The
   median surge shape instead of the event's own costs under 1 h.
 - **Flood impact of hydrograph errors (test 11, `boundary_test/sill_experiment.py`,
-  `sill_analysis.py`; `.cleanup_baseline/level_sources/sill_experiment/`).** SFINCS 1-D strips:
+  `sill_analysis.py`; `.cleanup_baseline/level_sources/sill_experiment/`; generator hydrographs
+  from the 1979-2024 record).** SFINCS 1-D strips:
   10 ocean cells, a 3-cell sill with its crest a head of 0.1, 0.25 or 0.5 x peak below the peak,
   then a closed basin of 2 or 5 km or a 2e-4 slope over 20 km, all at MSL; Manning 0.03 / 0.06.
   Part A (3,240 runs): per tidal class and RP 2 / 10 / 100, the gauge event closest to the class
@@ -878,26 +884,24 @@ and nb24 all lie within ±15% of the gauge medians.
   sill-test flood volume ratio within +-10% as a direct check: met in all 8 cells.
 - **Overflow scores, all sites** (`generator_validation.py`, ex090 / ex075 = time integral of the
   peak-normalised level above 0.9 / 0.75, ratio of the medians to the gauge events'). The adopted
-  generator passes 6 of 20 cells (the +-15% shape test: 14). It never exceeds the gauges by more
-  than 10%, so the costly error is absent; it falls short instead: ex090 0.93-1.10 on 0-1 m coasts,
-  0.80-0.89 on 1-2 m, 0.74-0.79 on 2-4 m, 0.61-0.94 above 4 m (lowest at RP 2-10); ex075 0.74-1.08.
-  GTSM's own events pass 12 of 20: at RP >= 25 the
-  gauges have 1-2 events per window and GTSM differs by +16-20% on 0-1 m and >4 m coasts, so
-  +-10% is below the noise of the reference there. Rebuilding GTSM's events step by step (ex090,
-  1-2 / 2-4 / >4 m, RP 10): scaled 1.07 / 0.97 / 1.01, smoothed 1.24 / 1.19 / 1.12, recentred
-  1.12 / 1.09 / 0.99, tide scaled to MHWS_FES 1.01 / 0.94 / 0.81, median surge shape 0.95 / 0.83 /
-  0.73, FES tide window (the generator) 0.89 / 0.78 / 0.68. The shortfall is spread over the last
-  three steps: the lower FES tide, the median surge shape (largest on macrotidal coasts) and the
-  FES high-water window, each -5 to -18%.
+  generator passes 3 of 20 cells (the +-15% shape test: 12). It exceeds the gauges in no cell, so
+  the costly error is absent; it falls short instead: ex090 0.94-0.99 on 0-1 m coasts, 0.79-0.87 on
+  1-2 m, 0.75-0.81 on 2-4 m, 0.54-0.84 above 4 m (lowest at RP 2); ex075 0.71-1.00. GTSM's own
+  events pass 15 of 20 (ex090 0.88-1.09, ex075 0.82-1.22); their misses are all on 0-1 m and >4 m
+  coasts. Rebuilding GTSM's events step by step (ex090, 1-2 / 2-4 / >4 m, RP 10): scaled 1.05 /
+  0.97 / 1.01, smoothed 1.19 / 1.19 / 1.19, recentred 1.10 / 1.05 / 1.03, tide scaled to MHWS_FES
+  0.97 / 0.95 / 0.80, median surge shape 0.92 / 0.84 / 0.68, FES tide window (the generator) 0.87 /
+  0.79 / 0.77. The shortfall is spread over the last three steps: the lower FES tide (-10 to -22%),
+  the median surge shape (-5 to -15%) and the FES high-water window (-5 to -6%, but +13% above 4 m).
 - **Decision: the generator (smoothed surge) is accepted as is.** Its overflow shortfall is the
   mild direction of error, and its flood volume behind the test 11 sills lies within 10% of the
   median of real events (RP 2, 10), inside their 16-22% spread. The overflow and shape scores stay
-  in `generator_acceptance.csv` as diagnostics; no tolerance is tuned to the result.
+  in `generator_acceptance_1950.csv` as diagnostics; no tolerance is tuned to the result.
 - **Rejected variants:** keeping the observed surge-tide phasing adds nothing; averaging limb
   durations per level (the HGRAPHER construction) narrows the shape further. Smoothing the residual
   is what helps, by removing the ripple whose highest bump otherwise sets the normalisation.
-- Tropical-cyclone RPs (13% of the site-RP cases) use a neighbour gauge's surge shape within 50 km,
-  otherwise the Gaussian. Only 2.7% of stations needed the ±120 h window. FES2014 was not applied.
+- Tropical-cyclone RPs (12% of the site-RP cases) use a neighbour gauge's surge shape within 50 km,
+  otherwise the Gaussian. Only 2.1% of stations needed the ±120 h window. FES2014 was not applied.
 
 **Outputs.**
 - Per station and RP: a 10-min hydrograph over ±72 h.

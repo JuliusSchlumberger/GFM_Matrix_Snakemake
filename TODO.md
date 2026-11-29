@@ -584,6 +584,7 @@ Open:
 
 ## Open methods questions
 
+- **Hydrograph generator, earlier 1979-2024 run still read by**: fig31 (`input_analysis/boundary_uncertainty.py:226`), `boundary_test/sill_experiment.py:183`, `boundary_test/surge_tail_check.py:65` (`generator_*` without the `_1950` tag).
 - **IJsselmeer and Markermeer are ocean-coded and connected to the North Sea in the native mask**
   (tile 1677 `inputs/mask.tif`: code 1, same 8-connected ocean body as the North Sea and the
   Wadden Sea). The eikonal coastline (`flood_model.coastline_mask`) therefore seeds the lake

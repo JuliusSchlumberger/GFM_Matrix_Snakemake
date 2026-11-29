@@ -305,16 +305,16 @@ lower (COAST-RP exceeds the gauge GEV by 0.9-1.1 m), western Baltic 0.3-0.9 m hi
 basins 2-4 m higher (GTSM's tide too small).
 
 **Hydrographs** at 698 quality GESLA sites, RP 2-100, against the gauge's own annual maxima of the
-same RP window; cells = 5 tidal-range classes × 4 RPs:
+same RP window; production's 1950-2024 record; cells = 4 tidal-range classes × 5 RPs:
 
 | Variant | Cells within ±15% on T(0.25), T(0.5), nb24 | Median deviation T(0.25) / T(0.5) / nb24 |
 |---|---|---|
-| generator, smoothed surge (production) | 14 of 20 | 8% / 5% / 3% |
-| HGRAPHER port | 0 of 20 | 46% / 17% / 15% |
-| COAST-HG (RP100 only) | 0 of 4 | 53% / 26% / 8% |
+| generator, smoothed surge (production) | 12 of 20 | 13% / 6% / 2% |
+| HGRAPHER port | 0 of 20 | 54% / 18% / 16% |
+| COAST-HG (RP100 only) | 0 of 4 | 57% / 31% / 11% |
 
 T(x) = hours above x × peak; nb24 = level of the next-day high water relative to the peak. Flood
-impact (SFINCS 1-D sill experiments, 2,910 runs): the generator's flood volume is within 10% of the
+impact (SFINCS 1-D sill experiments, 2,910 runs, generator on the 1979-2024 record): the generator's flood volume is within 10% of the
 median of real gauge events at RP2 and RP10, inside their own 16-22% event-to-event spread. Median
 T(0.25) at RP100 is 12 h against COAST-HG's 6 h.
 
@@ -351,9 +351,9 @@ Conceptual:
    ~60% of stations (sparse gauges), which overshoots on calm coasts where GTSM is right (East
    Africa r ≈ 1.6 vs gauges 0.8-1.1).
 4. **Hydrograph construction**: tide level of observed extremes, 13-h smoothing, median shape,
-   surge peak on high water. Known misses: RP2 T(0.25) ~30% short on micro- and macrotidal coasts
-   (1-9% flood volume); overflow above 0.9 × peak 20-40% short on > 2 m tidal ranges (the mild
-   direction of error for flood volume).
+   surge peak on high water. Known misses: RP2 T(0.25) 15-31% short in every tidal-range class
+   (1-9% flood volume); RP100 T(0.25) 15-20% short on 0-1 m and > 4 m ranges; overflow above
+   0.9 × peak 16-46% short on > 2 m tidal ranges (the mild direction of error for flood volume).
 5. **TC hydrographs**: 8-h HWHM Gaussian at ~2,500 stations at RP100; donor gauge shapes at ~270.
 6. **Coastline nodes without hydrograph**: at estuary heads the nearest station's tide range can be
    smaller than the node's, so T near the peak is too long there.
@@ -362,8 +362,8 @@ Conceptual:
    the per-RP hydrographs at all RPs.
 
 Implementation:
-9. **Generator validation period.** The hydrograph generator was validated on 1979-2024;
-   production builds its annual maxima from 1950-2024.
+9. **Generator validation set-up.** The generator is validated with hydrographs scaled to
+   COAST-RP and without the high-water ceiling; production scales to the product's levels.
 10. **Ratio years vs fit years.** r is fitted on 1979-2024 (gauge store and hourly basis), the
     station GPD on 1950-2024.
 

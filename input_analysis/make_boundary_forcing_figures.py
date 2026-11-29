@@ -33,7 +33,8 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "boundary_test"))
 sys.path.insert(0, str(REPO / "analysis"))
 from _figure_style import (  # noqa: E402
-    GRID, INK, LAND_COLOR, MUTED, apply_style, draw_caption_box, panel_letters, save_figure, style_axes_muted,
+    DOUBLE_COLUMN_MM, GRID, INK, LAND_COLOR, MM_PER_INCH, MUTED, apply_style, draw_caption_box, panel_letters,
+    save_figure, style_axes_muted,
 )
 from config_utils import load_config  # noqa: E402
 from tide_prediction import VERSION_DIFF_M, VERSION_RATIO, version_flag  # noqa: E402
@@ -856,86 +857,106 @@ def fig06_rule_sensitivity(out: Path, dest: Path) -> None:
         """)
 
 
-GEN_VARIANTS = (("generator_smooth", "generator (smoothed surge)", BLUE, "-"),
-                ("generator", "generator (raw surge)", BLUE, ":"),
-                ("hgrapher", "HGRAPHER port", ORANGE, "-"))
+GEN_VARIANTS = (("generator_smooth", "Generator (smoothed surge)", BLUE, "-", "o"),
+                ("generator", "Generator (raw surge)", BLUE, ":", "v"),
+                ("hgrapher", "HGRAPHER port", ORANGE, "--", "s"))
 GEN_RANGES = ((0, 1), (1, 2), (2, 4), (4, 20))
+GEN_RANGE_LABELS = ("0–1 m range", "1–2 m range", "2–4 m range", "> 4 m range")
+GEN_MEASURES = (("t025_hr", "Time above 75% of peak (h)", "T(0.25)"),
+                ("t05_hr", "Time above 50% of peak (h)", "T(0.5)"),
+                ("nb24", "Next-day high water / peak (-)", "next-day high water"))
+GEN_TOLERANCE = 0.15
+GEN_RUN = "_1950"  # generator_validation.py --tag of the run on production's 1950-2024 record
 
 
 def fig10_generator_acceptance(out: Path, dest: Path) -> None:
-    t = pd.read_csv(out / "analysis" / "generator_acceptance.csv")
+    t = pd.read_csv(out / "analysis" / f"generator_acceptance{GEN_RUN}.csv")
     rps = sorted(t.rp.unique())
     x = np.arange(len(rps))
-    fig, axes = plt.subplots(2, len(GEN_RANGES), figsize=(16, 7.4), sharex=True)
-    for j, (lo, hi) in enumerate(GEN_RANGES):
-        rc = f"({lo}, {hi}]"
-        for i, (col, ylab) in enumerate((("t025_hr", "T(0.25) (h)"), ("nb24", "next-day high water / peak"))):
+    fig, axes = plt.subplots(len(GEN_MEASURES), len(GEN_RANGES), figsize=(DOUBLE_COLUMN_MM / MM_PER_INCH, 6.4),
+                             sharex=True, sharey="row")
+    misses = []
+    for j, ((lo, hi), range_label) in enumerate(zip(GEN_RANGES, GEN_RANGE_LABELS)):
+        cls = t[t.range_class == f"({lo}, {hi}]"]
+        by_variant = {v: g.set_index("rp").reindex(rps) for v, g in cls.groupby("variant")}
+        smooth = by_variant["generator_smooth"]
+        for rp, row in smooth.iterrows():
+            off = [f"{name} {100 * (row[f'{col}_ratio'] - 1):+.0f}%" for col, _, name in GEN_MEASURES
+                   if abs(row[f"{col}_ratio"] - 1) > GEN_TOLERANCE]
+            if off:
+                misses.append(f"{range_label} RP {rp:g} ({', '.join(off)})")
+        for i, (col, ylab, _) in enumerate(GEN_MEASURES):
             ax = axes[i, j]
-            g = t[(t.range_class == rc) & (t.variant == "generator_smooth")].set_index("rp").reindex(rps)
-            ref = g[f"gauge_{col}"].to_numpy()
-            ax.fill_between(x, 0.85 * ref, 1.15 * ref, color=GRID, alpha=0.8, linewidth=0, label="gauge +-15%")
-            ax.plot(x, ref, color=INK, marker="o", linewidth=1.8, label="gauge (GESLA)")
-            for variant, label, color, style in GEN_VARIANTS:
-                v = t[(t.range_class == rc) & (t.variant == variant)].set_index("rp").reindex(rps)
-                ax.plot(x, v[col], color=color, linestyle=style, marker="o", markersize=4, linewidth=1.5, label=label)
-            hg = t[(t.range_class == rc) & (t.variant == "coast_hg")]
-            if len(hg):
-                ax.scatter([rps.index(100)], hg[col], color=GREEN, marker="D", s=40, zorder=4, label="COAST-HG (RP100)")
-            ax.set_xticks(x, [str(r) for r in rps])
-            if i == 1:
-                ax.set_xlabel("return period (y)")
+            ref = smooth[f"gauge_{col}"].to_numpy()
+            ax.fill_between(x, (1 - GEN_TOLERANCE) * ref, (1 + GEN_TOLERANCE) * ref, color=GRID, linewidth=0,
+                            label="Gauge ±15%")
+            ax.plot(x, ref, color=INK, marker="d", markersize=3.5, linewidth=1.3, label="Gauge (GESLA)")
+            for variant, label, color, style, marker in GEN_VARIANTS:
+                y = by_variant[variant][col].to_numpy()
+                ax.plot(x, y, color=color, linestyle=style, marker=marker, markersize=3.5, linewidth=1.1, label=label,
+                        zorder=3 if variant == "generator_smooth" else 2)
+            outside = ((smooth[f"{col}_ratio"] - 1).abs() > GEN_TOLERANCE).to_numpy()
+            ax.plot(x[outside], smooth[col].to_numpy()[outside], linestyle="none", marker="o", markersize=5.5,
+                    color=BLUE, markerfacecolor="white", markeredgewidth=1.2, zorder=4,
+                    label="Smoothed surge, outside ±15%")
+            ax.plot([rps.index(100)], [by_variant["coast_hg"].loc[100, col]], linestyle="none", marker="D",
+                    color=GREEN, markersize=4.5, zorder=4, label="COAST-HG (RP 100)")
+            ax.set_xticks(x, [f"{r:g}" for r in rps])
+            style_axes_muted(ax)
+            ax.tick_params(labelsize=7)
+            if i == len(GEN_MEASURES) - 1:
+                ax.set_xlabel("Return period (y)")
             if j == 0:
                 ax.set_ylabel(ylab)
-            style_axes_muted(ax)
-            panel_letters(ax, "abcdefgh"[i * len(GEN_RANGES) + j])
+            panel_letters(ax, "abcdefghijkl"[i * len(GEN_RANGES) + j], fontsize=8, label=range_label if i == 0 else None)
+    fig.align_ylabels(axes[:, 0])
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=6, frameon=False, fontsize=9)
-    fig.tight_layout(rect=(0, 0.05, 1, 1))
-    save_figure(fig, dest / "fig10_generator_acceptance.png")
+    fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False, fontsize=7)
+    fig.tight_layout(rect=(0, 0.065, 1, 1))
+    path = dest / "fig10_generator_acceptance.png"
+    save_figure(fig, path)
     plt.close(fig)
+    smooth = t[t.variant == "generator_smooth"]
     passes = t.groupby("variant").pass_shape.sum().astype(int)
     cells = t.groupby("variant").size()
-    n = t[t.variant == "generator_smooth"].groupby("range_class").n_sites.max()
-    describe(dest / "fig10_generator_acceptance.png", f"""
-        Acceptance test of the per-RP storm-tide hydrograph generator against the tide gauges
-        (boundary_test/generator_validation.py). For every quality site (tide set) hydrographs are
-        built at the paired GTSM station for RP 2, 10, 25, 50 and 100 and compared with the
-        gauge's own annual maxima of the matching empirical return period (within a factor 2 of
-        the target RP; for RP 50 and 100, beyond the 30-46-year records, the gauge's events of RP
-        20-45). Columns: gauges with a spring tidal range of (a, e) 0-1 m, (b, f) 1-2 m, (c, g)
-        2-4 m, (d, h) more than 4 m ({', '.join(str(int(v)) for v in n)} sites). Top row: T(0.25),
-        the hours the water level stays within a quarter of the peak (above mean sea level), the
-        duration of the eikonal correction; bottom row: the next-day high water as a fraction of
-        the peak. Each point is the median over the sites of a class.
+    dev = [100 * (smooth[f"{col}_ratio"] - 1).abs().median() for col, _, _ in GEN_MEASURES]
+    n = [int(smooth[smooth.range_class == f"({lo}, {hi}]"].n_sites.max()) for lo, hi in GEN_RANGES]
+    describe(path, f"""
+        The per-RP storm-tide hydrograph generator is within ±15% of the tide gauges on duration and
+        next-day high water in {passes['generator_smooth']} of {cells['generator_smooth']} cases
+        (tidal-range class x return period). Columns: gauges with a spring tidal range of 0-1 m
+        (a, e, i), 1-2 m (b, f, j), 2-4 m (c, g, k) and more than 4 m (d, h, l); at most {n[0]},
+        {n[1]}, {n[2]} and {n[3]} sites. Rows: (a-d) T(0.25), the hours of the ±72 h window in which
+        the level is at least 75% of the peak; (e-h) T(0.5), the same for 50% of the peak; (i-l) the
+        highest level 21-28 h from the peak, both sides averaged, as a fraction of the peak. Levels
+        are relative to local mean sea level. Each point is the median over the sites of a class;
+        the y-axis is shared along each row.
 
-        Black: the gauges, with the grey band of +-15% that the acceptance test allows. Blue solid:
-        the generator as decided (FES2022 tide around a high water at the station's own tide
-        level during extremes; surge shape = median normalised GTSM surge of the station's events
-        of that RP window, smoothed by a 13-h running mean that removes the tidal-period ripple of
-        the non-tidal residual; scaled to COAST-RP). Blue dotted: the same without smoothing.
-        Orange: the HGRAPHER port (spring high water nearest MHWS, shape from events of matching
-        surge size). Green diamond: COAST-HG at RP100. At tropical-cyclone RPs the surge shape
-        comes from another quality gauge within 50 km, otherwise a Gaussian; a gauge is never
-        scored with its own shape.
+        Black line and thin diamonds: the gauges' own events. Grey band: the ±15% acceptance
+        tolerance around them, not an uncertainty of the gauge median. Blue solid line and circles:
+        the generator with smoothed surge (the adopted variant). Large open circle: that measure lies
+        outside ±15%; a case passes only when none of its three measures does. Blue dotted line and
+        triangles: the generator with the raw surge. Orange dashed line and squares: the HGRAPHER
+        port. Green diamond: COAST-HG, RP 100 only.
 
-        Cells (tidal class x RP) within +-15% on all three measures (T(0.25), T(0.5), next-day
-        high water): smoothed generator {passes['generator_smooth']} of {cells['generator_smooth']},
+        The station record is production's GTSM-ERA5 1950-2024. Events of a return period are the
+        annual maxima whose empirical return period is within a factor 2 of it; where the target
+        exceeds a record's largest empirical RP, they are its two largest events. Hydrographs are
+        scaled to COAST-RP and normalised by their peak. Where
+        COAST-RP's cyclone part exceeds its extratropical part the surge shape is that of another
+        quality gauge within 50 km, otherwise a Gaussian; a gauge is never scored with its own shape.
+
+        Passing cases: smoothed generator {passes['generator_smooth']} of {cells['generator_smooth']},
         raw generator {passes['generator']} of {cells['generator']}, HGRAPHER {passes['hgrapher']} of
-        {cells['hgrapher']}, COAST-HG {passes['coast_hg']} of {cells['coast_hg']}. Data:
-        generator_acceptance.csv and generator_scores.parquet.
-
-        Reading: the generator fixes COAST-HG's main error. Its next-day high waters match the
-        gauges in every class, and T(0.25) rises from COAST-HG's 5-6 h to within 10-20% of the
-        gauges, falling with RP as observed. The remaining misses are T(0.25) at RP 2 on
-        microtidal and macrotidal coasts (about 30% too short) and the RP 100 point, which is
-        compared with RP 20-45 gauge events because nothing rarer is observed. Scaling to the gauge
-        events' own peaks instead of COAST-RP leaves the RP 2 deficit unchanged, so it comes from
-        the shape, not from COAST-RP.
+        {cells['hgrapher']}, COAST-HG {passes['coast_hg']} of {cells['coast_hg']}. Median absolute
+        deviation of the smoothed generator from the gauges over the {cells['generator_smooth']} cases:
+        T(0.25) {dev[0]:.0f}%, T(0.5) {dev[1]:.0f}%, next-day high water {dev[2]:.0f}%. Misses of the
+        smoothed generator: {'; '.join(misses)}. Data: generator_acceptance{GEN_RUN}.csv.
         """)
 
 
 def fig11_generator_profiles(out: Path, dest: Path) -> None:
-    gp = np.load(out / "analysis" / "generator_profiles.npz")
+    gp = np.load(out / "analysis" / f"generator_profiles{GEN_RUN}.npz")
     sites = _sites(out)
     rng = pd.Series(gp["file_name"]).map(sites.gesla_harm__spring_range_m).to_numpy()
     hours = np.arange(gp["profile"].shape[1]) - gp["profile"].shape[1] // 2
@@ -967,15 +988,16 @@ def fig11_generator_profiles(out: Path, dest: Path) -> None:
         Median storm-tide hydrographs over the quality sites, normalised by their peak and
         centred on it (local mean sea level = 0): (a) spring range 0-1 m at RP 10, (b) 0-1 m at
         RP 100, (c) 2-4 m at RP 10, (d) 2-4 m at RP 100. Black: the gauges' own annual maxima of the
-        matching empirical-RP window (median profile per site, then median over sites; at RP 100
-        the gauge's RP 20-45 events). Blue: the generator with smoothed surge (as in fig10). Orange:
+        matching empirical-RP window (median profile per site, then median over sites; where
+        RP 100 exceeds the gauge's largest empirical RP, its two largest events). Blue: the generator with smoothed surge (as in fig10). Orange:
         the HGRAPHER port. Green dashed: COAST-HG (RP100 only). How each is built is described with
         fig10.
 
         Reading: on the 2-4 m coasts the generator's neighbouring high waters lie on the gauges'
-        (c, d), where the HGRAPHER port and COAST-HG are 0.1-0.15 of the peak lower because their
+        (c, d), where the HGRAPHER port and COAST-HG are 0.1-0.17 of the peak lower because their
         tide window is an MHWS-level spring tide (test 7). On microtidal coasts (a, b) the peaks and
-        neighbouring high waters match, but all synthetic hydrographs drain lower between the high
+        neighbouring high waters match (the generator's next-day high water up to 0.07 of the peak
+        higher at RP 10), but all synthetic hydrographs drain lower between the high
         waters than the gauges, the generator to about -0.15 of the peak and COAST-HG to -0.3, where
         the observed events stay near mean sea level: the observed surge tail that holds the level up
         30-48 h from the peak (fig09) is not in their shapes.
