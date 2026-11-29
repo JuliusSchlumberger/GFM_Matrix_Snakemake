@@ -14,7 +14,8 @@ for var in SFINCS_PY GFM_DATA_ROOT GFM_CODE_ROOT CONTAINER_CMD SFINCS_IMAGE SFIN
 done
 [ "$SOURCE_BASE_DIR_NAME" != "$BASE_DIR_NAME" ] || { echo "run_window_test_tile.sh: output base is the source base" >&2; exit 1; }
 COAST_OFFSET_CELLS="${SFINCS_COAST_OFFSET_CELLS:-3}"
-SFINCS_THREADS="${SFINCS_THREADS:-${SLURM_CPUS_PER_TASK:-4}}"
+# The job's cores; not overridable, so a value in the submitting shell cannot leak in through sbatch.
+SFINCS_THREADS="${SLURM_CPUS_PER_TASK:?run inside a SLURM job}"
 
 SRC="$GFM_DATA_ROOT/$SOURCE_BASE_DIR_NAME/$TILE_ID"
 CONFIG="$GFM_DATA_ROOT/$SOURCE_BASE_DIR_NAME/resolved_config.yml"
@@ -50,7 +51,9 @@ if [ ! -f "$SM/sfincs_map.nc" ]; then
   rm -rf "${LOCAL_DIR:?}"; mkdir -p "$LOCAL_DIR"
   cp -rL "$SM"/. "$LOCAL_DIR"/ </dev/null || { rm -rf "${LOCAL_DIR:?}"; fail "staging to node-local scratch failed"; }
   rm -f "${LOCAL_DIR:?}"/elevation_combined*.tif "${LOCAL_DIR:?}"/manning_n*.tif  # prep rasters, not SFINCS inputs
-  export OMP_NUM_THREADS="$SFINCS_THREADS"
+  # The job header sets 1 thread; APPTAINERENV_ hands the count into the container whatever its env setup.
+  export OMP_NUM_THREADS="$SFINCS_THREADS" APPTAINERENV_OMP_NUM_THREADS="$SFINCS_THREADS"
+  echo "starting sfincs with $OMP_NUM_THREADS threads (timeout ${SFINCS_TIMEOUT_S}s)"
   ( cd "$LOCAL_DIR" && timeout "$SFINCS_TIMEOUT_S" "$CONTAINER_CMD" exec -B "$LOCAL_DIR":/mnt/data "$SFINCS_IMAGE" sfincs ) \
     </dev/null 2>&1 | tee "$LOCAL_DIR/sfincs_hpc_run.log" | grep -v "% complete"
   run_rc=${PIPESTATUS[0]}
@@ -60,11 +63,15 @@ if [ ! -f "$SM/sfincs_map.nc" ]; then
     fail "sfincs run failed (exit $run_rc) or produced no sfincs_map.nc"
   fi
   cp -f "$LOCAL_DIR/sfincs.log" "$SM/" 2>/dev/null
+  used=$(grep -o "Using *[0-9]* of" "$LOCAL_DIR/sfincs.log" | grep -o "[0-9]*" | head -1)
+  echo "sfincs used ${used:-?} of $SFINCS_THREADS threads"
+  [ "${used:-0}" = "$SFINCS_THREADS" ] || echo "WARNING: tile $TILE_ID window $WINDOW: sfincs used ${used:-?} threads, expected $SFINCS_THREADS" >&2
   # Renamed once complete: a cut-off copy must not pass for a finished run on resubmission.
   cp -f "$LOCAL_DIR/sfincs_map.nc" "$SM/sfincs_map.nc.part" && mv -f "$SM/sfincs_map.nc.part" "$SM/sfincs_map.nc" \
     || { rm -rf "${LOCAL_DIR:?}"; fail "copying sfincs_map.nc back failed"; }
   rm -rf "${LOCAL_DIR:?}"
   export OMP_NUM_THREADS=1
+  unset APPTAINERENV_OMP_NUM_THREADS
 fi
 
 "$SFINCS_PY" run_sfincs_tile.py --tile-id "$TILE_ID" --config "$CONFIG" --skip-run --base-dir-name "$NAME" \
