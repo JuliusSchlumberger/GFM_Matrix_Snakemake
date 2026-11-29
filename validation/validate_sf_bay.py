@@ -227,7 +227,7 @@ def _model_native_window(path: Path, bbox_4326):
 
     No pixel data is read - the windowed scorers below read the file block by block.
     """
-    with rasterio.open(path) as src:
+    with open_depth(path) as src:
         native_bbox = bbox_4326 if str(src.crs) == "EPSG:4326" else transform_bounds("EPSG:4326", src.crs, *bbox_4326)
         window = rasterio.windows.from_bounds(*native_bbox, transform=src.transform)
         window = window.round_offsets().round_lengths()
@@ -318,6 +318,20 @@ def _score_coarsen_windowed(
     return acc, model_transform_native
 
 
+def _read_model_around(model_src, bounds) -> tuple[np.ndarray, object]:
+    # reproject cannot decode a centimetre depth file, so it gets metres. The margin keeps the
+    # bilinear neighbours of the window's edge cells.
+    margin = 4
+    win = rasterio.windows.from_bounds(*bounds, transform=model_src.transform)
+    row0, col0 = max(0, int(np.floor(win.row_off)) - margin), max(0, int(np.floor(win.col_off)) - margin)
+    row1 = min(model_src.height, int(np.ceil(win.row_off + win.height)) + margin)
+    col1 = min(model_src.width, int(np.ceil(win.col_off + win.width)) + margin)
+    if row1 <= row0 or col1 <= col0:
+        return np.empty((0, 0), dtype="float32"), model_src.transform
+    window = rasterio.windows.Window(col0, row0, col1 - col0, row1 - row0)
+    return model_src.read(1, window=window).astype("float32"), model_src.window_transform(window)
+
+
 def _score_refine_windowed(
     model_path: Path, model_crs, model_nodata,
     bench_depth_2m: np.ndarray, bench_transform_2m, bench_crs_2m, bench_shape_2m: tuple[int, int],
@@ -328,15 +342,20 @@ def _score_refine_windowed(
     acc = _Accumulator()
     full_win = rasterio.windows.Window(0, 0, bench_shape_2m[1], bench_shape_2m[0])
     with open_depth(model_path) as model_src:
-        model_band = rasterio.band(model_src, 1)
         for win in _iter_subwindows(full_win):
             win_transform = rasterio.windows.transform(win, bench_transform_2m)
             shape = (win.height, win.width)
             bench_depth_win = bench_depth_2m[win.row_off:win.row_off + win.height, win.col_off:win.col_off + win.width]
 
             model_on_win = np.full(shape, NODATA_SENTINEL, dtype="float32")
+            model_depth, model_transform = _read_model_around(
+                model_src, transform_bounds(bench_crs_2m, model_crs,
+                                            *rasterio.transform.array_bounds(win.height, win.width, win_transform)))
+            if model_depth.size == 0:
+                continue
             reproject(
-                source=model_band, destination=model_on_win,
+                source=model_depth, destination=model_on_win,
+                src_transform=model_transform, src_crs=model_crs,
                 dst_transform=win_transform, dst_crs=bench_crs_2m,
                 src_nodata=model_nodata, dst_nodata=NODATA_SENTINEL,
                 resampling=Resampling.bilinear,

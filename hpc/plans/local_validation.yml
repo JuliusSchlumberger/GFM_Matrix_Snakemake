@@ -1,4 +1,4 @@
-# Local-input validation on Hydrax under one 144-core budget: England (all), Wales (all) and
+# Local-input validation on Hydrax under one 200-core budget: England (all), Wales (all) and
 # SF Bay (Alameda), local input on fine tiles and global input on production tiles, only the
 # scored events (RP100/RP250 SLR_0; SF Bay RP100). Base flood model (config.yml: eikonal, land
 # cover) plus three variants (land cover capped, uniform, uniform capped) at config.yml's
@@ -12,7 +12,7 @@
 # first; the production run (hydrax_rerun) keeps those tiles.
 #   python hpc/harness.py run --plan hpc/plans/local_validation.yml --allow-destructive
 name: local_validation
-max_cores: 144
+max_cores: 200
 partition_cores: {}
 state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/local_validation
 cwd: /u/schlumbe/gfm_code
