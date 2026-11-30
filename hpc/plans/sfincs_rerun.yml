@@ -1,6 +1,6 @@
 # Storm-tide product and tile grid rebuilt next to the current ones -> hydrographs and grid swapped in
 # (old hydrographs kept as *.before_rebuild), the old grid's tile directories moved aside, the old SFINCS calibration deleted -> tile
-# inputs -> SFINCS calibration and validation again (1,500 tiles: sweep, then duration) under 200
+# inputs -> SFINCS calibration and validation again (1,500 tiles, sweep phase) under 200
 # cores. Levels rebuilt from the same product (vertical reference). The global-input scenarios' tile subsets are rebuilt by local_validation.yml.
 #   python hpc/harness.py run --plan hpc/plans/sfincs_rerun.yml --allow-destructive
 # Run it with the gfm env's python. If both builds succeed, the swaps and the deletion follow without a
@@ -147,7 +147,7 @@ steps:
       done
       [ -s "$KEEP/$CAL/tile_ids.txt" ]
 
-  # Also removes both variant_selection.json files, so the duration phase cannot read an old one.
+  # Also removes both variant_selection.json files.
   - id: reset_sfincs
     after: [keep_tables, product_swap, tiles_swap]
     destructive: true
@@ -159,10 +159,3 @@ steps:
   - id: sfincs_sweep
     after: [reset_sfincs, production_preprocess]
     run: gfm_hpc sfincs stage1 --n-tiles 1500 --stage2-jobs $N_JOBS $SFINCS_POST --submit
-
-  - id: sfincs_duration
-    after: [sfincs_sweep]
-    run: |
-      "$PY" sfincs_tiles/calibration_split.py --config "$R/$CAL/resolved_config.yml" \
-        || echo "WARNING: calibration_split.py failed (balance report only; the duration phase does not read it)"
-      gfm_hpc sfincs rerun --part models --phase duration --n-jobs $N_JOBS $SFINCS_POST --submit
