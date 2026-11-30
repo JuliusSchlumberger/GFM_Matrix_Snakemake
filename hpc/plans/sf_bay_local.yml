@@ -1,0 +1,56 @@
+# SF Bay local input (DEM in NAVD88, CoSMoS shoreline levels): 54 tiles at 10 m, base flood model
+# (eikonal, land cover) and the variants of local_validation.yml; scored, with the existing global
+# runs, against the 9-county CoSMoS mosaic.
+#   python hpc/harness.py run --plan hpc/plans/sf_bay_local.yml
+name: sf_bay_local
+max_cores: 40
+partition_cores: {}
+state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/sf_bay_local
+cwd: /u/schlumbe/gfm_code
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+  VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
+  # Only what is missing, so a retried step repeats no finished run or solve.
+  run_missing() { gfm_hpc check-run "$@" 2>/dev/null || gfm_hpc run simulate --resume "$@" --submit; }
+  run_variants() { for v in $VARIANTS; do run_missing --scenario "$1" --variant "$v"; done; }
+  # One submitted scoring job per run, after the completeness check.
+  score() {
+    gfm_hpc check-run --scenario "$1"
+    gfm_hpc validate --scenario "$1" --submit
+    for v in $VARIANTS; do
+      gfm_hpc check-run --scenario "$1" --variant "$v"
+      gfm_hpc validate --scenario "$1" --variant "$v" --submit
+    done
+  }
+
+steps:
+  - id: materialize
+    run: |
+      "$PY" snakemake_workflow/scripts/materialize_configs.py sf_bay_local_cosmos sf_bay_global_input --variants $VARIANTS
+
+  # The global runs against the same benchmark (9-county mosaic); they are not solved again.
+  - id: validate_global
+    after: [materialize]
+    run: score sf_bay_global_input
+
+  - id: stations
+    after: [materialize]
+    job: {partition: 4vcpu, cpus_per_task: 4, mem: 30G, time: "0-02:00:00"}
+    run: |
+      "$PY" preparation/cache_sf_bay_cosmos_stations.py --config "$(gfm_hpc config sf_bay_local_cosmos --hpc)"
+
+  - id: run_local
+    after: [stations]
+    run: gfm_hpc run preprocess --scenario sf_bay_local_cosmos --submit
+
+  - id: variants_local
+    after: [run_local]
+    run: run_variants sf_bay_local_cosmos
+
+  - id: validate_local
+    after: [variants_local]
+    run: score sf_bay_local_cosmos

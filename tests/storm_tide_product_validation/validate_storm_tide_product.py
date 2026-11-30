@@ -19,7 +19,8 @@ from prepare_boundary_conditions import nearest_slr_m  # noqa: E402
 from storm_tide_product import (  # noqa: E402
     BLEND_QUANTILES, FAILED_LEVEL_SOURCE, FLAG_COLUMNS, NODE_LEVEL_SOURCE, RPS, SHAPE_GRID, blended_model, export_levels, loo_basin_fit,
     model_vector, pooled_shapes, ratio_covariate, running_mean, station_basins, station_flags, station_ratio, station_ratios,
-    station_records, station_surge_model, tc_hours, tc_input_levels, trial_root)
+    MAX_KINK_M, kinked, smoothed_surge_parts, station_hydrographs, station_product, station_records, station_surge_model, tc_hours, tc_input_levels, trial_root)
+from storm_tide_hydrograph import shape_kink  # noqa: E402
 from tide_prediction import consistent_version_flag  # noqa: E402
 
 HOURS = np.arange(24 * 30, dtype=float)
@@ -182,6 +183,17 @@ def _synthetic_station(n_years: int = 20, seed: int = 0):
     return {"station": 0, "atlas": "fes2022", "mhws_m": 1.0, "r": 1.0}, g, th, years
 
 
+def _yearly_storms(th):
+    hours = np.arange(len(th))
+    g = np.random.default_rng(1).normal(0.0, 0.01, len(th))
+    hw = high_waters(th)[0]
+    for k, year in enumerate(range(0, len(th) - 8765, 8766)):
+        centre = hw[np.searchsorted(hw, year + 4000)]
+        near = slice(centre - 100, centre + 101)
+        g[near] += (0.5 + 0.02 * k) * np.exp(-np.log(2.0) * ((hours[near] - centre) / 9.0) ** 2)
+    return g
+
+
 def test_station_fit_has_no_shape_cap_and_takes_the_pooled_shape() -> None:
     st, g, th, years = _synthetic_station()
     row, _, _, _ = station_surge_model(st, g, th, years)
@@ -201,6 +213,60 @@ def test_cyclone_mask_drops_the_masked_cycles_from_the_fit() -> None:
     assert open_row["tc_masked_share"] == 0.0 and 0.0 < row["tc_masked_share"] < 0.001
     assert len(model["sorted"]) < len(open_model["sorted"])
     assert open_model["sorted"].max() > 2.5 > model["sorted"].max()
+
+
+def test_tc_dominated_station_takes_its_gtsm_event_shape() -> None:
+    st, _, th, years = _synthetic_station()
+    g = _yearly_storms(th)
+    t10 = np.cos(2 * np.pi * np.arange(6 * 24 * 400) / 6 / 12.42)
+    tc = np.linspace(30.0, 50.0, len(RPS))
+    base, _, info, _ = station_product({**st, "tc": None, "coast_rp": np.zeros(len(RPS))}, g, th, t10, years)
+    row, hyd, tc_info, _ = station_product({**st, "tc": tc, "coast_rp": np.zeros(len(RPS))}, g, th, t10, years)
+    assert row["tc_dominant_rp100"] and row["rp100_m"] > base["rp100_m"]
+    assert {i["shape_source"] for i in tc_info} == {i["shape_source"] for i in info} == {"gtsm_events"}
+    assert np.nanmax(hyd, axis=1) == pytest.approx([row[f"rp{rp}_m"] for rp in RPS], abs=1e-3)
+
+
+def test_surge_shape_uses_hours_beyond_the_window_and_survives_the_record_ends() -> None:
+    hours = np.arange(2000.0)
+    g = 0.4 + 0.3 * np.sin(hours / 40.0)
+    centres = np.array([300, 800, 1300])
+    for c, lag in zip(centres, (-9, 0, 10)):
+        g += 2.0 * np.exp(-(((hours - c - lag) / 8.0) ** 2))
+    shape, negative_m = smoothed_surge_parts(g, centres, 72)
+    assert (negative_m == 0.0).all() and len(shape) == 2 * 72 * 6 + 1 and shape[72 * 6] == pytest.approx(1.0)
+    ends = np.abs(np.arange(len(shape)) - 72 * 6) > 50 * 6
+    # the slow background alone changes by 0.3 / 40 per hour, the surge maximum is about 2 m
+    assert np.abs(np.diff(shape))[ends[1:]].max() < 0.3 / 40.0 / 6.0
+    cut = g[centres[0] - 72:centres[0] + 73]
+    edge, _ = smoothed_surge_parts(cut, np.array([72]), 72)
+    assert np.isfinite(edge).all() and np.abs(np.diff(edge)).max() < 0.02
+
+
+def test_kink_limits_spare_small_kinks_and_large_real_surges() -> None:
+    steps = np.abs(np.arange(-432, 433)) / 6.0
+    sharp = np.clip(1.0 - steps / 3.0, 0.0, 1.0)  # slope change 11% of the peak
+    broad = np.clip(1.0 - steps / 12.0, 0.0, 1.0)  # 3%
+    assert kinked(sharp, 1.0) and not kinked(sharp, 0.3)
+    assert not kinked(broad, 5.0)
+
+
+def test_events_without_surge_take_the_gaussian_and_peak_at_the_centre() -> None:
+    st, _, th, years = _synthetic_station()
+    g = _yearly_storms(th)
+    t10 = np.cos(2 * np.pi * np.arange(6 * 24 * 400) / 6 / 12.42)
+    levels = {rp: 3.0 + 0.3 * j for j, rp in enumerate(RPS)}
+    _, info = station_hydrographs(st, g, th, t10, years, levels, broken_surge=False)
+    noise = np.random.default_rng(0).normal(0.0, 0.001, len(g))  # millimetres, as at the GTSM resolution
+    hyd, noise_info = station_hydrographs(st, noise, th, t10, years, levels, broken_surge=False)
+    assert {i["shape_source"] for i in info} == {"gtsm_events"}
+    assert noise_info[-1]["shape_source"] == "kink_gaussian"
+    centre = hyd.shape[1] // 2
+    for j, i in enumerate(noise_info):
+        assert np.nanmax(hyd[j]) == pytest.approx(levels[i["rp"]], abs=1e-3)
+        if i["shape_source"] == "kink_gaussian":
+            assert abs(int(np.nanargmax(hyd[j])) - centre) <= 6
+            assert shape_kink(hyd[j][np.isfinite(hyd[j])]) < MAX_KINK_M
 
 
 def test_tc_shift_reaches_the_tc_levels() -> None:

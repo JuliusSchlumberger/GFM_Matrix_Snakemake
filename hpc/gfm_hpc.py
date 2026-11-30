@@ -6,7 +6,7 @@ jobs.json, and print the submit script; `--submit` also runs it. See docs/hpc.md
 
 Usage (on the cluster login node, with the gfm env's python):
     python hpc/gfm_hpc.py run preprocess|simulate|postprocess|exposure|flood-totals --scenario NAME [--submit]
-    python hpc/gfm_hpc.py product [--submit]
+    python hpc/gfm_hpc.py product [--build-dir DIR] [--submit]
     python hpc/gfm_hpc.py studies sweep|obstacle|wet-tiles|figures --source landcover [uniform] [--submit]
     python hpc/gfm_hpc.py sfincs stage1|stage2|post|rerun [...] [--submit]
     python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
@@ -151,13 +151,36 @@ def cmd_run(args) -> None:
     _finish(submit, args)
 
 
+def _product_build_config(config: Path, build_dir: str) -> Path:
+    """Write `config` with the product directory replaced by `build_dir` (the cache stays); return its path."""
+    import yaml
+    from config_utils import atomic_write
+
+    view = hpc_view(config)
+    cfg = yaml.safe_load(view.read_text(encoding="utf-8"))
+    bc = cfg["boundary_conditions"]
+    if Path(build_dir).resolve() == Path(bc["storm_tide_product_dir"]).resolve():
+        raise SystemExit(f"--build-dir is the current product directory ({build_dir})")
+    bc["storm_tide_product_dir"] = build_dir
+    out = view.with_name("storm_tide_product_build.yml")
+    atomic_write(out, lambda f: yaml.safe_dump(cfg, f), encoding="utf-8", newline="")
+    return out
+
+
 def cmd_product(args) -> None:
     config = CONFIG_DIR / "config.yml"
     if args.submit:
-        _finish(_inline_job(config, "storm_tide_product", "product", ["product"], args.profile_set), args)
+        argv = ["product", *(["--build-dir", args.build_dir] if args.build_dir else [])]
+        _finish(_inline_job(config, "storm_tide_product", "product", argv, args.profile_set), args)
         return
-    _python("preparation/run_preparation.py", "storm_tide_product", "boundary_conditions",
-            "--config", hpc_view(Path(args.config) if args.config else config))
+    config = Path(args.config) if args.config else config
+    if args.build_dir:
+        # Without --skip-existing the step also deletes the cached coastline nodes.
+        _python("preparation/run_preparation.py", "storm_tide_product", "--skip-existing",
+                "--config", _product_build_config(config, args.build_dir))
+    else:
+        _python("preparation/run_preparation.py", "storm_tide_product", "boundary_conditions",
+                "--config", hpc_view(config))
 
 
 def cmd_studies(args) -> None:
@@ -280,11 +303,11 @@ def cmd_check_targets(args) -> None:
     print(f"all {len(paths)} preprocessing output(s) present")
 
 
-def run_gaps(config: dict) -> list[str]:
+def run_gaps(config: dict, *, merged: bool = True) -> list[str]:
     """Return what a finished simulate + merge-only run of `config` still lacks (empty: complete).
 
-    Every (tile, RP, SLR) waterdepth, no out-of-memory marker on any of the tiles, and the
-    merged outputs: the local-native VRT per event, or every EPSG:4326 merge chunk.
+    Every (tile, RP, SLR) waterdepth, no out-of-memory marker on any of the tiles, and, unless
+    `merged` is False, the merged outputs: the local-native VRT per event, or every EPSG:4326 merge chunk.
     """
     import geopandas as gpd
     from config_utils import merged_waterlevel_names, retry_transient_io
@@ -296,17 +319,19 @@ def run_gaps(config: dict) -> list[str]:
     events = [f"RP{rp}_{wl}" for rp in config["boundary_conditions"]["return_periods"]
               for wl in merged_waterlevel_names(config["boundary_conditions"], config["adaptation"])]
     model_outputs = Path(config["simulation"]["model_outputs"])
-    merged = Path(config["postprocessing"]["merged_outputs"])
+    merged_dir = Path(config["postprocessing"]["merged_outputs"])
     gaps = []
     oom = [t for t in tile_ids if (model_outputs / "oom_tiles" / f"{t}.txt").exists()]
     if oom:
         gaps.append(f"{len(oom)} tile(s) out of memory ({model_outputs / 'oom_tiles'}), e.g. {oom[:5]}")
     groups = {"waterdepth": [model_outputs / t / "results" / f"waterdepth_{e}.tif" for t in tile_ids for e in events]}
-    if config["simulation"].get("dem_source_manifest"):
-        groups["local-native VRT"] = [merged / "local_native" / f"waterdepth_{e}.vrt" for e in events]
+    if not merged:
+        pass
+    elif config["simulation"].get("dem_source_manifest"):
+        groups["local-native VRT"] = [merged_dir / "local_native" / f"waterdepth_{e}.vrt" for e in events]
     else:
         chunk_ids = build_chunk_grid(tiles, config["postprocessing"]["chunk_size_deg"])["chunk_id"]
-        groups["merged chunk"] = [merged / "chunks" / f"waterdepth_{c}_{e}.tif" for c in chunk_ids for e in events]
+        groups["merged chunk"] = [merged_dir / "chunks" / f"waterdepth_{c}_{e}.tif" for c in chunk_ids for e in events]
     for what, paths in groups.items():
         n, first = missing_paths([str(p) for p in paths])
         if n:
@@ -318,11 +343,14 @@ def cmd_check_run(args) -> None:
     from config_utils import load_config
 
     config_path = _config_from(args)
-    gaps = run_gaps(load_config(config_path))
+    gaps = run_gaps(load_config(config_path), merged=not args.waterdepths)
     if gaps:
-        print(f"{config_path.name}: run incomplete", *gaps, sep="\n  ", file=sys.stderr)
+        print(f"{config_path.name}: run incomplete", *gaps,
+              "rerun what is missing: gfm_hpc.py run simulate --resume (same --scenario/--variant) --submit",
+              sep="\n  ", file=sys.stderr)
         raise SystemExit(1)
-    print(f"{config_path.name}: every waterdepth and merged output present, no out-of-memory tile")
+    what = "waterdepth" if args.waterdepths else "waterdepth and merged output"
+    print(f"{config_path.name}: every {what} present, no out-of-memory tile")
 
 
 # ── command line ──────────────────────────────────────────────────────────────
@@ -356,6 +384,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("product", help="rebuild the storm-tide product + boundary conditions (production)")
     p.add_argument("--config", default=None, help="run inline with this config (as the job does)")
+    p.add_argument("--build-dir", default=None,
+                   help="build the product into this directory only; no boundary conditions, current files untouched")
     p.add_argument("--submit", action="store_true", help="as a job (profile product)")
     add_profile_set_argument(p)
 
@@ -399,6 +429,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("check-run", help="exit 1 unless a scenario's simulate + merge run is complete")
     _scenario_args(p)
+    p.add_argument("--waterdepths", action="store_true", help="only the solves, not the merged outputs")
 
     p = sub.add_parser("check-targets", help="exit 1 unless every path in the target files exists")
     p.add_argument("files", nargs="+")

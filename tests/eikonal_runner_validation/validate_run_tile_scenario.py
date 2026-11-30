@@ -186,3 +186,49 @@ def test_degree_grid_spacing_shrinks_east_west_with_latitude() -> None:
     assert 30.5 < dy0 < 31.0 and abs(dx0 - dy0) / dy0 < 0.01
     assert np.isclose(dx60 / dy60, np.cos(np.radians(60.0)), rtol=0.01)
     assert grid_spacing_m(Affine(2.0, 0, 5e5, 0, -2.0, 6e6), "EPSG:32631", 100) == (2.0, 2.0)
+
+
+def test_projected_grid_takes_the_stations_nearest_in_space() -> None:
+    # Two stations 60 km apart with different levels: every coast cell of a projected grid beside
+    # one of them takes that one's level, for the storm-tide seeds and for the static level.
+    from rasterio.warp import transform as warp_transform
+
+    from flood_model import _idw_seed_values, static_level_grid
+
+    for epsg, x0, y0 in ((26910, 560000.0, 4150000.0), (27700, 330000.0, 180000.0)):
+        tr = Affine(10.0, 0, x0, 0, -10.0, y0)
+        lon, lat = warp_transform(f"EPSG:{epsg}", "EPSG:4326", [x0 + 150, x0 + 60000], [y0 - 150, y0 + 60000])
+        stations, values = np.column_stack([lon, lat]), np.array([2.0, 6.0])
+        rows, cols = np.arange(30), np.full(30, 3)
+        mask = np.zeros((30, 30), np.int8)
+        mask[:, :3] = 1
+        seeds = _idw_seed_values(rows, cols, tr, stations, values, 2, mask, 1, 3, f"EPSG:{epsg}")
+        static = static_level_grid((30, 30), tr, stations, values, 2, 3, f"EPSG:{epsg}")
+        assert np.allclose(seeds, 2.0, atol=0.01), (epsg, seeds.min(), seeds.max())
+        assert np.allclose(static, 2.0, atol=0.01), (epsg, static.min(), static.max())
+
+
+def test_projected_tile_is_seeded_at_the_nearest_station_level(tmp_path) -> None:
+    from rasterio.warp import transform as warp_transform
+
+    ramp = np.tile(np.linspace(0.3, 3.0, N), (M, 1))
+    mask = np.zeros((M, N), np.uint8)
+    mask[:, :3] = 1
+    dem = np.where(mask == 1, 0.0, ramp)
+    d = tmp_path / "inputs" / "1" / "inputs"
+    d.mkdir(parents=True)
+    tr = Affine(10.0, 0, 560000.0, 0, -10.0, 4150000.0)
+    for name, arr in (("dem.tif", encode_dem_cm(dem)), ("mask.tif", mask),
+                      ("friction.tif", encode_friction_int16(np.full((M, N), 0.0)))):
+        with rasterio.open(d / name, "w", driver="GTiff", dtype="int16", count=1, height=M, width=N, transform=tr,
+                           crs="EPSG:26910") as dst:
+            dst.write(np.asarray(arr).astype(np.int16), 1)
+    lon, lat = warp_transform("EPSG:26910", "EPSG:4326", [560010.0, 630000.0], [4149950.0, 4210000.0])
+    gpd.GeoDataFrame({SLR: encode_waterlevel_cm(np.array([2.5, 9.0]))},
+                     geometry=gpd.points_from_xy(lon, lat), crs="EPSG:4326").to_file(
+                         d / f"boundaries_{SCN}.gpkg", driver="GPKG")
+    gpd.GeoDataFrame({"tile_id": [1], "hop_distance": [0]}, geometry=[box(560000.0, 4149900.0, 560120.0, 4150000.0)],
+                     crs="EPSG:26910").to_file(tmp_path / "tile_grid.gpkg", driver="GPKG")
+    _, depth = _run(tmp_path, 1)
+    level_cm = np.where(depth > 0, depth, 0)[:, 3:].max() + int(round(dem[0, 3] * 100))
+    assert abs(level_cm / 100.0 - 2.5) < 0.1, level_cm

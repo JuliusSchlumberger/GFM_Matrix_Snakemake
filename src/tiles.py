@@ -34,8 +34,11 @@ def _open_mask_tile(path: Path, **open_kwargs):
 
 
 def load_tile_grid(tile_grid_path: str | Path) -> gpd.GeoDataFrame:
-    """Load the tile grid (``tile_grid.path``, built by preparation/build_tile_manifest.py)."""
-    return retry_transient_io(gpd.read_file, tile_grid_path)
+    """Load the tile grid (``tile_grid.path``, built by preparation/build_tile_manifest.py) in its own CRS."""
+    tile_grid = retry_transient_io(gpd.read_file, tile_grid_path)
+    if tile_grid.crs is None:
+        raise ValueError(f"tile grid {tile_grid_path} has no CRS")
+    return tile_grid
 
 
 def get_tile_geometry(tile_grid: gpd.GeoDataFrame, tile_id: int) -> gpd.GeoDataFrame:

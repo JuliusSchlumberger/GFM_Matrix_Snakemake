@@ -161,13 +161,16 @@ def solve_tile(
 
     if boundaries_path is not None:
         boundaries = retry_transient_io(gpd.read_file, boundaries_path)
+        if boundaries.crs is None:
+            raise ValueError(f"{boundaries_path} has no CRS")
+        boundaries = boundaries.to_crs("EPSG:4326")
         boundaries[variable] = decode_waterlevel_cm(boundaries[variable].to_numpy())
     else:
         boundaries = None
 
     static_level = None
     if static_stations is not None:
-        static_level = static_level_grid(dem.shape, transform, *static_stations, k=k, idw_power=idw_power)
+        static_level = static_level_grid(dem.shape, transform, *static_stations, k=k, idw_power=idw_power, crs=crs)
 
     duration_correction = None
     if model == "eikonal" and duration_config is not None and duration_config["enabled"]:
@@ -195,6 +198,7 @@ def solve_tile(
         model=model,
         attenuation_m_per_m=uniform_m_per_m,
         trace=trace,
+        crs=crs,
     )
     return waterdepth, diagnostics
 
@@ -250,8 +254,8 @@ FRICTION_SOURCES = ("landcover", "uniform")
 def estimate_eikonal_mem_mb(dem_path: str | Path, mem_estimate_cfg: dict[str, Any]) -> int:
     """Conservative peak-memory estimate (MB, rounded up to 100) for one tile solve.
 
-    Calibrated on 7 tiles (2.2M-140M px, 800-7500 MB peak); same-size tiles
-    differed by ~900 MB, hence generous. Used as Snakemake `mem_mb`.
+    Set by a 59M px, 84 % wet tile with the volume cap (7000 MB peak); same-size tiles
+    with less flooding need far less. Used as Snakemake `mem_mb`.
     """
     with retry_transient_io(rasterio.open, dem_path) as ds:
         pixels = ds.width * ds.height

@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config_utils import get_data_catalog  # noqa: E402
-from rasters import extract_dem, save_raster  # noqa: E402
+from rasters import extract_dem, save_raster, tag_vertical_datum  # noqa: E402
 
 with open(snakemake.input.model_bbox) as f:  # noqa: F821
     bbox = json.load(f)
@@ -41,3 +41,4 @@ dem = extract_dem(
 )
 
 save_raster(dem, snakemake.output.dem, snakemake.params.raster_config, dtype="int16")  # noqa: F821
+tag_vertical_datum(snakemake.output.dem, snakemake.params.native_datum)  # noqa: F821

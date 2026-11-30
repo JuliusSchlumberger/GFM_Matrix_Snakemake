@@ -3,11 +3,11 @@
 Production with COAST-HG uses its RP100 average-tide hydrograph for every RP; the level product
 has one hydrograph per RP. Both are measured as in `generator_validation.profile_measures`
 (hourly +-72 h profile around the maximum, normalised by it; T(f) = hours within f x peak of the
-peak). Writes <out-dir>/durations.parquet (one row per station: COAST-HG average and spring, and
+peak). Writes <dest-dir>/durations.parquet (one row per station: COAST-HG average and spring, and
 the product at each RP).
 
 Usage:
-    python boundary_test/product_durations.py --out-dir <storm_tide_product_dir>
+    python boundary_test/product_durations.py --out-dir <storm_tide_product_dir> [--dest-dir <dir>]
 """
 
 import argparse
@@ -44,7 +44,10 @@ def _measures(series: np.ndarray) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
-    out = Path(parser.parse_args().out_dir)
+    parser.add_argument("--dest-dir", default=None, help="output directory (default: --out-dir)")
+    args = parser.parse_args()
+    out = Path(args.out_dir)
+    dest = Path(args.dest_dir) if args.dest_dir else out
     lev = pd.read_parquet(out / "levels.parquet", columns=["station_id", "lon", "lat", "mhws_m"])
     hyd = np.load(out / "hydrographs.npy", mmap_mode="r")
     rows = [dict() for _ in range(len(lev))]
@@ -63,7 +66,7 @@ def main() -> None:
                     row.update({f"rp{rp}_{k}": v for k, v in _measures(block[i, j]).items()})
             print(f"  {min(start + CHUNK, len(lev))}/{len(lev)}", flush=True)
     res = lev.join(pd.DataFrame(rows, index=lev.index))
-    res.to_parquet(out / "durations.parquet")
+    res.to_parquet(dest / "durations.parquet")
     for col in ("coast_hg_t025_hr", "rp2_t025_hr", "rp100_t025_hr", "coast_hg_t05_hr", "rp100_t05_hr"):
         print(f"{col}: median {res[col].median():.1f} h")
 

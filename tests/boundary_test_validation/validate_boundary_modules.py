@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
@@ -17,6 +18,7 @@ from storm_tide_hydrograph import (  # noqa: E402
     gaussian_shape,
     high_water_indices,
     high_water_window,
+    median_surge_parts,
     median_surge_shape,
     rp_event_selection,
     rp_hydrograph,
@@ -133,6 +135,31 @@ def test_median_surge_shape_recentres_on_the_surge_maximum() -> None:
     assert int(np.argmax(shape)) == centre and abs(shape[centre] - 1.0) < 1e-9
     half = (shape >= 0.5).sum() / STEPS_PER_HR
     assert abs(half - 18.0) < 1.0  # half width at half maximum 9 h
+
+
+def test_median_surge_shape_has_no_jump_at_shifted_window_ends_or_gaps() -> None:
+    t = np.arange(-72, 73)
+    # flat tails of different height: an event leaving the median would shift it at once
+    windows = np.vstack([tail + (1.0 - tail) * np.exp(-(((t - lag) / 8.0) ** 2))
+                         for lag, tail in ((-10, 0.1), (0, 0.5), (9, 0.6))])
+    windows[1, 10:30] = np.nan
+    shape = median_surge_shape(windows)
+    ends = np.abs(np.arange(len(shape)) - len(shape) // 2) > 45 * STEPS_PER_HR
+    assert np.abs(np.diff(shape))[ends[1:]].max() < 1e-6
+    assert shape[0] == pytest.approx(0.5) and shape[-1] == pytest.approx(0.5)
+
+
+def test_negative_surge_is_not_scaled_to_the_return_level() -> None:
+    t = np.arange(-72, 73)
+    background = -0.05 * np.abs(np.sin(t / 10.0))
+    windows = np.vstack([background + (peak_m - background) * np.exp(-((t / 4.0) ** 2)) for peak_m in (0.001, 0.04)])
+    shape, negative_m = median_surge_parts(windows)
+    assert shape.min() >= 0.0 and shape[len(shape) // 2] == pytest.approx(1.0)
+    assert -0.05 <= negative_m.min() < -0.03 and negative_m[len(shape) // 2] == 0.0
+    tide = np.full(len(shape), 1.0)
+    level = rp_hydrograph(tide + negative_m, shape, 1.5)["level"]
+    assert level.max() == pytest.approx(1.5) and level.min() >= 0.95 - 1e-9
+    assert (tide + 0.5 * median_surge_shape(windows)).min() < -5.0
 
 
 def test_rp_hydrograph_reaches_the_target_on_a_high_water_at_the_chosen_level() -> None:

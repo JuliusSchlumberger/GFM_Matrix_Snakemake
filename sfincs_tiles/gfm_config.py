@@ -54,6 +54,11 @@ def _load_config(config_path: Path) -> dict:
     return cfg
 
 
+def mdt_converted(config_path: Path) -> bool:
+    """Return `boundary_conditions.mdt_correction.convert_conventions` (src/boundaries.mdt_converted)."""
+    return bool(_load_config(config_path)["boundary_conditions"]["mdt_correction"]["convert_conventions"])
+
+
 def _expand(path: str, root: Path, processed_inputs_dir: str) -> Path:
     return Path(path.replace("{processed_inputs_dir}", processed_inputs_dir).replace("{root}", str(root)))
 

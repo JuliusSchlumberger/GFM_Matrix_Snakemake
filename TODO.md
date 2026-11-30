@@ -63,6 +63,21 @@ import renamed modules (pipeline_plots, analysis_figures, exposure_grid, ...) ne
   on UTM (dx = dy) and is unaffected (parity: <= 0.07 % wet cells), so friction_scale_factor and the
   uniform rate stand. Rerun production eikonal tiles (`--forcerun` or the HPC job generators); removing the
   rule's `pixel_size_m` param already marks them outdated under the params rerun trigger.
+- **DeltaDTM tile resolution scales with latitude; `connectivity_tiling._native_cells` didn't (fixed):**
+  measured directly against real tiles: DeltaDTM's x-resolution coarsens from 1 arcsec (<50 deg) to
+  1.5 arcsec at 55-58N and 2 arcsec at 60N (`<data_root>/inputs/DeltaDTM/*.tif` transforms), while the
+  old `_native_cells` assumed a fixed 3600x3600 px/tile everywhere, overestimating Scotland-latitude
+  (and any >=50 deg) domain cell counts by 1.5-2x in the budget-aware split/merge/pad phases
+  (`budget_cells`, `merge_trigger_cells`, `preferred_ceiling_cells`, `hard_ceiling_cells`). Not a
+  flood-depth accuracy bug: `tiles.py`'s actual raster reads already use each tile's real transform;
+  only the domain-granularity heuristic was wrong. Fixed in `_native_cells` /
+  [src/connectivity_tiling.py:305-338](src/connectivity_tiling.py#L305-L338) (new `_native_pixel_size_deg`,
+  looked up per latitude row from an indexed tile, cached, falls back to the equatorial constant where
+  nothing is indexed), threaded through `split_component_to_budget`, `merge_small_domains_tiered`,
+  `pad_hop0_domains_bbox` and `preparation/build_tile_manifest.py`'s shared `native_px_cache`. Smoke test:
+  `tests/connectivity_tiling_native_cells_validation/`. Not yet run in production: domain generation
+  (`build_tile_manifest.py`) needs a rerun for >=50 deg regions to pick this up, which changes domain
+  boundaries there and orphans the existing Scotland/high-latitude tile outputs under `<data_root>`.
 - **High-latitude underprediction = long storm-tide peaks on flat plains:** eikonal_uniform_cap 0.1 vs
   SFINCS at >= 65 deg: pooled HR 0.82, bias 0.86 (0.94 / 1.09 below 60 deg), carried by Arctic coastal
   lowlands (Kolyma, Pechora, Mackenzie, Lena, Gyda; reach 1-4.6 km vs 0.13); missed cells are the inland
@@ -418,7 +433,6 @@ Open:
   - GTSM despike (|residual - 5-h median| > 2 m; >= 5 jumps > 2 m -> COAST-RP levels, 15
     Arafura stations): kept; 3-5 jumps give the same 15, and 1 m would catch real North Sea
     surges.
-  - TC shape below RP10 requires TC dominance at RP10 (`TC_SHAPE_MIN_RP`).
   - FES version rule and its growth (`tide_prediction.consistent_version_flag`): right wherever
     a gauge checks it (Juneau, Skagway, Port Alberni, Vardo, Le Crouesty, Karachi, Kukup, Port
     Stanley; Sao Marcos resolved: Ponta da Madeira 2.62 m inside the bay supports FES2014 at the
@@ -584,7 +598,8 @@ Open:
 
 ## Open methods questions
 
-- **Hydrograph generator, earlier 1979-2024 run still read by**: fig31 (`input_analysis/boundary_uncertainty.py:226`), `boundary_test/sill_experiment.py:183`, `boundary_test/surge_tail_check.py:65` (`generator_*` without the `_1950` tag).
+- **TC hydrograph shapes**: the code uses none; the product on `<data_root>` (23 November) still has the donor-gauge / Gaussian shapes. Rebuild the product's hydrographs; levels do not change. Affected: the `*_cap` and duration variants (B and C are off in production) and the SFINCS forcing; the size of the effect on the friction calibration is not measured. STORM-forced shapes (test 10) remain open.
+- **Hydrograph generator, earlier 1979-2024 run still read by**: `boundary_test/sill_experiment.py:183`, `boundary_test/surge_tail_check.py:65` (`generator_*` without the `_1950` tag). fig31 needs the rebuilt product's durations (no TC shapes).
 - **IJsselmeer and Markermeer are ocean-coded and connected to the North Sea in the native mask**
   (tile 1677 `inputs/mask.tif`: code 1, same 8-connected ocean body as the North Sea and the
   Wadden Sea). The eikonal coastline (`flood_model.coastline_mask`) therefore seeds the lake
@@ -1471,6 +1486,62 @@ boundary-forcing rework defines a real local source for Scotland (or a decision 
 Scotland's local-input case entirely, if no suitable local source ever materializes). New
 Brunswick skipped for the identical reason (user, 2026-11-06).
 
+**SF Bay scoring and datum, open (evidence: the local_validation run's outputs):**
+- **Geoid heights of `compute_single_geoid_grid` are off in three ways** ([vertical_datum.py:39](src/vertical_datum.py#L39)), checked
+  against the published EGM2008 grid (PROJ us_nga_egm08_25): (1) equipotential U0 = 62636851.7 instead of EGM2008's
+  62636856.0: +0.44 m everywhere; (2) the pyshtools grid is in geocentric latitude, read as geodetic (up to 0.19 deg):
+  scatter 0.46 -> 0.22 m once converted; (3) Taylor order 2: -0.10 m at 60 deg, -0.24 m at the pole (order 3 returns NaN rows).
+  Besides these, GOCO06s stops at degree 300 and misses decimetres of local geoid. Hybrid bridges (`navd88_geoid18`,
+  `odn_osgm15`: SF Bay, Scotland) take all of it: SF Bay's DEM is shifted -1.66 m instead of about -0.9 m. England / Wales local
+  (`native`) are not affected. Option: bridge to DeltaDTM's datum, H = H_national + N_hybrid - N_EGM2008(published) + the
+  EGM2008-GOCO06s offset. In production's EGM2008-GOCO06s offset (1) cancels, (2) does not: > 0.1 m on 23 %, > 0.2 m on 5 % of
+  the coast below 60 deg (max 0.58 m; Rotterdam 0.35 -> 0.20 m).
+- **MDT reads about 0.35 m too high in the DEM's datum (global levels):** at 104 gauges tied to GNSS (PSMSL ellipsoidal links,
+  MSL 1993-2012 minus published EGM2008) CNES-CLS22 is +0.34 m [0.30, 0.37] and DTU22MDT +0.36 m (positive at 92 %); both MDTs agree (0.003 m).
+  DeltaDTM sits in published EGM2008 (+0.11 m median against EA lidar on flat land, 54 England tiles). The T/P ellipsoid's potential (U0 =
+  62636858.57 m2/s2 against EGM2008's 62636856.0) explains 0.262 m; the mean-tide / tide-free term (-0.07..+0.09 m by latitude)
+  narrows the scatter; about 0.08 m is left. Option: subtract those two terms where MDT enters
+  (`prepare_boundary_conditions`), never the fitted 0.35 m. Rerun of the levels and production.
+  Geoid-free check: land above mean sea level, global pipeline minus lidar/gauge, -0.34 m in England (54 tiles, p10-p90 -0.73..0.02), -0.31 m
+  (grass) / -0.05 m (built-up) in SF Bay. The EGM2008-GOCO06s offset leaves the bias (0.339 m) and raises the gauge scatter from 0.13 to 0.29 m
+  (0.27 with the latitude fixed): question whether to keep the offset at all.
+  Land height above MSL, DeltaDTM - MDT against 3DEP lidar - gauge MSL at 113 US gauges: -0.41 m with the offset, -0.32 m without; scatter 0.29 / 0.24 m
+  (bootstrap difference -0.11..+0.02), latitude fixed 0.32 m. England (54 tiles): -0.36 / -0.35 m, scatter 0.32 / 0.20 m. Global re-solves with the MDT
+  0.34 m lower: SF Bay CSI 0.454 -> 0.509, bias 2.17 -> 1.90; England RP100 flooded area -8.6 % (24 tiles). Decide MDT and offset together,
+  before the next production run.
+  **Sea-surface test (DTU21 MSS WGS84 - published EGM2008 = sea level in DeltaDTM's frame, 80,109 coastal points below 66 deg):** production
+  (MDT - offset) is +0.36 m median, scatter (MAD-sd) 0.29, |error| > 0.5 m at 33 %; SE Asia +0.24 / 0.30 / 25 %. Open ocean: MDT - (MSS - EGM2008) =
+  0.296 + 0.264 P2(sin lat), residual sd 0.029 m (P2 term = mean-tide MSS against tide-free EGM2008, theory 0.257; constant: ellipsoid potential,
+  theory 0.262); the offset raises that sd to 0.14 m. Cause: the offset keeps GOCO06s' noise at degrees 200-300 (GOCO06s' formal error exceeds
+  EGM2008's from degree 202; cumulative 1.5 cm to degree 200, 14.6 cm to 300), which the filtered MDT does not contain. Offset cut at degree 200,
+  geodetic latitude, zero-tide GOCO06s made tide-free, MDT minus the open-ocean term: SE Asia scatter 0.30 -> 0.20 (no offset 0.24), median |error| 0.37 ->
+  0.12 m (all), 0.28 -> 0.13 (SE Asia); independent gauges (104) +0.33 / 0.23 -> +0.02 / 0.10. Coastal sea level changes by median -0.31 m
+  (5-95 %: -0.65..+0.09), SE Asia -0.18 (-0.57..+0.26). Decide before the next production run; no code changed.
+  Preferred to the cut: the published combined model XGM2019e (GOCO06s + surface gravity, zero tide, ICGEM) in the offset, no cutoff of ours: coast scatter
+  0.164 m, SE Asia 0.176, S Asia 0.155, gauges 0.103 (cut at 200: 0.175 / 0.204 / 0.170 / 0.099; GOCO06s weighted by formal errors: 0.173 / 0.195 / 0.169 / 0.107).
+  MDT conventions measured (DTU21 MSS, > 200 km offshore, |lat| < 60, ~150 km smoothing): MDT - (MSS - EGM2008) = 0.2962 [0.295, 0.297] + 0.2644 [0.262, 0.267] P2,
+  residual sd 0.018 m, no basin or latitude pattern left. Predicted: T/P ellipsoid potential (62636858.57) minus the published EGM2008 grid's own
+  (62636855.69: its zero-degree term is -0.410 m, from the coefficients) = 0.294 m; mean tide minus tide-free 0.257 P2. The IHRS value 62636853.4 has the
+  wrong sign (-0.234 m). Gauges after both: median +0.035 m, slope 0.08 [-0.09, 0.26]. A crust (tide-free land) term makes the gauges worse
+  (0.20 [0.04, 0.39]): leave out. Left: repeat with the CNES-CLS22 MSS (AVISO login); depth > 1000 m instead of distance.
+  Done in code: `convert_conventions: true`, XGM2019e offset (exact, coast scatter 0.163 m, SE Asia 0.177, gauges 0.119), the same shift in `sfincs_tiles/mdt.py`;
+  rebuilt by `hpc/plans/sfincs_rerun.yml` (`levels`, `production_preprocess`). Every other scenario with global levels (Bangkok, deltas, calibration_500,
+  global-input twins) needs a new preprocessing. Open: the hybrid bridges (`odn_osgm15`, `navd88_geoid18`) still lead to GOCO06s' absolute geoid
+  (`rasters.check_vertical_datum` refuses such a DEM with global levels); Scotland needs a bridge to the EGM2008 grid + offset.
+- **Rerun all local-input solves (England, Wales, SF Bay, base and variants):** their coastline seeds and static level
+  interpolated stations at grid metres read as degrees ([flood_model.py](src/flood_model.py) `cell_lonlat`); seed levels off by
+  0.8 m (England, Wales) / 0.25 m (SF Bay) on average in a sample. Tile inputs stay valid; global runs and SFINCS are not affected.
+  England / Wales still take MDT + offset as their ODN static level (`boundary_conditions.static_level_m` could set it).
+- **SF Bay local run (`sf_bay_local_cosmos.yml`, plan `sf_bay_local.yml`):** built, not yet run on the HPC. Local 54-tile solve: CSI 0.468, FAR 0.47
+  (shifted or peak-scaled cap hydrograph: same). The remaining overprediction is unexplained; untested: levees, DEM resolution (2 m in CoSMoS, 10 m here).
+- **CRS audit:** about 20 lower-risk places still assume lon/lat or a matching CRS; not listed or changed.
+- **South Bay forcing nodes:** FES2022 M2 is 1.5-1.6 m south of 37.52 N (NOAA 0.92-0.95 m). Dumbarton and Coyote Creek are among the product's
+  tide gauges (log ratio -0.39), but the 25 km median over 6-7 gauges gives factor 0.83-0.96 (needed 0.68). Leave-one-out at 1,506 gauges
+  (straight-line 25 km): log-ratio MAE median 0.108, nearest 0.109, distance^-2 mean 0.102; at inlets where gauges disagree by > 0.3:
+  0.243 / 0.247 / 0.230; Dumbarton 0.99 / 0.71 / 0.72 (true 0.68). Option: distance^-2 mean in `correction_factors`; it touches the 57,330 nodes
+  with a gauge, needs the product's own leave-one-out (through water, levels) and a rebuild, and does nothing for the 13,905
+  nodes with FES2022 > 1.5 x FES2014 that have no gauge within 25 km.
+
 **Section 8 (SF Bay, Alameda County sample) - IN PROGRESS (2026-11-06):** SF Bay is
 structurally like England/Wales, not Scotland - it swaps the DEM (NOAA 2025 SF Bay-Delta
 LIDAR, NAVD88/GEOID18, EPSG:26910, 1m) while the boundary stays global COAST-RP
@@ -1930,6 +2001,16 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
 - [ ] All-Wales local input (`wales_local_input.yml`, `--region wales`): the grid built locally into scratch has 346 tiles (hop 0-5: 244/60/25/9/5/3), sized to `n_nodes: 6` and `native_merge_jobs: 3`; the plan's `wales_tiles` step rebuilds it on Hydrax (~25 min locally over the share). The Severn Estuary sample's outputs stay unused under `{root}/wales_local_input/{model_outputs,merged_results,validation,processed_inputs}`.
 - [ ] SFINCS forcing points take the eikonal seed level of their nearest coastline cell (`sfincs_tiles/build_line_forcing.py` `level_at_nearest_seed`); a point several km offshore can pick a seed on another stretch of coast, so its peak sits up to 6 cm below the nearest COAST-RP station (2 % of 739 stations > 2 cm low in tiles 796/927/1248/1972/2862; median 0). Small; consider the IDW of the stations at the point itself.
 - [ ] 20-31 % of SFINCS waterlevel-boundary cells (msk 2) touch the active domain only diagonally, so SFINCS never updates them and their zs stays at zsini all run (tiles 796/927/1248/1972/2862). No effect on the solution; they show as stale zsmax in sfincs_map.nc, and `plot_sfincs_tile_diagnostics._zsmax_lonlat` can read one as a false 2 m dip.
-- [ ] Harness: a step ending `done_with_failed_jobs` releases its dependants (`hpc/harness.py` `start_ready_steps`), so `variants_sf_bay_local` ran on a base run whose preprocess had failed. The `check-run` gate stops the scoring, not the wasted runs; consider failing a step whose own run chain has a failed job.
+- [ ] Exposure reduce jobs glob every `pass1_batch_*.json` / `pass2_batch_*.pkl` (`generate_hpc_exposure_jobs.py` `_add_reduce_shares`, `_add_reduce_write`): parts of an earlier dispatch with more batches would be added too; unchecked.
 - [ ] Postprocess snakemake batches staged the tile grid with a fresh mtime and could run every rule, so each merge job re-preprocessed and re-solved all its tiles (`--rerun-triggers=mtime`), racing parallel batches over the same inputs. Fixed for new jobs (`src/hpc_common.py` `stage_tile_grid_lines`, `generate_hpc_postprocess_job.py` `--allowed-rules`); production merged chunks written by hydrax_rerun before the fix may hold tiles solved inside merge jobs.
 - [ ] England local packing: wave-0 jobs of 216 solves took ~3 h on 4 cores (~3.3 core-min per solve vs `solve_minutes: 2.0`); refit with the run timings (see the `solve_minutes` item above).
+- [ ] `make_boundary_forcing_figures.py` fig24 fails on build B: `WL_scenarios` holds stations and coastline nodes (477,695 points), the figure expects the 22,670 stations (broadcast ValueError).
+- [ ] `boundary_test/review_diagnostics.py` and `docs/figure_scripts/plot_gauge_validation.py` still label the "all gauges within 25 km" tide rule "25 km (production)"; production uses the through-water (OSM) rule.
+- [ ] Docs disagree with the final `levels.parquet` / `hydrograph_info.parquet`: station r median is 1.27 with 1,202 stations at the cap of 2 (docs: 1.18 and 203; `docs/storm_tide_hydrographs.md:106`, `boundary_test/INPUT_ANALYSIS.md:967`), and 18.5 % of stations use the +-120 h window (docs: 2.7 %, `docs/storm_tide_hydrographs.md:136`; 2.1 % in INPUT_ANALYSIS 8.3 is the gauge test).
+- [ ] The SFINCS calibration on `<data_root>` (1,500 tiles) and the selected `friction_scale_factor` 0.35 / `uniform_attenuation_m_per_km` 0.125 rest on a 70 h window around the peak; the builder simulates the whole hydrographs. Rerun SFINCS and the sweep, then re-select (10-tile window test: area +20 %, uniform optimum 0.125 -> 0.1). The `_cap` runs and duration runs on the old SFINCS models raise (`sfincs_tiles/run_calibration_models.py` `sfincs_hydrographs`).
+- [ ] 150 of the 1,500 calibration tiles blend ±72 h and ±120 h stations and simulate only ±72 h (`sfincs_tiles/build_line_forcing.py` `common_window`); a seam-free ±120 h needs the product to build ±120 h series for the neighbours of long-surge stations.
+- [ ] Product hydrographs of 302 stations (RP100) exceed the level at time 0 by > 1 cm elsewhere in their window (max 0.71 m): the peak is off-centre, so `time_within_peak` and the common shape reference use that peak. Check the generator's high-water selection (`src/storm_tide_product.py:623`).
+- [ ] `docs/methods_02_flood_depth.md` §2.5 panel (i) (figure and its numbers) predates the storage-balance volume cap: regenerate with `docs/figure_scripts/generate_flood_variant_examples.py` (1,829 of 5,010 cells kept instead of 2,137).
+- [ ] Volume cap fill order (`src/event_volume.py` `VolumeCap.apply`): kept cells keep their full depth, highest level first, so a small volume cut on a thin inland wedge removes much area (tile 970, earlier sloping-surface trial: 6 % volume -> 16 % area). Decide whether a capped patch should lower its surface instead.
+- [ ] After the tile-grid rebuild (`hpc/plans/sfincs_rerun.yml` `tiles_swap`): the global-input tile subsets under `processed_inputs/mask/{validation,calibration}` hold old tile ids; rebuild before any run of `*_global_input` (`local_validation.yml` `global_tiles`). Delete `model_outputs*.before_rebuild` by hand.
+- [ ] After the SFINCS rerun: rerun the solver studies on `calibration_500_tiles` (`gfm_hpc.py studies`, `hpc/plans/hydrax_rerun.yml` steps): new tile grid and new hydrographs (duration correction).

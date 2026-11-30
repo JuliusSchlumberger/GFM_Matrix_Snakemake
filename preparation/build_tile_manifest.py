@@ -134,6 +134,7 @@ def run(config: dict) -> None:
     dem_dir = Path(catalog["deltadtm"].path).parent
     mask_index = _scan_mask_dir(mask_dir)
     dem_index = _scan_mask_dir(dem_dir)
+    native_px_cache: dict[int, tuple[float, float]] = {}  # latitude row -> real DeltaDTM pixel size (deg)
 
     cfg = ConnectivityConfig(
         elev_threshold_m=tg_cfg["elev_threshold_m"],
@@ -151,8 +152,9 @@ def run(config: dict) -> None:
     )
 
     print("Phase 0: load_raw_tile_index", flush=True)
-    sub = load_raw_tile_index(mask_dir)
-    print(f"  {len(sub)} raw DeltaDTM tiles", flush=True)
+    lat_min_deg, lat_max_deg = tg_cfg["lat_min_deg"], tg_cfg["lat_max_deg"]
+    sub = load_raw_tile_index(mask_dir, lat_min_deg, lat_max_deg)
+    print(f"  {len(sub)} raw DeltaDTM tiles within {lat_min_deg}..{lat_max_deg} deg latitude", flush=True)
     _write_intermediate(sub, "00_raw_tile_index.gpkg")
 
     print("\nPhase 1: build_connectivity_graph", flush=True)
@@ -179,7 +181,9 @@ def run(config: dict) -> None:
         bounds = sub.loc[members, "geometry"].total_bounds
         cluster_bbox = tuple(bounds)
         member_coords = set(sub.loc[members, "coord"])
-        pieces = split_component_to_budget(cluster_bbox, mask_index, dem_index, cfg, member_coords=member_coords)
+        pieces = split_component_to_budget(
+            cluster_bbox, mask_index, dem_index, cfg, member_coords=member_coords, native_px_cache=native_px_cache,
+        )
         for d in pieces:
             d.component_id = component_id
         _append_checkpoint(checkpoint_path, pieces, component_id)
@@ -196,6 +200,7 @@ def run(config: dict) -> None:
 
     merged = merge_small_domains_tiered(
         all_domains, cfg.merge_trigger_cells, cfg.preferred_ceiling_cells, cfg.hard_ceiling_cells,
+        mask_index, native_px_cache=native_px_cache,
     )
     print(f"Phase 4 merge: {len(all_domains)} -> {len(merged)} domain(s)", flush=True)
     _write_intermediate(_domains_to_gdf(merged), "02_domains_merged.gpkg")
@@ -211,6 +216,7 @@ def run(config: dict) -> None:
 
     padded_domains, n_capped = pad_hop0_domains_bbox(
         final_domains, final_hop, cfg.coastal_buffer_km, cfg.hard_ceiling_cells,
+        mask_index, native_px_cache=native_px_cache,
     )
     if n_capped:
         print(f"Phase 6 coastal pad: {n_capped} hop=0 domain(s) left unpadded "

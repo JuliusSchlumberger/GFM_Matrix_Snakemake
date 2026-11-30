@@ -46,7 +46,11 @@ silently severed by a domain boundary.
 **Base grid.** The starting unit is the same global 1°×1° tile grid used
 by the elevation data (section 1) - no geometric merging or trimming
 happens at this stage, it is simply the finest unit the rest of the method
-operates on.
+operates on. Base tiles south of 60° S and north of 80° N are left out
+(`tile_generation.lat_min_deg` / `lat_max_deg`): the land cover behind the
+friction stops at both limits, and the population grid holds no people
+beyond them. A connected lowland that crosses 80° N is cut there, with no
+overlap.
 
 **Hydraulic-connectivity graph.** A graph is built with one node per base
 tile. An edge is added between two laterally adjacent tiles only if real,
@@ -168,10 +172,10 @@ data are not natively expressed relative to the same reference surface,
 and this is corrected before the two are combined:
 
 - The elevation data is referenced to the EGM2008 geoid on release. It is
-  converted to the GOCO06s geoid via a smooth, globally-computed
+  converted to the XGM2019e geoid (Zingerle et al., 2020) via a globally-computed
   correction surface, applied once and reused for every location.
 - The water-level data is referenced to local mean sea level. To bring it
-  onto the same GOCO06s reference as the elevation data, the mean dynamic
+  onto the same reference as the elevation data, the mean dynamic
   topography (MDT) is added at each station - a satellite-altimetry-based
   estimate (the AVISO CNES-CLS22 product) of the persistent difference
   between the ocean surface and the reference geoid caused by ocean
@@ -179,6 +183,105 @@ and this is corrected before the two are combined:
   a storm-tide level measured relative to the local sea surface into the
   same absolute reference frame the elevation model uses, so the two can
   be compared and combined directly.
+
+**Geoid.** The MDT is the altimetric sea surface minus the satellite-only geoid
+GOCO06s, filtered to its effective resolution of 100-125 km (Jousset et al., 2026).
+EGM2008's long wavelengths rest on older satellite data, and where surface gravity is sparse they are
+wrong by decimetres. Replacing EGM2008 by GOCO06s itself would import GOCO06s' noise at the short
+wavelengths, which the filtered MDT does not contain: its formal error exceeds EGM2008's from degree 202
+(about 100 km half wavelength; cumulative 1.5 cm to degree 200, 14.6 cm to degree 300). The
+elevation is therefore converted to XGM2019e, which combines GOCO06s with surface
+gravity in one least-squares solution, by the offset N_EGM2008 − N_XGM2019e (tide free,
+degrees 2 to 2190, on the WGS84 ellipsoid at geodetic latitudes; `vertical_datum.compute_geoid_offset_grid`). The
+offset changes the geoid's shape, not its level surface or tide system. Woodworth et al. (2012) find the
+same at tide gauges: a satellite geoid extended by EGM2008 at high degrees leaves considerably less
+scatter than the satellite geoid alone. Sea level in the elevation's frame against the mean sea surface minus EGM2008 (below),
+robust standard deviation (m) with the MDT converted as below:
+
+| Elevation converted to | coast (80,109 points) | South-east Asia | South Asia | 104 tide gauges |
+|---|---|---|---|---|
+| no conversion (EGM2008) | 0.194 | 0.242 | 0.227 | 0.106 |
+| GOCO06s, degree 300 | 0.269 | 0.285 | 0.223 | 0.196 |
+| XGM2019e, degree 719 | 0.164 | 0.178 | 0.162 | 0.109 |
+| sea level = MDT + GOCO06s (degree 300) only, against the full EGM2008 | 0.363 | 0.364 | 0.321 | 0.447 |
+| XGM2019e, degree 2190 (used) | 0.163 | 0.177 | 0.158 | 0.119 |
+
+The gain over EGM2008 lies where surface gravity is sparse (95 % block bootstrap of the change in scatter:
+South-east Asia −0.084..−0.049 m, South Asia −0.097..−0.031, East Africa and Arabia −0.095..−0.043, West
+Africa −0.042..−0.005); in Europe and on the US Atlantic coast, and at the gauges, which lie mostly in such
+well-surveyed regions (+0.014 [−0.017, 0.036] m), the two models cannot be told apart. The offset must not
+stop at the MDT's resolution: the sea surface follows the geoid at every wavelength, so restoring the filtered
+GOCO06s alone leaves out real geoid that the elevation carries (second last row).
+
+**Conventions of the two references** (`boundary_conditions.mdt_correction.convert_conventions`).
+A gravity model fixes the shape of a geoid, not its absolute height. Two
+conventions remain, and the sea surface, the geoid and the elevation data must
+share them before they are combined:
+
+- *Level surface.* Infinitely many level surfaces are parallel, and the geoid
+  is one of them by convention, named by its potential W0 (Sánchez et al.,
+  2016). Choosing another shifts every height by the potential difference over
+  gravity (Hughes & Bingham, 2008, §6.2).
+- *Permanent tide.* The time-mean attraction of Moon and Sun is kept (mean
+  tide), kept only through the Earth's deformation (zero tide) or removed
+  altogether (tide free). Altimetric sea surfaces are mean tide; global
+  gravity models and GNSS coordinates are zero tide or tide free (Woodworth et
+  al., 2012; Mäkinen, 2021). The mean-tide geoid lies 0.198 (1/2 − 3/2 sin²φ) m =
+  −0.198 P2(sin φ) m above the zero-tide one, and (1 + k), k = 0.3, times that above the
+  tide-free one, with P2(x) = (3x² − 1)/2: higher at the equator, zero at
+  35.3°, lower at the poles. A dynamic topography from a mean-tide sea surface and a
+  zero-tide geoid is corrected by subtracting this term (Hughes & Bingham, 2008, §2.1 and §6.1).
+
+| | MDT (CNES-CLS22) | Corrected elevation |
+|---|---|---|
+| Level surface (m² s⁻²) | 62 636 858.57, the potential of the TOPEX/Poseidon ellipsoid (6 378 136.3 m, 1/298.257, named in the product file) | 62 636 855.69, that of the EGM2008 grid DeltaDTM is released in (its zero-degree term, −0.410 m on WGS84, computed from the coefficients) |
+| Permanent tide | mean tide | tide free (EGM2008's) |
+
+The MDT is converted by the height of its reference surface above that of the
+corrected elevation (`mdt_conventions.mdt_convention_shift`):
+
+Δ(φ) = −(W_MDT − W_DEM) / g − 1.3 × 0.1985 P2(sin φ) = −0.294 − 0.258 P2(sin φ) m,
+
+that is −0.165 m at the equator, −0.294 m at 35°, −0.405 m at 52° and −0.552 m at the poles.
+The numbers are the published constants; nothing is fitted. Only the MDT's tide system is inferred,
+from the check below: neither the product file nor its paper (Jousset et al., 2026) states it.
+
+*Check over the open ocean.* DeltaDTM is ellipsoidal height minus EGM2008, so
+sea level in its own frame is the mean sea surface minus EGM2008, whatever the
+errors of either geoid. Against the DTU21 mean sea surface (more than 200 km offshore,
+|φ| < 60°, smoothed over 150 km) the MDT is higher by
+0.2962 [0.295, 0.297] + 0.2644 [0.262, 0.267] P2 m (least squares, 95 % block
+bootstrap), residual 0.018 m, the three oceans within 6 mm and no latitude pattern.
+Predicted: 0.294 + 0.258 P2 m. The IHRS value
+62 636 853.4 m² s⁻², 2.6 below the IERS value (Sánchez et al., 2016), would make
+the MDT 0.234 m too low instead of too high and is ruled out.
+The constant is estimated over the open ocean because at the coast errors of the
+geoid and of the altimetric sea surface cannot be told apart (Filmer et al., 2018); the tide gauges are the check.
+The fit itself is not a published recipe; aligning an MDT by one free
+constant is (Woodworth et al., 2012, remove it as an offset of zero-degree and model origin).
+
+*Check at tide gauges.* At 104 gauges tied to GNSS (ellipsoidal mean sea level 1993-2012 minus EGM2008)
+the MDT is 0.344 m above measured sea level as released; converted, and with the XGM2019e offset, 0.023 m.
+Land height above mean sea level, DeltaDTM against lidar and gauges, is −0.05 m at 113 US gauges and
++0.07 m in England (54 tiles; DeltaDTM itself is +0.11 m against that lidar).
+
+*Not included.*
+
+- The permanent deformation of the land. GNSS and ICESat-2 heights are tide free; the mean crust lies
+  −0.1206 P2(sin φ) m above it (IERS Conventions 2010: +0.06 m at the equator, −0.12 m at the poles).
+  The sign is easily reversed: Hughes & Bingham (2008) put tide-free land higher at the equator, and
+  Woodworth et al. (2012) report a sign error in Ekman (1989) for this conversion. Whether DeltaDTM
+  carries it through its ICESat-2 calibration is not established. At the gauges, whose GNSS heights do, the
+  P2 slope of the residual is 0.08 [−0.09, 0.26] without the term and 0.20 [0.04, 0.39] with it, so the
+  data do not support adding it.
+- Beyond degree 719 XGM2019e rests on topographic forward modelling over land and its authors advise that
+  EGM2008 is better there in well-surveyed areas; the full model is used all the same (no difference at the
+  coast, 0.01 m at the gauges).
+
+References: Ekman (1989) Bull. Géod. 63, 281-296; Filmer et al. (2018) J. Geod. 92, 1413-1437;
+Hughes & Bingham (2008) Ocean Sci. 4, 15-29; Jousset et al. (2026) Earth Syst. Sci. Data 18, 2285-2303;
+Mäkinen (2021) J. Geod. 95, 106; Sánchez et al. (2016) J. Geod. 90, 815-835;
+Woodworth et al. (2012) J. Geod. Sci. 2, 302-318; Zingerle et al. (2020) J. Geod. 94, 66.
 
 **Sea-level rise.** Regional sea-level-rise projections (IPCC AR6,
 SSP2-4.5 scenario, medium confidence, median estimate for the year 2100)

@@ -18,6 +18,9 @@ Usage:
         --raster-base-dir-name calibration_roughness_SFINCS
     # a tile subset instead of every tile with a result:
     python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS --tile-ids-file <ids.txt>
+    # the same tile set as another base dir's run, for a fair comparison (worst-tiles panel excepted):
+    python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS \\
+        --common-tile-ids-file <common_ids.txt>
 """
 
 from __future__ import annotations
@@ -55,7 +58,12 @@ def main() -> None:
     parser.add_argument("--tile-ids-file", default=None,
                         help="restrict every step to these tiles (default: every tile with a calibration_result.json)")
     parser.add_argument("--n-panel-tiles", type=int, default=6, help="worst-tile panel size, forwarded to plot_worst_tiles_panel.py")
-    parser.add_argument("--min-union-km2", type=float, default=50.0, help="forwarded to plot_worst_tiles_panel.py")
+    parser.add_argument("--min-union-km2", type=float, default=10.0, help="forwarded to plot_worst_tiles_panel.py")
+    parser.add_argument("--common-tile-ids-file", default=None,
+                        help="restrict the depth-accuracy, runtime-vs-CSI, validation and plausibility steps "
+                             "(everything except the worst-tiles panel, which stays on the full tile set) to "
+                             "these tiles, e.g. the same set across --base-dir-name and its dedup twin for a "
+                             "fair comparison")
     parser.add_argument(
         "--select-by", choices=["CSI_pop", "CSI", "bias"], default="CSI_pop",
         help="'CSI_pop': highest pooled population-weighted CSI (default). 'CSI': highest pooled area CSI. "
@@ -78,6 +86,7 @@ def main() -> None:
     root = read_root(Path(args.config))
     common = ["--config", args.config, "--base-dir-name", args.base_dir_name]
     subset = ["--tile-ids-file", args.tile_ids_file] if args.tile_ids_file else []
+    common_subset = ["--tile-ids-file", args.common_tile_ids_file] if args.common_tile_ids_file else []
     raster = ["--raster-base-dir-name", args.raster_base_dir_name] if args.raster_base_dir_name else []
     if args.raster_base_dir_name:  # step 4 needs the tiles' lon/lat from the selection metadata
         meta = root / args.base_dir_name / "tile_selection_metadata.csv"
@@ -90,19 +99,19 @@ def main() -> None:
 
     _run([python, str(_THIS_DIR / "compute_variant_metrics.py"), *common, *subset, "--select-by", args.select_by])
     if (root / args.base_dir_name / "variant_runs_depth_accuracy.csv").exists():
-        _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common])
+        _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common, *common_subset])
     if not args.raster_base_dir_name:  # the dedup base dir holds no model_runs.json
         _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
-    _run([python, str(_THIS_DIR / "plot_runtime_vs_csi.py"), *common, *raster])
+    _run([python, str(_THIS_DIR / "plot_runtime_vs_csi.py"), *common, *raster, *common_subset])
     best = _best_run(root, args)
     _run([python, str(_THIS_DIR / "plot_worst_tiles_panel.py"), *common, *raster,
           "--run-key", best, "--n-panel-tiles", str(args.n_panel_tiles),
           "--min-union-km2", str(args.min_union_km2)])
-    _run([python, str(_THIS_DIR / "plot_validation_results.py"), *common, *subset, "--run-key", best])
+    _run([python, str(_THIS_DIR / "plot_validation_results.py"), *common, *(subset or common_subset), "--run-key", best])
     if not args.raster_base_dir_name:  # the dedup analysis reads the drivers of its raster base dir
         _run([python, str(_THIS_DIR / "compute_tile_drivers.py"), *common])
     owned = ["--drivers-name", DRIVERS_OWNED_NAME] if args.raster_base_dir_name else []  # dedup scores owned land
-    _run([python, str(_THIS_DIR / "plot_tile_plausibility.py"), *common, *raster, *owned])
+    _run([python, str(_THIS_DIR / "plot_tile_plausibility.py"), *common, *raster, *owned, *common_subset])
     _forcing_checks(args, root, best)
 
 

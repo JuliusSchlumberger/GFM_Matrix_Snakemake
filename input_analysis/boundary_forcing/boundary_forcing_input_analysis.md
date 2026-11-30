@@ -296,45 +296,44 @@ model between it (default) and COAST-RP / COAST-HG.
   tide lowers the levels by 0.05-0.08 m and r raises them by 0.06-0.09 m. Large departures are
   regional: lower in the southern North Sea, higher in the western Baltic, the macrotidal
   basins where GTSM's tide is too small, and on coasts a major hurricane or typhoon struck in
-  1979-2024 (Gulf of Mexico, Hangzhou Bay), where the GPD shape cap of 0.35 then sets the
-  RP1000 tail (832 stations).
+  1979-2024 (Gulf of Mexico, Hangzhou Bay), where the GPD shape, pooled over 300 km, sets the
+  RP1000 tail.
 - **Against the gauges** (fig14; 618 gauges, r left one out): RP100 MAE 0.16 m against
   COAST-RP's 0.24 m at ETC gauges, median bias near zero; at TC gauges the median moves from
-  -0.25 to -0.03 m, with a wide spread (10-90%: -0.59 to +0.51 m).
+  -0.25 to -0.00 m, with a wide spread (10-90%: -0.66 to +0.38 m).
 - **Hydrographs** (fig15, fig18): every maximum equals the RP level. The peaks are 2-4x wider
   than COAST-HG's (median T(0.25) 12 h against 6 h at RP100) and narrow with the RP, as at the
   gauges.
 - **Interpolation** (fig16): leave-one-out RP100 MAE 5.7 cm with production's k = 5, power 3,
   against 7.0 cm with the former k = 15, power 2; the error grows with station spacing (2 cm
-  < 5 km, ~20 cm > 50 km).
+  < 5 km, 16 cm > 50 km).
 - Neighbours on one FES artefact are made consistent: the version rule is grown by 25 km, which
   adds 10 stations.
 - **The estimated rules, tested** (fig19-fig23, INPUT_ANALYSIS.md §8.6):
   - the despike thresholds and the FES version rule hold, with one wrong FES flag
     at the Saguenay mouth;
   - off-centre hydrograph maxima are cosmetic;
-  - a cyclone mask alone lowers TC coasts by 0.14 m at RP100 and moves them away from the
-    gauges, because both cyclone sources are too low; the product pairs it with the shift of
-    COAST-RP_TC (§9).
+  - a cyclone mask alone leaves the TC-dominated gauges 0.13 m low at RP100, because both cyclone
+    sources are too low; the product pairs it with the shift of COAST-RP_TC. Neither mask nor shift
+    scores better (MAE 0.33 against 0.35 m) but counts each cyclone twice.
 
 ## 9. Review of the estimated rules and test 4
 
 The tail, cyclone and gauge-ratio rules of §8 were estimates; they were reviewed with the tests
 below (`boundary_test/open_guesses.py`, stage names in brackets).
 
-- **Record length** (`long_record`, fig25): every station rebuilt on GTSM-ERA5 1950-2024 with the
-  §8 method. At stations with a COAST-RP TC part the number of GPD shapes above 0.35 barely moves
-  (753 in 46 years, 737 in 75), but a third of them swap: single storms set the shape (Hangzhou
-  Bay and the Pilbara gain up to 3.2 m at RP1000 from 1950-1978 storms). Without a TC part the
-  heavy shapes halve (70 to 33). ERA5 before 1979 shows no storm deficit (median ratio of the
+- **Record length** (`long_record`, fig25): every station rebuilt on GTSM-ERA5 1979-2024 under
+  production's rules, against 1950-2024. GPD shapes above 0.35 fall from 71 to 8 at stations with a
+  COAST-RP TC part and from 68 to 31 without one. RP1000 changes by 0.015 m (median, absolute;
+  10-90%: -0.05 to +0.05 m). ERA5 before 1979 shows no storm deficit (median ratio of the
   1950-1978 and 1979-2024 skew-surge RP10: 1.00).
 - **Cyclone mask and pooled shape** (`pooled_shape`, fig26): on 1950-2024, cycles within 300 km
   and 24 h of an IBTrACS tropical storm (>= 34 kt, or anywhere on a track with no wind on record:
   most pre-1979 South Indian, South Pacific and North Indian tracks) leave the extratropical fit.
-  Shapes above 0.35 at TC stations fall to 6. Pooling the shape over the stations within a radius
+  Pooling the shape over the stations within a radius
   (summed profile likelihood, scale per station) cuts the change a station's shape
-  undergoes when 1950-1978 is added to a third (median 0.06 alone, 0.02 at 300 km). The cap and the radius do
-  not move the gauge scores. Masked, the TC-dominated gauges are 0.16 m low at RP100: COAST-RP's
+  undergoes when 1950-1978 is added to half or less (median 0.05-0.06 alone, 0.02-0.03 at 300 km). The cap and the radius do
+  not move the gauge scores. Masked and not raised, the TC-dominated gauges are 0.13 m low at RP100: COAST-RP's
   TC part alone is too low.
 - **Gauge tide correction** (`tide_correction`, fig27): FES against short harmonic fits of 2,373
   coastal GESLA sites. FES at the gauge has a tide-amplitude MAE of 0.185 m and the current forcing
@@ -344,21 +343,21 @@ below (`boundary_test/open_guesses.py`, stage names in brackets).
   is the gauge override of §7.
 - **Test 4, tile interpolation** (`tile_interpolation`, fig28): at the 618 ratio gauges the
   decomposition (IDW of the stations' skew-surge distributions on the local FES tide) scores as
-  the current IDW of station levels (RP100 MAE 0.195 against 0.194 m). The gain comes from the
-  tide correction: where it exceeds 10% (72 gauges) RP100 MAE drops from 0.377 to 0.332 m with
-  corrected station tides and to 0.350 m with the corrected local tide. The ratio gauges lie at
+  the current IDW of station levels (RP100 MAE 0.198 m for both). The gain comes from the
+  tide correction: where it exceeds 10% (72 gauges) RP100 MAE drops from 0.359 to 0.321 m with
+  corrected station tides; the corrected local tide does not lower it (0.362 m). The ratio gauges lie at
   most 10 km from a station, so estuary heads farther away are tested for the tide only (fig27).
 - **Coastline nodes** (`coastline_nodes`, `src/coastline_nodes.py`): one node per FES2022 grid
   cell of DeltaDTM coastline (455,337) blends its 5 nearest stations' corrected skew-surge models
   on its own gauge-corrected tide; the seeds take IDW over stations and nodes. Tide amplitude
-  MAE at 2,373 sites: 0.131 m (stations corrected 0.139, uncorrected nodes 0.183 m); > 10 km from
-  a station 0.230 against 0.249 m. RP100 at the 618 ratio gauges 0.192 m (stations corrected
-  0.190 m).
+  MAE at 2,373 sites: 0.133 m (stations corrected 0.139, uncorrected nodes 0.183 m); > 10 km from
+  a station 0.236 against 0.249 m. RP100 at the 618 ratio gauges 0.196 m (stations corrected
+  0.195 m).
 - **Uncertainty** (`input_analysis/boundary_uncertainty.py`, fig29-fig31): RP100 standard
-  uncertainty median 0.11 m (p90 0.31 m), root sum of the gauge ratio r (largest at 65% of
-  stations), GPD sampling (0.08 m per station, 0.02 m pooled), tide, record length and the TC
-  part. Largest where big surges meet sparse gauges (Gulf of Mexico 0.40 m) and on cyclone coasts
-  (0.27 m against 0.10 m). GTSM-ERA5 alone is 0.14 m low at RP100 (MAE 0.27 m), r = 1.22 at the
+  uncertainty median 0.12 m (p90 0.35 m), root sum of the gauge ratio r (largest at 62% of
+  stations), GPD sampling (0.09 m per station, 0.02 m pooled), tide, record length and the TC
+  part. Largest where big surges meet sparse gauges (Gulf of Mexico 0.46 m) and on cyclone coasts
+  (0.27 m against 0.10 m). GTSM-ERA5 alone (cyclones masked) is 0.16 m low at RP100 (MAE 0.32 m), r = 1.22 at the
   median gauge. Where fewer than 3 gauges lie within 500 km, r follows the gauges' power law in
   the GTSM RP10 skew surge (leave-one-out error 15% against 10% with neighbours).
   Durations: T(0.25) / T(0.5) at RP2 -18% / -9% against the gauges' events, within their

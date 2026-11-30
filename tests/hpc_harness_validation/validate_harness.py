@@ -118,6 +118,59 @@ def test_a_retried_step_counts_only_its_new_jobs(tmp_path, capsys) -> None:
     assert "COMPLETED 1  (previous runs: FAILED 1)" in capsys.readouterr().out
 
 
+def _two_step_plan(tmp_path: Path) -> dict:
+    return {"name": "t", "max_cores": 4, "state_dir": tmp_path / "state",
+            "steps": [{"id": "a", "run": "true"}, {"id": "b", "after": ["a"], "run": "true"},
+                      {"id": "c", "run": "true"}]}
+
+
+def test_a_failed_job_fails_its_step_and_stops_the_dependants(tmp_path, monkeypatch, capsys) -> None:
+    ctl = Controller(_two_step_plan(tmp_path), None, False, 0)
+    script = _script(tmp_path, "wave.sbatch", "1vcpu")
+    ctl.states["a"] = {"status": "running", "command_rc": 0, "started": 0.0}
+    for state, task_id in (("COMPLETED", "1"), ("FAILED", "2")):
+        harness.save_task(harness.Task(id=task_id, step="a", argv=[str(script)], cwd=".", env={}, cores=1, queued_at=1.0,
+                                       state=state, real_id=f"90{task_id}"), ctl.queue_dir)
+    ctl.update_steps(load_tasks(ctl.queue_dir))
+    assert ctl.states["a"]["status"] == "failed" and ctl.states["a"]["n_failed_jobs"] == 1
+    out = capsys.readouterr().out
+    assert "wave.sbatch FAILED job 902" in out and "retry --plan <plan> a" in out and "job 901" not in out
+    started = []
+    monkeypatch.setattr(ctl, "start_step", lambda s: started.append(s["id"]))
+    ctl.start_ready_steps()
+    assert started == ["c"]  # b waits on the failed step; c does not depend on it
+    assert harness.waiting_on(ctl.plan, ctl.states, {"a"}) == ["b"]
+
+
+def test_old_state_with_failed_jobs_counts_as_failed(tmp_path) -> None:
+    plan = _two_step_plan(tmp_path)
+    plan["state_dir"].mkdir()
+    harness.save_step_states(plan, {"a": {"status": "done_with_failed_jobs"}})
+    assert Controller(plan, None, False, 0).states["a"]["status"] == "failed"
+
+
+def test_retry_reaches_a_running_controller_and_defaults_to_every_failed_step(tmp_path, capsys) -> None:
+    plan = _two_step_plan(tmp_path)
+    ctl = Controller(plan, None, False, 0)
+    ctl.states.update(a={"status": "failed"}, b={"status": "done"}, c={"status": "interrupted"})
+    harness.save_step_states(plan, ctl.states)
+    harness.retry(plan, None)
+    assert "not rerun by this: b" in capsys.readouterr().out
+    ctl.apply_requests()
+    assert [ctl.states[s]["status"] for s in "abc"] == ["pending", "done", "pending"]
+    assert harness.pending_requests(plan) == {}
+    assert harness.load_step_states(plan)["a"]["status"] == "pending"
+
+
+def test_a_request_waits_for_a_running_step(tmp_path) -> None:
+    plan = _two_step_plan(tmp_path)
+    ctl = Controller(plan, None, False, 0)
+    ctl.states["a"] = {"status": "running"}
+    harness.request_status(plan, "a", "pending")
+    ctl.apply_requests()
+    assert ctl.states["a"]["status"] == "running" and harness.pending_requests(plan) == {"a": "pending"}
+
+
 def test_controller_starts_a_waiting_step_before_it_stops(tmp_path, monkeypatch) -> None:
     plan = {"name": "t", "max_cores": 2, "state_dir": tmp_path / "state",
             "steps": [{"id": "a", "run": "true"}, {"id": "b", "after": ["a"], "run": "true"}]}

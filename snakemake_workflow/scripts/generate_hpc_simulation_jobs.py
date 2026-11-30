@@ -6,8 +6,9 @@ evenly in tile-grid order over hpc.n_nodes batches, or over the matching hpc.wav
 A scenario's hpc.wave_packing instead sizes every wave from its own solve count: ceil(solves x
 solve_minutes / (cpus_per_task x target_hours x 60)) jobs of site profile `profile`, at most
 one per tile. Each batch runs its (tile, RP, SLR) items via run_simulation_batch.py, cpus_per_task at a time.
-After the last wave, one job generates and submits the postprocessing chain. Does not check that
-preprocessing is complete: the preprocess chain's dispatch job does that before calling this.
+After the last wave, one job checks that every waterdepth exists (else it fails: rerun with --resume),
+then generates and submits the postprocessing chain. Does not check that preprocessing is complete:
+the preprocess chain's dispatch job does that before calling this.
 
 --resume batches only the missing (tile, RP, SLR) items into resume_wave*.sbatch. Cancel the
 original dispatch's still-running jobs first: in-flight work counts as missing.
@@ -73,7 +74,9 @@ def _fresh_batches(hpc_waves: dict[int, list[str]], hpc_cfg: dict, return_period
         tiles = hpc_waves[wave]
         n, _, _ = _wave_batches(wave, len(tiles) * len(return_periods) * len(waterlevel_names), len(tiles), hpc_cfg)
         for i, batch_tiles in enumerate(even_split(tiles, len(tiles) if n is None else n)):
-            items = [(t, rp, slr) for t in batch_tiles for rp in return_periods for slr in waterlevel_names]
+            # Scenario by scenario: run_simulation_batch.py starts items in this order, and one tile's
+            # scenarios side by side need its peak memory several times over.
+            items = [(t, rp, slr) for rp in return_periods for slr in waterlevel_names for t in batch_tiles]
             batches.append((wave, f"{i:03d}", items))
     return batches
 
@@ -103,7 +106,8 @@ def _resume_batches(hpc_waves: dict[int, list[str]], hpc_cfg: dict, model_output
                 by_tile.setdefault(item[0], []).append(item)
             batches += [(wave, f"{i:03d}", v) for i, v in enumerate(by_tile.values())]
             continue
-        batches += [(wave, f"{i:03d}", b) for i, b in enumerate(even_split(items, n))]
+        batches += [(wave, f"{i:03d}", sorted(b, key=lambda item: scenarios.index(item[1:])))
+                    for i, b in enumerate(even_split(items, n))]
     print(f"{n_done}/{n_total} scenario-jobs already done, {n_total - n_done} remaining.")
     return batches
 
@@ -180,6 +184,9 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         f'cd "{code_root}"',
         # The staged config is what the postprocess generator embeds, so tile_grid.path is not staged.
         f'stage_configfile_locally "{linux_resolved_config}" LOCAL_CONFIGFILE || exit 1',
+        # The waves end afterany: a failed solve must stop the chain here, not be merged as a gap.
+        'echo "=== Checking waterdepth outputs ==="',
+        '"$GFM_PY" hpc/gfm_hpc.py check-run --waterdepths --config "$LOCAL_CONFIGFILE" || exit 1',
         'echo "=== Generating postprocessing + exposure dispatch ==="',
         '"$GFM_PY" hpc/gfm_hpc.py run postprocess --config "$LOCAL_CONFIGFILE"',
         'echo "=== Submitting postprocessing + exposure ==="',

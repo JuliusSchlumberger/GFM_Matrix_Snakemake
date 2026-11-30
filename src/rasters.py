@@ -798,3 +798,32 @@ def polygon_domain_mask(
         [(g, 1) for g in geoms], out_shape=dst_shape, transform=dst_transform,
         fill=0, dtype="uint8", all_touched=False,
     ).astype(bool)
+
+
+GLOBAL_VERTICAL_DATUM = "XGM2019e"  # of every level and DEM unless a scenario sets `vertical_datum`
+HYBRID_BRIDGE_DATUM = "GOCO06s"  # target of vertical_datum.HYBRID_GRID_BRIDGES
+NATIVE_DATUM_TAG = "native"
+VERTICAL_DATUM_TAG = "VERTICAL_DATUM"
+
+
+def tag_vertical_datum(dem_path: str | Path, native_datum: str) -> None:
+    """Record in a DEM the datum `native_datum`'s bridge leads to (or that it was kept in its own)."""
+    tag = {"native": NATIVE_DATUM_TAG, "egm2008": GLOBAL_VERTICAL_DATUM}.get(native_datum, HYBRID_BRIDGE_DATUM)
+    with retry_transient_io(rasterio.open, dem_path, "r+") as dst:
+        dst.update_tags(**{VERTICAL_DATUM_TAG: tag})
+
+
+def check_vertical_datum(dem_path: str | Path, levels_datum: str) -> None:
+    """Raise when a DEM's datum tag contradicts the water levels' `levels_datum` (config `vertical_datum`).
+
+    Global levels need a DEM tagged with their datum: an untagged one is of an older geoid correction.
+    Under a scenario's national datum an untagged DEM is not checked.
+    """
+    with retry_transient_io(rasterio.open, dem_path) as src:
+        tag = src.tags().get(VERTICAL_DATUM_TAG)
+    if levels_datum == GLOBAL_VERTICAL_DATUM:
+        if tag != GLOBAL_VERTICAL_DATUM:
+            raise ValueError(f"{dem_path} is in {tag or 'an untagged (older) datum'}, the water levels in {levels_datum} "
+                             "(config vertical_datum): rerun the preprocessing (extract_dem)")
+    elif tag not in (None, NATIVE_DATUM_TAG):
+        raise ValueError(f"{dem_path} is in {tag}, the scenario's water levels in {levels_datum} (config vertical_datum)")

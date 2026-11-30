@@ -11,6 +11,9 @@
 # in the GOCO06s frame to this ODN scenario's sea; it is kept, so a systematic overestimation here
 # may come from that offset between the two datums (TODO.md).
 
+# Datum of the DEM and the water levels (the other scenarios': XGM2019e); rasters.check_vertical_datum.
+vertical_datum: ODN
+
 tile_grid:
   path: "{processed_inputs_dir}/mask/validation/wales_fine_tiles_wales.gpkg"
 
@@ -20,6 +23,8 @@ paths:
     - "snakemake_workflow/config/data_catalog_local_input.yml"
 
 boundary_conditions:
+  mdt_correction:
+    convert_conventions: false  # ODN levels: the static level keeps MDT as released
   # Present-day only (TODO.md D4): EA's design sea levels have no SLR scenario.
   # Only what the benchmarks score: RP100 and RP250 bracket the ~RP200 flood zones
   # (data_catalog_validation.yml comparison_return_periods), present day.

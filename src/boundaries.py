@@ -51,7 +51,7 @@ def station_search_bounds(
     bboxes are not uniformly padded, so small chunks could otherwise starve the solver's
     k-nearest-neighbour IDW candidate pool.
     """
-    minx, miny, maxx, maxy = tile.total_bounds
+    minx, miny, maxx, maxy = tile.to_crs("EPSG:4326").total_bounds
     buf_minx, buf_miny, buf_maxx, buf_maxy = minx - buffer_deg, miny - buffer_deg, maxx + buffer_deg, maxy + buffer_deg
 
     cx, cy = (minx + maxx) / 2.0, (miny + maxy) / 2.0
@@ -91,7 +91,7 @@ def filter_stations_by_ocean_connectivity(
     if stations.empty:
         return stations
 
-    tile_minx, tile_miny, tile_maxx, tile_maxy = tile.total_bounds
+    tile_minx, tile_miny, tile_maxx, tile_maxy = tile.to_crs("EPSG:4326").total_bounds
     station_xs = stations.geometry.x.to_numpy()
     station_ys = stations.geometry.y.to_numpy()
     envelope = (
@@ -167,6 +167,26 @@ STORM_TIDE_SOURCES = ("gfm_product", "coast_rp")
 STORM_TIDE_SOURCE_MARKER = "storm_tide_source.txt"
 
 
+# Written next to it: whether the scenario NetCDFs hold an MDT in the DEM's conventions.
+MDT_CONVENTION_MARKER = "mdt_convention.txt"
+MDT_SHIFT_VARIABLE = "MDT_convention_shift"
+
+
+def mdt_converted(config: dict) -> bool:
+    """Return whether MDT is converted to the DEM's level surface and tide system (vertical_datum)."""
+    return bool(config["boundary_conditions"]["mdt_correction"]["convert_conventions"])
+
+
+def check_scenario_mdt(waterlevel_nc_dir: str | Path, converted: bool) -> None:
+    """Raise when the scenario NetCDFs in `waterlevel_nc_dir` hold the other MDT convention."""
+    marker = Path(waterlevel_nc_dir) / MDT_CONVENTION_MARKER
+    held = marker.read_text().strip() if marker.exists() else "as_released"
+    if held != ("converted" if converted else "as_released"):
+        raise RuntimeError(f"{waterlevel_nc_dir} holds levels with the MDT {held}, the config asks for "
+                           f"mdt_correction.convert_conventions {converted}: run `run_preparation.py "
+                           "boundary_conditions` with this config, or use the matching setting")
+
+
 def storm_tide_source(config: dict) -> str:
     source = config["boundary_conditions"]["storm_tide_source"]
     if source not in STORM_TIDE_SOURCES:
@@ -206,13 +226,20 @@ def storm_tide_hydrograph_path(config: dict) -> Path:
 
 
 def static_level_inputs(config: dict) -> dict:
-    """Return the `static_station_levels` file arguments (all but RP and SLR) for a config."""
+    """Return the `static_station_levels` arguments (all but RP and SLR) for a config.
+
+    `boundary_conditions.static_level_m`, where set, is the mean sea level in a scenario's own
+    national datum and replaces MDT + 2020 offset.
+    """
     bc = config["boundary_conditions"]
+    own_level = {"static_level_m": float(bc["static_level_m"])} if bc.get("static_level_m") is not None else {}
     return {
+        **own_level,
         "waterlevel_nc_dir": bc["waterlevel_nc_dir"],
         "nc_filename_template": bc["nc_filename_template"],
         "nc_variable_template": bc["nc_variable_template"],
         "mdt_path": str(Path(config["paths"]["processed_inputs_dir"]) / MDT_STATIONS_FILENAME),
+        "convert_mdt": mdt_converted(config),
     }
 
 
@@ -224,13 +251,18 @@ def static_station_levels(
     return_period: str,
     waterlevel_name: str,
     baseline_waterlevel_name: str = "SLR_0",
+    static_level_m: float | None = None,
+    convert_mdt: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return (lonlat, level) of the static sea level MDT + 2020 offset + SLR fingerprint per station.
+
+    `static_level_m` replaces MDT + 2020 offset (a scenario in a national datum). `convert_mdt`
+    adds the station file's MDT_SHIFT_VARIABLE, as the scenario NetCDFs must (`check_scenario_mdt`).
 
     The fingerprint is total(RP, SLR) - total(RP, baseline), so storm tide and the 2020 offset
     cancel in it; the offset is added back from the MDT station file. MDT NaN -> 0 as in
     prepare_boundary_conditions.combine_scenarios.
-    Metres in the DEM datum (GOCO06s geoid).
+    Metres in the DEM datum.
     """
     def _read(name: str) -> tuple[xr.Dataset, str]:
         fmt = {"return_period": return_period, "waterlevel_name": name}
@@ -250,10 +282,18 @@ def static_station_levels(
         fingerprint = ds_slr[var_slr].values.astype(np.float64) - ds_base[var_base].values.astype(np.float64)
         if "SLR_baseline_offset" not in ds_mdt:
             raise KeyError(f"{mdt_path} has no SLR_baseline_offset: rerun `run_preparation.py boundary_conditions`")
-        mdt = np.nan_to_num(ds_mdt["MDT"].values.astype(np.float64), nan=0.0) + ds_mdt["SLR_baseline_offset"].values
+        mdt = ds_mdt["MDT"].values.astype(np.float64)
+        if convert_mdt and static_level_m is None:
+            if MDT_SHIFT_VARIABLE not in ds_mdt:
+                raise KeyError(f"{mdt_path} has no {MDT_SHIFT_VARIABLE}: rerun `run_preparation.py boundary_conditions`")
+            check_scenario_mdt(waterlevel_nc_dir, True)
+            mdt = mdt + ds_mdt[MDT_SHIFT_VARIABLE].values
+        mdt = np.nan_to_num(mdt, nan=0.0) + ds_mdt["SLR_baseline_offset"].values
     finally:
         for ds in (ds_slr, ds_base, ds_mdt):
             ds.close()
+    if static_level_m is not None:
+        mdt = np.full(len(lonlat), static_level_m)
     return lonlat, mdt + fingerprint
 
 
@@ -276,11 +316,15 @@ def collect_neighbor_wave_seeds(
         target_transform = target_src.transform
         target_shape = (target_src.height, target_src.width)
         target_bounds = target_src.bounds
+        target_crs = target_src.crs
 
     seed_grid = np.full(target_shape, -np.inf, dtype=np.float32)
 
     for source_dem_path, source_mask_path, source_waterdepth_path in source_paths:
         with retry_transient_io(rasterio.open, source_dem_path) as dem_src:
+            if dem_src.crs != target_crs:
+                raise ValueError(f"neighbour {source_dem_path} is in {dem_src.crs}, the tile {target_dem_path} in "
+                                 f"{target_crs}")
             source_transform = dem_src.transform
             raw_window = from_bounds(*target_bounds, transform=source_transform).round_offsets().round_lengths()
             col_off = max(0, raw_window.col_off)

@@ -13,6 +13,7 @@ from affine import Affine
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+import flood_model  # noqa: E402
 from flood_model import flood_depth_dense, static_inundation, static_level_grid  # noqa: E402
 
 N_ROWS, N_COLS = 40, 800
@@ -139,3 +140,16 @@ def test_static_level_grid_reproduces_station_field() -> None:
     grid = static_level_grid((N_ROWS, N_COLS), TRANSFORM, lonlat, values, k=5, idw_power=2.0)
     assert grid.shape == (N_ROWS, N_COLS)
     assert np.allclose(grid, 1.0)
+
+
+def test_static_seeds_do_not_depend_on_the_chunk_size(monkeypatch) -> None:
+    rng = np.random.default_rng(4)
+    wet, level = rng.random((60, 70)) < 0.6, rng.random((60, 70))
+    rows, cols, initial = np.arange(60), np.zeros(60, dtype=np.int64), rng.random(60)
+    whole = flood_model._with_static_seeds(wet, level, rows, cols, initial)
+    monkeypatch.setattr(flood_model, "STATIC_SEED_CHUNK", 101)
+    for a, b in zip(whole, flood_model._with_static_seeds(wet, level, rows, cols, initial)):
+        assert np.array_equal(a, b)
+    r, c, v = whole
+    assert r.dtype == c.dtype == np.int32 and len(v) == 60 + wet.sum()
+    assert (v[60:] >= level[r[60:], c[60:]]).all()

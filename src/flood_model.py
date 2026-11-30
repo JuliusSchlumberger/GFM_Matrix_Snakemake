@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import geopandas as gpd
 import numpy as np
+import rasterio.crs
 import rasterio.transform
+import rasterio.warp
 from affine import Affine
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -65,10 +67,32 @@ class SolveTrace:
 # upsampling; the level (MDT + SLR fingerprint) varies over tens of km.
 STATIC_LEVEL_COARSEN = 32
 
+# Cells per nearest-seed query: a low-lying 1 m tile has tens of millions of static-wet cells.
+STATIC_SEED_CHUNK = 1_000_000
+
 # Flood models of flood_depth_dense: a flat-in-time level against the DEM (bathtub), the same
 # kept where connected to the sea (bathtub_connected), a uniform attenuation along straight lines
 # from the seeds (straight_line), and the attenuation along the cheapest path (eikonal).
 FLOOD_MODELS = ("bathtub", "bathtub_connected", "straight_line", "eikonal")
+
+
+def require_lonlat(lonlat: np.ndarray, what: str) -> np.ndarray:
+    """Return `lonlat` (n, 2) if it can be (lon, lat) degrees; raise ValueError for projected metres."""
+    lonlat = np.asarray(lonlat, dtype=np.float64)
+    if lonlat.size and not (np.isfinite(lonlat).all() and np.abs(lonlat[:, 0]).max() <= 360.0
+                            and np.abs(lonlat[:, 1]).max() <= 90.0):
+        raise ValueError(f"{what}: not (lon, lat) degrees (x {lonlat[:, 0].min():.6g}..{lonlat[:, 0].max():.6g}, "
+                         f"y {lonlat[:, 1].min():.6g}..{lonlat[:, 1].max():.6g}); pass the grid's crs")
+    return lonlat
+
+
+def cell_lonlat(transform: Affine, rows: np.ndarray, cols: np.ndarray, crs=None) -> np.ndarray:
+    """Return the (lon, lat) degrees of grid cells; `crs` is the grid's (None: EPSG:4326)."""
+    xs, ys = rasterio.transform.xy(transform, rows, cols)
+    xs, ys = np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
+    if crs is not None and rasterio.crs.CRS.from_user_input(crs).to_epsg() != 4326:
+        xs, ys = rasterio.warp.transform(crs, "EPSG:4326", xs, ys)
+    return require_lonlat(np.column_stack([xs, ys]), "grid cells")
 
 
 def static_level_grid(
@@ -78,21 +102,22 @@ def static_level_grid(
     station_values: np.ndarray,
     k: int,
     idw_power: float,
+    crs=None,
 ) -> np.ndarray:
     """Interpolate the static sea level (m, DEM datum) onto the tile grid.
 
     Inverse-distance k-NN (weights distance^-idw_power) of the station values on a
     STATIC_LEVEL_COARSEN grid, bilinearly upsampled. Station values are MDT + SLR fingerprint
-    (`boundaries.static_station_levels`); `transform` must be EPSG:4326.
+    (`boundaries.static_station_levels`); `crs` is the grid's (None: EPSG:4326).
     """
     rows = np.arange(0, shape[0] + STATIC_LEVEL_COARSEN, STATIC_LEVEL_COARSEN).clip(max=shape[0] - 1)
     cols = np.arange(0, shape[1] + STATIC_LEVEL_COARSEN, STATIC_LEVEL_COARSEN).clip(max=shape[1] - 1)
     rows, cols = np.unique(rows), np.unique(cols)
     rr, cc = np.meshgrid(rows, cols, indexing="ij")
-    xs, ys = rasterio.transform.xy(transform, rr.ravel(), cc.ravel())
-    cell_latlon_rad = np.radians(np.column_stack([ys, xs]))
+    cell_latlon_rad = np.radians(cell_lonlat(transform, rr.ravel(), cc.ravel(), crs)[:, ::-1])
     coarse = _idw_nearest_k(
-        cell_latlon_rad, np.radians(stations_lonlat[:, ::-1]), station_values, min(k, len(station_values)), idw_power,
+        cell_latlon_rad, np.radians(require_lonlat(stations_lonlat, "static-level stations")[:, ::-1]), station_values,
+        min(k, len(station_values)), idw_power,
     ).reshape(rr.shape)
     # Bilinear in index space between the coarse sample rows/cols.
     r_full, c_full = np.arange(shape[0]), np.arange(shape[1])
@@ -181,6 +206,24 @@ def static_inundation(
     return prune_to_coast_connected(below, sources)
 
 
+def _with_static_seeds(
+    static_wet: np.ndarray, static_level: np.ndarray, rows: np.ndarray, cols: np.ndarray, initial: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    # Append the static-wet cells to the seeds, each at max(static level, its nearest seed's level).
+    # int32 and chunks: the seeds live through the whole solve.
+    s_rows, s_cols = (a.astype(np.int32) for a in np.nonzero(static_wet))
+    tree = cKDTree(np.column_stack([rows, cols]))
+    initial = np.asarray(initial, dtype=np.float64)
+    values = np.empty(s_rows.size)
+    for start in range(0, s_rows.size, STATIC_SEED_CHUNK):
+        part = slice(start, start + STATIC_SEED_CHUNK)
+        nearest = tree.query(np.column_stack([s_rows[part], s_cols[part]]))[1]
+        values[part] = np.maximum(static_level[s_rows[part], s_cols[part]], initial[nearest])
+    return (np.concatenate([np.asarray(rows, dtype=np.int32), s_rows]),
+            np.concatenate([np.asarray(cols, dtype=np.int32), s_cols]),
+            np.concatenate([initial, values]))
+
+
 def coastline_mask(mask: np.ndarray, ocean_code: int = 1, river_code: int | None = None) -> np.ndarray:
     """Mark ocean cells of the tile's edge-connected ocean adjacent to land/river.
 
@@ -227,9 +270,9 @@ def _idw_seed_values(
     mask: np.ndarray,
     ocean_code: int,
     idw_power: float,
+    crs=None,
 ) -> np.ndarray:
-    xs, ys = rasterio.transform.xy(transform, rows, cols)
-    return idw_seed_values_at(np.column_stack([xs, ys]), rows, cols, stations_lonlat, station_values,
+    return idw_seed_values_at(cell_lonlat(transform, rows, cols, crs), rows, cols, stations_lonlat, station_values,
                               k, mask, ocean_code, idw_power)
 
 
@@ -254,8 +297,8 @@ def idw_seed_values_at(
     component with no stations falls back to all stations.
     """
     k = min(k, len(station_values))
-    cell_latlon_rad = np.radians(np.asarray(cell_lonlat)[:, ::-1])  # (lon,lat) -> (lat,lon)
-    station_latlon_rad = np.radians(stations_lonlat[:, ::-1])  # (lon,lat) -> (lat,lon)
+    cell_latlon_rad = np.radians(require_lonlat(cell_lonlat, "seed cells")[:, ::-1])  # (lon,lat) -> (lat,lon)
+    station_latlon_rad = np.radians(require_lonlat(stations_lonlat, "stations")[:, ::-1])
 
     ocean = mask == ocean_code
     components, n_components = ndimage.label(ocean, structure=_STRUCTURE_8)
@@ -352,8 +395,11 @@ def flood_depth_dense(
     model: str = "eikonal",
     attenuation_m_per_m: float | None = None,
     trace: SolveTrace | None = None,
+    crs=None,
 ) -> tuple[np.ndarray, dict]:
     """Solve flood depth (m) on the full dense tile; 0.0 where not flooded.
+
+    `crs` is the grid's (None: EPSG:4326); `boundaries` are stations in EPSG:4326.
 
     Every cell participates; only the post-solve coast-connectivity filter is applied.
     `dem` (m) must be nodata free. `friction` is the attenuation in m of water level per m
@@ -385,7 +431,7 @@ def flood_depth_dense(
     briefly, down where long), and solves again with that friction.
 
     `volume_cap` (event_volume.VolumeCap) then keeps, in each coast-connected patch holding more
-    water above the real ground (`dem` before `effective_dem`) than can cross into it during the
+    water above the real ground (`dem` before `effective_dem`) than it can store at any time of the
     storm-tide hydrograph, only the cells that volume reaches first: highest level first, or for
     "bathtub_connected" (flat level) fewest steps from the coast.
 
@@ -442,21 +488,18 @@ def flood_depth_dense(
         station_values = boundaries[variable].to_numpy()
         initial = _idw_seed_values(
             coastline_rows, coastline_cols, transform, stations_lonlat, station_values,
-            min(k, len(station_values)), mask, ocean_code, idw_power,
+            min(k, len(station_values)), mask, ocean_code, idw_power, crs,
         )
 
     static_wet = None
+    max_level = float(np.max(station_values))
     if static_level is not None:
         static_wet = static_inundation(dem, mask, static_level, coastline, ocean_code)
         if static_wet.any():
-            s_rows, s_cols = np.nonzero(static_wet)
-            nearest = cKDTree(np.column_stack([coastline_rows, coastline_cols])).query(
-                np.column_stack([s_rows, s_cols]))[1]
-            s_values = np.maximum(static_level[s_rows, s_cols], np.asarray(initial)[nearest])
-            coastline_rows = np.concatenate([coastline_rows, s_rows])
-            coastline_cols = np.concatenate([coastline_cols, s_cols])
-            initial = np.concatenate([np.asarray(initial, dtype=np.float64), s_values])
-            station_values = np.concatenate([np.asarray(station_values, dtype=np.float64), s_values])
+            n_seeds = len(initial)
+            coastline_rows, coastline_cols, initial = _with_static_seeds(static_wet, static_level, coastline_rows,
+                                                                         coastline_cols, initial)
+            max_level = max(max_level, float(initial[n_seeds:].max()))
 
     def capped(depth: np.ndarray, diagnostics: dict) -> np.ndarray:
         depth, cap_diagnostics = apply_volume_cap(depth, ground, mask, coastline_rows, coastline_cols, initial,
@@ -511,8 +554,7 @@ def flood_depth_dense(
             return -t[1:, 1:], {"obstacle_coupling": False}
         dtype = friction.dtype
         n_cells = dem.size
-        max_waterlevel = float(station_values.max())
-        static_blocked = dem > max_waterlevel
+        static_blocked = dem > max_level
 
         friction_b = np.where(static_blocked, dtype.type(OBSTACLE_BLOCK_FRICTION), friction)
         prev_blocked = None

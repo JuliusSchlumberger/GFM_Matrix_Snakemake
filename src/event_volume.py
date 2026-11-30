@@ -4,8 +4,9 @@ A, `basin_volume_cap`: the volume entering each enclosed basin over its sill (br
 weir, storm-tide hydrograph) caps the basin's fill, as RFSM (Gouldby et al. 2008).
 B, `duration_friction_multiplier`: friction is raised where the water stands above the
 controlling elevation (`spill_level`) only briefly during the hydrograph peak.
-C, `VolumeCap`: the volume that can cross into each coast-connected flood patch at a constant
-velocity during the hydrograph caps the patch; cells are kept in access order.
+C, `VolumeCap`: the most water each coast-connected flood patch can store during the
+hydrograph, with in- and outflow at a constant velocity, caps the patch; cells are kept in
+access order.
 """
 
 from __future__ import annotations
@@ -229,15 +230,70 @@ def nearest_station_grid(station_lonlat: np.ndarray, shape: tuple[int, int], tra
     return nearest.reshape(rr.shape)
 
 
-def inflow_volume(peak_m: np.ndarray, ground_m: np.ndarray, shape_rel: np.ndarray, dt_s: float, width_m: float,
-                  velocity_m_s: float) -> np.ndarray:
-    """Return the volume (m³) crossing each cell over the hydrograph at a constant velocity.
+@njit(cache=True)
+def _filled(u: float, x: np.ndarray, csum: np.ndarray) -> float:
+    # sum(max(0, u - x)) for ascending x with cumulative sums csum.
+    i = np.searchsorted(x, u)
+    return i * u - csum[i - 1] if i > 0 else 0.0
 
-    Cell i sees the series peak_m[i] + shape_rel (shape_rel: hydrograph minus its peak) over its
-    ground: sum_t velocity * width * max(0, series - ground) * dt.
-    """
-    head = np.clip(peak_m[:, None] + shape_rel - ground_m[:, None], 0.0, None)
-    return velocity_m_s * width_m * head.sum(axis=1) * dt_s
+
+@njit(cache=True)
+def _fill_level(v: float, x: np.ndarray, csum: np.ndarray, held: np.ndarray) -> float:
+    # Inverse of _filled; held[i] = _filled(x[i]).
+    i = max(np.searchsorted(held, v, side="right"), 1)
+    return (v + csum[i - 1]) / i
+
+
+@njit(cache=True)
+def _net_inflow(e: float, sea: np.ndarray, bed: np.ndarray, bed_csum: np.ndarray, start: np.ndarray) -> float:
+    q = 0.0
+    for g in range(sea.size):
+        if sea[g] == -np.inf or sea[g] == e:  # no data: no flow
+            continue
+        a, b = start[g], start[g + 1]
+        if sea[g] > e:
+            q += _filled(sea[g], bed[a:b], bed_csum[a:b])
+        else:
+            q -= _filled(e, bed[a:b], bed_csum[a:b])
+    return q
+
+
+@njit(cache=True)
+def _peak_storage(shape: np.ndarray, bed: np.ndarray, bed_csum: np.ndarray, start: np.ndarray, x: np.ndarray,
+                  csum: np.ndarray, rate: float) -> float:
+    # The largest storage (sum of water columns, m) over the hydrographs `shape` (stations, t).
+    # Levels are relative to the storm peak: the sea at shape[g, t], the inside surface at e <= 0.
+    # `bed` (station g: bed[start[g]:start[g + 1]]) and `x` are the negative water columns at the
+    # resting peak level of the crossed cells and of the patch, ascending; `rate` turns a depth sum into a
+    # step's storage.
+    n = x.size
+    held = np.empty(n)
+    for i in range(n):
+        held[i] = (i + 1) * x[i] - csum[i]
+    full = _filled(0.0, x, csum)
+    v = 0.0
+    peak = 0.0
+    for t in range(shape.shape[1]):
+        sea = shape[:, t]
+        e = min(_fill_level(v, x, csum, held), 0.0)
+        q = _net_inflow(e, sea, bed, bed_csum, start)
+        new = min(max(v + rate * q, 0.0), full)
+        e_new = min(_fill_level(new, x, csum, held), 0.0)
+        if q * _net_inflow(e_new, sea, bed, bed_csum, start) < 0.0:
+            # The step stops at the level where in- and outflow balance (q falls with e).
+            lo, hi = min(e, e_new), max(e, e_new)
+            for _ in range(50):
+                mid = 0.5 * (lo + hi)
+                if _net_inflow(mid, sea, bed, bed_csum, start) > 0.0:
+                    lo = mid
+                else:
+                    hi = mid
+            new = min(_filled(hi, x, csum), full)
+        v = new
+        peak = max(peak, v)
+        if peak >= full * (1.0 - 1e-9):
+            return full
+    return peak
 
 
 @njit(cache=True)
@@ -274,11 +330,11 @@ FILL_ORDERS = ("level", "distance")
 
 @dataclass
 class VolumeCap:
-    """Correction C: cap each coast-connected flood patch at what can enter it in the storm.
+    """Correction C: cap each coast-connected flood patch at the most it can store in the storm.
 
     `station_lonlat` (n, 2), `series` (n, t) and `dt_s` are the hydrographs near the tile, as
-    DurationCorrection's (only their shape relative to the peak is used). `crs` is the solver
-    grid's CRS when it is not EPSG:4326.
+    DurationCorrection's (only their shape relative to the peak is used; -inf: no data, no flow).
+    `crs` is the solver grid's CRS when it is not EPSG:4326.
     """
 
     station_lonlat: np.ndarray
@@ -288,37 +344,61 @@ class VolumeCap:
     n_rings: int
     crs: object = None
 
-    def budgets(self, patch: np.ndarray, labels: np.ndarray, n: int, ground: np.ndarray, sources: np.ndarray,
+    def budgets(self, level: np.ndarray, labels: np.ndarray, n: int, ground: np.ndarray, sources: np.ndarray,
                 seed_level: np.ndarray, transform, cell_dx_m: float, cell_dy_m: float,
                 ) -> tuple[np.ndarray, np.ndarray]:
-        """Return each patch's inflow budget (m³) and the ring that sets it (0: no entry cell).
+        """Return each patch's storage budget (m³) and the ring that sets it (0: no entry cell).
 
-        Ring k holds the patch cells k cells (chessboard) from a source; ring 1 are the entry
-        cells. Each ring cell passes `inflow_volume` under the hydrograph of its nearest station,
-        peaking at its nearest source's level, over its own `ground` (land, lake or river), across
-        a width of sqrt(dx dy) (flow direction unknown). Water has to cross every ring, so the
-        budget is the smallest ring total.
+        Water balance per patch, from dry at the hydrograph's start. The water inside is at rest:
+        its surface is each cell's nearest source level (at least the model's `level`), lowered by
+        one common amount, which for a given volume keeps it lowest at the coast and so lets
+        most water in. Through each cell of a ring water
+        enters where the sea is above that surface and leaves where it is below, at the constant
+        velocity over the higher one's depth on the cell's own `ground` (land, lake or river) and a
+        width of sqrt(dx dy) (flow direction unknown); the two levels never cross within a step.
+        The budget is the largest storage reached. Ring k holds the patch
+        cells k cells (chessboard) from a source; ring 1 are the entry cells. The sea at a ring
+        cell has the hydrograph of its nearest station, peaking at its nearest source's level.
+        Water has to cross every ring, so the budget is the smallest ring's.
         """
-        width_m = float(np.sqrt(cell_dx_m * cell_dy_m))
+        area = cell_dx_m * cell_dy_m
+        rate = self.velocity_m_s * float(np.sqrt(area)) * self.dt_s / area
         ring = ndimage.distance_transform_cdt(~sources, metric="chessboard")
-        _, (ir, ic) = ndimage.distance_transform_edt(~sources, return_indices=True)
-        coarse = nearest_station_grid(self.station_lonlat, patch.shape, transform, self.crs)
+        ir, ic = ndimage.distance_transform_edt(~sources, return_distances=False, return_indices=True)
+        coarse = nearest_station_grid(self.station_lonlat, labels.shape, transform, self.crs)
         k = HYDROGRAPH_LOOKUP_COARSEN
         shapes = self.series - self.series.max(axis=1, keepdims=True)
-        v_ring = np.full((self.n_rings, n + 1), np.inf)
-        for j in range(self.n_rings):
-            r, c = np.nonzero(patch & (ring == j + 1))
+
+        cells = np.flatnonzero(labels)
+        cells = cells[np.argsort(labels.ravel()[cells], kind="stable")]
+        cell_start = np.searchsorted(labels.ravel()[cells], np.arange(n + 2))
+        rest_bed = (ground - np.maximum(level, seed_level[ir, ic])).ravel().astype(np.float64)
+        rings = []
+        for j in range(1, self.n_rings + 1):
+            r, c = np.nonzero((labels > 0) & (ring == j))
             group = coarse[np.minimum(r // k, coarse.shape[0] - 1), np.minimum(c // k, coarse.shape[1] - 1)]
-            v = np.zeros(r.size)
-            for g in np.unique(group):
-                sel = np.flatnonzero(group == g)
-                v[sel] = inflow_volume(seed_level[ir[r[sel], c[sel]], ic[r[sel], c[sel]]], ground[r[sel], c[sel]],
-                                       shapes[g][None, :], self.dt_s, width_m, self.velocity_m_s)
-            present = np.bincount(labels[r, c], minlength=n + 1) > 0
-            v_ring[j, present] = np.bincount(labels[r, c], weights=v, minlength=n + 1)[present]
-        has_entry = np.isfinite(v_ring[0])
-        budget = np.where(has_entry, v_ring.min(axis=0), 0.0)
-        limiting = np.where(has_entry, np.argmin(v_ring, axis=0) + 1, 0)
+            bed = (ground[r, c] - seed_level[ir[r, c], ic[r, c]]).astype(np.float64)
+            order = np.lexsort((bed, group, labels[r, c]))
+            rings.append((group[order], bed[order], np.searchsorted(labels[r, c][order], np.arange(n + 2))))
+
+        budget = np.zeros(n + 1)
+        limiting = np.zeros(n + 1, dtype=np.int64)
+        for lab in range(1, n + 1):
+            if rings[0][2][lab] == rings[0][2][lab + 1]:
+                continue
+            x = np.sort(rest_bed[cells[cell_start[lab]:cell_start[lab + 1]]])
+            csum = np.cumsum(x)
+            budget[lab] = np.inf
+            for j, (group, bed, start) in enumerate(rings, start=1):
+                lo, hi = start[lab], start[lab + 1]
+                if lo == hi:
+                    continue
+                stations, first = np.unique(group[lo:hi], return_index=True)
+                bed_csum = np.concatenate([np.cumsum(part) for part in np.split(bed[lo:hi], first[1:])])
+                stored = _peak_storage(shapes[stations], bed[lo:hi], bed_csum, np.append(first, hi - lo), x, csum,
+                                       rate) * area
+                if stored < budget[lab]:
+                    budget[lab], limiting[lab] = stored, j
         return budget, limiting
 
     def apply(self, depth: np.ndarray, level: np.ndarray, ground: np.ndarray, sources: np.ndarray,
@@ -342,7 +422,7 @@ class VolumeCap:
         labels, n = ndimage.label(patch, structure=_STRUCTURE_8)
         if n == 0:
             return out, []
-        budget, limiting = self.budgets(patch, labels, n, ground, sources, seed_level, transform, cell_dx_m,
+        budget, limiting = self.budgets(level, labels, n, ground, sources, seed_level, transform, cell_dx_m,
                                         cell_dy_m)
         storm = np.where(patch, np.clip(level - ground, 0.0, None), 0.0) * cell_area
         entry = patch & ndimage.binary_dilation(sources, structure=_STRUCTURE_8)
@@ -353,9 +433,9 @@ class VolumeCap:
                 continue
             comp = labels[slc] == lab
             v_model = float(storm[slc][comp].sum())
-            rec = {"patch": lab, "n_cells": int(comp.sum()), "inflow_m3": float(budget[lab]), "model_m3": v_model,
+            rec = {"patch": lab, "n_cells": int(comp.sum()), "budget_m3": float(budget[lab]), "model_m3": v_model,
                    "limiting_ring": int(limiting[lab]), "capped": False, "kept_m3": v_model}
-            if budget[lab] < v_model:
+            if budget[lab] < v_model * (1.0 - 1e-6):  # the two volume sums round differently
                 idx = np.flatnonzero(comp)
                 lv = level[slc].ravel()[idx]
                 if steps is None:

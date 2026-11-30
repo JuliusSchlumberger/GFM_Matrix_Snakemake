@@ -6,7 +6,7 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
-import pandas as pd
+import pytest
 import xarray as xr
 import yaml
 from shapely.geometry import Point
@@ -15,7 +15,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
 from boundary_lines_geometry import NODE_LEVEL_SOURCE, TILE_STATIONS_GPKG, _tile_stations  # noqa: E402
-from build_line_forcing import COAST_HG_PEAK_HR, COAST_HG_STEPS, attach_hydrographs, read_hydrographs  # noqa: E402
+from build_line_forcing import (  # noqa: E402
+    attach_hydrographs, blended_shapes, common_window, peak_relative_shapes, read_hydrographs, stations_used,
+)
 from gfm_config import storm_tide_hydrograph_path, storm_tide_product_levels_path  # noqa: E402
 
 LON, LAT = 10.0, 50.0
@@ -39,17 +41,39 @@ def _point(level_m: float) -> gpd.GeoDataFrame:
     return gpd.GeoDataFrame({"rp100_level_m": [level_m]}, geometry=[Point(LON + 0.01, LAT)], crs="EPSG:4326")
 
 
-def test_product_rp100_lands_on_the_coast_hg_axis_with_its_peak_at_74_5_h() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        nc = Path(tmp) / "product.nc"
-        _product(nc)
-        _, _, series, times = read_hydrographs(nc)
-        assert series.shape == (1, COAST_HG_STEPS)
-        assert times[0] == pd.Timestamp("2000-01-01")
-        peak_hr = (times[int(np.argmax(series[0]))] - times[0]).total_seconds() / 3600
-        assert peak_hr == COAST_HG_PEAK_HR
-        assert np.isclose(series.max(), 1.2)  # RP100, not RP10
-        assert np.isfinite(series).all()  # NaN outside the window holds the window's end level
+def test_product_rp100_keeps_its_whole_window_and_peaks_at_zero_hours() -> None:
+    for half_steps in (432, HALF):
+        with tempfile.TemporaryDirectory() as tmp:
+            nc = Path(tmp) / "product.nc"
+            _product(nc, half_steps)
+            _, _, series, peak_hr = read_hydrographs(nc)
+            assert peak_hr[int(np.nanargmax(series[0]))] == 0.0
+            assert np.isclose(np.nanmax(series), 1.2)  # RP100, not RP10
+            window = common_window(series, peak_hr)
+            assert (peak_hr[window][0], peak_hr[window][-1]) == (-half_steps / 6, half_steps / 6)
+
+
+def test_common_window_is_the_shortest_stations_and_never_holds_an_end_level() -> None:
+    peak_hr = np.arange(-120.0, 121.0)
+    long, short = np.zeros(241), np.full(241, np.nan)
+    short[48:193] = 0.0
+    window = common_window(np.vstack([long, short]), peak_hr)
+    assert (peak_hr[window][0], peak_hr[window][-1]) == (-72.0, 72.0)
+    cut = common_window(long[None], peak_hr, (-34.5, 35.5))
+    assert (peak_hr[cut][0], peak_hr[cut][-1]) == (-34.0, 35.0)
+    with pytest.raises(ValueError):
+        common_window(np.full((1, 241), np.nan), peak_hr)
+
+
+def test_blend_peaks_at_zero_where_its_stations_peak_at_different_times() -> None:
+    t = np.arange(50.0)
+    shapes = peak_relative_shapes(np.vstack([np.exp(-((t - 15) / 4) ** 2), np.exp(-((t - 35) / 4) ** 2),
+                                             np.full(50, np.nan)]))
+    stations = np.array([[10.0, 50.0], [10.2, 50.0], [14.0, 50.0]])  # the third too far to be used
+    at = np.array([[10.1, 50.0], [10.05, 50.0]])
+    assert stations_used(at, stations, 3).tolist() == [0, 1]
+    out = blended_shapes(at, stations, shapes, 3, 3.0)["shape"]
+    assert np.isfinite(out).all() and np.allclose(out.max(axis=1), 0.0)
 
 
 def test_product_forcing_peak_equals_the_boundary_level() -> None:
@@ -59,7 +83,8 @@ def test_product_forcing_peak_equals_the_boundary_level() -> None:
         points, hydro = attach_hydrographs(_point(2.35), nc)
         assert np.isclose(hydro[0].max(), 2.35)
         assert np.isclose(float(points.mdt_offset_m.iloc[0]), 2.35 - 1.2, atol=1e-4)
-        assert hydro.elapsed_hr.iloc[int(np.argmax(hydro[0].to_numpy()))] == COAST_HG_PEAK_HR
+        assert hydro.elapsed_hr.iloc[int(np.argmax(hydro[0].to_numpy()))] == 72.0
+        assert hydro.elapsed_hr.iloc[-1] == 144.0
 
 
 def test_config_picks_the_hydrograph_file_of_the_storm_tide_source() -> None:

@@ -4,11 +4,11 @@ For each station: the hourly FES tide and GTSM residual around its largest skew 
 ranked skew surges under (a) every local tide maximum as a high water, raw residual; (b) the
 product's rules: low-water bumps dropped (`skew_surge.HW_PROMINENCE`), despiked residual. Reads
 the product
-directory of `run_preparation.py storm_tide_product`; writes <product-dir>/qa_examples.npz for
+directory of `run_preparation.py storm_tide_product`; writes <dest-dir>/qa_examples.npz for
 the summary figure.
 
 Usage:
-    python boundary_test/level_product_qa.py --product-dir <storm_tide_product_dir> \
+    python boundary_test/level_product_qa.py --product-dir <storm_tide_product_dir> [--dest-dir <dir>] \
         [--config snakemake_workflow/config/config.yml]
 """
 
@@ -35,10 +35,12 @@ TOP_N = 300
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product-dir", required=True)
+    parser.add_argument("--dest-dir", default=None, help="output directory (default: --product-dir)")
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--override", default=None, help="YAML merged over the config")
     args = parser.parse_args()
     out = Path(args.product_dir)
+    dest = Path(args.dest_dir) if args.dest_dir else out
     cfg = load_config(args.config, args.override)
     cache = Path(cfg["storm_tide_product"]["cache_dir"])
     stations = pd.read_csv(out / "stations.csv", index_col="station")
@@ -66,7 +68,7 @@ def main() -> None:
         for name, s in (("old", old), ("new", new)):
             result[f"{k}_ranked_{name}"] = np.sort(s[np.isfinite(s)])[::-1][:TOP_N]
         print(f"{stations.station_id[k]}: largest skew surge {np.nanmax(old):.2f} -> {np.nanmax(new):.2f} m", flush=True)
-    np.savez(out / "qa_examples.npz", **result)
+    np.savez(dest / "qa_examples.npz", **result)
 
 
 if __name__ == "__main__":

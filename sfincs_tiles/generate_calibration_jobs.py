@@ -369,7 +369,7 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
         return
     parser.add_argument("--n-jobs", type=int, default=20)
     parser.add_argument("--overhead-min", type=float, default=35.0)  # inputs, model build + subgrid, postprocessing
-    parser.add_argument("--sfincs-min-per-mcell", type=float, default=12.5)  # p90 over 550 SFINCS runs, 4 threads
+    parser.add_argument("--sfincs-min-per-mcell", type=float, default=29.0)  # 12.5 (p90 over 550 runs of 70 h, 4 threads) x 2.3 (144 h)
     parser.add_argument("--eikonal-min-per-mcell", type=float, default=10.0,
                         help="10 eikonal solves, per million active SFINCS cells (rough); scaled by RUN_LOAD")
     parser.add_argument("--time-margin", type=float, default=1.5)

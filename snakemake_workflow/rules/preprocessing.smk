@@ -10,14 +10,14 @@ _preprocessing_inputs_dir = config["simulation"].get("preprocessing_inputs_dir")
 
 
 rule compute_geoid_offset_raster:
-    """Compute the global EGM2008 -> GOCO06s geoid-offset field once, as a GeoTIFF.
+    """Compute the global EGM2008 -> XGM2019e geoid-offset field once, as a GeoTIFF.
 
-    Not tile-wildcarded: the field is smooth and global, so extract_dem reads a
+    Not tile-wildcarded: the field is global, so extract_dem reads a
     reprojected window of it instead of resynthesizing harmonics (pyshtools).
     """
     input:
         egm2008_gfc=_data_catalog.get_source("egm2008_geoid").path,
-        goco06s_gfc=_data_catalog.get_source("goco06s").path,
+        xgm2019e_gfc=_data_catalog.get_source("xgm2019e").path,
     output:
         offset_raster=_vc_cfg["offset_raster_path"],
     script:
@@ -64,7 +64,7 @@ rule compute_model_bbox:
 
 
 rule extract_dem:
-    """Clip the DEM to the model bbox and geoid-correct it to GOCO06s.
+    """Clip the DEM to the model bbox and geoid-correct it to XGM2019e.
 
     `dem_source` is `deltadtm` (native_datum egm2008) for every tile unless
     `simulation.dem_source_manifest` names it otherwise - see Snakefile's

@@ -12,6 +12,9 @@
 # in the GOCO06s frame to this ODN scenario's sea; it is kept, so a systematic overestimation here
 # may come from that offset between the two datums (TODO.md).
 
+# Datum of the DEM and the water levels (the other scenarios': XGM2019e); rasters.check_vertical_datum.
+vertical_datum: ODN
+
 tile_grid:
   path: "{processed_inputs_dir}/mask/validation/england_fine_tiles_wash_hop_test.gpkg"
 
@@ -21,6 +24,8 @@ paths:
     - "snakemake_workflow/config/data_catalog_local_input.yml"
 
 boundary_conditions:
+  mdt_correction:
+    convert_conventions: false  # ODN levels: the static level keeps MDT as released
   return_periods: [100]  # tests the hop seeding, one event is enough
   waterlevel_names: ["SLR_0"]
   stations_cache_dir: "{root}/england_hop_test/processed_inputs/WL_scenarios_cache"

@@ -1,0 +1,168 @@
+# Storm-tide product and tile grid rebuilt next to the current ones -> hydrographs and grid swapped in
+# (old hydrographs kept as *.before_rebuild), the old grid's tile directories moved aside, the old SFINCS calibration deleted -> tile
+# inputs -> SFINCS calibration and validation again (1,500 tiles: sweep, then duration) under 200
+# cores. Levels rebuilt from the same product (vertical reference). The global-input scenarios' tile subsets are rebuilt by local_validation.yml.
+#   python hpc/harness.py run --plan hpc/plans/sfincs_rerun.yml --allow-destructive
+# Run it with the gfm env's python. If both builds succeed, the swaps and the deletion follow without a
+# stop. Other plans have their own budget: 200 cores come on top of theirs.
+name: sfincs_rerun
+max_cores: 200
+partition_cores: {}
+state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/sfincs_rerun
+cwd: /u/schlumbe/gfm_code
+requires:
+  - snakemake_workflow/config/config_hpc.yml
+  - snakemake_workflow/config/config_local.yml
+  - src/mdt_conventions.py
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+  R=$(gfm_hpc config production --hpc --key paths.root)
+  OLD=$(gfm_hpc config production --hpc --key boundary_conditions.storm_tide_product_dir)
+  NEW="${OLD}_rebuild"
+  GRID=$(gfm_hpc config production --hpc --key tile_grid.path)
+  GRID_NEW="$(dirname "$GRID")/rebuild/$(basename "$GRID")"
+  KEEP="$R/hpc_harness/sfincs_rerun/previous_tables"
+  CAL=calibration_roughness_SFINCS
+  # sfincs_tile jobs hold a 4-core node each: 50 x 4 = 200 cores.
+  N_JOBS=50
+  SFINCS_POST="--profile-set sfincs_post.time=1-00:00:00"
+
+steps:
+  # ── storm-tide product: hydrographs without TC shapes, jumps at their window ends and scaled lows ──
+  # Into its own directory, from the product's cache: running jobs keep reading the current files.
+  - id: product_build
+    run: |
+      if grep -q "TC_SHAPE_MIN_RP" src/storm_tide_product.py; then
+        echo "this checkout still builds TC shapes: git pull first"; exit 1
+      fi
+      if ! grep -q "MAX_SHAPE_KINK" src/storm_tide_product.py; then
+        echo "this checkout still builds kinked hydrographs: git pull first"; exit 1
+      fi
+      gfm_hpc product --build-dir "$NEW" --submit
+
+  # The levels files stay untouched: they are unchanged, and boundary files and Snakemake follow
+  # their modification time. A repeated run skips files already swapped.
+  - id: product_swap
+    after: [product_build, tiles_check]
+    destructive: true
+    run: |
+      FILES="GFM_storm_tide_hydrographs.nc hydrographs.npy hydrograph_info.parquet"
+      for f in $FILES; do
+        if [ ! -e "$NEW/$f" ] && [ ! -e "$OLD/$f.before_rebuild" ]; then echo "$NEW/$f is missing"; exit 1; fi
+      done
+      for f in $FILES; do
+        if [ -e "$NEW/$f" ]; then
+          [ -e "$OLD/$f.before_rebuild" ] || mv "$OLD/$f" "$OLD/$f.before_rebuild"
+          mv "$NEW/$f" "$OLD/$f"
+        fi
+      done
+
+  # ── tile grid: latitude limits and cell counts from each latitude's real DeltaDTM pixel size ──
+  # Into its own directory (one core, ~5 h; a retry resumes its Phase 3 checkpoint).
+  - id: tiles_build
+    job: {partition: 4vcpu, cpus_per_task: 4, mem: 30G, time: "2-00:00:00"}
+    run: |
+      if ! grep -q "native_px_cache" preparation/build_tile_manifest.py; then
+        echo "this checkout still builds the old tile grid: git pull first"; exit 1
+      fi
+      VIEW=$(gfm_hpc config production --hpc)
+      "$PY" - "$VIEW" "$GRID_NEW" <<'EOF'
+      import sys
+      from pathlib import Path
+
+      import yaml
+
+      view = Path(sys.argv[1])
+      cfg = yaml.safe_load(view.read_text(encoding="utf-8"))
+      cfg["tile_grid"]["path"] = sys.argv[2]
+      view.with_name("tile_grid_build.yml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
+      EOF
+      "$PY" preparation/run_preparation.py tile_generation --config "$(dirname "$VIEW")/tile_grid_build.yml"
+
+  - id: tiles_check
+    after: [tiles_build]
+    run: |
+      "$PY" - "$GRID" "$GRID_NEW" <<'EOF'
+      import sys
+
+      import geopandas as gpd
+
+      old, new = (gpd.read_file(p) for p in sys.argv[1:3])
+      print(f"{len(old)} -> {len(new)} tiles; by hop_distance: {new.hop_distance.value_counts().sort_index().to_dict()}")
+      if sorted(new.tile_id) != list(range(len(new))):
+          raise SystemExit("tile_id is not 0..n-1")
+      if not 0.5 * len(old) <= len(new) <= 1.5 * len(old):
+          raise SystemExit("tile count differs from the current grid by more than half")
+      if new.geometry.bounds.maxy.max() > 81 or new.geometry.bounds.miny.min() < -61:
+          raise SystemExit("tiles beyond the latitude limits")
+      EOF
+
+  # A tile id is another tile in the new grid: every per-tile directory of the old one moves aside,
+  # so no old input or result is taken for a new tile's. Delete *.before_rebuild by hand.
+  - id: tiles_swap
+    after: [tiles_check, product_build]
+    destructive: true
+    run: |
+      for d in "$R"/model_outputs "$R"/model_outputs__*; do
+        case "$d" in *.before_rebuild) continue ;; esac
+        if [ -d "$d" ] && [ ! -e "$d.before_rebuild" ]; then mv "$d" "$d.before_rebuild"; fi
+      done
+      if [ -e "$GRID_NEW" ]; then
+        [ -e "$GRID.before_rebuild" ] || mv "$GRID" "$GRID.before_rebuild"
+        mv "$GRID_NEW" "$GRID"
+      elif [ ! -e "$GRID.before_rebuild" ]; then
+        echo "$GRID_NEW is missing"; exit 1
+      fi
+
+  # Levels with the MDT in the DEM's conventions (mdt_correction.convert_conventions); the DEMs, on the
+  # XGM2019e geoid, follow in production_preprocess. England and Wales local input reads these files
+  # too: finish local_rerun first.
+  - id: levels
+    after: [product_swap]
+    destructive: true
+    job: {partition: 16vcpu, cpus_per_task: 16, mem: 120G, time: "1-00:00:00"}
+    run: |
+      [ -s "$R/inputs/XGM2019e_2159/XGM2019e_2159.gfc" ] || { echo "download XGM2019e_2159.gfc first (docs/data.md)"; exit 1; }
+      "$PY" preparation/run_preparation.py boundary_conditions --config "$(gfm_hpc config production --hpc)"
+
+  # 40 jobs of 4 cores.
+  - id: production_preprocess
+    after: [tiles_swap, product_swap, levels]
+    run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
+
+  # ── SFINCS calibration and validation from scratch ──
+  # The old selection, scores and tables (no rasters), for comparison with the new run.
+  - id: keep_tables
+    after: [product_build, tiles_check]
+    run: |
+      for d in "$CAL" "${CAL}_dedup"; do
+        [ -d "$R/$d" ] || continue
+        mkdir -p "$KEEP/$d"
+        for f in "$R/$d"/*.csv "$R/$d"/*.json "$R/$d"/*.txt "$R/$d"/*.yml "$R/$d"/*.gpkg; do
+          if [ -f "$f" ]; then cp -p "$f" "$KEEP/$d/"; fi
+        done
+      done
+      [ -s "$KEEP/$CAL/tile_ids.txt" ]
+
+  # Also removes both variant_selection.json files, so the duration phase cannot read an old one.
+  - id: reset_sfincs
+    after: [keep_tables, product_swap, tiles_swap]
+    destructive: true
+    run: |
+      rm -rf "${R:?}/$CAL" "${R:?}/${CAL}_dedup"
+      rm -rf "${R:?}/figures/sfincs_runs/$CAL" "${R:?}/figures/sfincs_runs/${CAL}_dedup"
+
+  # stage 1 (screening) -> tile selection -> SFINCS and sweep runs -> post jobs
+  - id: sfincs_sweep
+    after: [reset_sfincs, production_preprocess]
+    run: gfm_hpc sfincs stage1 --n-tiles 1500 --stage2-jobs $N_JOBS $SFINCS_POST --submit
+
+  - id: sfincs_duration
+    after: [sfincs_sweep]
+    run: |
+      "$PY" sfincs_tiles/calibration_split.py --config "$R/$CAL/resolved_config.yml" \
+        || echo "WARNING: calibration_split.py failed (balance report only; the duration phase does not read it)"
+      gfm_hpc sfincs rerun --part models --phase duration --n-jobs $N_JOBS $SFINCS_POST --submit

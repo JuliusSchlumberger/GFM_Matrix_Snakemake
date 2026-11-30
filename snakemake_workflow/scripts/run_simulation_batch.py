@@ -3,7 +3,8 @@
 Each triple is a separate run_eikonal_cli.py subprocess; up to --workers run at
 once. Each eikonal solve is single-threaded numba, so N workers on N cpus is not
 oversubscription. A failed triple is logged to --fail-log and does not abort the
-batch.
+batch. Triples that ran out of memory are solved again after the others, one at a
+time with the job's whole memory; only a second failure counts.
 
 --timeout-min: a shared-mount hang on a compute node can block run_eikonal_cli.py's
 first `open(args.config)` indefinitely without raising (so retry_transient_io
@@ -25,10 +26,22 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from eikonal_runner import oom_marker_path  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 
 RUNNER = Path(__file__).resolve().parent / "run_eikonal_cli.py"
+
+# The kernel's out-of-memory killer: SIGKILL as a signal, or as a shell's exit code.
+_KILLED = (-9, 137)
+_TIMED_OUT = "timeout"
+
+
+def ran_out_of_memory(code: int | str, stderr: str) -> bool:
+    """Return True if a solve died of memory (also one refused over a marker set by another triple)."""
+    return code in _KILLED or "TileOutOfMemoryError" in stderr or "MemoryError" in stderr
 
 
 def _run_one(python_exe: str, config_path: str, tile_id: str, rp: str, slr: str, timeout_s: float):
@@ -45,7 +58,7 @@ def _run_one(python_exe: str, config_path: str, tile_id: str, rp: str, slr: str,
     except subprocess.TimeoutExpired as exc:
         elapsed = time.time() - t0
         out = (exc.stdout or b"").decode("utf-8", "replace").strip() if isinstance(exc.stdout, bytes) else (exc.stdout or "").strip()
-        return (tile_id, rp, slr, -1, elapsed, out,
+        return (tile_id, rp, slr, _TIMED_OUT, elapsed, out,
                 f"TIMEOUT after {timeout_s:.0f}s (likely a hung shared-mount read on this node - see module docstring)")
 
 
@@ -74,31 +87,51 @@ def main() -> None:
             triples.append((row[0], row[1], row[2]))
     print(f"{len(triples)} (tile_id, return_period, waterlevel_name) triple(s) in this batch, {args.workers} worker(s)", flush=True)
 
-    n_ok = n_fail = n_timeout = 0
+    n_ok = n_fail = n_timeout = n_done = 0
     timeout_s = args.timeout_min * 60.0
     t_batch0 = time.time()
+
+    def record(result: tuple) -> None:
+        nonlocal n_ok, n_fail, n_timeout, n_done
+        tile_id, rp, slr, code, elapsed, out, err = result
+        n_done += 1
+        status = "OK" if code == 0 else ("TIMEOUT" if code == _TIMED_OUT else "FAIL")
+        if code == 0:
+            n_ok += 1
+        else:
+            n_fail += 1
+            n_timeout += code == _TIMED_OUT
+            if args.fail_log:
+                with open(args.fail_log, "a", encoding="utf-8") as f:
+                    f.write(f"{tile_id} {rp} {slr}\n")
+        last_line = out.splitlines()[-1] if out else ""
+        print(f"[{n_done}/{len(triples)}] [{status}] tile={tile_id} rp={rp} slr={slr} ({elapsed:.0f}s): {last_line}", flush=True)
+        if code != 0:
+            err_line = err.splitlines()[-1] if err else "(empty stderr)"
+            print(f"  stderr: {err_line}", flush=True)
+
+    out_of_memory = []
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = [
             pool.submit(_run_one, args.python, args.config, tile_id, rp, slr, timeout_s)
             for tile_id, rp, slr in triples
         ]
-        for i, fut in enumerate(as_completed(futures), start=1):
-            tile_id, rp, slr, code, elapsed, out, err = fut.result()
-            status = "OK" if code == 0 else ("TIMEOUT" if code == -1 else "FAIL")
-            if code == 0:
-                n_ok += 1
+        for fut in as_completed(futures):
+            result = fut.result()
+            if ran_out_of_memory(result[3], result[6]):
+                out_of_memory.append(result[:3])
+                print(f"  out of memory, to be solved alone: tile={result[0]} rp={result[1]} slr={result[2]}", flush=True)
             else:
-                n_fail += 1
-                if code == -1:
-                    n_timeout += 1
-                if args.fail_log:
-                    with open(args.fail_log, "a", encoding="utf-8") as f:
-                        f.write(f"{tile_id} {rp} {slr}\n")
-            last_line = out.splitlines()[-1] if out else ""
-            print(f"[{i}/{len(triples)}] [{status}] tile={tile_id} rp={rp} slr={slr} ({elapsed:.0f}s): {last_line}", flush=True)
-            if code != 0:
-                err_line = err.splitlines()[-1] if err else "(empty stderr)"
-                print(f"  stderr: {err_line}", flush=True)
+                record(result)
+
+    if out_of_memory:
+        with open(args.config, encoding="utf-8") as f:
+            oom_dir = Path(yaml.safe_load(f)["simulation"]["model_outputs"]) / "oom_tiles"
+        # A marker fails every later solve of its tile; a solve that fails alone sets it again.
+        for tile_id in sorted({t for t, _, _ in out_of_memory}):
+            oom_marker_path(oom_dir, tile_id).unlink(missing_ok=True)
+        for tile_id, rp, slr in sorted(out_of_memory):
+            record(_run_one(args.python, args.config, tile_id, rp, slr, timeout_s))
 
     print(f"\nBatch done in {time.time() - t_batch0:.0f}s: {n_ok} ok, {n_fail} failed "
           f"({n_timeout} of those were timeouts), {len(triples)} total", flush=True)

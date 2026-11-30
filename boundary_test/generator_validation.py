@@ -34,10 +34,8 @@ window (`storm_tide_hydrograph.rp_event_selection`):
   coast_hg         COAST-HG spring tide (RP100 only).
 
 The peak is COAST-RP at that RP. Where every selected GTSM maximum has no positive surge (pure
-spring-tide maxima) the generator falls back to the Gaussian and flags no_surge_shape. At RPs where COAST-RP's TC part exceeds its ETC part the surge is
-the median surge of surge-dominated events (surge share >= TC_SURGE_SHARE) at another quality
-gauge within TC_GAUGE_KM, otherwise a Gaussian of TC_HALF_WIDTH_HR; the scored gauge's own events
-are never used (no circularity). FES2014 is not applied: the version rule fires at no quality
+spring-tide maxima) the generator falls back to the Gaussian and flags no_surge_shape; `tc` marks
+the RPs where COAST-RP's TC part exceeds its ETC part (the generator has no TC shape). FES2014 is not applied: the version rule fires at no quality
 gauge's own FES value in this set beyond Juneau, Skagway and Port Alberni.
 
 Measures per hydrograph and per gauge event, on the hourly +-72 h profile relative to local MSL
@@ -69,7 +67,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.neighbors import BallTree
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -93,13 +90,14 @@ from storm_tide_hydrograph import (  # noqa: E402
     storm_events,
     to_10min,
 )
-from storm_tide_product import EARLY_YEARS, RECORD_START, fit_length, running_mean  # noqa: E402
+from storm_tide_product import (  # noqa: E402
+    EARLY_YEARS, GAUSSIAN_HALF_WIDTH_HR, RECORD_START, kinked, running_mean, smoothed_surge_parts,
+)
 from tide_statistics import spring_high_waters  # noqa: E402
 
 TARGET_RPS = (2, 10, 25, 50, 100)
 BASE_HR, EXTENDED_HR = 72, 120
 CENSORED_SHARE = 0.25
-TC_GAUGE_KM, TC_SURGE_SHARE, TC_HALF_WIDTH_HR = 50.0, 0.5, 8.0
 RANGE_BINS = (0, 1, 2, 4, 20)
 NB24_HR = (21, 28)
 RMSE_HR = 48
@@ -108,7 +106,6 @@ SEASONAL = ("sa", "ssa")
 OVERFLOW_TOL = 0.10
 EXCESS_LEVELS = (0.9, 0.75)
 SMOOTH_HR = 13  # one semidiurnal period: removes the tide-surge interaction ripple of the residual
-EARTH_RADIUS_KM = 6371.0
 VARIANTS = ("generator", "generator_phase", "generator_durations", "generator_smooth", "generator_gauge_peak",
             "hgrapher", "coast_hg")
 
@@ -153,7 +150,7 @@ def _site_task(args) -> tuple[list[dict], dict]:
 
 
 def _score_site(args) -> tuple[list[dict], dict]:
-    record, site, fes_hc, gtsm_hc, mhws, coast, tc_shapes, hg_profile, gauge_ev, gtsm_ev = args
+    record, site, fes_hc, gtsm_hc, mhws, coast, hg_profile, gauge_ev, gtsm_ev = args
     b_re = np.load(record["basis"][0], mmap_mode="r")
     b_im = np.load(record["basis"][1], mmap_mode="r")
     f_re = np.load(FES_CACHE / "basis_re.npy", mmap_mode="r")
@@ -202,20 +199,23 @@ def _score_site(args) -> tuple[list[dict], dict]:
         built, no_surge = {}, False
         for variant, on_max in (("generator", True), ("generator_phase", False), ("generator_durations", None),
                                 ("generator_smooth", True)):
-            if is_tc:
-                shape = tc_shapes if tc_shapes is not None else gaussian_shape(TC_HALF_WIDTH_HR, half_hr)
-                shape = fit_length(shape, len(tide_win))
-            else:
-                try:
-                    windows = surge_win[sel][:, c - half_hr:c + half_hr + 1]
-                    if variant == "generator_smooth":
-                        windows = running_mean(windows, SMOOTH_HR)
-                    shape = (duration_mean_shape(windows) if on_max is None
-                             else median_surge_shape(windows, centre_on_max=on_max))
-                except ValueError:  # every selected maximum is a spring tide with no positive surge
-                    shape = gaussian_shape(TC_HALF_WIDTH_HR, half_hr)
-                    no_surge = True
-            built[variant] = rp_hydrograph(tide_win, shape, target)["level"]
+            negative_m = 0.0
+            try:
+                windows = surge_win[sel][:, c - half_hr:c + half_hr + 1]
+                if variant == "generator_smooth":
+                    shape, negative_m = smoothed_surge_parts(gtsm_surge, centres[sel], half_hr)
+                elif on_max is None:
+                    shape = duration_mean_shape(windows)
+                else:
+                    shape = median_surge_shape(windows, centre_on_max=on_max)
+            except ValueError:  # every selected maximum is a spring tide with no positive surge
+                shape = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, half_hr)
+                no_surge = True
+            h = rp_hydrograph(tide_win + negative_m, shape, target)
+            if variant == "generator_smooth" and kinked(shape, h["amplitude_m"]):
+                shape = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, half_hr)
+                h = rp_hydrograph(tide_win, shape, target)
+            built[variant] = h["level"]
             if variant == "generator" and len(g_sel_early := rp_event_selection(gauge_ev["rp"], rp)):
                 built["generator_gauge_peak"] = rp_hydrograph(tide_win, shape,
                                                               float(np.median(gauge_ev["peak"][g_sel_early])))["level"]
@@ -293,28 +293,6 @@ def _swap_measures(sel, centres, gtsm_tide, surge_win, level_win, c, half_hr, fe
     return {v: pd.DataFrame(m).median().to_dict() for v, m in out.items() if m}
 
 
-def gauge_tc_shapes(ev: pd.DataFrame, prof: np.ndarray, surge: np.ndarray, sites: pd.DataFrame) -> dict:
-    """Per site: the TC surge shape from the nearest other quality gauge within TC_GAUGE_KM, or None."""
-    g = ev[(ev.source == "gesla")]
-    share = g.surge_at_peak_m / g.peak_m
-    keep = (share >= TC_SURGE_SHARE).to_numpy()
-    by_site = {f: np.flatnonzero(keep & (g.file_name == f).to_numpy()) for f in g.file_name[keep].unique()}
-    donors = [f for f in by_site if len(by_site[f]) >= 2 and f in sites.index]
-    out = {}
-    if not donors:
-        return out
-    tree = BallTree(np.radians(sites.loc[donors, ["lat", "lon"]].to_numpy()), metric="haversine")
-    rows = g.index.to_numpy()
-    for f in sites.index:
-        d, i = tree.query(np.radians(sites.loc[[f], ["lat", "lon"]].to_numpy()), k=min(2, len(donors)))
-        for dist, j in zip(d[0] * EARTH_RADIUS_KM, i[0]):
-            donor = donors[j]
-            if donor != f and dist <= TC_GAUGE_KM:
-                out[f] = median_surge_shape(surge[rows[by_site[donor]]].astype(float))
-                break
-    return out
-
-
 def acceptance(scores: pd.DataFrame, sites: pd.DataFrame) -> pd.DataFrame:
     s = scores.assign(range_class=pd.cut(scores.file_name.map(sites.gesla_harm__spring_range_m), RANGE_BINS))
     rows = []
@@ -371,8 +349,7 @@ def main() -> None:
     ex = ex[ex.source == "gesla"].set_index("file_name")
     ev = pd.read_parquet(out / "events.parquet").reset_index(drop=True)
     npz = np.load(out / "event_profiles.npz")
-    prof, surge = npz["profiles"], npz["surge_m"]
-    tc_shapes = gauge_tc_shapes(ev, prof, surge, sites)
+    prof = npz["profiles"]
     tasks = []
     for f in sites.index:
         if f not in pos or f not in ex.index or (f, "fes_gauge") not in tl.index or (f, "gtsm_harm") not in tl.index:
@@ -392,7 +369,7 @@ def main() -> None:
         gauge_ev = {"rp": ev.rp_empirical_yr[g].to_numpy(), "prof": prof[g], "peak": ev.peak_m[g].to_numpy()}
         gtsm_ev = {"rp": ev.rp_empirical_yr[t].to_numpy(), "prof": prof[t]}
         tasks.append((record, {"file_name": f, "gtsm_index": int(pairs.loc[f, "gtsm_index"])}, fes_hc, gtsm_hc, mh,
-                      coast, tc_shapes.get(f), prof[hg[0]].astype(float) if len(hg) else None, gauge_ev, gtsm_ev))
+                      coast, prof[hg[0]].astype(float) if len(hg) else None, gauge_ev, gtsm_ev))
     if args.sample:
         tasks = [tasks[i] for i in np.random.default_rng(0).choice(len(tasks), min(args.sample, len(tasks)),
                                                                     replace=False)]

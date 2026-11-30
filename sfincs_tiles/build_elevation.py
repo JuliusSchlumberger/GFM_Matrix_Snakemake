@@ -27,7 +27,7 @@ RIVER_CODE = 3
 # Storm surge never reaches deeper; deeper bathymetry only shrinks the CFL timestep.
 MIN_BATHYMETRY_M = -10.0
 
-# GEBCO is MDT-corrected into DeltaDTM's GOCO06s frame, where a flat sea is ~0 m; higher
+# GEBCO is MDT-corrected into the corrected DeltaDTM's frame, where a flat sea is ~0 m; higher
 # values are spikes from GEBCO's ~450 m resolution at the DeltaDTM transition.
 MAX_OCEAN_ELEVATION_M = 0.0
 
@@ -111,6 +111,7 @@ def build_combined_elevation(
     mdt_path: Path,
     mdt_variable: str = "mdt",
     mdt_fallback_deg: float = 3.0,
+    convert_mdt: bool = False,
     min_bathymetry_m: float = MIN_BATHYMETRY_M,
     max_ocean_elevation_m: float = MAX_OCEAN_ELEVATION_M,
     lake_river_min_elevation_m: float = LAKE_RIVER_MIN_ELEVATION_M,
@@ -119,8 +120,8 @@ def build_combined_elevation(
     """Return the combined elevation (m) on dem.tif's grid plus diagnostics.
 
     dem.tif is int16 cm (DeltaDTM); mask.tif must be pixel-identical. GEBCO gets the
-    local MDT added (H_GOCO06s = H_MSL + MDT, see mdt.py) so both halves share DeltaDTM's
-    GOCO06s reference, then is clipped to [min_bathymetry_m, max_ocean_elevation_m].
+    local MDT added (H_geoid = H_MSL + MDT, see mdt.py; `convert_mdt` as in the water levels) so both
+    halves share the DEM's reference, then is clipped to [min_bathymetry_m, max_ocean_elevation_m].
     `mdt_fallback_deg` is the search radius (deg) for a valid MDT near the centroid.
     Raises ValueError on a grid mismatch, no ocean cells, or no valid MDT.
     """
@@ -158,7 +159,7 @@ def build_combined_elevation(
 
     # one centroid MDT for the whole tile: MDT varies smoothly over tens of km
     cx, cy = (bounds.left + bounds.right) / 2.0, (bounds.bottom + bounds.top) / 2.0
-    mdt_lookup = mdt_lookup_fn(mdt_path, mdt_variable, mdt_fallback_deg)
+    mdt_lookup = mdt_lookup_fn(mdt_path, mdt_variable, mdt_fallback_deg, convert_mdt)
     mdt_m = mdt_lookup(cx, cy)
     if np.isnan(mdt_m):
         raise ValueError(f"No valid MDT value found within {mdt_fallback_deg} deg of tile centroid ({cx}, {cy})")
@@ -195,7 +196,7 @@ def main() -> None:
     import argparse
 
     _repo_root = Path(__file__).resolve().parent.parent
-    from gfm_config import read_root, resolve_catalog_path
+    from gfm_config import mdt_converted, read_root, resolve_catalog_path
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tile-id", required=True)
@@ -213,6 +214,7 @@ def main() -> None:
 
     combined, info = build_combined_elevation(
         tile_dir / "dem.tif", tile_dir / "mask.tif", gebco_path, mdt_path,
+        convert_mdt=mdt_converted(Path(args.config)),
     )
 
     print(f"MDT applied to GEBCO (ADD): {info['mdt_m']:+.4f} m")

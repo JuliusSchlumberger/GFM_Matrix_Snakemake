@@ -1,0 +1,111 @@
+# England and Wales local input solved again on their existing tile inputs: base flood model and the
+# variants of local_validation.yml, then every score that compares them with the maps or with the
+# global runs. The global runs and all tile inputs stay. Stop local_validation first: the two
+# controllers do not share a budget, and both write these outputs.
+#   python hpc/harness.py run --plan hpc/plans/local_rerun.yml --allow-destructive
+name: local_rerun
+max_cores: 200
+partition_cores: {}
+state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/local_rerun
+cwd: /u/schlumbe/gfm_code
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+  R=$(gfm_hpc config production --hpc --key paths.root)
+  LOCAL="england_local_input wales_local_input"
+  GLOBAL="england_global_input wales_global_input"
+  VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
+  # Only what is missing, so a retried step repeats no finished run or solve.
+  run_missing() { gfm_hpc check-run "$@" 2>/dev/null || gfm_hpc run simulate --resume "$@" --submit; }
+  run_variants() { for v in $VARIANTS; do run_missing --scenario "$1" --variant "$v"; done; }
+  # check-run each scenario, then submit the validation job of the first one (extra args: --only ...).
+  validate_after_check() {
+    local v="$1" own="$2"; shift 2
+    local scenarios=() s
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do scenarios+=("$1"); shift; done
+    [ "${1:-}" = "--" ] && shift
+    for s in "${scenarios[@]}"; do gfm_hpc check-run --scenario "$s" ${v:+--variant "$v"}; done
+    gfm_hpc validate --scenario "$own" ${v:+--variant "$v"} "$@" --submit
+  }
+
+steps:
+  - id: materialize
+    run: |
+      "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS
+
+  # Results, markers, merges, scores and job dirs of the local scenarios and their variants. Each
+  # path must hold the scenario's name; production's model_outputs is never one of them.
+  - id: reset_local
+    after: [materialize]
+    destructive: true
+    run: |
+      PROD_MO=$(gfm_hpc config production --hpc --key simulation.model_outputs)
+      for s in $LOCAL; do
+        for v in "" $VARIANTS; do
+          key() { gfm_hpc config "$s" ${v:+--variant "$v"} --hpc --key "$1"; }
+          MO=$(key simulation.model_outputs)
+          OWN=("$(key postprocessing.merged_outputs)" "$(key validation.output_dir)" "$(key hpc.jobs_dir)")
+          for p in "$MO" "${OWN[@]}"; do
+            case "$p" in *"/$s/"*) ;; *) echo "refusing to clear $p (not $s's own)"; exit 1 ;; esac
+          done
+          [ "$MO" != "$PROD_MO" ] || { echo "refusing to clear production's $MO"; exit 1; }
+          rm -rf "${MO:?}"/*/results "${MO:?}"/oom_tiles "${MO:?}"/skipped_tiles "${MO:?}"/run_timings
+          rm -rf "${OWN[0]:?}" "${OWN[1]:?}" "${OWN[2]:?}"
+        done
+      done
+      rm -rf "${R:?}"/local_vs_global_exposure "${R:?}"/local_vs_global_exposure__*
+
+  # The tile inputs exist, so base and variants need nothing of each other.
+  - id: run_england
+    after: [reset_local]
+    run: run_missing --scenario england_local_input
+
+  - id: run_wales
+    after: [reset_local]
+    run: run_missing --scenario wales_local_input
+
+  - id: variants_wales
+    after: [reset_local]
+    run: run_variants wales_local_input
+
+  - id: variants_england
+    after: [reset_local]
+    run: run_variants england_local_input
+
+  - id: validate_england
+    after: [run_england]
+    run: validate_after_check "" england_local_input england_local_input england_global_input -- --only scores agreement_map
+
+  - id: validate_wales
+    after: [run_wales]
+    run: validate_after_check "" wales_local_input wales_local_input wales_global_input
+
+  - id: validate_variants_england
+    after: [variants_england]
+    run: |
+      for v in $VARIANTS; do
+        validate_after_check "$v" england_local_input england_local_input england_global_input -- --only scores agreement_map
+        validate_after_check "$v" england_global_input england_global_input
+      done
+
+  - id: validate_variants_wales
+    after: [variants_wales]
+    run: |
+      for v in $VARIANTS; do
+        validate_after_check "$v" wales_local_input wales_local_input wales_global_input
+      done
+
+  # Local vs global input, area- and population-weighted (England and Wales).
+  - id: exposure_table
+    after: [validate_england, validate_wales]
+    run: gfm_hpc validate --scenario england_local_input --only exposure_table
+
+  - id: exposure_tables_variants
+    after: [validate_variants_england, validate_variants_wales]
+    run: |
+      for v in $VARIANTS; do
+        gfm_hpc validate --scenario england_local_input --variant "$v" --only exposure_table
+      done

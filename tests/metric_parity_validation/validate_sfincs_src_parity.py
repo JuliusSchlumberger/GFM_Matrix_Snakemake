@@ -109,6 +109,13 @@ def test_mdt_lookup_matches() -> None:
         sf_da = sf_mdt._load_mdt(p, "mdt")
         xr.testing.assert_identical(src_da, sf_da)
         sf_lookup = sf_mdt.mdt_lookup_fn(p, "mdt", fallback_deg=3.0)
+        ds = da.to_dataset()
+        ds["crs"] = ((), 0, {"semi_major_axis": 6378136.3, "inverse_flattening": 298.257})
+        ds.to_netcdf(Path(td) / "mdt_crs.nc")
+        converted = sf_mdt.mdt_lookup_fn(Path(td) / "mdt_crs.nc", "mdt", fallback_deg=3.0, convert=True)
+        # Same shift as the water levels' (prepare_boundary_conditions.run).
+        shift = src_bc.mdt_convention_shift(48.0, reference_potential_m2_s2=src_bc.mdt_reference_potential(ds))
+        assert -0.4 < shift < -0.3 and np.isclose(converted(150.0, 48.0) - sf_lookup(150.0, 48.0), shift)
     pts = [(float(x), float(y)) for x, y in zip(rng.uniform(-180, 180, 400), rng.uniform(-62, 62, 400))]
     pts += [(float(src_da.longitude[c]), float(src_da.latitude[r])) for r, c in ((15, 40), (35, 120), (0, 0))]
     n_nan = n_fallback = 0

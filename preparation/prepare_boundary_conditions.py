@@ -12,9 +12,11 @@ Antarctic stations (lat < coastrp_min_lat) are dropped. SLR fingerprints are
 scaled from IPCC AR6 regional projections (DOI: 10.5281/zenodo.5914710).
 
 MDT (AVISO mdt_cnes_cls22) re-references COAST-RP from local MSL to the
-GOCO06s geoid, matching the DEM's EGM2008 -> GOCO06s correction. It is ADDED:
-H_MSL = H_GOCO06s - MDT (data_catalog_gfm.yml), so H_GOCO06s = H_MSL + MDT.
+geoid, matching the DEM's EGM2008 -> XGM2019e correction. It is ADDED:
+H_MSL = H_geoid - MDT (data_catalog_gfm.yml), so H_geoid = H_MSL + MDT.
 Subtraction is only correct for the opposite (geoid -> MSL, e.g. GEBCO) direction.
+With mdt_correction.convert_conventions the MDT is also brought to the level surface and tide
+system of the corrected DEM (mdt_conventions.mdt_convention_shift).
 
 Ported from notebooks by Natalia Aleksandrova (Deltares).
 """
@@ -30,8 +32,17 @@ import xarray as xr
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from boundaries import STORM_TIDE_SOURCE_MARKER, storm_tide_levels_path, storm_tide_source  # noqa: E402
+from boundaries import (  # noqa: E402
+    MDT_CONVENTION_MARKER,
+    MDT_SHIFT_VARIABLE,
+    STORM_TIDE_SOURCE_MARKER,
+    check_scenario_mdt,
+    mdt_converted,
+    storm_tide_levels_path,
+    storm_tide_source,
+)
 from config_utils import get_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
+from mdt_conventions import mdt_convention_shift, mdt_reference_potential  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +179,7 @@ def compute_mdt_correction(
             "station_x_coordinate": ds_coastrp.station_x_coordinate,
             "station_y_coordinate": ds_coastrp.station_y_coordinate,
         },
-        attrs={"title": "MDT values at COAST-RP station locations (local MSL -> GOCO06s)"},
+        attrs={"title": "MDT values at COAST-RP station locations (local MSL -> geoid, as released)"},
     )
     retry_transient_io(ds_mdt.to_netcdf, out_path)
     logger.info("  MDT-mapped station file saved → %s", out_path)
@@ -389,6 +400,8 @@ def run(config: dict, force: bool = True) -> None:
     if not force and marker.exists() and marker.read_text().strip() != source:
         raise RuntimeError(f"{out_dir} holds {marker.read_text().strip()} levels, the config asks for {source}: "
                            "rerun without --skip-existing")
+    if not force and marker.exists():
+        check_scenario_mdt(out_dir, mdt_converted(config))
     preprocessed_path = proc_dir / ("COAST-RP_preprocessed.nc" if source == "coast_rp"
                                     else "GFM_storm_tide_levels_preprocessed.nc")
     _maybe_delete(preprocessed_path)
@@ -402,7 +415,14 @@ def run(config: dict, force: bool = True) -> None:
         ds_coastrp, mdt_path, mdt_cfg.get("mdt_variable", "mdt"),
         float(mdt_cfg.get("fallback_search_deg", 3.0)), mdt_mapped_path,
     )
-    mdt_arr = ds_mdt["MDT"].values
+    convert = mdt_converted(config)
+    # Stored in either case: MDT itself stays as released, for scenarios that do not convert it.
+    with retry_transient_io(xr.open_dataset, mdt_path) as ds_aviso:
+        potential = mdt_reference_potential(ds_aviso, str(mdt_path))
+    shift = mdt_convention_shift(ds_mdt["station_y_coordinate"].values, reference_potential_m2_s2=potential)
+    mdt_arr = ds_mdt["MDT"].values + (shift if convert else 0.0)
+    logger.info("  MDT conventions %s (shift median %.3f m)", "converted" if convert else "as released",
+                float(np.median(shift)))
 
     # Scenario/confidence in the cache names, so switching either is a cache miss.
     slr_base_path     = proc_dir / f"SLR_base_{slr_projection}_{confidence}_2100.nc"
@@ -419,6 +439,9 @@ def run(config: dict, force: bool = True) -> None:
     ds_mdt.close()
     ds_mdt["SLR_baseline_offset"] = (["stations"], baseline_offset_arr,
                                      {"units": "m", "long_name": "regional SLR from the MDT epoch to 2020"})
+    ds_mdt[MDT_SHIFT_VARIABLE] = (["stations"], shift, {
+        "units": "m", "long_name": "add to MDT: level surface and tide system of the corrected DEM",
+        "applied_to_scenario_files": int(convert)})
     retry_transient_io(ds_mdt.to_netcdf, mdt_mapped_path)
 
     nc_filename_template = wl_cfg["nc_filename_template"]
@@ -429,6 +452,7 @@ def run(config: dict, force: bool = True) -> None:
             f.unlink()
             logger.info("  Deleted %s (force=True)", f.name)
     retry_transient_io(marker.write_text, source)
+    retry_transient_io((out_dir / MDT_CONVENTION_MARKER).write_text, "converted" if convert else "as_released")
     combine_scenarios(
         ds_coastrp, ds_slr, out_dir, return_periods, target_slr_m,
         nc_filename_template, nc_variable_template, mdt_arr=mdt_arr, baseline_offset_arr=baseline_offset_arr,

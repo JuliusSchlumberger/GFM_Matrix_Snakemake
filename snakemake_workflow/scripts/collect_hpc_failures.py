@@ -1,8 +1,8 @@
 """Report every tile/scenario that did not produce a simulated waterdepth on HPC.
 
-job_error rows (from {jobs_dir}/logs/[resume_]wave*_batch_*_failures.txt) need re-running;
-skipped_tiles/*.txt rows (no stations, no upstream flooding, OOM) are deliberate
-results, listed for visibility only.
+job_error rows (from {jobs_dir}/logs/[resume_]wave*_batch_*_failures.txt) and out_of_memory rows
+(oom_tiles/*.txt) need re-running; skipped_tiles/*.txt rows (no stations, no upstream flooding)
+are deliberate results, listed for visibility only.
 
 Usage:
     python collect_hpc_failures.py [--config path/to/config.yml] [--out report.csv]
@@ -17,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config_utils import load_config  # noqa: E402
 
-_OOM_MARKERS = ("MemoryError", "tile too large")
 _NO_STATIONS_MARKER = "no water level boundary stations"
 _NO_UPSTREAM_MARKER = "no non-zero water level found"
 
@@ -27,8 +26,6 @@ def _classify_skip_reason(reason: str) -> str:
         return "no_boundary_stations"
     if _NO_UPSTREAM_MARKER in reason:
         return "no_upstream_flooding"
-    if any(marker in reason for marker in _OOM_MARKERS):
-        return "oom_too_large"
     return "skipped_other"
 
 
@@ -76,6 +73,13 @@ def collect_skipped_tiles(skipped_dir: Path) -> list[dict]:
     return rows
 
 
+def collect_oom_tiles(oom_dir: Path) -> list[dict]:
+    """Collect the markers of tiles whose solve ran out of memory (which fails without output)."""
+    return [{"category": "out_of_memory", "tile_id": marker.stem, "return_period": "", "waterlevel_name": "",
+             "detail": marker.read_text(encoding="utf-8-sig").strip(), "source": f"{oom_dir.name}/{marker.name}"}
+            for marker in sorted(oom_dir.glob("*.txt"))]
+
+
 def main() -> None:
     """Write the failure report CSV and print per-category counts."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -89,7 +93,8 @@ def main() -> None:
     jobs_dir = Path(config["hpc"]["jobs_dir"])
     out_path = Path(args.out) if args.out else jobs_dir / "failure_report.csv"
 
-    rows = collect_job_errors(jobs_dir) + collect_skipped_tiles(model_outputs / "skipped_tiles")
+    rows = (collect_job_errors(jobs_dir) + collect_oom_tiles(model_outputs / "oom_tiles")
+            + collect_skipped_tiles(model_outputs / "skipped_tiles"))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", newline="", encoding="utf-8") as f:
@@ -105,11 +110,9 @@ def main() -> None:
     print("By category:")
     for category, n in sorted(counts.items()):
         print(f"  {category:22s} {n}")
-    if counts.get("job_error", 0):
-        print(
-            f"\n{counts['job_error']} job_error row(s) need investigating and re-running "
-            "(retry with run_eikonal_cli.py directly - see docs/hpc.md)."
-        )
+    n_rerun = counts.get("job_error", 0) + counts.get("out_of_memory", 0)
+    if n_rerun:
+        print(f"\n{n_rerun} row(s) need re-running: gfm_hpc.py run simulate --resume (docs/hpc.md).")
 
 
 if __name__ == "__main__":

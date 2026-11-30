@@ -10,6 +10,7 @@ exposure is handled by each domain's own boundary forcing), 2 connected componen
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from collections import deque
@@ -27,7 +28,7 @@ from shapely.geometry import box
 from config_utils import retry_transient_io
 from tiles import _clamp_window, _coord_str, _degree_tiles_for_bbox, _open_mask_tile
 
-_DEG_TO_NATIVE_PX = 3600.0  # DeltaDTM 1 arcsec, independent of latitude
+_DEG_TO_NATIVE_PX = 3600.0  # DeltaDTM 1 arcsec; fallback when no indexed tile covers a latitude row
 _KM_PER_DEG = 111.32
 _M_PER_DEG = 111_320.0  # equatorial approximation, matches tiles.py
 
@@ -219,9 +220,17 @@ def _first_interior_gap(mask_1d: np.ndarray, min_len: int) -> tuple[int, int] | 
     return None
 
 
-def load_raw_tile_index(mask_dir: Path) -> gpd.GeoDataFrame:
-    """Load the Phase 0 tile index with a 0..n-1 index."""
-    return build_tile_index(mask_dir).reset_index(drop=True)
+def load_raw_tile_index(mask_dir: Path, lat_min_deg: int, lat_max_deg: int) -> gpd.GeoDataFrame:
+    """Load the Phase 0 tile index within the latitude limits, with a 0..n-1 index.
+
+    Limits are whole degrees: base tiles are kept or dropped whole. Dropped before the
+    connectivity graph, so no kept domain depends on a dropped one.
+    """
+    if lat_min_deg != int(lat_min_deg) or lat_max_deg != int(lat_max_deg) or lat_min_deg >= lat_max_deg:
+        raise ValueError(f"tile latitude limits must be increasing whole degrees, got {lat_min_deg}, {lat_max_deg}")
+    tiles = build_tile_index(mask_dir)
+    in_range = (tiles["lat"] >= lat_min_deg) & (tiles["lat"] + 1 <= lat_max_deg)
+    return tiles[in_range].reset_index(drop=True)
 
 
 def build_connectivity_graph(
@@ -302,9 +311,40 @@ class Domain:
     component_id: int = -1
 
 
-def _native_cells(bbox: tuple[float, float, float, float]) -> float:
+def _native_pixel_size_deg(lat_row: int, mask_index: dict, cache: dict[int, tuple[float, float]]) -> tuple[float, float]:
+    """Native (x, y) pixel size in degrees at `lat_row`, read from an indexed DeltaDTM tile.
+
+    DeltaDTM's longitude resolution coarsens with latitude while the latitude resolution
+    stays 1 arcsec (`tiles.py` `_mosaic_mask_for_trim`: 1.5 arcsec at 50-60 deg, up to 5 at
+    80-85 deg); falls back to the equatorial 1 arcsec size if no tile is indexed at that row.
+    """
+    if lat_row in cache:
+        return cache[lat_row]
+    px = None
+    for lon in range(-180, 180):
+        path = mask_index.get(_coord_str(lat_row, lon))
+        if path is None:
+            continue
+        with _open_mask_tile(path) as src:
+            px = (abs(src.transform.a), abs(src.transform.e))
+        break
+    if px is None:
+        px = (1.0 / _DEG_TO_NATIVE_PX, 1.0 / _DEG_TO_NATIVE_PX)
+    cache[lat_row] = px
+    return px
+
+
+def _native_cells(
+    bbox: tuple[float, float, float, float], mask_index: dict, native_px_cache: dict[int, tuple[float, float]],
+) -> float:
+    """Estimate the bbox's native (~30 m) cell count from each latitude row's real pixel size."""
     minx, miny, maxx, maxy = bbox
-    return (maxx - minx) * _DEG_TO_NATIVE_PX * (maxy - miny) * _DEG_TO_NATIVE_PX
+    total = 0.0
+    for lat_row in range(math.floor(miny), math.ceil(maxy)):
+        row_miny, row_maxy = max(miny, lat_row), min(maxy, lat_row + 1)
+        px_x_deg, px_y_deg = _native_pixel_size_deg(lat_row, mask_index, native_px_cache)
+        total += (maxx - minx) / px_x_deg * (row_maxy - row_miny) / px_y_deg
+    return total
 
 
 def bbox_to_polygon(bbox: tuple[float, float, float, float]):
@@ -316,6 +356,7 @@ def split_component_to_budget(
     cluster_bbox: tuple[float, float, float, float],
     mask_index: dict, dem_index: dict, cfg: ConnectivityConfig,
     depth: int = 0, max_depth: int = 25, member_coords: set[str] | None = None,
+    native_px_cache: dict[int, tuple[float, float]] | None = None,
 ) -> list[Domain]:
     """Recursively split one component's bbox into domains under `cfg.budget_cells`.
 
@@ -324,6 +365,8 @@ def split_component_to_budget(
     >= `cfg.min_split_gap_coarse_cells` over a forced cut with `cfg.overlap_target_km`
     overlap. Always pass `member_coords` in production (see `_mosaic_nearest_coarse`).
     """
+    if native_px_cache is None:
+        native_px_cache = {}
     result = _mosaic_nearest_coarse(
         cluster_bbox, mask_index, dem_index, cfg.coarse_resolution_m, allowed_coords=member_coords,
     )
@@ -335,12 +378,16 @@ def split_component_to_budget(
     is_nodata_or_water = is_water | ~dem_valid
     keep = ~is_nodata_or_water
 
-    return _split_window(keep, transform, 0, keep.shape[0] - 1, 0, keep.shape[1] - 1, cfg, depth, max_depth)
+    return _split_window(
+        keep, transform, 0, keep.shape[0] - 1, 0, keep.shape[1] - 1, cfg, depth, max_depth,
+        mask_index, native_px_cache,
+    )
 
 
 def _split_window(
     keep: np.ndarray, transform, row0: int, row1: int, col0: int, col1: int,
     cfg: ConnectivityConfig, depth: int, max_depth: int,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]],
 ) -> list[Domain]:
     sub = keep[row0:row1 + 1, col0:col1 + 1]
     if not sub.any():
@@ -352,7 +399,7 @@ def _split_window(
     c0, c1 = col0 + int(cols.min()), col0 + int(cols.max())
 
     bbox = window_bounds(Window(c0, r0, c1 - c0 + 1, r1 - r0 + 1), transform)
-    native_cells = _native_cells(bbox)
+    native_cells = _native_cells(bbox, mask_index, native_px_cache)
 
     if native_cells <= cfg.budget_cells or depth >= max_depth:
         leaf_reason = "no_split_needed" if depth == 0 else "n/a_leaf"  # overwritten by the parent call below
@@ -362,8 +409,10 @@ def _split_window(
     row_gap = _first_interior_gap(not_kept.all(axis=1), cfg.min_split_gap_coarse_cells)
     if row_gap is not None:
         mid = r0 + (row_gap[0] + row_gap[1]) // 2
-        top = _split_window(keep, transform, r0, mid, c0, c1, cfg, depth + 1, max_depth)
-        bottom = _split_window(keep, transform, mid + 1, r1, c0, c1, cfg, depth + 1, max_depth)
+        top = _split_window(keep, transform, r0, mid, c0, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache)
+        bottom = _split_window(
+            keep, transform, mid + 1, r1, c0, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
+        )
         for d in top + bottom:
             if d.split_reason == "n/a_leaf":
                 d.split_reason = "natural_gap"
@@ -372,8 +421,10 @@ def _split_window(
     col_gap = _first_interior_gap(not_kept.all(axis=0), cfg.min_split_gap_coarse_cells)
     if col_gap is not None:
         mid = c0 + (col_gap[0] + col_gap[1]) // 2
-        left = _split_window(keep, transform, r0, r1, c0, mid, cfg, depth + 1, max_depth)
-        right = _split_window(keep, transform, r0, r1, mid + 1, c1, cfg, depth + 1, max_depth)
+        left = _split_window(keep, transform, r0, r1, c0, mid, cfg, depth + 1, max_depth, mask_index, native_px_cache)
+        right = _split_window(
+            keep, transform, r0, r1, mid + 1, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
+        )
         for d in left + right:
             if d.split_reason == "n/a_leaf":
                 d.split_reason = "natural_gap"
@@ -386,13 +437,25 @@ def _split_window(
 
     if height >= width:
         mid = r0 + height // 2
-        top = _split_window(keep, transform, r0, min(mid + overlap_coarse_cells, r1), c0, c1, cfg, depth + 1, max_depth)
-        bottom = _split_window(keep, transform, max(mid - overlap_coarse_cells, r0), r1, c0, c1, cfg, depth + 1, max_depth)
+        top = _split_window(
+            keep, transform, r0, min(mid + overlap_coarse_cells, r1), c0, c1, cfg, depth + 1, max_depth,
+            mask_index, native_px_cache,
+        )
+        bottom = _split_window(
+            keep, transform, max(mid - overlap_coarse_cells, r0), r1, c0, c1, cfg, depth + 1, max_depth,
+            mask_index, native_px_cache,
+        )
         pieces = top + bottom
     else:
         mid = c0 + width // 2
-        left = _split_window(keep, transform, r0, r1, c0, min(mid + overlap_coarse_cells, c1), cfg, depth + 1, max_depth)
-        right = _split_window(keep, transform, r0, r1, max(mid - overlap_coarse_cells, c0), c1, cfg, depth + 1, max_depth)
+        left = _split_window(
+            keep, transform, r0, r1, c0, min(mid + overlap_coarse_cells, c1), cfg, depth + 1, max_depth,
+            mask_index, native_px_cache,
+        )
+        right = _split_window(
+            keep, transform, r0, r1, max(mid - overlap_coarse_cells, c0), c1, cfg, depth + 1, max_depth,
+            mask_index, native_px_cache,
+        )
         pieces = left + right
     for d in pieces:
         if d.split_reason == "n/a_leaf":
@@ -414,6 +477,7 @@ def _bbox_distance(a, b):
 
 def _merge_small_domains_tiered_one_component(
     working: list[Domain], min_size_cells: float, preferred_ceiling: float, hard_ceiling: float,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]],
 ) -> list[Domain]:
     excluded: set[int] = set()
     while True:
@@ -426,19 +490,29 @@ def _merge_small_domains_tiered_one_component(
             excluded.add(i)
             continue
 
-        preferred = [j for j in others if _native_cells(_union_bbox(working[i].bbox, working[j].bbox)) <= preferred_ceiling]
+        preferred = [
+            j for j in others
+            if _native_cells(_union_bbox(working[i].bbox, working[j].bbox), mask_index, native_px_cache) <= preferred_ceiling
+        ]
         if preferred:
             j = min(preferred, key=lambda k: _bbox_distance(working[i].bbox, working[k].bbox))
         else:
-            under_hard = [j for j in others if _native_cells(_union_bbox(working[i].bbox, working[j].bbox)) <= hard_ceiling]
+            under_hard = [
+                j for j in others
+                if _native_cells(_union_bbox(working[i].bbox, working[j].bbox), mask_index, native_px_cache) <= hard_ceiling
+            ]
             if not under_hard:
                 excluded.add(i)
                 continue
-            j = min(under_hard, key=lambda k: _native_cells(_union_bbox(working[i].bbox, working[k].bbox)))
+            j = min(
+                under_hard,
+                key=lambda k: _native_cells(_union_bbox(working[i].bbox, working[k].bbox), mask_index, native_px_cache),
+            )
 
         merged_bbox = _union_bbox(working[i].bbox, working[j].bbox)
         new_domain = Domain(
-            bbox=merged_bbox, split_reason="merged", approx_native_cells=_native_cells(merged_bbox),
+            bbox=merged_bbox, split_reason="merged",
+            approx_native_cells=_native_cells(merged_bbox, mask_index, native_px_cache),
             component_id=working[i].component_id,
         )
         keep_idx = [k for k in range(len(working)) if k not in (i, j)]
@@ -449,6 +523,7 @@ def _merge_small_domains_tiered_one_component(
 
 def merge_small_domains_tiered(
     domains: list[Domain], min_size_cells: float, preferred_ceiling: float, hard_ceiling: float,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None,
 ) -> list[Domain]:
     """Merge domains below `min_size_cells` within each component, two-tier by size.
 
@@ -456,6 +531,8 @@ def merge_small_domains_tiered(
     neighbour giving the smallest union <= `hard_ceiling`. Merging per component
     avoids an O(n^2) loop over all domains worldwide.
     """
+    if native_px_cache is None:
+        native_px_cache = {}
     by_component: dict[int, list[Domain]] = {}
     for d in domains:
         by_component.setdefault(d.component_id, []).append(d)
@@ -465,7 +542,9 @@ def merge_small_domains_tiered(
     result: list[Domain] = []
     for progress_i, (component_id, group) in enumerate(sorted(by_component.items(), key=lambda kv: -len(kv[1]))):
         n_before = len(group)
-        merged_group = _merge_small_domains_tiered_one_component(group, min_size_cells, preferred_ceiling, hard_ceiling)
+        merged_group = _merge_small_domains_tiered_one_component(
+            group, min_size_cells, preferred_ceiling, hard_ceiling, mask_index, native_px_cache,
+        )
         result.extend(merged_group)
         if n_before >= 10 or (progress_i + 1) % 100 == 0 or (progress_i + 1) == len(by_component):
             print(
@@ -562,6 +641,7 @@ def compute_hop_distances(
 
 def pad_hop0_domains_bbox(
     domains: list[Domain], hop: list[int | None], buffer_km: float, hard_ceiling_cells: float,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None,
 ) -> tuple[list[Domain], int]:
     """Pad hop=0 domains by `buffer_km` per side unless that exceeds `hard_ceiling_cells`.
 
@@ -569,6 +649,8 @@ def pad_hop0_domains_bbox(
     an ocean margin, and padding cannot change hop distance. Returns
     ``(domains, n_capped)``, `n_capped` = hop=0 domains left unpadded.
     """
+    if native_px_cache is None:
+        native_px_cache = {}
     buffer_deg = buffer_km / _KM_PER_DEG
     n_capped = 0
     padded: list[Domain] = []
@@ -578,10 +660,11 @@ def pad_hop0_domains_bbox(
             continue
         minx, miny, maxx, maxy = d.bbox
         candidate_bbox = (minx - buffer_deg, miny - buffer_deg, maxx + buffer_deg, maxy + buffer_deg)
-        if _native_cells(candidate_bbox) <= hard_ceiling_cells:
+        candidate_cells = _native_cells(candidate_bbox, mask_index, native_px_cache)
+        if candidate_cells <= hard_ceiling_cells:
             padded.append(Domain(
                 bbox=candidate_bbox, split_reason=d.split_reason,
-                approx_native_cells=_native_cells(candidate_bbox), component_id=d.component_id,
+                approx_native_cells=candidate_cells, component_id=d.component_id,
             ))
         else:
             n_capped += 1

@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import get_data_catalog, load_config  # noqa: E402
-from rasters import extract_dem, extract_dem_mask, save_raster  # noqa: E402
+from rasters import extract_dem, extract_dem_mask, save_raster, tag_vertical_datum  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retry_io import retry_transient_io  # noqa: E402
@@ -52,6 +52,7 @@ def regenerate_dem_mask(tile_id: str, root: Path, base_dir_name: str, config: di
 
     raster_config = config["raster_format"]
     save_raster(dem, tile_inputs_dir / "dem.tif", raster_config, dtype="int16")
+    tag_vertical_datum(tile_inputs_dir / "dem.tif", "egm2008")
     save_raster(mask, tile_inputs_dir / "mask.tif", raster_config)
     print(f"Regenerated {tile_inputs_dir / 'dem.tif'} and {tile_inputs_dir / 'mask.tif'} "
           f"using current extract_dem/extract_dem_mask logic")

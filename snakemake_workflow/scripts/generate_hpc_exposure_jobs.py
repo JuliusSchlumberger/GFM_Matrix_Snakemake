@@ -42,7 +42,8 @@ def _add(chain: JobChain, p: dict, name: str, body: list[str], after: list[str],
     lines = [f'cd "{p["code_root"]}"']
     if stage:
         lines.append(f'stage_configfile_locally "{p["config"]}" LOCAL_CONFIGFILE || exit 1')
-    chain.add(name, "exposure", lines + body, after=after, local_dir=p["local_dir"], linux_dir=p["linux_dir"],
+    # needs_success: a batch with missing inputs or parts would be aggregated without an error.
+    chain.add(name, "exposure", lines + body, after=after, needs_success=True, local_dir=p["local_dir"], linux_dir=p["linux_dir"],
               helpers=("stage_config",) if stage else ())
     return name
 

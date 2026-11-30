@@ -20,9 +20,8 @@ sys.path.insert(0, str(_HERE.parent / "src"))
 from gfm_config import read_root  # noqa: E402
 from generate_calibration_jobs import DEFAULT_CONFIG, _chain, _hpc_view, _slurm_hours, _submit  # noqa: E402
 
-# Hours on the forcing time axis, storm peak at 74.5. "control" is build_sfincs_tile's default;
-# 2.5 and 146.5 are the ends of the storm-tide product's series (peak -/+ 72 h).
-WINDOWS_HR = {"control": (40.0, 110.0), "late_end": (40.0, 146.5), "early_start": (2.5, 110.0), "full": (2.5, 146.5)}
+# Hours from the storm peak; "full" is the whole series of the +-72 h stations.
+WINDOWS_HR = {"control": (-34.5, 35.5), "late_end": (-34.5, 72.0), "early_start": (-72.0, 35.5), "full": (-72.0, 72.0)}
 # Five large tiles whose flooding grows most in the last 6 h of the 70 h run, two others that still
 # grow, three that do not.
 DEFAULT_TILES = ("970", "1041", "932", "2213", "1148", "1005", "599", "849", "1475", "1820")

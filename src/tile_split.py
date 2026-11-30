@@ -13,6 +13,8 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import rasterio
+from rasterio.crs import CRS
+from rasterio.warp import transform_bounds
 from rasterio.windows import from_bounds
 from shapely.geometry import Polygon, box
 
@@ -49,20 +51,24 @@ def build_split_candidates(
     return {"lat": (south, north), "lon": (west, east)}
 
 
-def count_land_pixels(mask_path: str | Path, bounds: tuple[float, float, float, float]) -> int:
-    """Count land/lake/river pixels (mask in {0, 2, 3}) within `bounds`.
+def count_land_pixels(mask_path: str | Path, bounds: tuple[float, float, float, float], bounds_crs="EPSG:4326") -> int:
+    """Count land/lake/river pixels (mask in {0, 2, 3}) within `bounds` (in `bounds_crs`).
 
     Out-of-raster reads count as ocean.
     """
     minx, miny, maxx, maxy = bounds
     with retry_transient_io(rasterio.open, mask_path) as src:
+        if src.crs is None:
+            raise ValueError(f"{mask_path} has no CRS")
+        if src.crs != CRS.from_user_input(bounds_crs):
+            minx, miny, maxx, maxy = transform_bounds(bounds_crs, src.crs, minx, miny, maxx, maxy)
         window = from_bounds(minx, miny, maxx, maxy, src.transform)
         data = src.read(1, window=window, boundless=True, fill_value=1)
     return int(np.isin(data, [0, 2, 3]).sum())
 
 
 def choose_split(
-    geom: Polygon, mask_path: str | Path, fraction: float,
+    geom: Polygon, mask_path: str | Path, fraction: float, geom_crs="EPSG:4326",
 ) -> tuple[str, Polygon, Polygon]:
     """Pick the split axis that best balances land between halves.
 
@@ -72,7 +78,7 @@ def choose_split(
     """
     candidates = build_split_candidates(geom, fraction)
     scored: dict[str, tuple[int, int]] = {
-        axis: (count_land_pixels(mask_path, a.bounds), count_land_pixels(mask_path, b.bounds))
+        axis: (count_land_pixels(mask_path, a.bounds, geom_crs), count_land_pixels(mask_path, b.bounds, geom_crs))
         for axis, (a, b) in candidates.items()
     }
 
@@ -115,7 +121,7 @@ def split_tile(
             f"before the eikonal solve could OOM on tile {tile_id})"
         )
 
-    _axis, half_a, half_b = choose_split(row.geometry, mask_path, fraction)
+    _axis, half_a, half_b = choose_split(row.geometry, mask_path, fraction, tile_grid.crs)
     next_id = int(tile_grid["tile_id"].max()) + 1
     child_a_id, child_b_id = next_id, next_id + 1
 

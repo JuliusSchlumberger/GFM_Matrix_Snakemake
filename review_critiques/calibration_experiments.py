@@ -54,7 +54,6 @@ B_T_REF_S = 12 * 3600.0
 EXT_B_FSF = [6.0, 7.5]
 EXT_T_REF_H = [6.0, 24.0]
 EXT_B_UNIFORM_M_PER_KM = [0.1, 0.15]
-HYDRO_WINDOW_HR = (40.0, 110.0)  # build_sfincs_tile.TRUNCATE_WINDOW_HR_DEFAULT
 SOLVER = dict(ocean_code=1, river_code=3, obstacle_coupling=True, max_outer_iterations=4,
               outer_convergence_pct=0.01, max_rounds=40, waterlevel_epsilon_m=0.03)
 MAP_TILES_DOWNSAMPLE = 3
@@ -75,19 +74,16 @@ def load_tile(tile_id: str) -> dict:
             sfincs[sfincs == src.nodata] = np.nan
     score = (mask == rcm.LAND_CODE) & active_on_subgrid(sfincs_dir, dem.shape, transform)
     cell_m2 = abs(transform.a * transform.e - transform.b * transform.d)
-    hydro = pd.read_csv(sfincs_dir / "corrected_hydrographs.csv")
-    hydro = hydro[(hydro.elapsed_hr >= HYDRO_WINDOW_HR[0]) & (hydro.elapsed_hr <= HYDRO_WINDOW_HR[1])]
-    points = gpd.read_file(sfincs_dir / "matched_boundary_points.gpkg").to_crs("EPSG:4326")
+    lonlat, series, dt_s = rcm.sfincs_hydrographs(sfincs_dir)
     to_utm = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
-    px, py = to_utm.transform(points.geometry.x.to_numpy(), points.geometry.y.to_numpy())
+    px, py = to_utm.transform(lonlat[:, 0], lonlat[:, 1])
     prow, pcol = rasterio.transform.rowcol(transform, px, py)
-    series = [hydro[str(i)].to_numpy() for i in range(len(points))]
     return dict(tile_id=tile_id, dem=solver_dem, mask=solver_mask, friction=base_friction, transform=transform,
                 seeds=seeds, sfincs=sfincs, score=score, cell_m2=cell_m2, crs=crs,
                 cell_m=float(np.hypot(transform.a, transform.d)),
-                weight=np.full(dem.shape, cell_m2 / 1e6), series=series,
+                weight=np.full(dem.shape, cell_m2 / 1e6), series=list(series),
                 point_tree=cKDTree(np.column_stack([prow, pcol])),
-                dt_s=float(np.median(np.diff(hydro.elapsed_hr))) * 3600.0)
+                dt_s=dt_s)
 
 
 def solve(t: dict, friction: np.ndarray) -> np.ndarray:

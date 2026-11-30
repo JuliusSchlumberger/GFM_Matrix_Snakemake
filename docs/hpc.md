@@ -58,7 +58,7 @@ Run `preparation/run_preparation.py` (or `gfm_hpc.py product`) before the first 
 python hpc/gfm_hpc.py run preprocess --scenario NAME [--preprocess-only | --fuse] [--submit]
 python hpc/gfm_hpc.py run simulate|postprocess|exposure --scenario NAME [--resume] [--submit]
 python hpc/gfm_hpc.py run flood-totals --scenario NAME [--submit]
-python hpc/gfm_hpc.py product [--submit]
+python hpc/gfm_hpc.py product [--build-dir DIR] [--submit]
 python hpc/gfm_hpc.py studies sweep|obstacle --source landcover [uniform] [--extra-args '...'] [--submit]
 python hpc/gfm_hpc.py studies wet-tiles|figures --source landcover [uniform] [--submit]
 python hpc/gfm_hpc.py sfincs stage1|stage2|post|rerun [...] [--submit]
@@ -121,7 +121,9 @@ Each solve in a simulation job is stopped after `hpc.solve_timeout_min` (default
 ## Logs, failures and resume
 
 A job named `<name>` logs to `<jobs_dir>/logs/<name>_%j.out` / `.err` (the exposure jobs under `<jobs_dir>/exposure/logs/`).
-A failed `(tile, return_period, waterlevel_name)` does not abort its batch; it is appended to `<jobs_dir>/logs/<job>_failures.txt`.
+A failed `(tile, return_period, waterlevel_name)` does not abort its batch; it is appended to `<jobs_dir>/logs/<job>_failures.txt` and its job ends FAILED.
+A solve that runs out of memory is repeated at the end of its job, alone; only a second failure counts.
+Later waves still run (a tile whose neighbour is missing fails), but nothing is merged until every waterdepth exists: the job after the last wave checks it (`check-run --waterdepths`) and fails otherwise. Postprocessing and exposure jobs start only after the phase before them succeeded (`afterok`, cancelled when it did not).
 Valid `return_period` and `waterlevel_name` values: [running.md](running.md#scenario-names).
 A hop-1 job whose neighbour output is missing fails without writing output; a neighbour without flooding in the overlap gives a real all-zero result.
 
@@ -129,7 +131,7 @@ A hop-1 job whose neighbour output is missing fails without writing output; a ne
 python hpc/gfm_hpc.py failures --scenario NAME        # <jobs_dir>/failure_report.csv
 ```
 
-`job_error` rows need a rerun; `no_boundary_stations`, `no_upstream_flooding` and `oom_too_large` rows are deliberate results.
+`job_error` and `out_of_memory` rows need a rerun; `no_boundary_stations` and `no_upstream_flooding` rows are deliberate results.
 `run simulate --resume` batches only the missing outputs (`resume_wave*`); `run postprocess --resume` and `run exposure --resume` likewise per phase and per exposure batch.
 Cancel the original dispatch's remaining jobs first (named after their batch, `wave{H}_batch_{id}`):
 
@@ -202,7 +204,7 @@ python hpc/gfm_hpc.py check-run --scenario wales_local_input [--variant eikonal_
 python hpc/gfm_hpc.py validate --scenario wales_local_input [--variant eikonal_uniform] [--only scores] [--submit]
 ```
 
-`hpc/plans/local_validation.yml` runs England, Wales and SF Bay with local and global input, base and three variants, through these checks to the scores and the local-vs-global exposure table. `hpc/plans/sf_bay_navd88.yml` runs SF Bay with DEM and levels in NAVD88, forced by the storm-tide product and by the CoSMoS shoreline levels.
+`hpc/plans/local_validation.yml` runs England, Wales and SF Bay with local and global input, base and three variants, through these checks to the scores and the local-vs-global exposure table. `hpc/plans/sf_bay_local.yml` runs SF Bay's local input (DEM in NAVD88, CoSMoS shoreline levels).
 
 ## One core budget for several runs
 
@@ -217,10 +219,13 @@ tmux new -s harness
 python hpc/harness.py run --plan hpc/plans/smoke.yml --poll-s 10   # once per cluster: a few minutes
 python hpc/harness.py run --plan hpc/plans/<plan>.yml [--allow-destructive] [--only a,b]
 python hpc/harness.py status --plan hpc/plans/<plan>.yml           # from another shell
-python hpc/harness.py retry|mark-done --plan ... <step>             # after a failed or interrupted step
+python hpc/harness.py retry --plan ... [<step>]                     # this step, or every failed or interrupted one
+python hpc/harness.py mark-done --plan ... <step>                   # accept a failed step as it is
 ```
 
+`hpc/plans/sfincs_rerun.yml` rebuilds the storm-tide product (`product --build-dir`) and the tile grid, swaps in the hydrographs and the grid, moves the old grid's tile directories to `*.before_rebuild`, preprocesses the production tiles and runs the SFINCS calibration from scratch on up to 200 cores.
 `hpc/plans/hydrax_rerun.yml` lists in its header the `--only` selection for running only the eikonal solver studies.
 
 State (step states, queued jobs, logs) lives in the plan's `state_dir`, so a stopped controller resumes where it was; a launcher step whose command was still running when the controller stopped comes back as `interrupted` (retry or mark-done it); one whose command had ended keeps waiting on its jobs. `status` counts each step's jobs since the step last started, with earlier attempts as `(previous runs: ...)`.
+A step with a failed job has failed: the log lists its failed jobs, its dependants do not start, independent steps go on, and `run` ends with exit 1. `retry` and `mark-done` work while `run` is going.
 A job asking for more cores than the budget is refused (`TOO_BIG`), and one with an `afterok` on a failed job is never submitted (`DEP_NEVER`).

@@ -1,6 +1,6 @@
 """Pin the MDT (Mean Dynamic Topography) sign in the SFINCS elevation and forcing.
 
-Elevation: H_GOCO06s = H_MSL (GEBCO) + MDT. Forcing: mdt_offset =
+Elevation: H_geoid = H_MSL (GEBCO) + MDT. Forcing: mdt_offset =
 boundary_value_m - hydrograph_max_m (COAST-RP levels carry MDT, raw COAST-HG
 does not). A flipped sign doubles the error yet still looks plausible.
 """

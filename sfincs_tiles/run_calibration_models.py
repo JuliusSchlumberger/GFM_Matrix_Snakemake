@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from concurrent.futures import as_completed
+from datetime import datetime
 from pathlib import Path
 
 import geopandas as gpd
@@ -139,7 +141,6 @@ def _jsonable(o):
     return o
 
 
-HYDRO_WINDOW_HR = (40.0, 110.0)  # build_sfincs_tile.TRUNCATE_WINDOW_HR_DEFAULT: the simulated window
 PHASES = ("sweep", "duration")
 BATHTUBS = ("bathtub", "bathtub_connected", "bathtub_connected_cap")
 
@@ -171,10 +172,25 @@ def parse_run(spec: str) -> tuple[str, float | None, float | None]:
     return name, values[0], values[1]
 
 
+def simulated_hours(sfincs_inp: Path) -> float:
+    """Return the hours between tstart and tstop of a SFINCS input file."""
+    found = dict(re.findall(r"^(tstart|tstop)\s*=\s*(\d{8} \d{6})\s*$", sfincs_inp.read_text(), flags=re.M))
+    start, stop = (datetime.strptime(found[k], "%Y%m%d %H%M%S") for k in ("tstart", "tstop"))
+    return (stop - start).total_seconds() / 3600.0
+
+
 def sfincs_hydrographs(sfincs_dir: Path) -> tuple[np.ndarray, np.ndarray, float]:
-    """Return the SFINCS run's boundary hydrographs: (station lonlat, series m, dt s)."""
+    """Return the SFINCS run's boundary hydrographs: (station lonlat, series m, dt s).
+
+    Raises ValueError where they do not span SFINCS's simulated time: the corrections then
+    would not see the event SFINCS saw.
+    """
     hydro = pd.read_csv(sfincs_dir / "corrected_hydrographs.csv")
-    hydro = hydro[(hydro.elapsed_hr >= HYDRO_WINDOW_HR[0]) & (hydro.elapsed_hr <= HYDRO_WINDOW_HR[1])]
+    span_hr = float(hydro.elapsed_hr.iloc[-1] - hydro.elapsed_hr.iloc[0])
+    simulated_hr = simulated_hours(sfincs_dir / "sfincs.inp")
+    if abs(span_hr - simulated_hr) > 0.01:
+        raise ValueError(f"{sfincs_dir}: hydrographs span {span_hr:g} h, SFINCS simulates {simulated_hr:g} h; "
+                         "rebuild the SFINCS model (build_sfincs_tile.py)")
     points = gpd.read_file(sfincs_dir / "matched_boundary_points.gpkg").to_crs("EPSG:4326")
     series = np.vstack([hydro[str(i)].to_numpy(dtype=np.float64) for i in range(len(points))])
     return (np.column_stack([points.geometry.x, points.geometry.y]), series,

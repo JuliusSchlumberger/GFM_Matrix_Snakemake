@@ -1,4 +1,4 @@
-"""Test correction C: inflow budget over the coastal rings and the access-order fill."""
+"""Test correction C: storage budget of a patch's water balance and the access-order fill."""
 
 import sys
 from pathlib import Path
@@ -11,7 +11,7 @@ from scipy import ndimage
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from event_volume import VolumeCap, inflow_volume  # noqa: E402
+from event_volume import VolumeCap  # noqa: E402
 from flood_model import apply_volume_cap, flood_depth_dense  # noqa: E402
 
 DT = 600.0
@@ -39,11 +39,77 @@ def _sea_left(shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
     return sources, np.where(sources, 1.5, -np.inf)
 
 
-def test_inflow_is_velocity_times_head_times_width_and_zero_above_the_peak() -> None:
-    shape_rel = (_hydrograph(2.0) - 2.0)[None, :]
-    v = inflow_volume(np.array([1.5]), np.array([0.5]), shape_rel, DT, CELL, 1.0)
-    assert np.isclose(v[0], CELL * np.clip(1.0 + shape_rel[0], 0, None).sum() * DT)
-    assert inflow_volume(np.array([1.5]), np.array([1.6]), shape_rel, DT, CELL, 1.0)[0] == 0.0
+def _budget(series: np.ndarray, depth: np.ndarray, ground: np.ndarray, seed_m: float = 1.5, **kw) -> float:
+    sources = np.zeros(depth.shape, dtype=bool)
+    sources[:, 0] = True
+    labels, n = ndimage.label((depth > 0) & ~sources, structure=np.ones((3, 3), bool))
+    assert n == 1
+    return _cap(series, n_rings=1, **kw).budgets(ground + depth, labels, n, ground, sources, np.where(sources, seed_m, -np.inf),
+                                                 TRANSFORM, CELL, CELL)[0][1]
+
+
+def _flat(length: int, ground_m: float, level_m: float = 1.5) -> tuple[np.ndarray, np.ndarray]:
+    depth = np.full((5, length), level_m - ground_m)
+    depth[:, 0] = 0.0
+    return depth, np.full(depth.shape, ground_m)
+
+
+def _tides(n: int) -> np.ndarray:
+    return np.cos(2 * np.pi * np.arange(0, n * 12.4, DT / 3600.0) / 12.4)  # high water first, 1 m amplitude
+
+
+def test_unfilled_patch_stores_velocity_times_head_times_width() -> None:
+    depth, ground = _flat(5000, 0.5)
+    h = _hydrograph(2.0)
+    inflow = 5 * CELL * np.clip(1.5 + h - 2.0 - 0.5, 0, None).sum() * DT * 0.01
+    stored = _budget(h, depth, ground, velocity_m_s=0.01)
+    assert 0.8 * inflow < stored < inflow * (1 + 1e-9)
+    assert np.isclose(_budget(h, depth, ground, velocity_m_s=0.02), 2 * stored, rtol=0.1)
+
+
+def test_ground_above_the_peak_lets_nothing_in() -> None:
+    depth, ground = _flat(60, 0.5)
+    ground[:, 1] = 1.6
+    assert _budget(_hydrograph(6.0), depth, ground) == 0.0
+
+
+def test_budget_is_the_peak_storage_where_the_patch_fills() -> None:
+    depth, ground = _flat(20, 0.5)
+    assert np.isclose(_budget(_hydrograph(12.0), depth, ground), depth.sum() * CELL**2)
+
+
+def test_repeated_tides_do_not_pile_up_like_their_gross_inflow() -> None:
+    tides = _tides(6)
+    depth, ground = _flat(200, 0.0, 1.0)
+    one, six = (_budget(_tides(k), depth, ground, seed_m=1.0, velocity_m_s=0.2) for k in (1, 6))
+    gross = 5 * CELL * np.clip(tides, 0, None).sum() * DT * 0.2
+    assert 0 < one <= six < 0.3 * gross < depth.sum() * CELL**2
+
+
+def test_low_land_empties_with_the_tide_though_the_sea_stays_above_it() -> None:
+    depth, ground = _flat(1000, -2.0, 1.0)
+    gross = 5 * CELL * (_tides(6) + 2.0).sum() * DT * 0.5
+    full = depth.sum() * CELL**2
+    stored = _budget(_tides(6), depth, ground, seed_m=1.0, velocity_m_s=0.5)
+    assert gross > 2 * full  # the gross inflow would not limit the patch
+    assert stored < full
+
+
+def test_no_data_steps_neither_fill_nor_drain() -> None:
+    h = _hydrograph(4.0)
+    depth, ground = _flat(5000, 0.5)
+    padded = np.concatenate([np.full(200, -np.inf), h, np.full(200, -np.inf)])
+    assert _budget(padded, depth, ground) == _budget(h, depth, ground)
+
+
+def test_a_patch_the_sea_fills_is_not_capped_where_the_seed_level_varies() -> None:
+    sources = np.zeros((40, 30), dtype=bool)
+    sources[:, 0] = True
+    level = np.tile(np.linspace(1.0, 2.0, 40)[:, None], (1, 30))
+    depth = np.where(sources, 0.0, level)
+    out, (rec,) = _cap(_hydrograph(12.0)).apply(depth, level, np.zeros(level.shape), sources,
+                                                np.where(sources, level, -np.inf), TRANSFORM, CELL, CELL)
+    assert not rec["capped"] and np.array_equal(out, depth)
 
 
 def test_budget_is_set_by_the_narrowest_ring() -> None:
@@ -57,9 +123,9 @@ def test_budget_is_set_by_the_narrowest_ring() -> None:
     patch = (depth > 0) & ~sources
     labels, n = ndimage.label(patch, structure=np.ones((3, 3), bool))
     assert n == 1
-    budget, limiting = _cap(_hydrograph(2.0)).budgets(patch, labels, n, ground, sources, seed_level, TRANSFORM, CELL, CELL)
+    budget, limiting = _cap(_hydrograph(2.0), velocity_m_s=0.001).budgets(ground + depth, labels, n, ground, sources, seed_level, TRANSFORM, CELL, CELL)
     assert limiting[1] == 3  # the gap is three cells inland
-    assert budget[1] < 21 * 1.0 * CELL * (1.5 + _hydrograph(2.0) - 2.0).clip(0).sum() * DT / 10
+    assert budget[1] < 21 * 0.001 * CELL * (1.5 + _hydrograph(2.0) - 2.0).clip(0).sum() * DT / 10
 
 
 def test_level_order_keeps_the_least_attenuated_cells_within_the_budget() -> None:
@@ -71,7 +137,7 @@ def test_level_order_keeps_the_least_attenuated_cells_within_the_budget() -> Non
                                                       TRANSFORM, CELL, CELL)
     (patch,) = rec
     kept = out > 0
-    assert patch["capped"] and patch["kept_m3"] <= patch["inflow_m3"]
+    assert patch["capped"] and patch["kept_m3"] <= patch["budget_m3"]
     assert kept[:, 1].all() and not kept[:, -1].any()      # dries from the far, low end
     assert np.array_equal(out[kept], depth[kept])          # kept cells keep their depth
 
@@ -81,11 +147,11 @@ def test_storm_volume_and_inflow_width_follow_the_cell_width_and_height() -> Non
     depth = np.tile(np.linspace(1.5, 0.2, 60), (5, 1))
     depth[sources] = 0.0
     ground = np.zeros_like(depth)
-    cap = _cap(_hydrograph(0.5), n_rings=1, velocity_m_s=0.05)
+    cap = _cap(_hydrograph(0.5), n_rings=1, velocity_m_s=0.001)
     _, (square,) = cap.apply(depth, ground + depth, ground, sources, seed_level, TRANSFORM, CELL, CELL)
     _, (narrow,) = cap.apply(depth, ground + depth, ground, sources, seed_level, TRANSFORM, CELL / 2, CELL)
     assert np.isclose(narrow["model_m3"], square["model_m3"] / 2)
-    assert np.isclose(narrow["inflow_m3"], square["inflow_m3"] / np.sqrt(2))
+    assert np.isclose(narrow["budget_m3"], square["budget_m3"] / np.sqrt(2))
 
 
 def test_distance_order_fills_a_flat_level_from_the_coast_and_drops_disconnected_cells() -> None:

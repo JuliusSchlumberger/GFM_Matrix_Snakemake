@@ -39,7 +39,7 @@ def add_flood_totals_job(chain: JobChain, linux_config: dict, after: list[str]) 
         "",
         'echo "=== run_analysis.py --only-plots (flood totals already done above) ==="',
         '"$GFM_PY" analysis/run_analysis.py --config "$LOCAL_CONFIGFILE" --only-plots --skip-flood-totals',
-    ], after=after, helpers=("stage_config",))
+    ], after=after, needs_success=True, helpers=("stage_config",))
     return NAME
 
 

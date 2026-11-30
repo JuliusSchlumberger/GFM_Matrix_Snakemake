@@ -3,8 +3,10 @@
 import sys
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
@@ -128,3 +130,18 @@ def test_window_test_pools_counts_over_tiles_with_every_window() -> None:
     out = pooled_scores(pd.DataFrame(rows))
     assert len(out) == 4  # runs without a parameter are kept
     assert np.allclose(out["CSI"], 8 / 12) and np.allclose(out["CSI_pop"], 80 / 100)
+
+
+def test_corrections_need_hydrographs_spanning_the_simulated_time(tmp_path) -> None:
+    import run_calibration_models as rcm
+    hours = np.arange(0.0, 144.0 + 1e-9, 1.0)
+    pd.DataFrame({"elapsed_hr": hours, "0": np.sin(hours)}).to_csv(tmp_path / "corrected_hydrographs.csv", index=False)
+    gpd.GeoDataFrame({"kind": ["coast"]}, geometry=gpd.points_from_xy([10.0], [50.0]), crs="EPSG:4326").to_file(
+        tmp_path / "matched_boundary_points.gpkg")
+    inp = "tref                 = 20260101 000000\ntstart               = 20260101 000000\ntstop                = {}\n"
+    (tmp_path / "sfincs.inp").write_text(inp.format("20260107 000000"))
+    _, series, dt_s = rcm.sfincs_hydrographs(tmp_path)
+    assert series.shape == (1, 145) and dt_s == 3600.0
+    (tmp_path / "sfincs.inp").write_text(inp.format("20260103 220000"))  # the 70 h of another build
+    with pytest.raises(ValueError, match="span 144 h, SFINCS simulates 70 h"):
+        rcm.sfincs_hydrographs(tmp_path)

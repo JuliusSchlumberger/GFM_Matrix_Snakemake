@@ -156,8 +156,8 @@ def missing_paths(paths, limit: int = 5) -> tuple[int, list[str]]:
 class JobChain:
     """Job scripts plus the submit script and `<submit>.jobs.json` that queue them in order.
 
-    Every dependency is afterany: a failed job only fails what reads its output, which a resume
-    picks up.
+    A job waits for the ones in `after` to end (afterany: a failed job only fails what reads its
+    output), or, with `needs_success`, to succeed (afterok: cancelled when one of them fails).
     """
 
     def __init__(self, hpc_cfg: dict, local_dir: Path, linux_dir: str):
@@ -166,8 +166,8 @@ class JobChain:
         self.linux_dir = linux_dir
         self.jobs: list[dict] = []
 
-    def add(self, name: str, profile: str, body: list[str], *, after: list[str] = (), filename: str | None = None,
-            local_dir: Path | None = None, linux_dir: str | None = None, log_dir: str | None = None,
+    def add(self, name: str, profile: str, body: list[str], *, after: list[str] = (), needs_success: bool = False,
+            filename: str | None = None, local_dir: Path | None = None, linux_dir: str | None = None, log_dir: str | None = None,
             **job_kw) -> str:
         """Write job `name` and queue it after the jobs named in `after`; return its Linux path."""
         local_dir = Path(local_dir or self.local_dir)
@@ -175,17 +175,18 @@ class JobChain:
         filename = filename or f"{name}.sbatch"
         lines, res = job_lines(self.hpc_cfg, profile, name, body, log_dir or f"{linux_dir}/logs", **job_kw)
         (local_dir / filename).write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8", newline="\n")
-        return self.add_existing(name, f"{linux_dir}/{filename}", after=after, profile=profile, resources=res)
+        return self.add_existing(name, f"{linux_dir}/{filename}", after=after, needs_success=needs_success,
+                                 profile=profile, resources=res)
 
-    def add_existing(self, name: str, linux_script: str, *, after: list[str] = (), profile: str | None = None,
-                     resources: dict | None = None) -> str:
+    def add_existing(self, name: str, linux_script: str, *, after: list[str] = (), needs_success: bool = False,
+                     profile: str | None = None, resources: dict | None = None) -> str:
         """Queue an already written script (resubmitted unchanged)."""
         known = {j["name"] for j in self.jobs}
         unknown = [a for a in after if a not in known]
         if unknown:
             raise ValueError(f"job {name} waits for unknown job(s) {unknown}")
         self.jobs.append({"name": name, "script": linux_script, "profile": profile, "after": list(after),
-                          **{k: (resources or {}).get(k) for k in PROFILE_FIELDS}})
+                          "needs_success": needs_success, **{k: (resources or {}).get(k) for k in PROFILE_FIELDS}})
         return linux_script
 
     def names(self, prefix: str = "") -> list[str]:
@@ -196,7 +197,10 @@ class JobChain:
         var = {j["name"]: f"J{i}" for i, j in enumerate(self.jobs)}
         lines = ["#!/bin/bash", "set -euo pipefail", "", *(prelude or [])]
         for j in self.jobs:
-            dep = f" --dependency=afterany:{':'.join('$' + var[a] for a in j['after'])}" if j["after"] else ""
+            dep = ""
+            if j["after"]:
+                kind = "--kill-on-invalid-dep=yes --dependency=afterok" if j["needs_success"] else "--dependency=afterany"
+                dep = f" {kind}:{':'.join('$' + var[a] for a in j['after'])}"
             v = var[j["name"]]
             lines += [f'{v}=$(sbatch --parsable{dep} "{j["script"]}")', f"{v}=${{{v}%%;*}}",
                       f'echo "submitted {j["name"]} -> job ${v}"']

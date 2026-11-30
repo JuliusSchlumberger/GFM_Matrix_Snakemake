@@ -1,6 +1,6 @@
 """Cover vertical_datum's datum-bridge registry and nodata/sign handling on synthetic grids.
 
-No pyshtools / <data_root> dependency: compute_single_geoid_grid and the real
+No <data_root> dependency: compute_single_geoid_grid and the real
 OSGM15/GOCO06s sign convention are instead confirmed empirically against PROJ's
 own registered ETRS89->ODN transform (see TODO.md, Section 3 verification notes).
 """
@@ -198,6 +198,76 @@ def test_points_outside_hybrid_coverage_raises() -> None:
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
     print()
+
+
+def test_mdt_shift_matches_the_published_constants() -> None:
+    from mdt_conventions import ellipsoid_potential, mdt_convention_shift
+
+    assert abs(ellipsoid_potential(6378137.0, 298.257223563) - 62_636_851.71) < 0.05  # WGS84's published U0
+    topex = ellipsoid_potential(6378136.3, 298.257)
+    assert abs(topex - 62_636_858.57) < 0.02
+    lat = np.array([0.0, 35.2644, 90.0])
+    shift = mdt_convention_shift(lat, reference_potential_m2_s2=topex, target_tide_system="zero_tide")
+    assert np.allclose(shift, [-0.195, -0.294, -0.4925], atol=0.002)  # no tide term at sin^2 = 1/3
+    free = mdt_convention_shift(lat, reference_potential_m2_s2=topex)
+    # Ekman (1989): mean minus tide free = 1.3 (9.9 - 29.6 sin^2) cm
+    assert np.allclose(free - shift[1], 0.013 * (9.9 - 29.6 * np.sin(np.radians(lat)) ** 2), atol=0.004)
+    same = mdt_convention_shift(lat, reference_potential_m2_s2=62_636_855.69, tide_system="tide_free")
+    assert np.allclose(same, 0.0)
+    with pytest.raises(ValueError, match="tide system"):
+        mdt_convention_shift(lat, reference_potential_m2_s2=topex, tide_system="mean")
+
+
+def test_mdt_without_a_stated_ellipsoid_is_refused(tmp_path) -> None:
+    import xarray as xr
+    from mdt_conventions import mdt_reference_potential
+
+    with pytest.raises(KeyError, match="reference ellipsoid"):
+        mdt_reference_potential(xr.Dataset({"mdt": ("x", [0.1])}), "mdt.nc")
+
+
+def _gfc(path: Path, tide_system: str, terms: dict[tuple[int, int], tuple[float, float]]) -> Path:
+    rows = [f"gfc {n} {m} {c:.16e} {s:.16e} 0.0 0.0" for (n, m), (c, s) in sorted({(0, 0): (1.0, 0.0), **terms}.items())]
+    path.write_text("\n".join([
+        "product_type gravity_field", "modelname test", "earth_gravity_constant 3.986004415e14", "radius 6378136.3",
+        "max_degree 4", "errors no", "norm fully_normalized", f"tide_system {tide_system}", "end_of_head", *rows]) + "\n")
+    return path
+
+
+def test_geoid_offset_is_the_shape_difference_on_the_ellipsoid(tmp_path) -> None:
+    pytest.importorskip("pyshtools")
+    from vertical_datum import C20_TIDE_FREE_MINUS_ZERO, compute_geoid_offset_grid
+
+    every = {(n, m): (0.0, 0.0) for n in range(1, 5) for m in range(n + 1)}
+    egm = _gfc(tmp_path / "egm.gfc", "tide_free", {**every, (2, 0): (1e-7 + C20_TIDE_FREE_MINUS_ZERO, 0.0),
+                                                   (3, 2): (2e-8, -3e-8)})
+    target = _gfc(tmp_path / "t.gfc", "zero_tide", {**every, (2, 0): (1e-7, 0.0)})
+    offset, transform, crs = compute_geoid_offset_grid(target, egm, step_deg=5.0)
+    assert offset.shape == (36, 72) and crs == "EPSG:4326"
+    # degree 2 differs by the tide system only and cancels; degree 3, order 2 is left:
+    # N = (GM / (r g)) (a / r)^3 P32(sin phi') (C cos 2 lon + S sin 2 lon), phi' geocentric
+    lon = np.radians(transform.c + transform.a * (np.arange(72) + 0.5))
+    lat = np.radians(transform.f + transform.e * (np.arange(36) + 0.5))
+    e2 = (2 - 1 / 298.257223563) / 298.257223563
+    nu = 6378137.0 / np.sqrt(1 - e2 * np.sin(lat) ** 2)
+    x, z = nu * np.cos(lat), nu * (1 - e2) * np.sin(lat)
+    r, t = np.hypot(x, z), z / np.hypot(x, z)
+    p32 = np.sqrt(2 * 7 * 1 / 120) * 15 * t * (1 - t**2)
+    g = 9.7803253359 * (1 + 0.00193185265241 * np.sin(lat) ** 2) / np.sqrt(1 - e2 * np.sin(lat) ** 2)
+    expected = (3.986004415e14 / (r * g) * (6378136.3 / r) ** 3 * p32)[:, None] * (2e-8 * np.cos(2 * lon) - 3e-8 * np.sin(2 * lon))
+    assert np.abs(expected).max() > 0.1
+    assert np.allclose(offset, expected, atol=1e-5)
+    with pytest.raises(ValueError, match="cannot hold degree"):
+        compute_geoid_offset_grid(target, egm, step_deg=60.0)
+
+
+def test_unknown_tide_system_is_refused(tmp_path) -> None:
+    pytest.importorskip("pyshtools")
+    from vertical_datum import compute_geoid_offset_grid
+
+    good = _gfc(tmp_path / "a.gfc", "tide_free", {(2, 0): (1e-7, 0.0)})
+    with pytest.raises(ValueError, match="tide system"):
+        compute_geoid_offset_grid(_gfc(tmp_path / "b.gfc", "mean_tide", {(2, 0): (1e-7, 0.0)}), good, step_deg=10.0)
 
 
 def main() -> None:

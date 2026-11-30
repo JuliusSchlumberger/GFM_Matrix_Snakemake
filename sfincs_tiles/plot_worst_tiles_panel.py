@@ -205,7 +205,7 @@ def main() -> None:
     parser.add_argument("--n-panel-tiles", type=int, default=6, help="tiles in the panel")
     parser.add_argument("--min-eikonal-only-km2", type=float, default=50.0,
                         help="EA-bathtub-over-predicting panel: the EA-bathtub-only area itself must be at least this")
-    parser.add_argument("--min-union-km2", type=float, default=50.0,
+    parser.add_argument("--min-union-km2", type=float, default=10.0,
                          help="minimum matched+EA-bathtub-only+SFINCS-only area (CSI's own denominator) "
                               "for a tile to be eligible")
     parser.add_argument("--raster-base-dir-name", default=None,

@@ -12,7 +12,7 @@ inputs and what depends on them alone: FES2022 decompressed, tide bases, GTSM se
 stations (1950-1978 and 1979-2024 stores) and gauges, GESLA records, FES constants and MHWS at
 the stations, the coastline nodes and their FES constants; deterministic, kept across runs. Into
 boundary_conditions.storm_tide_product_dir (~3 GB):
-  gauges/       gauge table (ratio, class, tidal MHWS), TC donor shapes, the tide-correction
+  gauges/       gauge table (ratio, class, tidal MHWS), the tide-correction
                 gauges (tide_gauges.parquet: short harmonic fits of every coastal GESLA site) and
                 which of them reach each station and node through water (tide_links_*.npz)
   stations.csv, shape_profiles.parquet (GPD profile likelihood per station, for the pooled
@@ -132,13 +132,9 @@ def gauge_table(cfg: dict, paths: _Paths, coast_rp: Path, gtsm_lonlat: np.ndarra
              for k, (f, g) in enumerate(zip(pairs.file_name, pairs.gtsm_index)) if extremes[k]]
     ratios = stp.gauge_ratios(sites, paths.records, paths.gtsm_gauges, (h_re, h_im), workers)
     table = pairs.set_index("file_name").join(ratios)
-    logger.info("TC donor shapes")
-    donors, shapes = stp.tc_donors(pairs, hc_gauge, paths.records, (h_re, h_im), workers)
-    donors.to_parquet(paths.gauges / "tc_donors.parquet")
-    np.save(paths.gauges / "tc_donor_shapes.npy", shapes)
     table.to_parquet(out)
-    logger.info("%d gauges, %d with a ratio (%d calibrate), %d TC donors", len(table),
-                int(table.ratio_fes.notna().sum()), int((table.calibrate & table.ratio_fes.notna()).sum()), len(donors))
+    logger.info("%d gauges, %d with a ratio (%d calibrate)", len(table), int(table.ratio_fes.notna().sum()),
+                int((table.calibrate & table.ratio_fes.notna()).sum()))
     return table
 
 
@@ -320,9 +316,8 @@ def run(config: dict, force: bool = True) -> None:
     coast_rp = Path(catalog.get_source("coast_rp").path)
     land_path = Path(catalog.get_source("land_polygons").path)
     if force:
-        for p in [paths.gauges / n for n in ("gauges.parquet", "gauge_constants.npz", "tc_donors.parquet",
-                                             "tc_donor_shapes.npy", "tide_gauges.parquet", "tide_links_stations.npz",
-                                             "tide_links_nodes.npz")] + [
+        for p in [paths.gauges / n for n in ("gauges.parquet", "gauge_constants.npz", "tide_gauges.parquet",
+                                             "tide_links_stations.npz", "tide_links_nodes.npz")] + [
                 paths.stations, paths.shape_profiles, paths.tc_shifts, paths.tc_shift_gauges, paths.levels, paths.hydrographs, paths.info,
                 paths.surge_models, paths.node_levels, paths.coastline_nodes,
                 paths.root / PRODUCT_LEVELS_FILENAME, paths.root / PRODUCT_HYDROGRAPHS_FILENAME]:
@@ -356,8 +351,6 @@ def run(config: dict, force: bool = True) -> None:
     covariate = stp.ratio_covariate(gauges)
     tc_levels = stp.coast_rp_levels(coast_rp.parent / "COAST-RP_TC.nc")
     tc_levels = tc_levels[np.isfinite(tc_levels).all(axis=1)]
-    donors = pd.read_parquet(paths.gauges / "tc_donors.parquet")
-    tc_shapes = stp.station_tc_shapes(stations, donors, np.load(paths.gauges / "tc_donor_shapes.npy"))
     coast = stp.coast_rp_levels(coast_rp).to_numpy()
     has_tc = stations.station_id.isin(tc_levels.index).to_numpy()
     logger.info("Cyclone mask and basins of the %d stations with a COAST-RP TC part", int(has_tc.sum()))
@@ -370,7 +363,7 @@ def run(config: dict, force: bool = True) -> None:
         f = atlas["tide_factor"][k]
         item = {"station": st, "gtsm_index": int(s.gtsm_index), "atlas": a, "coast_rp": coast[k],
                 "hc": atlas["hc"][a][k] * f, "mhws_m": float(atlas["mhws"][a][k] * f),
-                "r_idw": float(ratios.r_idw.iloc[k]), "r_covariate": covariate, "tc": None, "tc_shape": tc_shapes.get(st)}
+                "r_idw": float(ratios.r_idw.iloc[k]), "r_covariate": covariate, "tc": None}
         if has_tc[k]:
             item.update({"tc": tc_levels.loc[s.station_id].to_numpy(), "tc_hours": mask_hours.get(st)})
         todo.append(item)

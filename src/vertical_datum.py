@@ -1,19 +1,16 @@
-"""Vertical datum correction to GOCO06s, for the DeltaDTM DEM and local DEM sources.
+"""Vertical datum of the DEMs: DeltaDTM to the XGM2019e geoid, national datums to GOCO06s.
 
-DeltaDTM (Pronk et al. 2024) is referenced to EGM2008; the AVISO MDT
-(`mdt_cnes_cls22`) used for water levels is relative to GOCO06s. A pure
-geoid-to-geoid shift avoids extrapolating MDT across land. EGM2008 is truncated
-to GOCO06s's max spherical-harmonic degree; the offset N_EGM2008 - N_GOCO06s (m)
-is ADDED to valid DEM pixels. No MDT term is applied here. Method ported from
-GCFM_UU 05a_get_elevation.py. The global offset is computed once and cached;
-per-tile resampling is valid because the field is smooth at arc-second scale.
+DeltaDTM (Pronk et al. 2024) is referenced to EGM2008. The offset N_EGM2008 - N_XGM2019e (m) is
+ADDED to its valid pixels: XGM2019e (Zingerle et al. 2020) combines the satellite model GOCO06s, which
+the AVISO MDT of the water levels counts from, with surface gravity at the short wavelengths, where
+GOCO06s alone (above degree ~200) is noise the filtered MDT does not contain. The offset changes the
+geoid's shape only: level surface and tide system stay EGM2008's, to which
+`mdt_conventions.mdt_convention_shift` converts the MDT. It is computed once, cached as a raster and
+resampled per tile (docs/methods_01 §4).
 
-A local DEM source referenced to a national datum (not EGM2008) needs its own
-bridge to GOCO06s instead of this EGM2008 offset - see `DATUM_BRIDGES` and
-`compute_vertical_datum_offset`. GOCO06s (d/o 300, ~67 km half-wavelength)
-lacks the short-wavelength signal present in national hybrid geoid models
-(OSGM15, GEOID18): decimetre-to-~1 m discrepancies in the resulting bridged
-height are an expected property of the target geoid, not a bug.
+A local DEM source referenced to a national datum (not EGM2008) has its own bridge - see
+`DATUM_BRIDGES` and `compute_vertical_datum_offset`. The hybrid bridges lead to GOCO06s' own absolute
+geoid, not to the global levels' reference: `rasters.check_vertical_datum` refuses such a DEM with them.
 
 `navd88_geoid18`'s "hybrid grid" (NAD83(2011)+NAVD88 height -> ITRF2014, GEOID18
 plus the mandatory NAD83(2011)->ITRF2014 Helmert shift) is not a downloaded
@@ -34,6 +31,12 @@ from rasterio.fill import fillnodata
 from rasterio.warp import reproject
 
 from config_utils import retry_transient_io
+from mdt_conventions import GM_M3_S2, LOVE_NUMBER_K2
+
+EGM2008_RADIUS_M = 6378136.3
+WGS84_A_M, WGS84_F = 6378137.0, 1.0 / 298.257223563
+C20_TIDE_FREE_MINUS_ZERO = 1.39119e-8 * LOVE_NUMBER_K2  # Rapp (1989), in Hughes & Bingham (2008) §4.1
+GEOID_OFFSET_STEP_DEG = 0.05  # below the half wavelength (0.082 deg) of degree 2190
 
 
 def compute_single_geoid_grid(
@@ -100,25 +103,82 @@ def compute_single_geoid_grid(
     return values, transform, "EPSG:4326"
 
 
-def compute_geoid_offset_grid(
-    goco06s_gfc: str | Path, egm2008_gfc: str | Path,
-) -> tuple[np.ndarray, Affine, str]:
-    """Compute the global geoid offset N_EGM2008 - N_GOCO06s in metres.
+def _tide_system(gfc_path: str | Path) -> str:
+    with retry_transient_io(open, gfc_path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if line.startswith("tide_system"):
+                return line.split()[1]
+            if line.startswith("end_of_head"):
+                break
+    raise ValueError(f"{gfc_path} states no tide_system")
 
-    Inputs are ICGEM .gfc files. Returns `(offset, transform, crs)`: a north-up
-    float32 grid, lon -180..180, at GOCO06s's native resolution.
+
+def _tide_free_coefficients(gfc_path: str | Path, lmax: int, gm: float, r0: float) -> np.ndarray:
+    # 4-pi normalised (2, lmax + 1, lmax + 1), rescaled to (gm, r0), tide free.
+    import pyshtools as pysh
+
+    coeffs = retry_transient_io(pysh.SHGravCoeffs.from_file, str(gfc_path), format="icgem")
+    c = coeffs.pad(lmax).to_array(normalization="4pi", csphase=1)
+    c = c * (coeffs.gm / gm) * (coeffs.r0 / r0) ** np.arange(lmax + 1)[None, :, None]
+    system = _tide_system(gfc_path)
+    if system == "zero_tide":
+        c[0, 2, 0] += C20_TIDE_FREE_MINUS_ZERO
+    elif system != "tide_free":
+        raise ValueError(f"{gfc_path}: tide system {system!r} is neither tide_free nor zero_tide")
+    return c
+
+
+def compute_geoid_offset_grid(
+    target_gfc: str | Path, egm2008_gfc: str | Path, step_deg: float = GEOID_OFFSET_STEP_DEG,
+) -> tuple[np.ndarray, Affine, str]:
+    """Compute the global geoid offset N_EGM2008 - N_target in metres.
+
+    Inputs are ICGEM .gfc files. Both models are taken tide free, to the target's maximum degree
+    and above the same level surface, so the offset is their difference in shape only (degree 2
+    up). Evaluated on the WGS84 ellipsoid at geodetic cell centres (Bruns' formula). Returns
+    `(offset, transform, crs)`: a north-up float32 grid, lon -180..180. The default step and degree
+    2190 take several minutes.
     """
-    grid_goco, transform, crs = compute_single_geoid_grid(goco06s_gfc)
-    grid_egm, _, _ = compute_single_geoid_grid(egm2008_gfc, lmax=_lmax_of(goco06s_gfc))
-    offset = (grid_egm - grid_goco).astype(np.float32)
-    return offset, transform, crs
+    import pyshtools as pysh
+    from rasterio.transform import from_origin
+
+    lmax = _lmax_of(target_gfc)
+    n_lon, n_lat = round(360.0 / step_deg), round(180.0 / step_deg)
+    if lmax > n_lon // 2:
+        raise ValueError(f"{step_deg} deg cells cannot hold degree {lmax}")
+    gm, r0 = GM_M3_S2, EGM2008_RADIUS_M
+    diff = _tide_free_coefficients(egm2008_gfc, lmax, gm, r0) - _tide_free_coefficients(target_gfc, lmax, gm, r0)
+    diff[:, :2, :] = 0.0
+    degree, order = np.tril_indices(lmax + 1)  # PlmBar's packing
+    cos_c, sin_c = diff[0][degree, order], diff[1][degree, order]
+    phase = np.exp(1j * np.arange(lmax + 1) * np.radians(-180.0 + step_deg / 2.0))
+    e2 = WGS84_F * (2.0 - WGS84_F)
+    offset = np.empty((n_lat, n_lon), dtype=np.float32)
+    for i in range(n_lat):
+        lat = np.radians(90.0 - step_deg * (i + 0.5))
+        s2 = np.sin(lat) ** 2
+        prime_vertical = WGS84_A_M / np.sqrt(1.0 - e2 * s2)
+        z = prime_vertical * (1.0 - e2) * np.sin(lat)
+        r = np.hypot(prime_vertical * np.cos(lat), z)
+        legendre = pysh.legendre.PlmBar(lmax, z / r) * ((r0 / r) ** np.arange(lmax + 1))[degree]
+        spectrum = np.zeros(n_lon // 2 + 1, dtype=complex)
+        spectrum[: lmax + 1] = phase * (np.bincount(order, cos_c * legendre, lmax + 1)
+                                        - 1j * np.bincount(order, sin_c * legendre, lmax + 1)) / 2.0
+        spectrum[0] *= 2.0
+        normal_gravity = 9.7803253359 * (1.0 + 0.00193185265241 * s2) / np.sqrt(1.0 - e2 * s2)
+        offset[i] = np.fft.irfft(spectrum, n_lon) * n_lon * gm / (r * normal_gravity)
+    return offset, from_origin(-180.0, 90.0, step_deg, step_deg), "EPSG:4326"
 
 
 def _lmax_of(gfc_path: str | Path) -> int:
-    """Read a .gfc file's own max spherical-harmonic degree, without computing its grid."""
-    import pyshtools as pysh
-
-    return retry_transient_io(pysh.SHGravCoeffs.from_file, str(gfc_path), format="icgem").lmax
+    """Read a .gfc file's own max spherical-harmonic degree from its header."""
+    with retry_transient_io(open, gfc_path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if line.startswith("max_degree"):
+                return int(line.split()[1])
+            if line.startswith("end_of_head"):
+                break
+    raise ValueError(f"{gfc_path} states no max_degree")
 
 
 def write_grid_raster(
@@ -136,10 +196,10 @@ def write_grid_raster(
 
 
 def write_geoid_offset_raster(
-    goco06s_gfc: str | Path, egm2008_gfc: str | Path, out_path: str | Path,
+    target_gfc: str | Path, egm2008_gfc: str | Path, out_path: str | Path,
 ) -> None:
     """Compute the global geoid offset once and cache it as a GeoTIFF."""
-    offset_arr, transform, crs = compute_geoid_offset_grid(goco06s_gfc, egm2008_gfc)
+    offset_arr, transform, crs = compute_geoid_offset_grid(target_gfc, egm2008_gfc)
     write_grid_raster(offset_arr, transform, crs, out_path)
 
 
@@ -261,10 +321,10 @@ def compute_vertical_datum_offset(
     hybrid_grid_raster: str | Path | None = None,
     goco06s_absolute_raster: str | Path | None = None,
 ) -> np.ndarray:
-    """Offset (m) to ADD to a DEM's raw elevation to reference it to GOCO06s.
+    """Offset (m) to ADD to a DEM's raw elevation to reference it to the module's target geoid.
 
     `native_datum="egm2008"` (DeltaDTM, every production tile) uses the cached
-    EGM2008-GOCO06s difference raster (`geoid_offset_raster`).
+    EGM2008-XGM2019e difference raster (`geoid_offset_raster`).
 
     `native_datum="odn_osgm15"` (England/Wales lidar DEMs, ODN via OSGM15) needs
     `hybrid_grid_raster` (OSGM15, ETRS89<->ODN) and `goco06s_absolute_raster`

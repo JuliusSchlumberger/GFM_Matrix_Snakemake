@@ -7,12 +7,12 @@ error between stations bounds the interpolation error at the coastline cells bet
 Production also restricts the neighbours to the tile's ocean component; that is not reproduced
 here. Stations below PRODUCTION_MIN_LAT are left out, as in the preparation.
 
-Writes <out-dir>/interpolation.csv (scheme x RP), interpolation_spacing.csv (MAE by distance to
+Writes <dest-dir>/interpolation.csv (scheme x RP), interpolation_spacing.csv (MAE by distance to
 the nearest other station) and interpolation_outliers.csv (stations whose RP100 is more than
 OUTLIER_M from the k = 5, p = 2 prediction).
 
 Usage:
-    python boundary_test/station_interpolation.py --out-dir <storm_tide_product_dir>
+    python boundary_test/station_interpolation.py --out-dir <storm_tide_product_dir> [--dest-dir <dir>]
 """
 
 import argparse
@@ -42,7 +42,10 @@ def loo_predictions(lonlat: np.ndarray, values: np.ndarray, k: int, power: float
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
-    out = Path(parser.parse_args().out_dir)
+    parser.add_argument("--dest-dir", default=None, help="output directory (default: --out-dir)")
+    args = parser.parse_args()
+    out = Path(args.out_dir)
+    dest = Path(args.dest_dir) if args.dest_dir else out
     lev = pd.read_parquet(out / "levels.parquet")
     lev = lev[(lev.lat > PRODUCTION_MIN_LAT) & lev[[f"rp{rp}_m" for rp in TEST_RPS]].notna().all(axis=1)]
     lonlat = lev[["lon", "lat"]].to_numpy(dtype=float)
@@ -57,7 +60,7 @@ def main() -> None:
                 rows.append({"rp": rp, "k": k, "power": power if k > 1 else 0, "mae_m": np.abs(e).mean(),
                              "p90_abs_m": np.quantile(np.abs(e), 0.9), "n_abs_gt_0.5m": int((np.abs(e) > 0.5).sum())})
     table = pd.DataFrame(rows)
-    table.to_csv(out / "interpolation.csv", index=False)
+    table.to_csv(dest / "interpolation.csv", index=False)
 
     tree = BallTree(np.radians(lonlat[:, ::-1]), metric="haversine")
     spacing = tree.query(np.radians(lonlat[:, ::-1]), k=2)[0][:, 1] * EARTH_RADIUS_KM
@@ -69,12 +72,12 @@ def main() -> None:
         by_spacing.append(pd.Series(e).groupby(bins, observed=True).mean().rename(name))
     by_spacing = pd.concat(by_spacing, axis=1)
     by_spacing["stations"] = pd.Series(spacing).groupby(bins, observed=True).size()
-    by_spacing.to_csv(out / "interpolation_spacing.csv", index_label="spacing_km")
+    by_spacing.to_csv(dest / "interpolation_spacing.csv", index_label="spacing_km")
 
     e = loo_predictions(lonlat, v, 5, 2) - v
     outliers = lev.assign(loo_error_m=e, spacing_km=spacing)[np.abs(e) > OUTLIER_M]
     outliers[["station_id", "lon", "lat", "atlas", "level_source", "mhws_m", "rp100_m", "coast_rp_rp100_m",
-              "loo_error_m", "spacing_km"]].to_csv(out / "interpolation_outliers.csv")
+              "loo_error_m", "spacing_km"]].to_csv(dest / "interpolation_outliers.csv")
     with pd.option_context("display.width", 200, "display.max_rows", 200):
         print(table[table.rp == 100].round(4).to_string(index=False))
         print(by_spacing.round(3))

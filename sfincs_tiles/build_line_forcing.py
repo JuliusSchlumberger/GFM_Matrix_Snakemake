@@ -7,7 +7,7 @@ the station line only decides where SFINCS's boundary lies. Writes
 sfincs_model/matched_boundary_points.gpkg (EPSG:4326) and corrected_hydrographs.csv (elapsed_hr +
 one column per point). The hydrograph shapes come from the config's
 boundary_conditions.storm_tide_source: COAST-HG (RP100) or the storm-tide product's RP100
-hydrographs, the latter put on COAST-HG's time axis (peak at COAST_HG_PEAK_HR).
+hydrographs, over the longest span every station used has data for (`common_window`).
 
 Usage:
     python build_line_forcing.py --tile-id 1122 --base-dir-name calibration_roughness_SFINCS \\
@@ -41,12 +41,6 @@ PRODUCT_VARIABLE = "storm_tide_hydrograph"
 FORCING_RP = 100
 MAX_MATCH_KM = 55.0  # ~0.5 deg of latitude; the hydrograph stations are dense along real coastline
 KM_PER_DEG = 111.2
-# COAST-HG: 894 10-min steps from 2000-01-01, every peak at step 447 (74.5 h). The product's
-# hydrographs (peak at time 0) are cut to the same axis, so build_sfincs_tile's truncation
-# window keeps the same span around the peak for both sources.
-COAST_HG_START = np.datetime64("2000-01-01T00:00")
-COAST_HG_PEAK_HR = 74.5
-COAST_HG_STEPS = 894
 # Finer than the product's coastline nodes (1/30 deg, ~3.7 km), so SFINCS's interpolation between
 # boundary points does not smooth over the seed levels' own spatial variation.
 FORCING_SPACING_M = 2000.0
@@ -55,24 +49,36 @@ TILE_MARGIN_M = 5000.0
 OCEAN_CODE = 1
 
 
-def read_hydrographs(nc_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, pd.DatetimeIndex]:
-    """Return (lon, lat, series (n, t) m above local MSL, times) of a COAST-HG or product file.
+def read_hydrographs(nc_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return (lon, lat, series (n, t) m above local MSL, hours from the storm peak (t,)).
 
-    Product: RP FORCING_RP, cut to COAST-HG's axis; samples outside a station's window (NaN)
-    take the nearest finite value, the window's end level.
+    Product: RP FORCING_RP, NaN outside a station's own window (+-72 h, or +-120 h where the
+    surge lasts long). COAST-HG: 149 h, every station's peak at the same step.
     """
     with retry_transient_io(xr.open_dataset, nc_path) as ds:
         lon, lat = ds.station_x_coordinate.values, ds.station_y_coordinate.values
         if PRODUCT_VARIABLE not in ds:
-            return lon, lat, ds[HYDROGRAPH_VARIABLE].values, pd.DatetimeIndex(ds.time.values)
-        offsets = ds.time.values.astype("timedelta64[m]")
-        first = int(np.flatnonzero(offsets == -np.timedelta64(int(COAST_HG_PEAK_HR * 60), "m"))[0])
-        sel = slice(first, first + COAST_HG_STEPS)
-        series = ds[PRODUCT_VARIABLE].sel(return_period=FORCING_RP).isel(time=sel).values.astype(np.float64)
-        offsets = offsets[sel]
-    series = pd.DataFrame(series.T).ffill().bfill().to_numpy().T
-    times = pd.DatetimeIndex(COAST_HG_START + (offsets - offsets[0]))
-    return lon, lat, series, times
+            series, times = ds[HYDROGRAPH_VARIABLE].values, ds.time.values
+            times = times - times[int(np.nanargmax(np.nanmean(series, axis=0)))]
+        else:
+            series = ds[PRODUCT_VARIABLE].sel(return_period=FORCING_RP).values.astype(np.float64)
+            times = ds.time.values.astype("timedelta64[m]")  # xarray versions differ in decoding it
+    return lon, lat, series, times / np.timedelta64(1, "h")
+
+
+def common_window(series: np.ndarray, peak_hr: np.ndarray, window_hr: tuple[float, float] | None = None) -> slice:
+    """Return the time steps in which every row of `series` has data, cut to `window_hr` if given.
+
+    A shorter series has no levels outside its window: holding its end level instead would flood
+    the land below it for days. `window_hr` is (start, end) h from the storm peak.
+    """
+    ok = np.isfinite(series).all(axis=0)
+    if window_hr is not None:
+        ok &= (peak_hr >= window_hr[0]) & (peak_hr <= window_hr[1])
+    steps = np.flatnonzero(ok)
+    if steps.size < 2 or steps[-1] - steps[0] + 1 != steps.size:
+        raise ValueError("the hydrograph stations have no unbroken common window")
+    return slice(int(steps[0]), int(steps[-1]) + 1)
 
 
 def production_seed_levels(tile_dir: Path, seed_rule: dict) -> tuple[np.ndarray, np.ndarray]:
@@ -137,27 +143,48 @@ def line_samples(lines_gpkg: Path, tile_geometry_gpkg: Path) -> gpd.GeoDataFrame
 
 
 def peak_relative_shapes(hg: np.ndarray) -> np.ndarray:
-    """Return each hydrograph (n, t) minus its own peak (float64, max 0)."""
-    return hg.astype(np.float64) - np.nanmax(hg, axis=1, keepdims=True)
+    """Return each hydrograph (n, t) minus its own peak (float64, max 0; NaN where it has no data)."""
+    hg = hg.astype(np.float64)
+    return hg - np.fmax.reduce(hg, axis=1, keepdims=True)
+
+
+def _sphere_xyz_km(lonlat: np.ndarray) -> np.ndarray:
+    lon, lat = np.radians(lonlat).T
+    return KM_PER_DEG * np.degrees(1.0) * np.column_stack(
+        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
+
+
+def _neighbours(lonlat: np.ndarray, hg_lonlat: np.ndarray, knn: int) -> tuple[np.ndarray, np.ndarray]:
+    # Straight-line distance on the sphere, so a position has the same neighbours in any batch.
+    k = min(knn, len(hg_lonlat))
+    d, j = cKDTree(_sphere_xyz_km(hg_lonlat)).query(_sphere_xyz_km(lonlat), k=k)
+    return d.reshape(len(lonlat), k), j.reshape(len(lonlat), k)
+
+
+def stations_used(lonlat: np.ndarray, hg_lonlat: np.ndarray, knn: int) -> np.ndarray:
+    """Return the stations blended at any position; a position with none near counts its nearest."""
+    d, j = _neighbours(lonlat, hg_lonlat, knn)
+    near = d <= MAX_MATCH_KM
+    near[:, 0] = True
+    return np.unique(j[near])
 
 
 def blended_shapes(lonlat: np.ndarray, hg_lonlat: np.ndarray, shapes: np.ndarray, knn: int,
                    idw_power: float) -> dict[str, np.ndarray]:
     """IDW-blend the peak-relative `shapes` of each position's `knn` nearest stations.
 
-    Weights distance^-idw_power over the stations within MAX_MATCH_KM (longitude scaled by
-    cos(latitude)). Returns "shape" (n, t), "nearest" station index, "nearest_km" and "n_used";
-    a position with n_used 0 has an all-zero shape.
+    Weights distance^-idw_power over the stations within MAX_MATCH_KM. Returns "shape" (n, t; maximum 0 also where the blended stations peak at
+    different times), "nearest" station index, "nearest_km" and "n_used"; a position with n_used
+    0 has an all-zero shape. `shapes` is finite for every station used (`common_window`).
     """
-    scale = np.array([np.cos(np.radians(lonlat[:, 1].mean())), 1.0])
-    k = min(knn, len(hg_lonlat))
-    d, j = cKDTree(hg_lonlat * scale).query(lonlat * scale, k=k)
-    d, j = d.reshape(len(lonlat), k) * KM_PER_DEG, j.reshape(len(lonlat), k)
+    d, j = _neighbours(lonlat, hg_lonlat, knn)
     near = d <= MAX_MATCH_KM
     w = np.where(near, np.maximum(d, 1e-6) ** -idw_power, 0.0)
     has = near.any(axis=1)
     w[has] /= w[has].sum(axis=1, keepdims=True)
-    return {"shape": np.einsum("pk,pkt->pt", w, shapes[j]), "nearest": j[:, 0],
+    # Stations beyond MAX_MATCH_KM may have no data in the window: weight 0, not 0 x NaN.
+    shape = np.einsum("pk,pkt->pt", w, np.where(near[:, :, None], shapes[j], 0.0))
+    return {"shape": shape - shape.max(axis=1, keepdims=True), "nearest": j[:, 0],
             "nearest_km": np.round(d[:, 0], 1), "n_used": near.sum(axis=1)}
 
 
@@ -166,24 +193,29 @@ def attach_hydrographs(points: gpd.GeoDataFrame, hydrograph_nc: Path, knn: int =
     """Give each point (EPSG:4326, `rp100_level_m`) a hydrograph peaking at its level.
 
     Shape: the point's `hydrograph_station` where set; else the IDW blend (weights
-    distance^-idw_power, longitude scaled by cos(latitude)) of its `knn` nearest hydrograph
-    stations within MAX_MATCH_KM, points without one dropped. Blending shapes taken relative to
-    their own peak keeps the blend's peak at 0, as every hydrograph peaks at the same time
-    (COAST_HG_PEAK_HR), and makes the shape vary smoothly between neighbouring points instead of
-    jumping where the nearest station changes. The shape is then shifted, not scaled, to the level.
+    distance^-idw_power) of its `knn` nearest hydrograph
+    stations within MAX_MATCH_KM, points without one dropped. Blending makes the shape vary smoothly
+    between neighbouring points instead of jumping where the nearest station changes. The shape is
+    then shifted, not scaled, to the level. Hydrographs: elapsed_hr from the start of the stations'
+    common window, one column per point.
     """
-    hg_lon, hg_lat, hg, times = read_hydrographs(hydrograph_nc)
-    shapes = peak_relative_shapes(hg)
+    hg_lon, hg_lat, hg, peak_hr = read_hydrographs(hydrograph_nc)
+    hg_lonlat = np.column_stack([hg_lon, hg_lat])
     points = points.reset_index(drop=True).copy()
     if "hydrograph_station" not in points.columns:
         points["hydrograph_station"] = np.nan
-    blended = np.empty((len(points), shapes.shape[1]), dtype=np.float64)
     fixed = points["hydrograph_station"].notna().to_numpy()
+    point_xy = np.column_stack([points.geometry.x, points.geometry.y])
+    used = points.loc[fixed, "hydrograph_station"].to_numpy(dtype=int)
+    if (~fixed).any():
+        used = np.union1d(used, stations_used(point_xy[~fixed], hg_lonlat, knn))
+    window = common_window(hg[used], peak_hr)
+    shapes = peak_relative_shapes(hg[:, window])
+    blended = np.empty((len(points), shapes.shape[1]), dtype=np.float64)
     blended[fixed] = shapes[points.loc[fixed, "hydrograph_station"].to_numpy(dtype=int)]
     keep = np.ones(len(points), dtype=bool)
     if (~fixed).any():
-        xy = np.column_stack([points.geometry.x, points.geometry.y])[~fixed]
-        blend = blended_shapes(xy, np.column_stack([hg_lon, hg_lat]), shapes, knn, idw_power)
+        blend = blended_shapes(point_xy[~fixed], hg_lonlat, shapes, knn, idw_power)
         blended[~fixed] = blend["shape"]
         points.loc[~fixed, "hydrograph_station"] = blend["nearest"]
         points.loc[~fixed, "hydrograph_dist_km"] = blend["nearest_km"]
@@ -198,8 +230,8 @@ def attach_hydrographs(points: gpd.GeoDataFrame, hydrograph_nc: Path, knn: int =
     level = points["rp100_level_m"].to_numpy(dtype=np.float64)
     nearest = hg[points["hydrograph_station"].to_numpy()].astype(np.float64)
     points["mdt_offset_m"] = np.round(level - np.nanmax(nearest, axis=1), 4)  # vs the nearest station's own peak
-    hydro = pd.DataFrame(blended.T + level, index=times)
-    hydro.insert(0, "elapsed_hr", (times - times[0]).total_seconds() / 3600.0)
+    hydro = pd.DataFrame(blended.T + level)
+    hydro.insert(0, "elapsed_hr", peak_hr[window] - peak_hr[window][0])
     return points, hydro
 
 

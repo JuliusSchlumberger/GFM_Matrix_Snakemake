@@ -166,6 +166,28 @@ sf_bay_lidar_dem:
       Model. Distributed by OpenTopography. https://doi.org/10.5069/G98K778D.
     source_license: US Government Public Domain
 
+sf_bay_lidar_dem_navd88:
+  data_type: RasterDataset
+  driver: raster
+  path: inputs/validation/California/new_inputs/lidar_dem/sfbay_dem_usgs10m.tif
+  crs: 26910
+  filesystem: local
+  nodata: -999999
+  meta:
+    category: topography
+    description: >
+      The file of sf_bay_lidar_dem, used in its native datum. For the SF Bay scenario whose
+      water levels are in NAVD88 too (sf_bay_local_cosmos.yml).
+    vertical_reference: NAVD88 (GEOID18), see sf_bay_lidar_dem
+    native_datum: native
+    flat_fill_value: 0.0  # as sf_bay_lidar_dem
+    pixel_size_m: 10
+    nodata_value: -999999
+    source_author: United States Geological Survey
+    source_url: https://doi.org/10.5069/G98K778D
+    source_access: as sf_bay_lidar_dem
+    source_license: US Government Public Domain
+
 new_brunswick_sea_level_rise_reports:
   data_type: DataFrame
   driver: csv

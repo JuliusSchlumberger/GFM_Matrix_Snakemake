@@ -82,7 +82,7 @@ def _add_native_merge_jobs(chain: JobChain, linux_code_root: str, name_prefix: s
             *_raise_open_files_limit_lines(),
             f'stage_configfile_locally "{configfile_path}" LOCAL_CONFIGFILE || exit 1',
             f'"$GFM_PY" preparation/merge_england_local_tiles.py --config "$LOCAL_CONFIGFILE" {args}',
-        ], after=after, resources={"cpus_per_task": 1}, helpers=("stage_config",))
+        ], after=after, needs_success=True, resources={"cpus_per_task": 1}, helpers=("stage_config",))
         return name
 
     vrt_jobs = []
@@ -129,7 +129,7 @@ def _add_batches(chain: JobChain, linux_code_root: str, phase_name: str, batches
             f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" run_snakemake_with_retry {SNAKEMAKE} --cores "$SLURM_CPUS_PER_TASK" --nolock '
             # --allowed-rules takes several values: keep another option between it and the targets.
             f'--allowed-rules {allowed_rules} --rerun-triggers=mtime --rerun-incomplete "${{TARGETS[@]}}"',
-        ], after=after, helpers=("retry", "stage_config", "stage_tile_grid"))
+        ], after=after, needs_success=True, helpers=("retry", "stage_config", "stage_tile_grid"))
         names.append(name)
         print(f"  {name}: {len(batch_targets)} target(s)")
     return names

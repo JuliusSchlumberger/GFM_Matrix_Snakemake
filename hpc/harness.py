@@ -5,7 +5,8 @@ every job it starts, `hpc/bin/sbatch` stands first on PATH: it queues the submis
 with a placeholder job id, so existing generators, submit scripts and self-submitting jobs work
 unchanged. The controller submits a queued job once its dependencies have ended and its cores
 fit the budget (partition `<N>vcpu` counts N, else cpus-per-task x ntasks), translating
-placeholder ids. A step is done when its command and every job it queued have ended. The plan's
+placeholder ids. A step is done when its command and every job it queued have succeeded; with one that
+did not, it has failed, its dependants do not start, and the rest of the plan goes on. The plan's
 `preamble` (shell) runs before every step's command. A `gate:` step runs nothing: it stops its
 dependants with its message until `mark-done`. `run` exits non-zero while a step is failed,
 interrupted or awaiting a decision.
@@ -13,8 +14,9 @@ interrupted or awaiting a decision.
 Usage (on the cluster login node, in tmux; GFM_REAL_SBATCH if sbatch is not /usr/bin/sbatch):
     python hpc/harness.py run --plan hpc/plans/hydrax_rerun.yml [--allow-destructive] [--only a,b]
     python hpc/harness.py status --plan hpc/plans/hydrax_rerun.yml
-    python hpc/harness.py retry --plan ... <step>       # failed or interrupted step -> pending
+    python hpc/harness.py retry --plan ... [<step>]     # this step, or every failed/interrupted one -> pending
     python hpc/harness.py mark-done --plan ... <step>   # accept a step without rerunning it
+`retry` and `mark-done` also work while `run` is going: it picks them up at its next poll.
     python hpc/harness.py cancel --plan ...             # scancel every live job of the plan
 """
 
@@ -268,7 +270,26 @@ def _state_path(plan: dict) -> Path:
 
 def load_step_states(plan: dict) -> dict[str, dict]:
     p = _state_path(plan)
-    return json.loads(p.read_text()) if p.exists() else {}
+    states = json.loads(p.read_text()) if p.exists() else {}
+    for st in states.values():
+        if st["status"] == "done_with_failed_jobs":  # state files of controllers that let it pass
+            st["status"] = "failed"
+    return states
+
+
+def _requests_dir(plan: dict) -> Path:
+    return plan["state_dir"] / "requests"
+
+
+def request_status(plan: dict, step: str, status: str) -> None:
+    """Ask the controller (running, or the next one) to set a step to `status`."""
+    _requests_dir(plan).mkdir(parents=True, exist_ok=True)
+    (_requests_dir(plan) / step).write_text(status)
+
+
+def pending_requests(plan: dict) -> dict[str, str]:
+    d = _requests_dir(plan)
+    return {p.name: p.read_text() for p in sorted(d.iterdir())} if d.exists() else {}
 
 
 def save_step_states(plan: dict, states: dict) -> None:
@@ -315,6 +336,16 @@ class Controller:
             # controller keeps following; one that had not ended died with the controller.
             if st["status"] == "running" and s.get("job") is None and "command_rc" not in st:
                 st["status"] = "interrupted"  # retry or mark-done
+
+    def apply_requests(self) -> None:
+        """Apply the retry / mark-done requests; one for a running step waits until it has ended."""
+        for step, status in pending_requests(self.plan).items():
+            if self.states.get(step, {}).get("status") == "running":
+                continue
+            self.states[step] = {"status": status}
+            save_step_states(self.plan, self.states)
+            (_requests_dir(self.plan) / step).unlink()
+            self.log(f"step {step} set to {status} on request")
 
     def log(self, msg: str) -> None:
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
@@ -409,12 +440,17 @@ class Controller:
                 st["command_rc"] = 0 if job.state == "COMPLETED" else 1
             if any(t.state == "QUEUED" or t.state in LIVE for t in everything):
                 continue
-            failed = [t.id for t in mine if t.state != "COMPLETED"]
-            st.update(status="failed" if st["command_rc"] else ("done_with_failed_jobs" if failed else "done"),
+            failed = [t for t in mine if t.state != "COMPLETED"]
+            st.update(status="failed" if st["command_rc"] or failed else "done",
                       ended=time.time(), n_jobs=len(mine), n_failed_jobs=len(failed))
             self.log(f"step {sid} {st['status']} ({len(mine)} job(s), {len(failed)} not COMPLETED)")
+            if st["status"] == "failed":
+                self.log("\n".join([f"FAILED step {sid}: its dependants do not start. "
+                                    f"Rerun with: python hpc/harness.py retry --plan <plan> {sid}",
+                                    *(f"    {describe_job(t)}" for t in failed[:10]),
+                                    *([f"    ... and {len(failed) - 10} more"] if len(failed) > 10 else [])]))
             log = self.plan["state_dir"] / "logs" / f"{sid}.log"
-            if st["status"] == "failed" and log.exists():
+            if st["command_rc"] and log.exists():
                 tail = log.read_text(errors="replace").splitlines()[-10:]
                 self.log(f"FAILED step {sid}, end of {log}:\n" + "\n".join(f"    {line}" for line in tail))
 
@@ -432,13 +468,14 @@ class Controller:
                 continue
             after = [self.states[a]["status"] for a in s.get("after", [])
                      if not self.only or a in self.only or self.states[a]["status"] != "pending"]
-            if all(a in ("done", "done_with_failed_jobs") for a in after):
+            if all(a == "done" for a in after):
                 self.start_step(s)
                 started += 1
         return started
 
     def run(self) -> None:
         while True:
+            self.apply_requests()
             self.start_ready_steps()
             tasks = self.poll_tasks()
             self.release(tasks)
@@ -450,11 +487,59 @@ class Controller:
                            if st["status"] in ("failed", "interrupted", "awaiting_decision")
                            and (not self.only or sid in self.only)}
                 if blocked:
+                    self.log(f"never started: {', '.join(waiting_on(self.plan, self.states, set(blocked))) or 'none'}")
                     raise SystemExit("STOPPED: " + ", ".join(f"{sid} {status}" for sid, status in blocked.items())
                                      + " (retry or mark-done, then run again)")
                 self.log("nothing left to run (steps still pending wait on a destructive step)")
                 return
             time.sleep(self.poll_s)
+
+
+def describe_job(task: Task) -> str:
+    """Return one line on a failed job: script, state, SLURM id, log."""
+    opts, script, _ = split_sbatch_args(task.argv)
+    script_path = Path(script) if Path(script).is_absolute() else Path(task.cwd) / script
+    try:
+        opts = {**script_options(script_path), **opts}
+    except OSError:
+        pass
+    out = str(opts.get("--output", "")).replace("%j", task.real_id or "%j")
+    return " ".join([script_path.name, task.state, *([f"job {task.real_id}"] if task.real_id else []),
+                     *([task.error] if task.error else []), *([f"log {out}"] if out and task.real_id else [])])
+
+
+def waiting_on(plan: dict, states: dict, blocked: set[str]) -> list[str]:
+    """Return the pending steps that wait, directly or not, on a `blocked` step."""
+    out: list[str] = []
+    for s in plan["steps"]:
+        if states[s["id"]]["status"] == "pending" and (set(s.get("after", [])) & (blocked | set(out))):
+            out.append(s["id"])
+    return out
+
+
+def dependants(plan: dict, step: str) -> list[str]:
+    """Return the steps that wait, directly or not, on `step`."""
+    out: list[str] = []
+    for s in plan["steps"]:
+        if set(s.get("after", [])) & {step, *out}:
+            out.append(s["id"])
+    return out
+
+
+def retry(plan: dict, step: str | None) -> None:
+    """Request a rerun of `step`, or of every failed or interrupted step."""
+    states = load_step_states(plan)
+    if step is not None and step not in states:
+        raise SystemExit(f"unknown or never-started step {step!r}")
+    steps = [step] if step else [sid for sid, st in states.items() if st["status"] in ("failed", "interrupted")]
+    if not steps:
+        raise SystemExit("no failed or interrupted step")
+    for sid in steps:
+        request_status(plan, sid, "pending")
+        print(f"step {sid}: pending (picked up by the running controller, or by the next `run`)")
+        stale = [d for d in dependants(plan, sid) if states.get(d, {}).get("status") == "done"]
+        if stale:
+            print(f"    WARNING: built on its earlier result and not rerun by this: {', '.join(stale)}")
 
 
 def split_attempt(state: dict, tasks: list[Task]) -> tuple[list[Task], list[Task]]:
@@ -478,6 +563,7 @@ def print_status(plan: dict) -> None:
     live = sum(t.cores for t in tasks if t.state in LIVE)
     print(f"{plan['name']}: {live}/{plan['max_cores']} cores in use, {sum(t.state == 'QUEUED' for t in tasks)} "
           f"job(s) queued")
+    requests = pending_requests(plan)
     for s in plan["steps"]:
         st = states.get(s["id"], {"status": "pending"})
         current, previous = split_attempt(st, [t for t in tasks if t.step == s["id"]])
@@ -485,6 +571,8 @@ def print_status(plan: dict) -> None:
         if previous:
             jobs += f"{'  ' if jobs else ''}(previous runs: {_state_counts(previous)})"
         flag = " [destructive]" if s.get("destructive") else ""
+        if s["id"] in requests:
+            flag += f" [requested: {requests[s['id']]}]"
         print(f"  {s['id']:<28} {st['status']:<22} {jobs}{flag}")
         if st["status"] == "awaiting_decision":
             print(f"      DECISION NEEDED: {s['gate'].strip()}")
@@ -511,13 +599,13 @@ def main() -> None:
         Controller(plan, set(args.only.split(",")) if args.only else None, args.allow_destructive, args.poll_s).run()
     elif args.command == "status":
         print_status(plan)
-    elif args.command in ("retry", "mark-done"):
-        states = load_step_states(plan)
-        if args.step not in states:
+    elif args.command == "retry":
+        retry(plan, args.step)
+    elif args.command == "mark-done":
+        if args.step not in load_step_states(plan):
             raise SystemExit(f"unknown or never-started step {args.step!r}")
-        states[args.step] = {"status": "pending" if args.command == "retry" else "done"}
-        save_step_states(plan, states)
-        print(f"step {args.step}: {states[args.step]['status']}")
+        request_status(plan, args.step, "done")
+        print(f"step {args.step}: done (picked up by the running controller, or by the next `run`)")
     else:
         ids = [t.real_id for t in load_tasks(plan["state_dir"] / "queue") if t.real_id and t.state in LIVE]
         if ids:

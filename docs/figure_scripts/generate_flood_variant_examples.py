@@ -411,7 +411,7 @@ def _write_figure_caption() -> None:
         "(h) eikonal - land-cover-derived rate (c), attenuated by the real, connectivity-",
         "    respecting path",
         "(i) eikonal, land-cover-derived rate (c) + the storm-volume cap (event_volume.VolumeCap):",
-        "    each coast-connected patch is capped at the volume that can cross into it during the",
+        "    each coast-connected patch is capped at the most it can store at any time of the",
         "    storm (build_hydrograph), so depth in (i) is never above (h)'s",
     ])
 

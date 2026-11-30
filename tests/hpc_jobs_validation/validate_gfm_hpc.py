@@ -285,6 +285,44 @@ def test_hydrax_plan_keeps_its_step_ids() -> None:
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
 
 
+def test_sfincs_rerun_plan_deletes_only_after_the_builds() -> None:
+    plan = harness.load_plan(fx.REPO / "hpc" / "plans" / "sfincs_rerun.yml")
+    steps = {s["id"]: s for s in plan["steps"]}
+    assert plan["max_cores"] == 200
+    assert {s for s in steps if steps[s].get("destructive")} == {"product_swap", "tiles_swap", "levels",
+                                                                         "reset_sfincs"}
+
+    def before(step: str) -> set[str]:
+        direct = set(steps[step].get("after", []))
+        return direct.union(*(before(d) for d in direct))
+
+    for step in ("product_swap", "tiles_swap", "levels", "reset_sfincs"):
+        assert {"product_build", "tiles_check"} <= before(step)
+    assert not any("gate" in s for s in steps.values())
+    assert {"product_swap", "tiles_swap", "levels", "production_preprocess", "keep_tables", "reset_sfincs"} <= before("sfincs_sweep")
+
+
+def test_product_build_dir_leaves_the_current_product_alone(tmp_path, monkeypatch) -> None:
+    view = tmp_path / "config.yml"
+    current = tmp_path / "product"
+    view.write_text(yaml.safe_dump({"boundary_conditions": {"storm_tide_product_dir": str(current)},
+                                    "storm_tide_product": {"cache_dir": str(current / "cache")}}))
+    monkeypatch.setattr(gfm_hpc, "hpc_view", lambda config: view)
+    calls = []
+    monkeypatch.setattr(gfm_hpc, "_python", lambda script, *args: calls.append((script, *args)))
+    args = gfm_hpc.build_parser().parse_args(["product", "--build-dir", str(tmp_path / "rebuild")])
+    gfm_hpc.cmd_product(args)
+    (_, *argv), = calls
+    assert argv[:2] == ["storm_tide_product", "--skip-existing"] and "boundary_conditions" not in argv
+    built = yaml.safe_load(Path(argv[-1]).read_text())
+    assert built["boundary_conditions"]["storm_tide_product_dir"] == str(tmp_path / "rebuild")
+    assert built["storm_tide_product"]["cache_dir"] == str(current / "cache")
+    assert yaml.safe_load(view.read_text())["boundary_conditions"]["storm_tide_product_dir"] == str(current)
+    args.build_dir = str(current)
+    with pytest.raises(SystemExit, match="current product directory"):
+        gfm_hpc.cmd_product(args)
+
+
 def test_local_validation_plan_covers_every_case_and_group() -> None:
     plan = harness.load_plan(fx.REPO / "hpc" / "plans" / "local_validation.yml")
     steps = {s["id"]: s for s in plan["steps"]}
@@ -339,6 +377,9 @@ def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
         for n in ("SLR_0", "SLR_500"):
             (merged / f"waterdepth_{c}_RP100_{n}.tif").write_bytes(b"x")
     gfm_hpc.main(["check-run", "--config", str(cfg)])
+    for f in merged.iterdir():
+        f.unlink()
+    gfm_hpc.main(["check-run", "--waterdepths", "--config", str(cfg)])
     (mo / "oom_tiles").mkdir()
     (mo / "oom_tiles" / "3.txt").write_text("MemoryError")
     with pytest.raises(SystemExit):

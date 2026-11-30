@@ -74,13 +74,44 @@ def test_simulation_waves_keep_whole_tiles_in_order(tmp_path) -> None:
     jobs = _chain(tmp_path, sim.generate(fx.make_fixture(tmp_path)))
     d = tmp_path / "root" / JOBS_DIR
     tiles = {n: [t for t, _, _ in _triples(d / f"{n}_triples.csv")] for n in jobs if n.startswith("wave")}
-    assert tiles == {"wave0_batch_000": ["1"] * 2 + ["2"] * 2, "wave0_batch_001": ["3"] * 2,
+    assert tiles == {"wave0_batch_000": ["1", "2"] * 2, "wave0_batch_001": ["3"] * 2,
                      "wave1_batch_000": ["4"] * 2, "wave1_batch_001": ["5"] * 2}
     assert jobs["wave0_batch_000"]["after"] == []
     assert jobs["wave1_batch_000"]["after"] == ["wave0_batch_000", "wave0_batch_001"]
     assert jobs["gfm_generate_postprocess_and_dispatch"]["after"] == [n for n in jobs if n.startswith("wave")]
     wave = (d / "wave0_batch_000.sbatch").read_text()
     assert "--workers" not in wave and THREAD_ENV in wave  # run_simulation_batch.py reads the job's cores
+
+
+def test_nothing_is_merged_before_every_waterdepth_exists(tmp_path) -> None:
+    sim.generate(fx.make_fixture(tmp_path))
+    text = (tmp_path / "root" / JOBS_DIR / "gfm_generate_postprocess_and_dispatch.sbatch").read_text()
+    check = text.index("check-run --waterdepths")
+    assert "|| exit 1" in text[check:text.index("\n", check)]
+    assert check < text.index("run postprocess") < text.index("bash ")
+
+
+def test_postprocess_and_exposure_phases_need_the_previous_to_succeed(tmp_path) -> None:
+    submit = post.generate(fx.make_fixture(tmp_path))
+    jobs = _chain(tmp_path, submit)
+    assert all(j["needs_success"] for j in jobs.values())
+    text = fx.local_path(submit, tmp_path).read_text()
+    assert "afterany" not in text and "--kill-on-invalid-dep=yes --dependency=afterok:" in text
+
+
+def test_simulation_waves_do_not_need_the_previous_to_succeed(tmp_path) -> None:
+    submit = sim.generate(fx.make_fixture(tmp_path))
+    assert "afterok" not in fx.local_path(submit, tmp_path).read_text()
+
+
+def test_resume_with_nothing_missing_still_checks_and_merges(tmp_path) -> None:
+    cfg = fx.make_fixture(tmp_path)
+    mo = tmp_path / "root" / "model_outputs"
+    for t in range(1, 6):
+        (mo / str(t) / "results").mkdir(parents=True, exist_ok=True)
+        for n in ("SLR_0", "SLR_500"):
+            (mo / str(t) / "results" / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
+    assert list(_chain(tmp_path, sim.generate(cfg, resume=True))) == ["gfm_generate_postprocess_and_dispatch"]
 
 
 def test_simulation_resume_and_tiers(tmp_path) -> None:
@@ -250,7 +281,7 @@ def test_sfincs_window_test_runs_every_window_per_tile_then_compares(tmp_path) -
     assert jobs["window_compare"]["after"] == ["window_1", "window_2"]
     text = (tmp_path / "root" / "calibration_window_test" / "hpc_jobs" / "window_1.sbatch").read_text()
     calls = [line for line in text.splitlines() if "run_window_test_tile.sh" in line]
-    assert len(calls) == len(window_test.WINDOWS_HR) and "full 2.5 146.5" in text
+    assert len(calls) == len(window_test.WINDOWS_HR) and "full -72 72" in text
     assert "|| rc=1" in calls[0]  # a failed window must not stop the others
     with pytest.raises(SystemExit):
         window_test.generate(Namespace(**{**vars(args), "tiles": ["1", "99"]}))

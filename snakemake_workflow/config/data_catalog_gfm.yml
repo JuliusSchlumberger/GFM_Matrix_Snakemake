@@ -26,8 +26,8 @@ coast_rp:
       Stations south of -60 deg are dropped (~22,670 remain). Base storm-tide
       forcing in prepare_boundary_conditions.py, with AR6 SLR fingerprints
       (ipcc_ar6_slr_projections) added on top.
-    vertical_reference: Local mean sea level at source. Converted to the GOCO06s
-      geoid by ADDING the MDT (H_GOCO06s = H_MSL + MDT, mdt_cnes_cls22), so forcing
+    vertical_reference: Local mean sea level at source. Converted to the DEM's
+      geoid by ADDING the MDT (H_geoid = H_MSL + MDT, mdt_cnes_cls22), so forcing
       and the geoid-corrected DEM (deltadtm) share one vertical reference.
     source_author: J.C.M. Dullaart et al., IVM - Vrije Universiteit Amsterdam
     source_url: https://doi.org/10.4121/uuid:210b66a1-9c82-4e0b-9f4a-8eb15deebb44
@@ -151,8 +151,8 @@ deltadtm:
       DeltaDTM: global coastal digital terrain model (ICESat-2 + TanDEM-X/SRTM,
       vegetation and building bias removed), ~1 arcsec (~30 m), as a VRT over the
       DeltaDTM_v1_1_*.tif tiles (preparation/sync_deltadtm.py). extract_dem.py
-      applies the EGM2008 -> GOCO06s geoid correction (src/vertical_datum.py).
-    vertical_reference: EGM2008 geoid at source; corrected to GOCO06s before use.
+      applies the EGM2008 -> XGM2019e geoid correction (src/vertical_datum.py).
+    vertical_reference: EGM2008 geoid at source; corrected to XGM2019e before use.
     pixel_size_arcsec: 1
     nodata_value: -9999
     source_author: M. Pronk et al., Deltares / TU Delft
@@ -460,6 +460,32 @@ lu_to_roughness_lookup:
 # .gfc (ICGEM spherical-harmonic coefficients) are read by pyshtools in
 # src/vertical_datum.compute_geoid_offset_grid; data_type/driver only satisfy the
 # catalog parser so get_source(...).path resolves.
+xgm2019e:
+  data_type: DataFrame
+  driver: csv
+  path: inputs/XGM2019e_2159/XGM2019e_2159.gfc
+  filesystem: local
+  meta:
+    category: geodesy
+    description: >
+      XGM2019e combined gravity field model (satellite model GOCO06s at long wavelengths, surface
+      gravity at short ones), degree/order 2190. Its geoid is the shape DeltaDTM (from EGM2008) is
+      converted to.
+    max_degree: 2190
+    tide_system: zero tide (made tide free in src/vertical_datum.py)
+    source_author: P. Zingerle, R. Pail, T. Gruber, X. Oikonomidou
+    source_url: https://doi.org/10.5880/ICGEM.2019.007
+    source_access: open download
+    source_notes: >
+      Download `XGM2019e_2159.gfc` (280,962,214 bytes; degree 2190, not the 760 or 5540 version) from
+      ICGEM into `inputs/XGM2019e_2159/`. The pipeline computes the geoid offset raster
+      (vertical_datum_correction.offset_raster_path) from it and `EGM2008.gfc`.
+    source_version: XGM2019e_2159
+    source_license: CC-BY-4.0
+    paper_ref: Zingerle et al. (2020), The combined global gravity field model XGM2019e,
+      J. Geod. 94, 66.
+    paper_doi: 10.1007/s00190-020-01398-0
+
 goco06s:
   data_type: DataFrame
   driver: csv
@@ -468,16 +494,14 @@ goco06s:
   meta:
     category: geodesy
     description: >
-      GOCO06s satellite-only gravity field model, degree/order 300. Defines the
-      GOCO06s geoid that DeltaDTM (from EGM2008) and COAST-RP (from local MSL via
-      MDT) are both converted to.
+      GOCO06s satellite-only gravity field model, degree/order 300. Geoid of the MDT; used here only
+      by the national-datum bridges of local DEMs (absolute geoid raster).
     max_degree: 300
     source_author: GOCO consortium (A. Kvas, T. Mayer-Guerr et al.)
     source_url: https://doi.org/10.5880/ICGEM.2019.002
     source_access: open download
     source_notes: >
-      Download `GOCO06s.gfc` from ICGEM into `inputs/ICGM/`. The pipeline computes the geoid
-      offset raster (vertical_datum_correction.offset_raster_path) from it and `EGM2008.gfc`.
+      Download `GOCO06s.gfc` from ICGEM into `inputs/ICGM/`.
     source_version: GOCO06s
     source_license: CC-BY-4.0
     paper_ref: Kvas et al. (2021), GOCO06s - a satellite-only global gravity field model,
@@ -492,8 +516,8 @@ egm2008_geoid:
   meta:
     category: geodesy
     description: >
-      EGM2008 Earth Gravitational Model, degree/order 2190 (truncated to GOCO06s'
-      degree in use). Gives N_EGM2008 for the EGM2008 -> GOCO06s DEM correction
+      EGM2008 Earth Gravitational Model, degree/order 2190. Gives N_EGM2008 for the
+      EGM2008 -> XGM2019e DEM correction
       (src/vertical_datum.py, applied by extract_dem.py).
     source_author: N.K. Pavlis et al., US National Geospatial-Intelligence Agency (NGA)
     source_url: https://icgem.gfz.de/tom_longtime
@@ -522,6 +546,11 @@ mdt_cnes_cls22:
       (prepare_boundary_conditions.compute_mdt_correction, sfincs_tiles/mdt.py).
     variable_mdt_units: m
     variable_mdt_sign_convention: positive upward (sea surface above geoid)
+    conventions: >
+      Level surface of the TOPEX/Poseidon ellipsoid (6378136.3 m, 1/298.257, stated in the file's
+      `crs` variable; potential 62636858.57 m2/s2) and mean-tide system (not stated; measured,
+      docs/methods_01). EGM2008 heights of DeltaDTM: potential 62636855.69 m2/s2, tide free.
+      mdt_conventions.mdt_convention_shift converts.
     source_author: S. Jousset, S. Mulet, E. Greiner et al., CLS / CNES (AVISO+)
     source_url: https://www.aviso.altimetry.fr/en/data/products/auxiliary-products/mdt/mdt-global-cnes-cls.html
     source_access: free registration (AVISO+ account)

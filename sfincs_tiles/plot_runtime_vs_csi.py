@@ -172,13 +172,18 @@ def main() -> None:
     parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
     parser.add_argument("--raster-base-dir-name", default=None,
                         help="base dir holding variant_runs_solver.csv when --base-dir-name has none (dedup)")
+    parser.add_argument("--tile-ids-file", default=None, help="restrict to these tiles (default: every tile with a result)")
     args = parser.parse_args()
 
     root = read_root(Path(args.config))
     base_dir = root / args.base_dir_name
     solver_dir = root / (args.raster_base_dir_name or args.base_dir_name)
     selection = json.loads((base_dir / SELECTION_NAME).read_text())
-    table = runtime_csi_table(pd.read_csv(base_dir / PER_TILE_NAME), pd.read_csv(solver_dir / SOLVER_NAME), selection)
+    per_tile = pd.read_csv(base_dir / PER_TILE_NAME)
+    if args.tile_ids_file:
+        ids = Path(args.tile_ids_file).read_text().split()
+        per_tile = per_tile[per_tile["tile_id"].astype(str).isin(ids)]
+    table = runtime_csi_table(per_tile, pd.read_csv(solver_dir / SOLVER_NAME), selection)
     table.to_csv(base_dir / f"{FIGURE_NAME}.csv", index=False)
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)

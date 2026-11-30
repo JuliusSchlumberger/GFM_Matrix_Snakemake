@@ -20,6 +20,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from boundaries import static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
+from rasters import GLOBAL_VERTICAL_DATUM, check_vertical_datum  # noqa: E402
 from eikonal_runner import log_run_timing, run_tile_scenario  # noqa: E402
 from config_utils import path_ready  # noqa: E402
 
@@ -75,6 +76,7 @@ def main() -> None:
         # No timing record: the earlier solve already wrote the real one.
         return
 
+    check_vertical_datum(dem_path, config.get("vertical_datum") or GLOBAL_VERTICAL_DATUM)
     result = run_tile_scenario(
         tile_id, args.return_period, args.waterlevel_name,
         dem_path=dem_path, mask_path=mask_path, friction_path=friction_path,

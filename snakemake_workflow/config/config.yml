@@ -20,10 +20,12 @@ sync_deltadtm:  # Used by: preparation/sync_deltadtm.py.
   delete_zips_after_extract: true
 
 # ── VERTICAL DATUM CORRECTION (DEM) ─────────────────────────────────────────────
-# DEM elevations are geoid-corrected EGM2008 -> GOCO06s (src/vertical_datum.py), matching the
+# DEM elevations are geoid-corrected EGM2008 -> XGM2019e (src/vertical_datum.py), matching the
 # MDT-corrected COAST-RP forcing below.
+# Existing dem.tif files are rebuilt only once this raster exists and is newer: the HPC preprocessing
+# builds it first; locally run `snakemake <offset_raster_path> --cores 1` before anything else.
 vertical_datum_correction: # Used by: rules compute_geoid_offset_raster / extract_dem
-  offset_raster_path: "{root}/inputs/ICGM/geoid_offset_egm2008_goco06s.tif"
+  offset_raster_path: "{root}/inputs/ICGM/geoid_offset_egm2008_xgm2019e.tif"
   # GOCO06s's own absolute geoid height (not a difference) - needed by the odn_osgm15/
   # navd88_geoid18 vertical-datum bridges for local DEM sources in a non-EGM2008 native
   # datum (src/vertical_datum.py:compute_vertical_datum_offset). Unused by every deltadtm tile.
@@ -52,6 +54,11 @@ tile_generation:
   ocean_code: 1 # mask value treated as ocean (non-connector in Phase 1, ocean-touch check in
   # Phase 5); lake(2)/river(3) deliberately stay land-equivalent, as in flood_model._idw_seed_values
   river_code: 3 # mask value treated as river; read by run_eikonal.py / run_eikonal_cli.py
+
+  # Whole-degree latitude limits of the 1 deg base tiles (Phase 0). The Phase 6 pad may extend
+  # domains up to coastal_buffer_km beyond them.
+  lat_min_deg: -60 # no land cover, population or storm-tide stations (coastrp_min_lat) south of it
+  lat_max_deg: 80 # no land cover (LC100) north of it, and no WorldPop population north of 78 deg
 
   coarse_resolution_m: 500 # resolution of every coarse read (Phase 1 edge check, Phase 3 trim/split
   # grid, Phase 5 ocean-touch check)
@@ -122,8 +129,13 @@ boundary_conditions:
   coastrp_min_lat: -60  # exclude antarctic stations (no exposure)
 
   # MDT is ADDED to COAST-RP storm-tide levels, re-referencing them from local MSL to the
-  # GOCO06s geoid (matching the DEM correction above); see prepare_boundary_conditions.py.
+  # geoid (matching the DEM correction above); see prepare_boundary_conditions.py.
+  # convert_conventions: also convert the MDT from its own level surface (the TOPEX/Poseidon ellipsoid's) and
+  # mean-tide system to the corrected DEM's (EGM2008 grid's level surface, tide free): -0.294 m
+  # - 0.258 P2(sin lat) m, see docs/methods_01 §4 and mdt_conventions.mdt_convention_shift.
+  # Changing it needs `run_preparation.py boundary_conditions`; levels built the other way are refused.
   mdt_correction:
+    convert_conventions: true
     mdt_variable: "mdt"
     fallback_search_deg: 3.0
 
@@ -284,21 +296,22 @@ simulation: # Used by: preprocessing rules
       coast_hg_path: "{root}/inputs/COAST_HG/COAST-HG_RP100.nc"
 
     # Correction C (event_volume.VolumeCap), after B; every model but the unconnected bathtub.
-    # Each coast-connected flood patch holds at most what crosses into it during the storm-tide
-    # hydrograph (B's hydrographs, peak at the nearest seed level) at a constant velocity:
-    # q = velocity * head per cell width, head over the real ground of land, lake and river
-    # cells. Taken as the smallest total over rings 1..n_rings cells inland of the seeds. A
-    # patch holding more keeps only the cells that volume reaches first.
+    # Each coast-connected flood patch holds at most the largest volume it stores at any time of
+    # the storm-tide hydrograph (B's hydrographs, peak at the nearest seed level): water enters
+    # where the sea is above the water inside and leaves where it is below, at a constant
+    # velocity over the real ground of land, lake and river cells. Taken as the smallest over
+    # rings 1..n_rings cells inland of the seeds. A patch holding more keeps only the cells that
+    # volume reaches first.
     volume_cap:
       enabled: false
       velocity_m_s: 1.0
       n_rings: 6
 
   # Peak-memory estimate for run_eikonal's `resources: mem_mb` (eikonal_runner.estimate_eikonal_mem_mb).
-  # Calibrated on 7 tiles, deliberately generous; retune from production telemetry.
+  # 105: a 59 M cell, 84 % wet 1 m tile with the volume cap peaks at 7.0 GB; retune from production telemetry.
   eikonal_mem_estimate:
     base_mb: 1000
-    bytes_per_pixel: 80
+    bytes_per_pixel: 105
 
 # ── HPC DISPATCH ────────────────────────────────────────────────────────────────
 # Used by: hpc/gfm_hpc.py and the job generators it calls. A hop_distance>=1 tile is seeded from a

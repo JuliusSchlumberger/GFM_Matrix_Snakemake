@@ -1,9 +1,14 @@
 # Coast boundary test: SFINCS forced at the coastline (C1) vs the station line (L0)
 
+**Outcome:** the SFINCS calibration uses the coast boundary with an offset of 3 cells (variant R3,
+"Seaward ring" below): run_final_tile.sh's default. C1 itself, on the coastline cells, overshoots and
+is not used. R3 is compared with the station line on tile 3758 only. The setup is described in
+[methods_04a](../docs/methods_04a_SFINCSvalidation.md#sfincs-boundary-the-coast-boundary).
+
 Plan: `<data_root>/inputs/coast_forcing_test_plan.md`. One section per stage; a stage starts only
 after the previous section exists.
 
-## Decision (2026-11-18): keep the station line (L0); C1 not pursued
+## Decision (2026-11-18), superseded by the outcome above: keep the station line (L0); C1 not pursued
 
 The storm-tide product has hydrographs only at the COAST-RP stations; the coastline seed cells get
 levels, not hydrographs (stage 0b). A coastline boundary would need per-cell series built from the

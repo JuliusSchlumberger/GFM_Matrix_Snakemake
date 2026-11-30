@@ -1,7 +1,8 @@
 # A few minutes on 1-core jobs: the stand-in, placeholder dependencies, a job that submits a job,
 # an afterok that can never be met, and the budget. Run before a real plan on a new cluster:
 #   python hpc/harness.py run --plan hpc/plans/smoke.yml --poll-s 10
-# Expected: steps fan_out and child done, never_runs DEP_NEVER, at most 2 jobs at once.
+# Expected: at most 2 jobs at once; fan_out failed (fails.sbatch FAILED, never.sbatch DEP_NEVER), child not
+# started, exit 1. Then `mark-done --plan ... fan_out` and `run` again: child done, exit 0.
 name: smoke
 max_cores: 2
 state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/smoke

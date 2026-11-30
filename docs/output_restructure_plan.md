@@ -477,7 +477,7 @@ All of these move to config-derived values: one constant or config key, no liter
 - `validation/rescore_1km_fp_buffer.py:291-293`: help text.
 - `boundary_test/extract_gtsm_series.py:38`
 - `review_critiques/calibration_experiments.py`, `review_critiques/plot_calibration_experiments.py`
-- Tests: `test_sfincs_smoke.py:30,45,83`, `validate_truncation_window.py:25,29,58-83`,
+- Tests: `test_sfincs_smoke.py:30,45,83`,
   `validate_antimeridian_handling.py:23,29-32`.
 - `hpc/plans/hydrax_rerun.yml:13,30,68-147,191,212-226` and `smoke.yml:7-8`: rewrite against the
   new layout.

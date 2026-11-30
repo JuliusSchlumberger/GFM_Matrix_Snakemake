@@ -1,6 +1,6 @@
-"""Look up Mean Dynamic Topography (MDT) to re-reference local-MSL data onto GOCO06s.
+"""Look up Mean Dynamic Topography (MDT) to re-reference local-MSL data onto the DEM's geoid.
 
-Sign convention: `H_GOCO06s = H_MSL + MDT`. Applies to GEBCO and COAST-HG, both
+Sign convention: `H_geoid = H_MSL + MDT`. Applies to GEBCO and COAST-HG, both
 local-MSL-referenced at the source. Helpers copied from
 preparation/prepare_boundary_conditions.py.
 """
@@ -15,6 +15,9 @@ import xarray as xr
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retry_io import retry_transient_io  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from mdt_conventions import mdt_convention_shift, mdt_reference_potential  # noqa: E402
 
 
 def _load_mdt(mdt_path: Path, mdt_variable: str = "mdt") -> xr.DataArray:
@@ -60,8 +63,11 @@ def _nearest_valid_grid(
     return float(values[idx])
 
 
-def mdt_lookup_fn(mdt_path: Path, mdt_variable: str = "mdt", fallback_deg: float = 3.0):
+def mdt_lookup_fn(mdt_path: Path, mdt_variable: str = "mdt", fallback_deg: float = 3.0, convert: bool = False):
     """Return a `(lon, lat) -> MDT (m)` lookup over the AVISO MDT NetCDF, loaded once.
+
+    `convert` adds the shift to the DEM's level surface and tide system
+    (config `boundary_conditions.mdt_correction.convert_conventions`), as in the water levels.
 
     If the nearest cell is NaN, uses the nearest valid cell within +/-`fallback_deg`
     (default matches config `boundary_conditions.mdt_correction.fallback_search_deg`), else NaN.
@@ -70,7 +76,13 @@ def mdt_lookup_fn(mdt_path: Path, mdt_variable: str = "mdt", fallback_deg: float
     lat_dim = next(d for d in da.dims if "lat" in d.lower())
     lon_dim = next(d for d in da.dims if "lon" in d.lower())
 
+    potential = None
+    if convert:
+        with retry_transient_io(xr.open_dataset, mdt_path) as ds:
+            potential = mdt_reference_potential(ds, str(mdt_path))
+
     def _lookup(lon: float, lat: float) -> float:
-        return _nearest_valid_grid(da, lon_dim, lon, lat_dim, lat, fallback_deg)
+        mdt = _nearest_valid_grid(da, lon_dim, lon, lat_dim, lat, fallback_deg)
+        return mdt if potential is None else mdt + float(mdt_convention_shift(lat, reference_potential_m2_s2=potential))
 
     return _lookup

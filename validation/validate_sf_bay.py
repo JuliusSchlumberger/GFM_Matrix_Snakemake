@@ -387,8 +387,8 @@ def _read_model_window(path: Path, bbox):
     return depth, transform, crs, nodata
 
 
-def _read_benchmark_full(path: Path, scale_m: float = 1.0):
-    """Read the whole benchmark depth raster, converted to metres via `scale_m`.
+def _read_benchmark(path: Path, scale_m: float = 1.0, bbox_4326=None):
+    """Read the benchmark depth raster over `bbox_4326` (default: all of it) in metres via `scale_m`.
 
     The full 9-county mosaic is already float32 metres (scale_m=1.0); USGS CoSMoS's
     per-county extract files (e.g. the Alameda zip) are int32 centimetres - pass
@@ -397,9 +397,14 @@ def _read_benchmark_full(path: Path, scale_m: float = 1.0):
     at the same locations).
     """
     with rasterio.open(path) as src:
-        depth = src.read(1).astype("float32")
+        window = rasterio.windows.Window(0, 0, src.width, src.height)
+        if bbox_4326 is not None:
+            bounds = transform_bounds("EPSG:4326", src.crs, *bbox_4326)
+            window = (rasterio.windows.from_bounds(*bounds, transform=src.transform)
+                      .round_offsets().round_lengths().intersection(window))
+        depth = src.read(1, window=window).astype("float32")
         nodata = src.nodata
-        transform = src.transform
+        transform = src.window_transform(window)
         crs = src.crs
     is_nodata = np.isnan(depth) if nodata is None or np.isnan(nodata) else depth == nodata
     depth = np.where(is_nodata, NODATA_SENTINEL, depth * scale_m)
@@ -456,7 +461,7 @@ def validate_sf_bay(
     With `out_dir`, also writes the model-grid rasters (_write_model_grid_outputs). `bbox`/
     `benchmark_path` default to the full 9-county window (already metres - leave
     `benchmark_scale_m` at 1.0); pass 0.01 for a USGS CoSMoS per-county extract file
-    (int32 centimetres - see `_read_benchmark_full`). `native_merged_path` reads the
+    (int32 centimetres - see `_read_benchmark`). `native_merged_path` reads the
     model depth from one native-CRS merged file instead of the standard EPSG:4326 chunks,
     windowed to bound memory (see module docstring).
     """
@@ -482,7 +487,7 @@ def validate_sf_bay(
     if native_merged_path is not None:
         native_merged_path = Path(native_merged_path)
         ds_window, model_crs, model_nodata, model_shape_native = _model_native_window(native_merged_path, bbox)
-        bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark_full(benchmark_path, benchmark_scale_m)
+        bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark(benchmark_path, benchmark_scale_m, bbox)
         bench_shape_2m = bench_depth_2m.shape
 
         acc_a, model_transform_native = _score_coarsen_windowed(
@@ -515,7 +520,7 @@ def validate_sf_bay(
     )
     model_depth_native, model_transform_native, model_crs, model_nodata = _read_model_bay(model_chunk_paths, bbox)
 
-    bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark_full(benchmark_path, benchmark_scale_m)
+    bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark(benchmark_path, benchmark_scale_m, bbox)
     bench_shape_2m = bench_depth_2m.shape
 
     model_shape_native = model_depth_native.shape

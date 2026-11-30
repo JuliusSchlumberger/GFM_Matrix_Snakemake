@@ -749,13 +749,15 @@ are decided; where a variant is listed, the acceptance test picks it.
   (tide + surge run minus tide-only run), smoothed by a 13-h running mean before the shape is
   built; the smoothing removes the tidal-period ripple that tide-surge interaction leaves in the
   residual (the role the skew surge has in Environment Agency, 2018; the skew surge itself is not
-  yet tested).
-- **Surge shape, tropical cyclones** (RPs where COAST-RP's TC part dominates): the surge part
-  (observed minus predicted tide) of TC-driven gauge events where a quality gauge lies within
-  50 km, scaled to the target; otherwise a Gaussian of half width 8 h (the 15 h median surge
-  duration at TC-dominated gauges, §5.4). STORM-forced GTSM shapes replace the Gaussian once
-  available (test 10). Limits: about 30% of TC stations have a gauge within 50 km, the scale
-  factors spread from 0.6 to 1.9, and hourly gauge data under-resolve the sharpest peaks.
+  yet tested). Only the positive part of the surge is normalised and scaled; the negative part is
+  kept in metres (`median_surge_parts`), as normalising it turns the background of events with a
+  surge peak of millimetres into drops of metres. Where the scaled surge still kinks by more than
+  0.05 m and 5% of its peak between 10-min steps, the events hold no usable shape and the 8 h
+  Gaussian replaces it (`storm_tide_product.kinked`; 0.2% of the hydrographs at 200 random stations).
+- **Surge shape, tropical cyclones:** the same as elsewhere, the station's own GTSM events, which
+  keep the ERA5 cyclones. STORM-forced GTSM shapes replace them once available (test 10). The rule
+  tested against it (a donor gauge's surge-dominated shape within 50 km or an 8 h Gaussian where the
+  TC rate dominates) is worse at the gauges: see "TC shapes" below.
 - **Peak:** the surge is scaled so the maximum of tide + surge equals the peak level. The peak
   level is an input (COAST-RP for now), so the tide-corrected peak of test 5 can replace it
   without changing the shape code. With an FES tide, the surge amplitude COAST-RP - tide
@@ -900,8 +902,29 @@ production's ceiling on the high water (§8.4).
 - **Rejected variants:** keeping the observed surge-tide phasing adds nothing; averaging limb
   durations per level (the HGRAPHER construction) narrows the shape further. Smoothing the residual
   is what helps, by removing the ripple whose highest bump otherwise sets the normalisation.
-- Tropical-cyclone RPs (12% of the site-RP cases) use a neighbour gauge's surge shape within 50 km,
-  otherwise the Gaussian. Only 2.1% of stations needed the ±120 h window. FES2014 was not applied.
+- In this test tropical-cyclone RPs (12% of the site-RP cases) use a neighbour gauge's surge shape
+  within 50 km, otherwise the Gaussian; production uses none (below). Only 2.1% of stations needed the ±120 h window. FES2014 was not applied.
+
+**TC shapes.** Production's levels at 695 of the quality gauges, only the surge-shape rule varied
+(a gauge is never its own donor; cells within ±15% of 20; T(0.25) / T(0.5) / nb24 median deviation):
+
+| Rule | Cells passing | Median deviation |
+|---|---|---|
+| TC shape where the raised TC rate dominates | 6 of 20 | 21% / 13% / 5% |
+| TC shape where the unraised TC rate dominates | 14 of 20 | 10% / 3% / 2% |
+| TC shape where most of the station's own events are cyclones | 12 of 20 | 12% / 7% / 3% |
+| no TC shape (production) | 15 of 20 | 10% / 3% / 2% |
+
+- The 0.22 m COAST-RP_TC raise lifts its tide floor into "TC" levels. At the 323 gauges with a TC part
+  it gives a TC share of 36% at RP 2 where 10% of the annual maxima are cyclones (IBTrACS, 300 km,
+  ±24 h); the unraised share is 3%, and 15% against 45% observed at RP 25.
+- No TC shape and the unraised rule are statistically tied (gauges resampled: both pass 13 of 20 in
+  the median). They differ in 118 of 3,475 cases (50 gauges, RP 10-100), where the gauges' median
+  T(0.25) is 6 h, the unraised rule's 5 h and no TC shape's 7 h; overflow above 0.9 x peak is 16%
+  low and 32% high. No TC shape needs no donor gauges and no threshold.
+- Limits: 56% of the stations where the unraised TC rate dominates at RP100 have no scored gauge
+  within 100 km (the North Indian Ocean among them); RPs above 100 are not verified; where ERA5 holds
+  no strong cyclone the shape is extratropical. STORM-forced GTSM (test 10) settles it.
 
 **Outputs.**
 - Per station and RP: a 10-min hydrograph over ±72 h.
@@ -953,9 +976,7 @@ FES2022, FES2014, COAST-RP), into `boundary_conditions.storm_tide_product_dir`:
   gap-filler until test 10.
 - *Flags* (levels file): tail-uncertain (GPD shape > 0.2), TC-coast (a COAST-RP TC part) and
   fallback-r (r from the power law).
-- *Hydrographs.* The accepted generator of §8.3. Where the TC rate exceeds the ETC rate at the
-  RP level (and, below RP10, also at RP10), the station uses the TC shape: a neighbouring gauge's
-  surge-dominated shape within 50 km, else the Gaussian.
+- *Hydrographs.* The accepted generator of §8.3, without a separate TC shape (§8.3, "TC shapes").
 
 **QA.** A first build gave GPD shapes up to 1.9 and RP100 levels up to 22 m. Three failure modes
 caused them (fig17):
@@ -1040,22 +1061,21 @@ COAST-RP (§7). RPs above 250 y extrapolate ~46 years of skew surges and are fla
 
 **Interpolation** (`station_interpolation.py`, fig16). Production seeds each tile's coastline
 cells by inverse-distance weighting over the k nearest stations of the same ocean component
-(`flood_model.idw_seed_values_at`; k = 15 and power 2 until this test). A leave-one-out test over the 22,670 stations
+(`flood_model.idw_seed_values_at`). A leave-one-out test over the 22,670 stations
 north of 60 S shows how well a coastline cell between stations is predicted. It is global, i.e.
 without the ocean-component restriction.
 
 | RP100 | MAE (cm) | p90 \|error\| (cm) | stations > 0.5 m |
 |---|---|---|---|
-| nearest station | 7.0 | 17.8 | 556 |
-| k = 15, power 2 (former production) | 7.0 | 18.5 | 470 |
-| k = 5, power 2 | 5.9 | 15.1 | 379 |
-| k = 3, power 3 | 5.6 | 13.8 | 380 |
+| nearest station | 7.0 | 18.0 | 531 |
+| k = 15, power 2 | 7.0 | 18.3 | 434 |
+| k = 5, power 2 | 5.9 | 15.2 | 360 |
+| k = 3, power 3 | 5.6 | 14.2 | 356 |
+| k = 5, power 3 (production) | 5.7 | 14.6 | 345 |
 
-| k = 5, power 3 (production) | 5.7 | 14.3 | 377 |
-
-- The gain from fewer neighbours is about 1.5 cm.
-- The spacing of the stations sets the error: 2 cm within 5 km, 3-4 cm at 5-10 km, 8-12 cm at
-  10-50 km and about 20 cm beyond 50 km.
+- The gain from fewer neighbours is about 1.3 cm.
+- The spacing of the stations sets the error: 2 cm within 5 km, 3 cm at 5-10 km, 9 cm at
+  10-50 km and 16 cm beyond 50 km (production).
 - Production uses k = 5 and power 3 (`simulation.flooding.knn`, `idw_power`) for both sources,
   for the coastline seeds and the static level. k = 5 is barely worse than k = 2-3 and has the
   fewest stations off by more than 0.5 m; it depends less on a single bad station.
@@ -1117,44 +1137,50 @@ convolution of the gauge's own skew surges with its own tide.
 
 | rule | variants | at the gauges (RP100 station - gauge, median / MAE) | outcome |
 |---|---|---|---|
-| GPD shape cap 0.35 (fig20) | none, 0.5, 0.35, 0.25, 0.2 | all gauges: MAE 0.215-0.217 m for every cap | no cap; the shape is pooled over 300 km instead |
+| GPD shape pooled over 300 km (fig20) | the station's own shape, uncapped or capped at 0.5, 0.35, 0.25, 0.2 | all gauges: MAE 0.214-0.216 m for every variant, 0.215 m pooled | keep pooled |
 | despike 2 m, >= 5 jumps (fig19) | 1-3 m, 1-20 jumps | not testable at gauges | keep |
-| no TC mask (fig21) | none; 300 / 150 / 500 km; +-12 / 24 / 48 h; 34 / 64 kt | TC-dominated: none -0.03 / 0.36 m, 300 km -0.17 / 0.39 m | 300 km mask, COAST-RP_TC shifted per basin |
+| IBTrACS mask 300 km, +-24 h, 34 kt with the COAST-RP_TC raise (fig21) | none; 150 / 500 km; +-12 / 48 h; 64 kt; no mask and no raise | TC-dominated: production -0.00 / 0.354 m, no mask +0.07 / 0.347 m, no mask and no raise -0.03 / 0.328 m | keep; a cyclone must not count twice |
 | FES version rule and its growth (fig22) | at gauges and stations near gauges | FES2014 matches the gauge where the rule fires | keep; one wrong flag |
 | hydrograph maximum off time 0 (fig23) | diagnosis | not a level question | keep; cosmetic |
 
-- *Shape cap.* The cap binds at 832 stations, most of them on coasts a major hurricane or
-  typhoon struck in 1979-2024 (148 with a TC mask). At the gauges no cap and a cap of 0.2 differ
-  by 2 mm of MAE (TC-dominated gauges: 0.361 against 0.353 m): RP100 is still close to the data.
-  It matters at RP1000. Without it, the heavy-tailed stations rise by up to 12.9 m, and by up to
-  8.0 m with 0.5; a cap of 0.2 lowers them by up to 3.9 m (RP100 by up to 0.9 m). The gauges' own shapes
-  (median 0.01, standard deviation 0.25) are no narrower than GTSM's (-0.03, 0.19), so they do
-  not fix the value. The product pools the shape over 300 km instead
+- *GPD shape.* The station's own maximum-likelihood shape exceeds 0.2 at 433 stations and 0.35 at
+  39. At the gauges it scores as the pooled one, uncapped or with any cap (TC-dominated MAE
+  0.353-0.357 against 0.354 m): RP100 is still close to the data. It matters at RP1000: at the 433
+  stations the uncapped own shape raises it by up to 7.3 m (median 0.11 m) and a cap of 0.2 lowers
+  it by up to 1.6 m. The gauges' own shapes (median 0.01, standard deviation 0.25) are no narrower
+  than GTSM's at the gauges (-0.03, 0.19), so they do not fix a cap. Pooling needs none and is more
+  stable against single storms
   (`input_analysis/boundary_forcing/boundary_forcing_input_analysis.md` §9).
 - *Despike.* The median station's largest hourly change in the GTSM residual is 0.17 m.
   - 22 stations have a jump above 2 m. 15 of them have 3 or more, and the same 15 are picked
     for any count from 3 to 5. They are the Arafura cluster, with jumps up to 13 m.
   - A 1 m threshold would also catch real fast surges: outside Arafura, the stations with
     20 or more jumps above 1 m are in the southern North Sea and the German Bight.
-- *TC mask.* An IBTrACS mask (cycles within ±24 h of a storm of ≥ 34 kt passing within 300 km
-  leave the ETC fit, at stations with a TC part; 9,247 stations, median 0.3% of cycles) makes
-  the TC coasts worse at the gauges on its own; the product masks and raises COAST-RP_TC by
-  the shift, which makes up for it.
-  - TC-dominated gauges at RP100: median -0.03 m and MAE 0.36 m without the mask, against
-    -0.17 m and 0.39 m with it. Stations with a TC part: -0.02 m and 0.25 m against
-    -0.07 m and 0.27 m. Non-TC gauges are unchanged. The spread widens without the mask: the
-    TC-dominated gauges' p90 of station - gauge is +0.51 m against +0.24 m.
-  - A 150 km radius lies between the two; the time window and the wind threshold hardly
-    matter.
-  - Without the mask a cyclone counts twice: once in the ERA5 record and again in COAST-RP's
-    TC part. It still matches the gauges better, because both sources are too low. GTSM-ERA5
-    resolves cyclones coarsely, and COAST-RP's TC part is 0.2-0.25 m below the gauges (§8.1).
-    The double count makes up for that.
-  - The mask is right in principle and wrong on the gauges until test 10 (STORM-forced GTSM)
-    replaces the TC part; it is to be retested then.
+- *TC mask and raise.* Cycles within ±24 h of a storm of ≥ 34 kt passing within 300 km leave the
+  ETC fit at stations with a TC part (9,247 stations, median 0.3% of cycles), and COAST-RP_TC is
+  raised by 0.22 m. Station - gauge at RP100, median / MAE (m), and the RP2 MAE:
+
+  | variant | TC-dominated RP100 | stations with a TC part RP100 | TC-dominated RP2 MAE |
+  |---|---|---|---|
+  | mask and raise (production) | -0.001 / 0.354 | +0.022 / 0.250 | 0.089 |
+  | no mask, raise | +0.074 / 0.347 | +0.045 / 0.248 | 0.091 |
+  | mask, no raise | -0.134 / 0.369 | -0.032 / 0.250 | 0.072 |
+  | no mask, no raise | -0.027 / 0.328 | 0.000 / 0.230 | 0.070 |
+
+  - Radius, time window and wind threshold hardly matter (TC-dominated MAE 0.352-0.355 m).
+    Without the mask the gauges that are not TC-dominated change by at most 1 mm.
+  - Neither mask nor raise scores best, at RP2 and at RP100, and also at the gauges that are not
+    TC-dominated (RP100 MAE 0.158 against 0.163 m, RP2 0.091 against 0.105 m). A cyclone then
+    counts twice: once in the ERA5 record and again in COAST-RP's TC part. That matches the gauges
+    because both sources are too low. GTSM-ERA5 resolves cyclones coarsely, and COAST-RP's TC part
+    is 0.2-0.25 m below the gauges (§8.1).
+  - The raise costs accuracy at RP2 (it lifts COAST-RP_TC's tide floor) and is fitted at the 167
+    gauges that score it here; §8.7 leaves each gauge's neighbourhood out.
+  - Production keeps mask and raise: the double count is a compensating error, not a cyclone model.
+    Test 10 (STORM-forced GTSM) replaces the TC part; the mask is to be retested then.
 - *FES version rule.* Where gauges exist, the rule is right.
   - It fires at 3 of 912 gauges (Juneau, Skagway, Port Alberni). There FES2022 is 1.5-4.7 m
-    too high and FES2014 within 0.1 m (0.6 m at Juneau).
+    too high (median 3.24 m) and FES2014 within 0.1 m (0.6 m at Juneau).
   - Flagged stations near a gauge sit at the gauge's level with FES2014: Varangerfjord against
     Vardø (1.35 m), Le Crouesty, Sonmiani against Karachi, Kukup, and the Falklands against
     Port Stanley.
@@ -1250,31 +1276,31 @@ where they have a physical reason and score at least as well; none is tuned to t
 - *COAST-RP_TC raise.* Without a raise, the TC-dominated gauges are 0.13 m low at RP100 (MAE
   0.362 m), since both cyclone sources are too low (§8.1, §8.6). Fitted at RP100 on the
   TC-dominated gauges, scored with the 300 km neighbourhood left out (bias / MAE, m; the 164
-  TC-dominated gauges with a station, on the 25 km tide factor; figure `gauge_validation_tc_raise`):
+  TC-dominated gauges whose station has a TC part; figure `gauge_validation_tc_raise`):
 
   | raise | fit | TC-dominated RP100 | TC-dominated RP2 MAE | E. Asia RP100 bias |
   |---|---|---|---|---|
-  | none | - | -0.131 / 0.362 | 0.071 | -0.136 |
-  | shift | each basin from the other basins | -0.032 / 0.353 | 0.082 | -0.068 |
-  | shift | each basin from its own gauges | +0.017 / 0.354 | 0.101 | +0.002 |
-  | shift | all basins (production) | -0.005 / 0.353 | 0.088 | -0.035 |
-  | factor above the RP2 floor | each basin from its own gauges | +0.016 / 0.393 | 0.071 | -0.015 |
-  | factor above the RP2 floor | all basins | -0.008 / 0.436 | 0.071 | -0.057 |
+  | none | - | -0.131 / 0.362 | 0.072 | -0.131 |
+  | shift | each basin from the other basins | -0.040 / 0.355 | 0.082 | -0.073 |
+  | shift | each basin from its own gauges | +0.018 / 0.352 | 0.101 | +0.003 |
+  | shift | all basins (production) | -0.009 / 0.355 | 0.088 | -0.039 |
+  | factor above the RP2 floor | each basin from its own gauges | +0.016 / 0.392 | 0.072 | -0.015 |
+  | factor above the RP2 floor | all basins | -0.011 / 0.437 | 0.072 | -0.057 |
 
   - Fitted on its own gauges, each basin needs a different shift (production's shift-fit
     gauges: W. Pacific 0.26 m, S. Pacific 0.25, S. Indian 0.13, N. Atlantic 0.05, N. Indian
     0.03; bootstrap 90% for the N. Atlantic 0-0.37 m, for the W. Pacific 0.20-0.29 m). Scored in sample, these per-basin fits reach an
-    RP100 MAE of 0.336 m. Out of sample they reach 0.354 m, the same as one value: five basin
-    parameters do not predict better than one.
+    RP100 MAE of 0.336 m. Out of sample they reach 0.352 m against 0.355 m for one value: five basin
+    parameters hardly predict better than one.
   - Fitted on the other basins, the two large basins trade values: the W. Pacific takes 0.13 m
     from the N. Atlantic gauges and the N. Atlantic 0.25 m from the W. Pacific gauges. That
     leaves E. Asia low (-0.07 m) and the N. Atlantic high.
   - A factor on COAST-RP_TC above its own RP2 level leaves RP2-RP10 at the tide floor, which
-    removes the shift's RP2 cost (TC-dominated RP2 MAE 0.071 against 0.088 m), but spreads
+    removes the shift's RP2 cost (TC-dominated RP2 MAE 0.072 against 0.088 m), but spreads
     RP50-RP100 (MAE 0.39-0.44 against 0.35 m). Out of its basin it fails badly: the N. Atlantic
-    would take a factor of 1.58 and E. North America's RP100 bias would be +0.22 m.
+    would take a factor of 1.58 and E. North America's RP100 bias would be +0.23 m.
   - Production: one shift over all basins. The price is the RP2 cost: stations with a TC part
-    are 5 cm high at RP2 (MAE 0.111 against 0.080 m without the raise; S.E. Asia, E. Asia, the
+    are 5 cm high at RP2 (MAE 0.111 against 0.082 m without the raise; S.E. Asia, E. Asia, the
     Pacific).
 - *Tide-factor neighbours.* A tide gauge across a peninsula or in the next fjord measures a
   different tide. Production keeps only the gauges within 25 km that reach the point through
@@ -1285,10 +1311,10 @@ where they have a physical reason and score at least as well; none is tuned to t
 
   | neighbours | tide amplitude MAE | RP100 MAE all / N.W. North America / W. North America / W.&C. Europe (m) |
   |---|---|---|
-  | all within 25 km | 15.5% | 0.219 / 0.339 / 0.172 / 0.149 |
-  | through GEBCO 15" water (< 0 m) | 16.2% | 0.216 / 0.236 / 0.212 / 0.124 |
-  | through OSM water (production) | 15.5% | 0.216 / 0.277 / 0.158 / 0.139 |
-  | FES amplitude within x1.2 | 15.1% | 0.218 / 0.300 / 0.172 / 0.144 |
+  | all within 25 km | 15.5% | 0.217 / 0.339 / 0.172 / 0.149 |
+  | through GEBCO 15" water (< 0 m) | 16.2% | 0.215 / 0.236 / 0.213 / 0.124 |
+  | through OSM water (production) | 15.5% | 0.214 / 0.277 / 0.158 / 0.139 |
+  | FES amplitude within x1.2 | 15.1% | 0.217 / 0.300 / 0.172 / 0.144 |
 
   GEBCO's ~460 m cells close narrow inlets: Bamfield (Barkley Sound) loses its neighbours and
   goes +0.83 m. That is why W. North America gets worse on GEBCO. GEBCO's larger gain in the
@@ -1299,9 +1325,9 @@ where they have a physical reason and score at least as well; none is tuned to t
   two have no ratio gauge to check them.
 - *IBTrACS mask.* The mask removes 23% of E. Asia's annual maxima (the cyclone part returns
   them). Extratropical track points (IBTrACS NATURE "ET") account for 0.1% of the masked
-  maxima there and 12% in E. North America. A mask without them changes no MAE by more than
-  1 mm and no median by more than 1 cm, so production keeps all track points. E. Asia's low RP100 under the per-basin shift came
-  from the shift, not from the mask.
+  maxima there and 12% in E. North America. A mask without them changes no regional RP2 or RP100
+  MAE by more than 1 mm; E. North America's RP100 median moves from +0.03 to +0.07 m. Production
+  keeps all track points.
 - *Surge ratio r.* r is fitted at RP10 and applied to every RP. At gauges with at least 40
   years, r at RP50 / r at RP10 has a median of 1.01-1.04, and r at RP2 / r at RP10 0.97-0.99
   (10-90% 0.92-1.11). Where fewer than 3 gauges lie within 500 km, r is a power law in the
@@ -1310,9 +1336,9 @@ where they have a physical reason and score at least as well; none is tuned to t
   each of the 98 isolated gauges left out (MAE of ln r): power law 0.26; power law plus the three
   covariates 0.24; median r 0.45; r = 1 0.56. The 2% gain does not justify three more fitted
   terms.
-- *Record.* On 1979-2024 instead of 1950-2024 the RP100 MAE is 0.217 against 0.219 m overall;
+- *Record.* On 1979-2024 instead of 1950-2024 the RP100 MAE is 0.212 against 0.215 m overall;
   regions differ by up to 1.6 cm either way (S. Australia 0.157 against 0.173 m, N. Europe 0.171
-  against 0.181 m; N.W. North America 0.348 against 0.339 m). The gauge records mostly cover the
+  against 0.181 m; N.W. North America 0.287 against 0.278 m). The gauge records mostly cover the
   later years, which favours the shorter record at the gauges. Production keeps 75 years, which
   hold more extreme events per station for the GPD tail. The per-RP hydrograph generator's
   overflow ratios move by at most 0.09 (§8.3).
@@ -1416,10 +1442,7 @@ each script's docstring for further arguments):
     tc_raise shift_bootstrap tc_mask_et tide_neighbours gauge_series gauge_analysis
     despike_tracks` (`gauge_analysis` reads `gauge_series`'s output). For the record comparison
     of the hydrographs, `generator_validation.py --out-dir .cleanup_baseline/level_sources --tag
-    _1979`, and again with `--record-cache <storm_tide_product cache_dir> --tag _1950`. The
-    ingredients and the rule tests (`basin_fit_cv` to `despike_tracks`) ran on the product built
-    with the 25 km tide rule and the basin-left-out shift; `level_product_gauges.py` and
-    `shift_bootstrap` on production. Then `export_gauge_validation.py` (the five directories
+    _1979`, and again with `--record-cache <storm_tide_product cache_dir> --tag _1950`. Then `export_gauge_validation.py` (the five directories
     above and `--product-dir`) and `docs/figure_scripts/plot_gauge_validation.py`, which reads
     only the exported tables
 

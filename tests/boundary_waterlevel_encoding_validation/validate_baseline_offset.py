@@ -44,6 +44,27 @@ def test_total_and_static_levels_include_offset(tmp_path: Path) -> None:
     np.testing.assert_allclose(static, msl_2020 + fingerprint)
 
 
+def test_static_level_adds_the_conversion_only_on_request(tmp_path: Path) -> None:
+    _, msl_2020, fingerprint, mdt_path = _write_case(tmp_path)
+    args = (tmp_path, FILE_T, VAR_T, mdt_path, "RP100", "SLR_500")
+    with pytest.raises(KeyError, match="MDT_convention_shift"):
+        bnd.static_station_levels(*args, convert_mdt=True)
+    with xr.open_dataset(mdt_path) as ds:
+        new = ds.load()
+    new[bnd.MDT_SHIFT_VARIABLE] = ("stations", [-0.3, -0.3, -0.3])
+    mdt_path = tmp_path / "mdt_new.nc"
+    new.to_netcdf(mdt_path)
+    args = (*args[:3], mdt_path, *args[4:])
+    np.testing.assert_allclose(bnd.static_station_levels(*args)[1], msl_2020 + fingerprint)
+    with pytest.raises(RuntimeError, match="as_released"):  # scenario files built without it
+        bnd.static_station_levels(*args, convert_mdt=True)
+    (tmp_path / bnd.MDT_CONVENTION_MARKER).write_text("converted")
+    static = bnd.static_station_levels(*args, convert_mdt=True)[1]
+    np.testing.assert_allclose(static - msl_2020 - fingerprint, [-0.3, 0.0, -0.3], atol=1e-12)  # no MDT: no shift
+    with pytest.raises(RuntimeError, match="converted"):
+        bnd.check_scenario_mdt(tmp_path, False)
+
+
 def test_static_level_refuses_mdt_file_without_offset(tmp_path: Path) -> None:
     _, _, _, mdt_path = _write_case(tmp_path)
     with xr.open_dataset(mdt_path) as ds:

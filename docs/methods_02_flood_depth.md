@@ -117,12 +117,30 @@ $T^{-\alpha}$ dependence is from 540 synthetic 1-D SFINCS floodplains
 one shape per station (RP100), used for every return period and SLR level.
 Implementation: `event_volume.DurationCorrection`.
 
+### 2.4.1 Storm-volume cap
+
+`simulation.flooding.volume_cap` (default off) limits each coast-connected flood patch to the
+largest volume it can store at any time of the storm-tide hydrograph. The patch's water
+balance starts dry. The water inside is at rest: its surface is the seed level of each cell's
+nearest coastline cell, lowered by one common amount $\delta \ge 0$; with $d_i$ the depth of cell
+$i$ below the undisturbed seed level and $A$ the cell area, it stores
+$V(\delta) = A \sum_i \max(0, d_i - \delta)$. A resting surface has the lowest coastal level for a
+given volume, hence lets the most water in and keeps the budget an upper limit. At every step water enters through a ring of cells
+where the sea stands above that surface and leaves where it stands below:
+$q_i = \pm u\, w \max(0, z^{*} - z_i)$, with $u$ = 1 m/s, $w$ the cell width, $z_i$ the ground and
+$z^{*}$ the higher of the two levels; a step ends early where in- and outflow balance. Tidal
+water thus leaves again at ebb, also from land the sea never falls below, and $V$ stays between
+0 and the patch's resting volume at the peak. The budget is the smallest of the rings 1 to 6 cells inland. A
+patch holding more keeps the cells its water reaches first. One surface per patch assumes the
+whole patch exchanges water at once.
+Implementation: `event_volume.VolumeCap`.
+
 ### 2.5 Illustrative comparison of the flood-model variants
 
 Figure 1 runs every entry of `FLOOD_MODELS` on one synthetic scenario
 (`docs/figure_scripts/generate_flood_variant_examples.py`), plus `eikonal` a second and
 third time at a land-cover-derived rate and at that same rate with the storm-volume cap
-(`event_volume.VolumeCap`, correction C, §2.4). It is arranged as a single column of
+(`event_volume.VolumeCap`, correction C, §2.4.1). It is arranged as a single column of
 three static-input panels (a)-(c) beside a 3-row-by-2-column grid of six result panels
 (d)-(i), styled per the general CLAUDE.md's section 9 via `analysis/_figure_style.py`:
 no titles, each panel numbered (a)-(i) just outside its top-left corner

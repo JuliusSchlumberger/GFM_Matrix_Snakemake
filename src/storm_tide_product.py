@@ -19,8 +19,8 @@ Flags (`station_flags`): tail_uncertain (GPD shape > TAIL_UNCERTAIN_SHAPE), tc_c
 part), fallback_r (r from the covariate fallback).
 Hydrographs: the FES tide around the high water nearest the median tide-at-peak of the
 station's annual maxima of the RP window, plus their median 13-h smoothed surge, scaled so the
-peak is the RP level (`storm_tide_hydrograph.rp_hydrograph`); a gauge's surge-dominated shape
-or a Gaussian where the TC rate dominates.
+peak is the RP level (`storm_tide_hydrograph.rp_hydrograph`), also where the TC rate dominates: the
+annual maxima keep the ERA5 cyclones, which the mask takes out of the level fit only.
 Coastline nodes (`coastline_nodes`, one per FES2022 grid cell of DeltaDTM coastline) carry the
 local tide between the stations: the inverse-distance blend of the nearest stations' corrected
 skew-surge models (quantiles and GPD parameters averaged) and TC levels, convolved with the
@@ -46,8 +46,8 @@ from skew_surge import (
     HW_PROMINENCE, SPIKE_M, annual_rate, cluster_excesses, despike, exceedance, high_waters, profile_loglik, scaled,
     shifted, skew_level, skew_surges, surge_model, tide_peaks, total_level)
 from storm_tide_hydrograph import (
-    STEPS_PER_HR, annual_maximum_events, gaussian_shape, high_water_indices, high_water_window, median_surge_shape,
-    rp_event_selection, rp_hydrograph)
+    STEPS_PER_HR, SURGE_SEARCH_HR, annual_maximum_events, gaussian_shape, high_water_indices, high_water_window,
+    median_surge_parts, rp_event_selection, rp_hydrograph, shape_kink)
 from tide_prediction import (
     FES2022_OK_M, HOURLY_END, HOURLY_START, STEP_MIN, fit_constants, hour_years, levels, on_hourly_grid, predict,
     remove_annual_means)
@@ -89,10 +89,12 @@ BASE_HR, EXTENDED_HR = 72, 120
 CENSORED_SHARE = 0.25  # share of annual maxima above MSL over a whole +-BASE_HR half: use EXTENDED_HR
 SMOOTH_HR = 13  # one semidiurnal period: removes the tide-surge interaction ripple of the residual
 MIN_EVENTS = 10
-TC_GAUGE_KM, TC_SURGE_SHARE, TC_HALF_WIDTH_HR = 50.0, 0.5, 8.0
-TC_SHAPE_MIN_RP = 10  # below it COAST-RP_TC is the tide floor of the synthetic tracks
-EVENT_WINDOW_HR = 72
-EVENT_WINDOW_COVERAGE = 0.9
+GAUSSIAN_HALF_WIDTH_HR = 8.0  # surge shape where GTSM gives none (half width at half maximum)
+# A kink larger than both limits (per 10-min step) is visible in the hydrograph and rests on events
+# with almost no surge (down to millimetres, the resolution of the GTSM series): the Gaussian replaces
+# the shape. The limit relative to the peak lets a large real surge keep its shape.
+MAX_KINK_M = 0.05
+MAX_SHAPE_KINK = 0.05
 N_STEPS = 2 * EXTENDED_HR * STEPS_PER_HR + 1
 TASK_SIZE = 25
 # Coastline nodes
@@ -264,54 +266,6 @@ def gauge_ratios(sites: list[dict], records: Path, store: Path, hourly: tuple[Pa
     return pd.DataFrame(rows).set_index("file_name")
 
 
-def _donor_task(args) -> list:
-    names, hcs, records, hourly = args
-    b_re, b_im = (np.load(p, mmap_mode="r") for p in hourly)
-    n_hours = b_re.shape[0]
-    year = hour_years(np.arange(n_hours))
-    out = []
-    for f, hc in zip(names, hcs):
-        data = np.load(Path(records) / f"{f}.npz")
-        idx, z = on_hourly_grid(data["t"], data["z"])
-        if not len(idx) or not np.isfinite(hc).all():
-            out.append([])
-            continue
-        level = np.full(n_hours, np.nan)
-        level[idx] = remove_annual_means(idx, z)
-        surge = level - predict(b_re, b_im, hc)
-        good = pd.Series(level).groupby(year).count() >= YEAR_COVERAGE * 8766
-        events = []
-        for y in good.index[good.to_numpy()]:
-            sel = np.flatnonzero(year == y)
-            c = int(sel[np.nanargmax(level[sel])])
-            lo, hi = c - EVENT_WINDOW_HR, c + EVENT_WINDOW_HR + 1
-            if lo < 0 or hi > n_hours or np.isfinite(level[lo:hi]).mean() < EVENT_WINDOW_COVERAGE:
-                continue
-            if surge[c] / level[c] >= TC_SURGE_SHARE:
-                events.append(surge[lo:hi].astype(np.float32))
-        out.append(events)
-    return out
-
-
-def tc_donors(pairs: pd.DataFrame, hc_full: np.ndarray, records: Path, hourly: tuple[Path, Path],
-              workers: int) -> tuple[pd.DataFrame, np.ndarray]:
-    """Gauges with >= 2 surge-dominated annual maxima (surge >= TC_SURGE_SHARE of the level):
-    (table lat/lon/n, median surge shapes (donor, 10-min step)). `hc_full` keeps Sa/Ssa, so the
-    seasonal cycle is tide here, as in the shape analysis."""
-    names = pairs.file_name.tolist()
-    chunks = [(names[i:i + TASK_SIZE], hc_full[i:i + TASK_SIZE], str(records), hourly)
-              for i in range(0, len(names), TASK_SIZE)]
-    with process_pool(workers) as pool:
-        events = [e for chunk in pool.map(_donor_task, chunks) for e in chunk]
-    rows, shapes = [], []
-    for k, ev in enumerate(events):
-        if len(ev) >= 2:
-            rows.append({"file_name": names[k], "lat": pairs.lat.iloc[k], "lon": pairs.lon.iloc[k], "n_events": len(ev)})
-            shapes.append(median_surge_shape(np.vstack(ev).astype(float)))
-    n = max(len(s) for s in shapes)
-    return pd.DataFrame(rows), np.vstack([fit_length(s, n) for s in shapes])
-
-
 def station_ratios(stations: pd.DataFrame, gauges: pd.DataFrame) -> pd.DataFrame:
     """Uncapped IDW gauge ratio per station within IDW_RADIUS_KM; NaN below MIN_NEIGHBOURS gauges."""
     cal = gauges[gauges.calibrate & np.isfinite(gauges.ratio_fes)]
@@ -344,16 +298,6 @@ def station_ratio(st: dict, model: dict) -> float:
         return st["r_idw"]
     slope, intercept = st["r_covariate"]
     return float(np.exp(intercept + slope * np.log(skew_level(model, RATIO_RP))))
-
-
-def station_tc_shapes(stations: pd.DataFrame, donors: pd.DataFrame, shapes: np.ndarray) -> dict:
-    """Station -> median surge shape of the nearest donor gauge within TC_GAUGE_KM."""
-    if not len(donors):
-        return {}
-    tree = BallTree(np.radians(donors[["lat", "lon"]].to_numpy()), metric="haversine")
-    d, i = tree.query(np.radians(stations[["lat", "lon"]].to_numpy()), k=1)
-    return {st: shapes[j] for st, dist, j in zip(stations.index, d[:, 0] * EARTH_RADIUS_KM, i[:, 0])
-            if dist <= TC_GAUGE_KM}
 
 
 def tc_hours(stations: pd.DataFrame, n_hours: int, ibtracs_path: Path, start: np.datetime64,
@@ -538,14 +482,23 @@ def running_mean(windows: np.ndarray, width_hr: int) -> np.ndarray:
     return np.vstack(out)
 
 
-def fit_length(shape: np.ndarray, n: int) -> np.ndarray:
-    """Crop or zero-pad a centred shape to n steps."""
-    if len(shape) == n:
-        return shape
-    c, h = len(shape) // 2, n // 2
-    if len(shape) > n:
-        return shape[c - h:c + h + 1]
-    return np.pad(shape, h - c)
+def smoothed_surge_parts(g: np.ndarray, centres: np.ndarray, half_window_hr: int) -> tuple[np.ndarray, np.ndarray]:
+    """`median_surge_parts` (+-half_window_hr) of the SMOOTH_HR running mean of hourly surge `g` (m) around `centres`.
+
+    Events are cut longer than the shape by the search for their maximum and the running mean's
+    half width, so that neither meets a window end inside the shape.
+    """
+    reach = half_window_hr + SURGE_SEARCH_HR + SMOOTH_HR // 2
+    idx = np.asarray(centres)[:, None] + np.arange(-reach, reach + 1)
+    inside = (idx >= 0) & (idx < len(g))
+    windows = np.where(inside, g[np.clip(idx, 0, len(g) - 1)], np.nan)
+    return median_surge_parts(running_mean(windows, SMOOTH_HR), half_window_hr=half_window_hr)
+
+
+def kinked(shape: np.ndarray, amplitude_m: float) -> bool:
+    """Whether the kink of a surge shape exceeds MAX_SHAPE_KINK and, scaled by `amplitude_m`, MAX_KINK_M."""
+    kink = shape_kink(shape)
+    return kink > MAX_SHAPE_KINK and kink * amplitude_m > MAX_KINK_M
 
 
 def _tc_rate(levels_tc: np.ndarray):
@@ -662,8 +615,6 @@ def station_product(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray,
     (m above MSL) before they become a rate.
     """
     row, model, corrected, g = station_surge_model(st, g, th, years)
-    hyd = np.full((len(RPS), N_STEPS), np.nan, dtype=np.float32)
-    info = []
     jumps = row["gtsm_jumps"]
     row.update(rp_levels(model, corrected, t10, tc_input_levels(st)))
     # GTSM's residual is numerically broken here (jumps of metres within an hour): COAST-RP's level
@@ -673,14 +624,27 @@ def station_product(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray,
             row[f"rp{rp}_m"] = float(z)
             row[f"etc_raw_rp{rp}_m"] = row[f"etc_rp{rp}_m"] = np.nan
 
+    hyd, info = station_hydrographs(st, g, th, t10, years, {rp: row[f"rp{rp}_m"] for rp in RPS},
+                                    broken_surge=jumps >= GTSM_QA_JUMPS)
+    return row, hyd, info, model_vector(corrected)
+
+
+def station_hydrographs(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray, years: np.ndarray,
+                        levels_m: dict, broken_surge: bool) -> tuple[np.ndarray, list]:
+    """Hydrographs (RP, N_STEPS) peaking at `levels_m` (RP -> m above MSL) and their sources.
+
+    `g`: despiked hourly surge (m); `th`, `t10`, `years` as in `station_product`. All NaN with
+    fewer than MIN_EVENTS annual maxima.
+    """
+    hyd = np.full((len(RPS), N_STEPS), np.nan, dtype=np.float32)
+    info = []
     level = g + th
     ev = annual_maximum_events(level, years, EXTENDED_HR)
-    vector = model_vector(corrected)
     if len(ev) < MIN_EVENTS:
-        return row, hyd, info, vector
+        return hyd, info
     centres = ev.centre.to_numpy()
     win = np.arange(-EXTENDED_HR, EXTENDED_HR + 1)
-    surge_win, level_win = g[centres[:, None] + win], level[centres[:, None] + win]
+    level_win = level[centres[:, None] + win]
     tide_at_peak = th[centres]
     c = EXTENDED_HR
     above = level_win > 0
@@ -692,26 +656,27 @@ def station_product(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray,
         sel = sel if len(sel) >= 2 else np.arange(len(ev))
         tide_level = float(np.median(tide_at_peak[sel]))
         tide_win = high_water_window(t10, hw10, tide_level, half_hr)
-        if tide_win.max() >= row[f"rp{rp}_m"]:
-            tide_win = high_water_window(t10, hw10, tide_level, half_hr, ceiling_m=row[f"rp{rp}_m"])
-        if row[f"tc_dominant_rp{rp}"] and row[f"tc_dominant_rp{max(rp, TC_SHAPE_MIN_RP)}"]:
-            source = "tc_gauge" if st["tc_shape"] is not None else "tc_gaussian"
-            shape = st["tc_shape"] if st["tc_shape"] is not None else gaussian_shape(TC_HALF_WIDTH_HR, half_hr)
-            shape = fit_length(shape, len(tide_win))
-        elif jumps >= GTSM_QA_JUMPS:
-            shape, source = gaussian_shape(TC_HALF_WIDTH_HR, half_hr), "gtsm_qa_gaussian"
+        if tide_win.max() >= levels_m[rp]:
+            tide_win = high_water_window(t10, hw10, tide_level, half_hr, ceiling_m=levels_m[rp])
+        negative_m = 0.0
+        if broken_surge:
+            shape, source = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, half_hr), "gtsm_qa_gaussian"
         else:
             try:
-                shape = median_surge_shape(running_mean(surge_win[sel][:, c - half_hr:c + half_hr + 1], SMOOTH_HR))
+                shape, negative_m = smoothed_surge_parts(g, centres[sel], half_hr)
                 source = "gtsm_events"
             except ValueError:  # every selected maximum is a spring tide with no positive surge
-                shape, source = gaussian_shape(TC_HALF_WIDTH_HR, half_hr), "no_surge_gaussian"
-        lev = rp_hydrograph(tide_win, shape, row[f"rp{rp}_m"])["level"]
+                shape, source = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, half_hr), "no_surge_gaussian"
+        h = rp_hydrograph(tide_win + negative_m, shape, levels_m[rp])
+        if source == "gtsm_events" and kinked(shape, h["amplitude_m"]):
+            h = rp_hydrograph(tide_win, gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, half_hr), levels_m[rp])
+            source = "kink_gaussian"
+        lev = h["level"]
         pad = (N_STEPS - len(lev)) // 2
         hyd[j, pad:pad + len(lev)] = lev
         info.append({"station": st["station"], "rp": rp, "half_window_hr": half_hr,
                      "tide_level_ratio": tide_level / st["mhws_m"], "n_events": len(sel), "shape_source": source})
-    return row, hyd, info, vector
+    return hyd, info
 
 
 def _station_task(args):

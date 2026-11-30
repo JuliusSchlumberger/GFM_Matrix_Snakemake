@@ -708,6 +708,9 @@ def main() -> None:
                         help=f"{DRIVERS_OWNED_NAME} for results scored on the owned area (dedup)")
     parser.add_argument("--min-union-km2", type=float, default=1.0,
                         help="score only tiles where the run or SFINCS floods at least this area")
+    parser.add_argument("--tile-ids-file", default=None,
+                        help="restrict every plot to these tiles, e.g. the same set across base dirs "
+                             "for comparability (default: every tile with a result)")
     args = parser.parse_args()
     apply_style()
 
@@ -723,6 +726,9 @@ def main() -> None:
     runs = {v: entries[v]["run_key"] for v in shown}
     labels = {v: _run_label(entries[v], v) for v in shown}
     per_tile = pd.read_csv(base / "variant_runs_per_tile.csv")
+    if args.tile_ids_file:
+        ids = Path(args.tile_ids_file).read_text().split()
+        per_tile = per_tile[per_tile["tile_id"].astype(str).isin(ids)]
 
     plot_metric_distributions(per_tile, runs, labels, args.min_union_km2, fig_dir / "metric_distributions.png")
     sweep = sweep_table(per_tile, args.min_union_km2)

@@ -86,6 +86,23 @@ def test_refine_scoring_reads_centimetre_depths_as_metres(tmp_path, monkeypatch)
     assert np.allclose(seen["m"], seen["cm"], atol=1e-3) and np.allclose(seen["m"], whole, atol=1e-3)
 
 
+def test_benchmark_window_holds_the_bbox_cells_of_the_full_raster(tmp_path) -> None:
+    path = tmp_path / "bench.tif"
+    vals = np.arange(300 * 400, dtype="float32").reshape(300, 400)
+    vals[0, :] = np.nan
+    with rasterio.open(path, "w", driver="GTiff", dtype="float32", count=1, height=300, width=400, crs="EPSG:26910",
+                       transform=Affine(50, 0, 560000.0, 0, -50, 4170000.0), nodata=np.nan) as dst:
+        dst.write(vals, 1)
+    full, tr, _ = sfb._read_benchmark(path)
+    assert full.shape == (300, 400) and (full[0] == sfb.NODATA_SENTINEL).all()
+    part, ptr, _ = sfb._read_benchmark(path, bbox_4326=(-122.28, 37.56, -122.15, 37.64))
+    col, row = round((ptr.c - tr.c) / 50), round((tr.f - ptr.f) / 50)
+    assert 0 < part.size < full.size
+    assert np.array_equal(part, full[row:row + part.shape[0], col:col + part.shape[1]])
+    everything, _, _ = sfb._read_benchmark(path, bbox_4326=(-124.0, 36.0, -120.0, 39.0))
+    assert np.array_equal(everything, full)  # a larger bbox changes nothing
+
+
 def main() -> None:
     test_single_and_multi_chunk_reads()
     print("\nAll SF Bay model-read checks passed.")

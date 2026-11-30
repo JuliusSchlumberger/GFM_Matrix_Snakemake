@@ -24,7 +24,8 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_line_forcing import (  # noqa: E402
-    blended_shapes, level_at_nearest_seed, peak_relative_shapes, production_seed_levels, read_hydrographs,
+    blended_shapes, common_window, level_at_nearest_seed, peak_relative_shapes, production_seed_levels,
+    read_hydrographs, stations_used,
 )
 from subgrid_coast import NODATA_CODE, OCEAN_CODE, subgrid_coastline_mask  # noqa: E402
 
@@ -141,13 +142,14 @@ def _cell_shapes(lonlat: np.ndarray, hg_lonlat: np.ndarray, shapes: np.ndarray, 
 
 
 def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: dict, hydrograph_nc: Path,
-                  window_hr: tuple[float, float], start_cells: np.ndarray | None = None,
+                  window_hr: tuple[float, float] | None = None, start_cells: np.ndarray | None = None,
                   ) -> tuple[gpd.GeoDataFrame, pd.DataFrame, np.ndarray, dict]:
     """Build the forcing of the msk-2 cells of `msk` (SFINCS grid `transform`, `crs`).
 
-    Returns (forcing points EPSG:4326, hydrographs: elapsed_hr + one column per point on the full
-    time axis, the window-start level of the boundary cells and `start_cells` (for zsini; NaN
-    elsewhere), stats).
+    The series cover the whole hydrographs: the window all stations used have data for, cut to
+    `window_hr` (h from the storm peak) if given. Returns (forcing points EPSG:4326, hydrographs:
+    elapsed_hr from the window's start + one column per point, the window-start level of the
+    boundary cells and `start_cells` (for zsini; NaN elsewhere), stats).
     """
     is_bnd = msk == MSK_BOUNDARY
     rows, cols = np.nonzero(is_bnd if start_cells is None else is_bnd | start_cells)
@@ -160,13 +162,13 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
     seed_lonlat, seed_levels = production_seed_levels(tile_dir, seed_rule)
     level = level_at_nearest_seed(lonlat, seed_lonlat, seed_levels).astype(np.float64)
 
-    hg_lon, hg_lat, hg, times = read_hydrographs(hydrograph_nc)
+    hg_lon, hg_lat, hg, peak_hr = read_hydrographs(hydrograph_nc)
     hg_lonlat = np.column_stack([hg_lon, hg_lat])
-    elapsed = (times - times[0]).total_seconds().to_numpy() / 3600.0
-    window = (elapsed >= window_hr[0]) & (elapsed <= window_hr[1])
-    shapes = peak_relative_shapes(hg)
     knn, power = int(seed_rule["knn"]), float(seed_rule["idw_power"])
-    cell = _cell_shapes(lonlat, hg_lonlat, shapes[:, window], knn, power)
+    used = stations_used(lonlat, hg_lonlat, knn)
+    window = common_window(hg[used], peak_hr, window_hr)
+    shapes = peak_relative_shapes(hg[:, window])
+    cell = _cell_shapes(lonlat, hg_lonlat, shapes, knn, power)
     in_window = cell["shape"] + level[:, None]
     start = np.full(msk.shape, np.nan, dtype=np.float32)
     start[rows, cols] = in_window[:, 0]
@@ -176,15 +178,16 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
     idx, rounds, max_err = choose_points(cell_xy, rows, cols, in_window)
 
     point_shapes = _cell_shapes(lonlat[idx], hg_lonlat, shapes, knn, power)["shape"]
-    hydro = pd.DataFrame(point_shapes.T + level[idx], index=times)
-    hydro.columns = range(len(idx))
-    hydro.insert(0, "elapsed_hr", elapsed)
+    hydro = pd.DataFrame(point_shapes.T + level[idx])
+    hydro.insert(0, "elapsed_hr", peak_hr[window] - peak_hr[window][0])
     points = gpd.GeoDataFrame(
         {"kind": "coast", "row": rows[idx], "col": cols[idx], "rp100_level_m": level[idx],
          "hydrograph_station": cell["nearest"][idx], "hydrograph_dist_km": cell["nearest_km"][idx],
          "n_hydrographs": cell["n_used"][idx]},
         geometry=gpd.points_from_xy(lonlat[idx, 0], lonlat[idx, 1]), crs="EPSG:4326")
-    stats = {"n_boundary_cells": len(rows), "n_start_only_cells": n_start_only, "n_forcing_points": len(idx), "densify_rounds": rounds,
+    longest = np.isfinite(hg[used]).any(axis=0)
+    stats = {"window_start_hr": float(peak_hr[window][0]), "window_end_hr": float(peak_hr[window][-1]),
+             "longest_station_hr": float(np.ptp(peak_hr[longest])), "n_boundary_cells": len(rows), "n_start_only_cells": n_start_only, "n_forcing_points": len(idx), "densify_rounds": rounds,
              "max_interp_error_m": round(max_err, 4), "seed_m_min": float(level.min()), "seed_m_max": float(level.max()),
              "n_cells_no_station_within_cap": int((cell["n_used"] == 0).sum())}
     return points, hydro, start, stats

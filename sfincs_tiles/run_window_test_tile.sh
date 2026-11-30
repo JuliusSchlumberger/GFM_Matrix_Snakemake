@@ -1,6 +1,6 @@
 #!/bin/bash
-# Rerun SFINCS for ONE finished calibration tile with another simulated window (hours on the
-# forcing time axis, peak at 74.5): copied inputs -> model build -> SFINCS run -> hmax_subgrid.tif
+# Rerun SFINCS for ONE finished calibration tile with another simulated window (hours from the
+# storm peak): copied inputs -> model build -> SFINCS run -> hmax_subgrid.tif
 # in BASE_DIR_NAME/<window>/<tile>. Skips a finished window; exits 1 on failure.
 # Reads SOURCE_BASE_DIR_NAME, never writes to it. Site values come from the job header
 # (generate_window_test_jobs.py).

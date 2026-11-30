@@ -24,6 +24,7 @@ EVENT_SEPARATION_HR = 72
 MSL_WINDOW_HR = 8766  # 1 year
 SHAPE_MODES = ("per_rp", "pooled", "gaussian")
 HIGH_WATER_SEPARATION_HR = 6
+SURGE_SEARCH_HR = 12  # surge maximum of an event: this close to its water-level peak
 RP_WINDOW_FACTOR = 2.0
 # Targets beyond the record's largest empirical RP take its LARGEST_EVENTS largest events; on a
 # 46-y record this is the validated selection (RP >= 50: the events of empirical RP >= 20)
@@ -210,17 +211,12 @@ def rp_event_selection(rp_yr: np.ndarray, target_rp_yr: float) -> np.ndarray:
     return np.flatnonzero((rp_yr > target_rp_yr / RP_WINDOW_FACTOR) & (rp_yr <= target_rp_yr * RP_WINDOW_FACTOR))
 
 
-def median_surge_shape(windows: np.ndarray, centre_on_max: bool = True, search_hr: int = 12) -> np.ndarray:
-    """Median normalised surge (1 at the centre) of hourly event windows, resampled to 10 min.
-
-    `windows`: (n_events, 2 * half + 1) surge in m with the water-level peak at the centre.
-    With centre_on_max each event is first shifted so that its largest surge within
-    +-search_hr of the water-level peak sits at the centre (surge peak placed on the high
-    water); otherwise the observed phase between surge and water-level peak is kept.
-    """
-    n_hr = windows.shape[1]
-    c = n_hr // 2
-    shaped = []
+def _centred_events(windows: np.ndarray, centre_on_max: bool, search_hr: int,
+                    half_window_hr: int | None) -> tuple[np.ndarray, np.ndarray, int]:
+    c = windows.shape[1] // 2
+    half = c if half_window_hr is None else half_window_hr
+    hours = np.arange(-half, half + 1)
+    events, peaks = [], []
     for w in windows:
         seg = w[c - search_hr: c + search_hr + 1]
         if not np.isfinite(seg).any():
@@ -228,21 +224,50 @@ def median_surge_shape(windows: np.ndarray, centre_on_max: bool = True, search_h
         k = c - search_hr + int(np.nanargmax(seg)) if centre_on_max else c
         if not w[k] > 0:
             continue
-        shift = c - k
-        out = np.full(n_hr, np.nan)
-        if shift >= 0:
-            out[shift:] = w[:n_hr - shift]
-        else:
-            out[:shift] = w[-shift:]
-        shaped.append(out / w[k])
-    if not shaped:
+        finite = np.flatnonzero(np.isfinite(w))
+        events.append(np.interp(k + hours, finite, w[finite]))
+        peaks.append(w[k])
+    if not events:
         raise ValueError("no event with a positive surge at its peak")
-    median = np.nanmedian(np.vstack(shaped), axis=0)
-    median = np.where(np.isfinite(median), median, 0.0)
-    hours = np.arange(n_hr) - c
-    steps = np.arange(-c * STEPS_PER_HR, c * STEPS_PER_HR + 1) / STEPS_PER_HR
-    shape = np.interp(steps, hours, median)
+    return np.vstack(events), np.array(peaks), half
+
+
+def _to_10min_steps(hourly: np.ndarray, half_window_hr: int) -> np.ndarray:
+    steps = np.arange(-half_window_hr * STEPS_PER_HR, half_window_hr * STEPS_PER_HR + 1) / STEPS_PER_HR
+    return np.interp(steps, np.arange(-half_window_hr, half_window_hr + 1), hourly)
+
+
+def median_surge_shape(windows: np.ndarray, centre_on_max: bool = True, search_hr: int = SURGE_SEARCH_HR,
+                       half_window_hr: int | None = None) -> np.ndarray:
+    """Median normalised surge (1 at the centre) of hourly event windows, resampled to 10 min.
+
+    `windows`: (n_events, 2 * half + 1) surge in m with the water-level peak at the centre.
+    With centre_on_max each event is first shifted so that its largest surge within
+    +-search_hr of the water-level peak sits at the centre (surge peak placed on the high
+    water); otherwise the observed phase between surge and water-level peak is kept.
+
+    The shape spans +-half_window_hr (default: the windows' half length). Every event enters the
+    median at every hour, so the shape has no jumps: gaps are bridged linearly and hours beyond a
+    window take its end value. Windows search_hr longer than half_window_hr need no end values.
+    """
+    events, peaks, half = _centred_events(windows, centre_on_max, search_hr, half_window_hr)
+    shape = _to_10min_steps(np.median(events / peaks[:, None], axis=0), half)
     return shape / shape[len(shape) // 2]
+
+
+def median_surge_parts(windows: np.ndarray, search_hr: int = SURGE_SEARCH_HR,
+                       half_window_hr: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Median positive surge shape (1 at the centre) and median negative surge (m, <= 0), 10 min.
+
+    Events are centred as in `median_surge_shape`. Only the positive part is normalised, as only it
+    is scaled to a return level: a rarer storm raises the water, it does not deepen the lows around
+    it. Normalised, the background of events with a surge peak of millimetres would become drops of
+    metres.
+    """
+    events, peaks, half = _centred_events(windows, True, search_hr, half_window_hr)
+    positive = np.median(np.maximum(events, 0.0) / peaks[:, None], axis=0)
+    negative_m = np.median(np.minimum(events, 0.0), axis=0)
+    return _to_10min_steps(positive, half), _to_10min_steps(negative_m, half)
 
 
 def duration_mean_shape(windows: np.ndarray, search_hr: int = 12) -> np.ndarray:
@@ -285,6 +310,11 @@ def rp_hydrograph(tide_window: np.ndarray, shape: np.ndarray, target_level_m: fl
     level, amplitude = scale_to_peak(tide_window, shape, target_level_m)
     half = len(level) // 2
     return {"time_hr": np.arange(-half, half + 1) / STEPS_PER_HR, "level": level, "amplitude_m": amplitude}
+
+
+def shape_kink(shape: np.ndarray) -> float:
+    """Largest change of a normalised surge shape's slope between 10-min steps (fraction of the peak)."""
+    return float(np.abs(np.diff(shape, n=2)).max())
 
 
 def scale_to_peak(tide: np.ndarray, shape: np.ndarray, target_m: float) -> tuple[np.ndarray, float]:

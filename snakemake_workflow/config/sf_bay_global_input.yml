@@ -19,10 +19,9 @@ validation:
   # a flood-model variant's config (flood_variants.variant_config), after each output root it moves.
   runs:
     scores:
+      # Scored against the 9-county CoSMoS mosaic (the script's default): the bbox also holds the
+      # San Mateo shore, where a county extract has no data and would count as dry.
       - ["validation/validate_sf_bay.py", "--config", "{config}", "--bbox", "-122.355", "37.45", "-121.99", "37.91",
-         "--benchmark-path",
-         "zip://{root}/inputs/validation/California/alameda_flooding_slr000.zip!flooding/v2.1/county_alameda_flddepth_slr000_w100.tif",
-         "--benchmark-scale-m", "0.01",
          "--out-dir", "{root}/sf_bay_global_input/validation{variant}/USA_alameda_sample"]
 hpc:
   jobs_dir: "{root}/sf_bay_global_input/hpc_jobs"
