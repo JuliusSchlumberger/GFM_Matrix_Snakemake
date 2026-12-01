@@ -24,7 +24,7 @@ annual maxima keep the ERA5 cyclones, which the mask takes out of the level fit 
 Coastline nodes (`coastline_nodes`, one per FES2022 grid cell of DeltaDTM coastline) carry the
 local tide between the stations: the inverse-distance blend of the nearest stations' corrected
 skew-surge models (quantiles and GPD parameters averaged) and TC levels, convolved with the
-node's own gauge-corrected FES tide. They have no hydrograph; the duration correction takes the
+node's own gauge-corrected FES tide. They have no hydrograph; the volume cap takes the
 nearest station's.
 Method and validation: boundary_test/INPUT_ANALYSIS.md §8.3-8.5,
 input_analysis/boundary_forcing/boundary_forcing_input_analysis.md §9. Stages are run by

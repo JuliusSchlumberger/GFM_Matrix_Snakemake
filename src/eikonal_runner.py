@@ -25,7 +25,7 @@ from boundaries import (
     storm_tide_hydrograph_path,
 )
 from config_utils import path_ready, retry_transient_io
-from event_volume import DurationCorrection, VolumeCap, load_coast_hg
+from event_volume import VolumeCap, load_coast_hg
 from flood_model import FLOOD_MODELS, WATERLEVEL_EPSILON_M, SolveTrace, flood_depth_dense, static_level_grid
 from flood_variants import max_rounds
 from rasters import (
@@ -58,7 +58,6 @@ def flooding_solve_settings(flooding_config: dict[str, Any]) -> dict[str, Any]:
         "max_rounds": max_rounds(flooding_config), "outer_convergence_pct": oc["outer_convergence_pct"],
         "waterlevel_epsilon_m": flooding_config["waterlevel_epsilon_m"],
         "friction_scale_factor": flooding_config["friction_scale_factor"],
-        "duration_config": flooding_config["duration_correction"],
         "volume_cap_config": flooding_config["volume_cap"],
         "model": flooding_config["model"], "friction_source": flooding_config["friction_source"],
         "uniform_attenuation_m_per_km": flooding_config["uniform_attenuation_m_per_km"],
@@ -70,7 +69,7 @@ def solve_wave0_tile(config: dict[str, Any], tile_id: int | str, return_period: 
                      **overrides) -> tuple[np.ndarray, dict]:
     """Solve a hop-0 tile from its station boundaries as run_tile_scenario does, without writing.
 
-    Same inputs and settings (two-component static level, correction B);
+    Same inputs and settings (two-component static level, volume cap);
     `overrides` replace `solve_tile` settings (the calibration studies' max_rounds, coupling,
     friction source). Returns (depth m, diagnostics).
     """
@@ -116,7 +115,6 @@ def solve_tile(
     waterlevel_epsilon_m: float = WATERLEVEL_EPSILON_M,
     friction_scale_factor: float,
     static_stations: tuple[np.ndarray, np.ndarray] | None = None,
-    duration_config: dict[str, Any] | None = None,
     volume_cap_config: dict[str, Any] | None = None,
     return_period: int | None = None,
     hydrograph_path: str | Path | None = None,
@@ -135,11 +133,10 @@ def solve_tile(
     `k` and `idw_power` set the station interpolation of both the coastline seeds and the
     static level.
     `static_stations` = (lonlat, level) from `boundaries.static_station_levels`
-    switches on two-component SLR propagation; `duration_config`
-    (`simulation.flooding.duration_correction`) with `enabled` switches on correction B (eikonal only),
-    `volume_cap_config` (`simulation.flooding.volume_cap`) correction C (not "bathtub"; B's hydrographs);
-    `return_period` (years) picks its hydrograph when the file holds one per RP;
-    `hydrograph_path` (`boundaries.storm_tide_hydrograph_path`) replaces `coast_hg_path`.
+    switches on two-component SLR propagation; `volume_cap_config` (`simulation.flooding.volume_cap`)
+    with `enabled` switches on correction C (not "bathtub"), which needs `hydrograph_path`
+    (`boundaries.storm_tide_hydrograph_path`); `return_period` (years) picks its hydrograph when
+    the file holds one per RP.
     `model` is a `flood_model.FLOOD_MODELS` entry. `friction_source` "uniform" replaces the
     land-cover rate by `uniform_attenuation_m_per_km` everywhere (also the straight_line rate).
     """
@@ -172,14 +169,11 @@ def solve_tile(
     if static_stations is not None:
         static_level = static_level_grid(dem.shape, transform, *static_stations, k=k, idw_power=idw_power, crs=crs)
 
-    duration_correction = None
-    if model == "eikonal" and duration_config is not None and duration_config["enabled"]:
-        duration_correction = build_duration_correction(duration_config, dem.shape, transform, crs, return_period,
-                                                        hydrograph_path)
     volume_cap = None
     if model != "bathtub" and volume_cap_config is not None and volume_cap_config["enabled"]:
-        volume_cap = build_volume_cap(volume_cap_config, duration_config["coast_hg_path"], dem.shape, transform, crs,
-                                      return_period, hydrograph_path)
+        if hydrograph_path is None:
+            raise ValueError("solve_tile: the volume cap needs hydrograph_path")
+        volume_cap = build_volume_cap(volume_cap_config, hydrograph_path, dem.shape, transform, crs, return_period)
 
     waterdepth, diagnostics = flood_depth_dense(
         dem, mask, friction, transform,
@@ -193,7 +187,6 @@ def solve_tile(
         outer_convergence_pct=outer_convergence_pct,
         waterlevel_epsilon_m=waterlevel_epsilon_m,
         static_level=static_level,
-        duration_correction=duration_correction,
         volume_cap=volume_cap,
         model=model,
         attenuation_m_per_m=uniform_m_per_m,
@@ -217,34 +210,16 @@ def _tile_hydrographs(path: str | Path, shape: tuple[int, int], transform, crs, 
 
 
 def build_volume_cap(
-    volume_cap_config: dict[str, Any], coast_hg_path: str | Path, shape: tuple[int, int], transform, crs=None,
-    return_period: int | None = None, hydrograph_path: str | Path | None = None,
+    volume_cap_config: dict[str, Any], hydrograph_path: str | Path, shape: tuple[int, int], transform, crs=None,
+    return_period: int | None = None,
 ) -> VolumeCap:
     """Build correction C for one tile from `simulation.flooding.volume_cap`.
 
-    Hydrographs as correction B's: `hydrograph_path`, else `coast_hg_path`.
+    `return_period` (years) selects the hydrograph when the file holds one per RP.
     """
-    lonlat, series, dt_s, grid_crs = _tile_hydrographs(hydrograph_path or coast_hg_path, shape, transform, crs,
-                                                       return_period)
+    lonlat, series, dt_s, grid_crs = _tile_hydrographs(hydrograph_path, shape, transform, crs, return_period)
     return VolumeCap(lonlat, series, dt_s, velocity_m_s=float(volume_cap_config["velocity_m_s"]),
                      n_rings=int(volume_cap_config["n_rings"]), crs=grid_crs)
-
-
-def build_duration_correction(
-    duration_config: dict[str, Any], shape: tuple[int, int], transform, crs=None, return_period: int | None = None,
-    hydrograph_path: str | Path | None = None,
-) -> DurationCorrection:
-    """Build correction B for one tile from `simulation.flooding.duration_correction`.
-
-    Hydrographs from `hydrograph_path`, else `coast_hg_path`; `return_period` (years) selects
-    the hydrograph when the file holds one per RP.
-    """
-    lonlat, series, dt_s, grid_crs = _tile_hydrographs(hydrograph_path or duration_config["coast_hg_path"], shape,
-                                                       transform, crs, return_period)
-    return DurationCorrection(
-        lonlat, series, dt_s, t_ref_s=duration_config["t_ref_h"] * 3600.0, alpha=duration_config["alpha"],
-        max_multiplier=duration_config["max_multiplier"], crs=grid_crs,
-    )
 
 
 SLR_PROPAGATION_MODES = ("attenuated", "two_component")

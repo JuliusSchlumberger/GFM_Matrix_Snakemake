@@ -25,7 +25,7 @@ so that the combined peak equals the return level.
 | Role in the flood models | What is used |
 |---|---|
 | Eikonal solver: coastline seed levels and static sea level | return levels (stations + coastline nodes), + MDT + 2020 offset + SLR fingerprint |
-| Eikonal duration correction ("correction B") | per-RP hydrograph of the nearest station, only its shape near the peak |
+| Storm-volume cap ("correction C") | per-RP hydrograph of the nearest station, only its shape relative to the peak |
 | SFINCS (calibration/validation of the eikonal solver) | RP100 hydrograph, shifted so its peak equals the tile boundary's RP100 level |
 
 ## 2. Data sources and their roles
@@ -103,7 +103,9 @@ The hydrograph peak *is* the return level, so the level method is part of the hy
    takes the inverse-distance mean of r over gauges within 500 km (≥ 3 gauges); with fewer, a
    power law fitted over all calibration gauges, r = exp(b) · S10^a with S10 the station's own GTSM
    RP10 skew surge (fitted: r ≈ 1.03 · S10^-0.32). r is capped at 2.0. Only positive skew surges
-   are scaled (S → r·S for S > 0). Median station r is 1.18; ~13,600 stations use the power law.
+   are scaled (S → r·S for S > 0). r has a median of 1.18 at the 451 calibration gauges and 1.27 at the
+   stations; 13,583 stations use the power law and 1,202 are at the cap. With gauges nearby the
+   inverse-distance mean predicts r better (353 gauges left out: mean error of ln r 0.106 against 0.155).
 5. **Convolution** (skew surge assumed independent of the tide):
    λ_ETC(z) = N_cycles/yr · θ · Σ_k w_k · P(S_corrected > z − t_k),
    with t_k the FES high-water heights over a nodal cycle binned to 1 cm and w_k their frequencies.
@@ -133,7 +135,7 @@ surge" variant of `boundary_test/INPUT_ANALYSIS.md` §8.3.
    has its own window; RP100-1000 take the 2 largest events.
 3. **Window length.** ±72 h, or ±120 h when ≥ 25% of the annual maxima stay above MSL over a whole
    72-h half (censored events: Baltic, Mediterranean and other surge-dominated microtidal coasts;
-   2.7% of stations). The output grid is always ±120 h (1,441 steps), NaN outside the window.
+   19% of stations). The output grid is always ±120 h (1,441 steps), NaN outside the window.
 4. **Tide window.** The tide level during extremes is the median FES tide at the peaks of the
    selected events (≈ 1.2 × MHWS in the median). From the 10-min nodal-cycle tide, the high water
    whose height is closest to that level is the window centre. If that window already exceeds the
@@ -161,13 +163,13 @@ surge" variant of `boundary_test/INPUT_ANALYSIS.md` §8.3.
    GTSM-QA stations (§3.2, `gtsm_qa_gaussian`), where no selected event has a positive surge at its
    peak (`no_surge_gaussian`), and where the slope of the scaled
    surge changes by more than 0.05 m and by more than 5% of the surge peak between 10-min steps
-   (`kink_gaussian`): a visible kink that rests on events with almost no surge (down to millimetres,
+   (`kink_gaussian`, 601 of 209,034 hydrographs): a visible kink that rests on events with almost no surge (down to millimetres,
    the resolution of the GTSM series), which define no shape. The limit relative to the peak lets a
    large real surge keep its shape.
 8. **Scaling.** Hydrograph = tide window + negative surge + a · positive shape, with a found by bisection so that the maximum
    of the sum equals the RP level exactly (all 209,034 peaks within 5e-7 m). The surge peak is
    placed on the high water (no tide-surge phase). The maximum can sit on a neighbouring high
-   water (4.1% of hydrographs, median 1.6 cm above the centre), which leaves the peak value intact.
+   water (3.2% of hydrographs, median 2.0 cm above the centre), which leaves the peak value intact.
 
 The shape is independent of SLR: the same hydrograph serves every SLR scenario of an RP.
 
@@ -178,7 +180,7 @@ one node per FES2022 grid cell on the DeltaDTM coastline. A node blends the corr
 models of its 5 nearest product stations (inverse distance, power 3; quantiles and GPD parameters
 averaged) and convolves them with its **own** gauge-corrected FES tide, using the atlas of its
 nearest station. TC levels are blended the same way if the nearest station has a TC part. Nodes
-have **no hydrograph**; correction B uses the nearest station's.
+have **no hydrograph**; the volume cap uses the nearest station's.
 
 ### 3.6 Station-to-tile interpolation
 
@@ -193,10 +195,8 @@ over stations and nodes in the same ocean component. Leave-one-out at 22,670 sta
   CNES-CLS22) re-references local MSL to the geoid of the DEM, the 2020 offset is the AR6
   global-mean rise from the MDT epoch to 2020 (0.049 m, regionalised) and the fingerprint is the
   AR6 regional pattern scaled to the target global-mean SLR.
-- **Correction B** (eikonal): after a first solve, each wet cell's head above its spill level
-  (ground, or the sill behind a ridge) gives T = time the nearest station's hydrograph at that RP
-  stays within that head of its peak. Friction is multiplied by (12 h / T)^1, capped at 10, and the
-  tile is solved again. Only time near the peak matters, so datum and SLR do not.
+- **Volume cap** (correction C): each coast-connected flood patch holds at most what it can store
+  during the nearest station's hydrograph at that RP (docs/methods_02 §2.4).
 - **SFINCS**: forcing points every ≤ 2 km along the boundary line, each with the IDW blend (k = 5,
   power 3, ≤ 55 km) of its nearest stations' RP100 hydrograph shapes over the
   whole window all of the tile's stations have, shifted so its maximum equals the eikonal seed level at the nearest
@@ -251,8 +251,8 @@ in full) and two passes over the stations.
 | [src/gesla.py](../src/gesla.py), [src/gtsm_series.py](../src/gtsm_series.py) | GESLA metadata, deduplication, record extraction (UTC, QC 1-2); GTSM station-major store |
 | [src/boundaries.py](../src/boundaries.py#L159) | product file names, `storm_tide_levels_path`, [storm_tide_hydrograph_path](../src/boundaries.py#L193), static level |
 | [preparation/prepare_boundary_conditions.py](../preparation/prepare_boundary_conditions.py) | MDT, 2020 offset, SLR fingerprints → scenario NetCDFs |
-| [src/event_volume.py](../src/event_volume.py) | [duration_friction_multiplier](../src/event_volume.py#L161), `DurationCorrection`, [load_coast_hg](../src/event_volume.py#L264) (reads both COAST-HG and the product) |
-| [src/eikonal_runner.py](../src/eikonal_runner.py#L200) | `build_duration_correction`: hydrograph at the scenario RP |
+| [src/event_volume.py](../src/event_volume.py) | `VolumeCap`, [load_coast_hg](../src/event_volume.py) (reads both COAST-HG and the product) |
+| [src/eikonal_runner.py](../src/eikonal_runner.py#L200) | `build_volume_cap`: hydrograph at the scenario RP |
 | [sfincs_tiles/build_line_forcing.py](../sfincs_tiles/build_line_forcing.py#L40) | RP100 hydrograph on COAST-HG's axis, shifted to the boundary level |
 
 ### 4.3 Configuration
@@ -261,8 +261,7 @@ in full) and two passes over the stations.
 - `boundary_conditions.storm_tide_source` (`gfm_product` | `coast_rp`), `storm_tide_product_dir`;
 - `storm_tide_product`: `gesla_dir`, `gtsm_dir`, `fes2022_dir`, `ibtracs_path`, `cache_dir`,
   `workers`; COAST-RP and FES2014 come from the data catalog (`coast_rp`, `fes2014_ocean_tide`);
-- `simulation.flooding.knn` / `idw_power` (station interpolation) and
-  `simulation.flooding.duration_correction` (`alpha`, `t_ref_h`, `max_multiplier`).
+- `simulation.flooding.knn` / `idw_power` (station interpolation) and `simulation.flooding.volume_cap`.
 
 Method constants are module-level in the source, not config, so that the product is defined by
 the code version:
@@ -321,14 +320,15 @@ same RP window; production's 1950-2024 record; cells = 4 tidal-range classes × 
 
 | Variant | Cells within ±15% on T(0.25), T(0.5), nb24 | Median deviation T(0.25) / T(0.5) / nb24 |
 |---|---|---|
-| generator, smoothed surge (production) | 12 of 20 | 13% / 6% / 2% |
+| generator, smoothed surge (on COAST-RP's levels) | 14 of 20 | 7% / 4% / 3% |
+| the production file's hydrographs (695 gauges) | 15 of 20 | 12% / 3% / 2% |
 | HGRAPHER port | 0 of 20 | 54% / 18% / 16% |
 | COAST-HG (RP100 only) | 0 of 4 | 57% / 31% / 11% |
 
 T(x) = hours within x × peak of the peak, i.e. above (1 − x) × peak; nb24 = level of the next-day high water relative to the peak. Flood
 impact (SFINCS 1-D sill experiments, 2,910 runs, generator on the 1979-2024 record): the generator's flood volume is within 10% of the
 median of real gauge events at RP2 and RP10, inside their own 16-22% event-to-event spread. Median
-T(0.25) at RP100 is 12 h against COAST-HG's 6 h.
+T(0.25) at RP100 is 12 h against COAST-HG's 6 h over all stations north of 60°S.
 
 **Caveat.** The COAST-RP_TC shift is fitted at the same 167 TC-dominated gauges that score it. With
 every TC-dominated gauge within 300 km of the scored one left out of the fit, their RP100 MAE is
@@ -362,15 +362,15 @@ Conceptual:
    ~60% of stations (sparse gauges), which overshoots on calm coasts where GTSM is right (East
    Africa r ≈ 1.6 vs gauges 0.8-1.1).
 4. **Hydrograph construction**: tide level of observed extremes, 13-h smoothing, median shape,
-   surge peak on high water. Known misses: RP2 T(0.25) 15-31% short in every tidal-range class
-   (1-9% flood volume); RP100 T(0.25) 15-20% short on 0-1 m and > 4 m ranges; overflow above
-   0.9 × peak 16-46% short on > 2 m tidal ranges (the mild direction of error for flood volume).
+   surge peak on high water. Known misses of the production file: RP2 and RP10 T(0.25) 15-24% short
+   below a 2 m spring range, RP25 22% long below 1 m; overflow above 0.9 × peak 14-35% short on
+   ranges above 1 m (the mild direction of error for flood volume).
 5. **TC hydrographs**: no TC shape; at strongly cyclone-dominated stations the overflow above 0.75-0.9 ×
    peak is 26-32% high (50 gauges, RP10-100), unverified beyond RP100 and in the North Indian Ocean.
 6. **Coastline nodes without hydrograph**: at estuary heads the nearest station's tide range can be
-   smaller than the node's, so T near the peak is too long there.
+   smaller than the node's, so the hydrograph stays near its peak too long there.
 7. **SLR invariance** of the hydrograph and tide.
-8. **SFINCS forced at RP100 only** for the calibration of the eikonal friction; correction B uses
+8. **SFINCS forced at RP100 only** for the calibration of the eikonal friction; the volume cap uses
    the per-RP hydrographs at all RPs.
 
 Implementation:

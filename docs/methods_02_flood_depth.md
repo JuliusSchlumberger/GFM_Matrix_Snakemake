@@ -60,7 +60,7 @@ Cells with no assigned land-cover class get `default_friction: 0.002`
 Whether the land-cover indexing earns its complexity was tested against a
 single uniform rate (review_critiques/calibration_experiments.py). On 498
 random SFINCS tiles (RP100), each at its best rate, the two are within 0.005
-pooled CSI, with and without the duration correction (§2.4); the land-cover
+pooled CSI; the land-cover
 index is kept for its spatial realism.
 
 **Units.** $v(x) = n(x)/100$ is a per-metre attenuation rate (head loss per
@@ -74,7 +74,7 @@ cells (§4.4) and the rate needs no grid correction.
 runtime (`src/eikonal_runner.py`), so it can be calibrated without
 recomputing the land-cover raster. It is fitted against SFINCS (RP100) on 1500
 tiles (443 calibration, 1057 validation; overlaps counted once), with the
-eikonal solved on SFINCS's 30 m UTM subgrid and no duration correction; the
+eikonal solved on SFINCS's 30 m UTM subgrid; the
 optima are the same with and without the volume cap
 (`<data_root>/calibration_roughness_SFINCS_dedup/variant_runs_pooled.csv`).
 The value maximises population-weighted CSI pooled over all tiles, since the
@@ -100,24 +100,7 @@ and lakes do not carry $S$ inland. `attenuated` attenuates the total level
 Implementation: `flood_model.static_inundation`, `flood_depth_dense(static_level=)`,
 station values from `boundaries.static_station_levels`.
 
-### 2.4 Duration correction
-
-The eikonal level is the peak of a quasi-static fill and ignores how long the
-storm tide lasts. Behind a sill, water stands above the controlling elevation only
-while the hydrograph is near its peak, so the eikonal fill overstates such basins.
-`simulation.flooding.duration_correction` (default off) solves twice. From the first
-solve, each wet cell's head above its spill level (priority flood from the sea,
-Barnes et al. 2014) gives the time $T$ that the local COAST-HG RP100 storm-tide
-hydrograph stays within that head of its peak. The attenuation rate is multiplied
-by $\min(\max((T_\mathrm{ref}/T)^\alpha, 1), 10)$ with $\alpha = 1$ and
-$T_\mathrm{ref} = 12$ h, and the tile is solved again: brief overtopping gets more
-friction, water standing longer than $T_\mathrm{ref}$ keeps the calibrated rate. The
-$T^{-\alpha}$ dependence is from 540 synthetic 1-D SFINCS floodplains
-(`boundary_test/duration_refit.py`). COAST-HG has
-one shape per station (RP100), used for every return period and SLR level.
-Implementation: `event_volume.DurationCorrection`.
-
-### 2.4.1 Storm-volume cap
+### 2.4 Storm-volume cap
 
 `simulation.flooding.volume_cap` (default off) limits each coast-connected flood patch to the
 largest volume it can store at any time of the storm-tide hydrograph. The patch's water
@@ -131,7 +114,9 @@ $q_i = \pm u\, w \max(0, z^{*} - z_i)$, with $u$ = 1 m/s, $w$ the cell width, $z
 $z^{*}$ the higher of the two levels; a step ends early where in- and outflow balance. Tidal
 water thus leaves again at ebb, also from land the sea never falls below, and $V$ stays between
 0 and the patch's resting volume at the peak. The budget is the smallest of the rings 1 to 6 cells inland. A
-patch holding more keeps the cells its water reaches first. One surface per patch assumes the
+patch holding more keeps the cells its water reaches first (highest modelled level first; for the
+connected bathtub, fewest steps from the coast), at their full depth: the surface is not lowered.
+One surface per patch assumes the
 whole patch exchanges water at once.
 Implementation: `event_volume.VolumeCap`.
 
@@ -140,7 +125,7 @@ Implementation: `event_volume.VolumeCap`.
 Figure 1 runs every entry of `FLOOD_MODELS` on one synthetic scenario
 (`docs/figure_scripts/generate_flood_variant_examples.py`), plus `eikonal` a second and
 third time at a land-cover-derived rate and at that same rate with the storm-volume cap
-(`event_volume.VolumeCap`, correction C, §2.4.1). It is arranged as a single column of
+(`event_volume.VolumeCap`, correction C, §2.4). It is arranged as a single column of
 three static-input panels (a)-(c) beside a 3-row-by-2-column grid of six result panels
 (d)-(i), styled per the general CLAUDE.md's section 9 via `analysis/_figure_style.py`:
 no titles, each panel numbered (a)-(i) just outside its top-left corner
@@ -226,11 +211,11 @@ attenuates less than the uniform rate, (h) wets *more* cells overall than (g) (5
 enough of the domain to outweigh the lower-friction background and tidal fringe.
 
 Panel (i) applies the storm-volume cap on top of (h): the one coast-connected wet patch
-(h) produces holds more water than the synthetic 24 h storm (`build_hydrograph`) can
-actually deliver into it at `VOLUME_CAP_VELOCITY_M_S`, so the cap keeps only the
-highest-level cells until that budget is spent and dries the rest - 2,137 of (h)'s
-5,010 wet cells survive (4,019 of 5,945 m³, a 32% volume reduction - a moderate cap,
-not a near-total one), visibly pulling the flooded area back toward the coast; (i)'s
+(h) produces holds more water than it can store at any time of the synthetic 24 h storm
+(`build_hydrograph`) at `VOLUME_CAP_VELOCITY_M_S`, so the cap keeps only the
+highest-level cells, at their full depth, until that budget (set by ring 6) is spent and
+dries the rest - 1,829 of (h)'s 5,010 wet cells survive (3,584 of 5,945 m³, a 40% volume
+and 63% area reduction: the dried inland cells are the shallow ones), visibly pulling the flooded area back toward the coast; (i)'s
 depth is never more than (h)'s anywhere. `VOLUME_CAP_VELOCITY_M_S` is tuned for this
 ~1 m/cell synthetic domain, not production's default (config.yml's 1.0 m/s, tried first
 and found to swamp this tiny domain's entire storage from a single entry cell, capping

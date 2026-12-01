@@ -4,10 +4,10 @@
 
 The GFM production pipeline estimates coastal inundation with an eikonal-equation solver: a friction-cost attenuation model that propagates storm-tide water levels inland from the coast, trading physical completeness for global-scale runtime. This pipeline compares it against SFINCS, a hydrodynamic (shallow-water) model, on 1,500 tiles of the production tile grid. It does two things at once:
 
-- **calibrates** each flood-model variant's parameter (friction factor, uniform rate, duration exponent) picking the value with the best population-weighted agreement with SFINCS pooled over all tiles;
+- **calibrates** each flood-model variant's parameter (friction factor, uniform rate) picking the value with the best population-weighted agreement with SFINCS pooled over all tiles;
 - **validates** every variant at its selected value, scored per tile group and over all tiles. The selection uses all tiles, so no group's score is out of sample.
 
-The variants (bathtub, connected bathtub, straight-line attenuation, eikonal with a uniform or a land-cover rate; all but the plain bathtub with or without the storm-volume cap, each eikonal with or without the duration correction) are listed under [Flood-model variants](#flood-model-variants). All run directly on SFINCS's own subgrid DEM/roughness to isolate physics/numerics differences from any grid/projection/elevation-source difference; SFINCS itself is the reference.
+The variants (bathtub, connected bathtub, straight-line attenuation, eikonal with a uniform or a land-cover rate; all but the plain bathtub with or without the storm-volume cap) are listed under [Flood-model variants](#flood-model-variants). All run directly on SFINCS's own subgrid DEM/roughness to isolate physics/numerics differences from any grid/projection/elevation-source difference; SFINCS itself is the reference.
 
 The run lives in `{root}/calibration_roughness_SFINCS` (overlap-corrected results in `{root}/calibration_roughness_SFINCS_dedup`, see Comparison); all scripts are in `sfincs_tiles/`.
 
@@ -78,7 +78,7 @@ SFINCS v2.4.0 then runs in its container on node-local scratch, and `run_sfincs_
 `run_calibration_models.py` runs the variants on SFINCS's own 30 m subgrid (`dep_subgrid.tif`, `manning_subgrid.tif`), with the native mask reprojected onto it:
 - **Coastline and seeds as in production:** the coastline is `flood_model.coastline_mask`'s rule (ocean within 1 cell of land/river, in an ocean body reaching the domain edge - on the rotated grid also the no-data corners outside the tile), and each coastline cell gets the inverse-distance average (`knn`, `idw_power` of `simulation.flooding`) of its nearest **ocean-connected** stations (`flood_model.idw_seed_values_at`, the function production uses). Every variant starts from these seeds.
 - **Solver settings from the main config** (`simulation.flooding`): `max_rounds`, `waterlevel_epsilon_m`, obstacle coupling with `max_outer_iterations`. Land-cover friction = subgrid Manning's n / 100 × friction_scale_factor × the subgrid cell size; uniform friction = rate × cell size. Outputs: `<run key>_waterdepth_RP100_SLR_0.tif` (`flood_variants.run_key`, e.g. `eikonal_landcover_fsf0.25`), run settings and solver diagnostics in `model_runs.json`.
-- **Duration correction and volume cap:** from the hydrographs SFINCS was forced with (`corrected_hydrographs.csv` at `matched_boundary_points.gpkg`), over exactly the time SFINCS simulates; a mismatch with `sfincs.inp` raises. Production uses each station's whole product series.
+- **Volume cap:** from the hydrographs SFINCS was forced with (`corrected_hydrographs.csv` at `matched_boundary_points.gpkg`), over exactly the time SFINCS simulates; a mismatch with `sfincs.inp` raises. Production uses each station's whole product series.
 
 ## Comparison
 
@@ -103,20 +103,15 @@ and subgrid, and scored as written:
 | `eikonal_uniform` | eikonal with obstacle coupling, uniform rate | uniform rate (m/km) |
 | `eikonal_landcover` | eikonal with obstacle coupling, land-cover rate | friction_scale_factor (per m) |
 | `*_cap` | the connected bathtub, straight-line and eikonal variants above, limited by the storm-volume cap | the base variant's parameter |
-| `eikonal_*_duration` | the above plus the duration correction, from the SFINCS run's own boundary hydrographs | the base variant's parameter, alpha |
 
 The tiles are split by a hash of the tile id into a **calibration** group (30 %) and a
 **validation** group (70 %), `calibration_split.py`; a tile never changes group when tiles are
 added, and `calibration_split_balance.csv` compares the groups by latitude band, size, ocean and
-river share and SFINCS flood area. `run_calibration_models.py` runs in two phases, each on every
-tile of both groups:
+river share and SFINCS flood area. `run_calibration_models.py` runs, on every tile of both
+groups, the bathtubs, `straight_line` and `eikonal_uniform` over the uniform rates and
+`eikonal_landcover` over the friction factors (`calibration_paths`), each capped too.
 
-1. `sweep` - the bathtubs, `straight_line` and `eikonal_uniform` over the uniform rates and
-   `eikonal_landcover` over the friction factors (`calibration_paths`), each capped too.
-2. `duration` - both duration variants over the alphas, each at the parameter its base variant
-   was selected with.
-
-After each phase a post job (`generate_calibration_jobs.py stage2`) runs `compute_variant_metrics.py`,
+Afterwards a post job (`generate_calibration_jobs.py stage2`) runs `compute_variant_metrics.py`,
 which pools every run per group and writes `variant_selection.json`: per variant the run with the
 best population-weighted CSI pooled over all tiles (`--select-by` for area CSI or |bias - 1|), its
 score in each group, and the best variant. Both groups take part in the selection, so the
@@ -141,11 +136,11 @@ Two stages, chained on Slurm (`gfm_hpc.py sfincs`, [hpc.md](hpc.md#sfincs-calibr
 
 - **Stage 1** - 10 jobs, each screening one interleaved shard of the candidate pool.
 - **Bridge** - one job that starts when every stage-1 job has ended: runs the tile selection (+ maps) and submits stage 2.
-- **Stage 2** - 20 jobs over the 1,500 tiles, balanced by estimated runtime; without a mask pre-flight (line mode only) every tile counts with the same default cell number. Per tile, `run_final_tile.sh`: copy inputs → DEM/mask, elevation, roughness → SFINCS model build (mask and forcing included) → flood-model runs of one phase (`CAL_PHASE`) → SFINCS run → postprocessing → `calibration_result.json`.
+- **Stage 2** - 20 jobs over the 1,500 tiles, balanced by estimated runtime; without a mask pre-flight (line mode only) every tile counts with the same default cell number. Per tile, `run_final_tile.sh`: copy inputs → DEM/mask, elevation, roughness → SFINCS model build (mask and forcing included) → flood-model runs → SFINCS run → postprocessing → `calibration_result.json`.
 
 Every step is skipped when its output exists, so a resubmitted tile resumes where it stopped. A tile records its current step in `outputs/calibration_run.step`, its success in `calibration_run.done` and failures in `calibration_run.failed`; `check_calibration_progress.py` reports both stages per job.
 
-`gfm_hpc.py sfincs rerun` redoes part of the run in place after a code change, relying on this skip logic: per selected tile it deletes the done/failed/step markers (which re-queues the tile) plus the artefacts to be redone, then write and submit the stage-2 jobs via `generate_calibration_jobs.py stage2`. `--part models` (model-side changes) runs one phase (`--phase`); existing runs are kept unless `--reset-runs` deletes every `*_waterdepth_RP100_SLR_0*.tif`, `model_runs.json` and `calibration_result.json` first; a post job (after all stage-2 jobs) then runs `compute_calibration_result_dedup.py` and the analysis on both base directories, which writes the selection the next phase needs. `--part sfincs` (forcing/mask changes) deletes `sfincs.inp`, so SFINCS model build (mask and forcing included) → SFINCS run → postprocessing → `calibration_result.json` are redone, followed by the sweep phase and its post job. Two conda environments are called by full interpreter path: `gfm` (flood models, selection) and `hydromt-sfincs-dev` (SFINCS build/postprocessing, comparison); their specs are `environment.yml` and `environment_sfincs.yml`.
+`gfm_hpc.py sfincs rerun` redoes part of the run in place after a code change, relying on this skip logic: per selected tile it deletes the done/failed/step markers (which re-queues the tile) plus the artefacts to be redone, then write and submit the stage-2 jobs via `generate_calibration_jobs.py stage2`. `--part models` (model-side changes) redoes the flood-model runs; existing runs are kept unless `--reset-runs` deletes every `*_waterdepth_RP100_SLR_0*.tif`, `model_runs.json` and `calibration_result.json` first; a post job (after all stage-2 jobs) then runs `compute_calibration_result_dedup.py` and the analysis on both base directories. `--part sfincs` (forcing/mask changes) deletes `sfincs.inp`, so SFINCS model build (mask and forcing included) → SFINCS run → postprocessing → `calibration_result.json` are redone, followed by the sweep phase and its post job. Two conda environments are called by full interpreter path: `gfm` (flood models, selection) and `hydromt-sfincs-dev` (SFINCS build/postprocessing, comparison); their specs are `environment.yml` and `environment_sfincs.yml`.
 
 ## Structural limitations (not bugs)
 

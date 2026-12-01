@@ -74,7 +74,7 @@ def storm_tide_hydrograph_path(config_path: Path) -> Path:
     proc = str(cfg["paths"]["processed_inputs_dir"]).replace("{root}", str(root))
     source = cfg["boundary_conditions"]["storm_tide_source"]
     if source == "coast_rp":
-        return _expand(cfg["simulation"]["flooding"]["duration_correction"]["coast_hg_path"], root, proc)
+        return _expand(cfg["boundary_conditions"]["coast_hg_path"], root, proc)
     if source != "gfm_product":
         raise ValueError(f"boundary_conditions.storm_tide_source must be gfm_product or coast_rp, not {source!r}")
     return _expand(cfg["boundary_conditions"]["storm_tide_product_dir"], root, proc) / PRODUCT_HYDROGRAPHS_FILENAME

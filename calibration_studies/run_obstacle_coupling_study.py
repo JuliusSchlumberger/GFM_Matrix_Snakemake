@@ -2,11 +2,10 @@
 
 Tiles come from run_sweep_budget_study.py's wet_tiles_selected.txt. Each tile is solved by
 production's own path (eikonal_runner.solve_wave0_tile: inputs, seeds, two-component static
-level, duration correction B, block sweeps, flood_model's outer loop), once without coupling
+level, block sweeps, flood_model's outer loop), once without coupling
 (the n_outer=0 baseline) and once coupled with up to --max-outer-iterations outer iterations.
-With correction B production solves twice per run (solve_pass "first", then "duration"); every
-outer iteration of both passes gets a row, and a status="summary" row splits the last pass's
-flooding removed by the static pre-filter alone vs the full outer loop.
+Every outer iteration gets a row, and a status="summary" row splits the flooding
+removed by the static pre-filter alone vs the full outer loop.
 
 Usage:
     python run_obstacle_coupling_study.py --out-dir <output_dir> [--config <config.yml>]
@@ -66,7 +65,7 @@ def _depth_change_metrics(depth_prev: np.ndarray, depth_curr: np.ndarray) -> dic
 
 
 class OuterTrace(SolveTrace):
-    """Record one row per outer iteration of every solve pass, and the last uncoupled solve."""
+    """Record one row per outer iteration, and the last uncoupled solve."""
 
     def __init__(self, tile_id: int, epsilon: float, outer_convergence_pct: float):
         self.tile_id, self.epsilon, self.outer_convergence_pct = tile_id, epsilon, outer_convergence_pct
@@ -74,8 +73,8 @@ class OuterTrace(SolveTrace):
         self.t0 = time.perf_counter()
         self.prev_depth = None
 
-    def solve_started(self, solve_pass, outer, depth_of) -> None:
-        self.solve_pass, self.depth_of, self.iter_t0 = solve_pass, depth_of, time.perf_counter()
+    def solve_started(self, outer, depth_of) -> None:
+        self.depth_of, self.iter_t0 = depth_of, time.perf_counter()
         self.n_sweeps, self.round_change, self.last_round_change = 0, 0.0, 0.0
         if outer <= 1:
             self.prev_depth = None
@@ -89,7 +88,7 @@ class OuterTrace(SolveTrace):
     def outer_done(self, outer, waterlevel, blocked, pct_newly_blocked, inner) -> None:
         depth = self.depth_of(waterlevel)
         prev = self.prev_depth if self.prev_depth is not None else np.zeros_like(depth)
-        row = {"tile": self.tile_id, "solve_pass": self.solve_pass, "n_outer": outer, "n_cells": depth.size,
+        row = {"tile": self.tile_id, "n_outer": outer, "n_cells": depth.size,
                "cum_time_s": round(time.perf_counter() - self.t0, 3),
                "iter_time_s": round(time.perf_counter() - self.iter_t0, 3),
                "n_rounds_used": inner.get("n_rounds_used"),
@@ -104,9 +103,9 @@ class OuterTrace(SolveTrace):
 
 
 class BaselineTrace(SolveTrace):
-    """Keep the round count and last round change of the last uncoupled solve pass."""
+    """Keep the round count and last round change of the uncoupled solve."""
 
-    def solve_started(self, solve_pass, outer, depth_of) -> None:
+    def solve_started(self, outer, depth_of) -> None:
         self.n_sweeps, self.round_change, self.last_round_change = 0, 0.0, 0.0
 
     def sweep(self, t, change) -> None:
@@ -124,7 +123,7 @@ def run_tile_trace(config: dict, tile_id: int, overrides: dict, max_outer: int, 
     t0 = time.perf_counter()
     depth0, _ = solve_wave0_tile(config, tile_id, RETURN_PERIOD, WATERLEVEL_NAME, _REPO_ROOT, trace=base,
                                  obstacle_coupling=False, **settings)
-    baseline = {"tile": tile_id, "solve_pass": "baseline", "n_outer": 0, "n_cells": depth0.size,
+    baseline = {"tile": tile_id, "n_outer": 0, "n_cells": depth0.size,
                 "cum_time_s": round(time.perf_counter() - t0, 3), "iter_time_s": round(time.perf_counter() - t0, 3),
                 "n_rounds_used": -(-base.n_sweeps // 4), "outer_stopped_early": False,
                 "pct_blocked_cumulative": 0.0, "pct_newly_blocked": 0.0,
@@ -140,7 +139,7 @@ def run_tile_trace(config: dict, tile_id: int, overrides: dict, max_outer: int, 
 
 
 FIELDNAMES = [
-    "tile", "solve_pass", "n_outer", "n_cells", "cum_time_s", "iter_time_s", "n_rounds_used",
+    "tile", "n_outer", "n_cells", "cum_time_s", "iter_time_s", "n_rounds_used",
     "outer_stopped_early", "pct_blocked_cumulative", "pct_newly_blocked",
     "last_max_change", "epsilon", "inner_converged", "pct_unreached", "max_depth_change_abs",
     "n_newly_flooded", "n_no_longer_flooded", "n_inundated", "depth_mean",
@@ -151,11 +150,10 @@ FIELDNAMES = [
 
 
 def build_summary_row(rows: list[dict], tile_id: int) -> dict:
-    """Summarize % of baseline flooding removed by static pre-filter vs full outer loop (last pass)."""
+    """Summarize % of baseline flooding removed by static pre-filter vs full outer loop."""
     baseline = rows[0]  # n_outer=0: no blocking at all
-    last = [r for r in rows[1:] if r["solve_pass"] == rows[-1]["solve_pass"]]
-    static_only = last[0]  # n_outer=1: static pre-filter + one inner solve, zero re-blocking
-    final = last[-1]  # converged (or capped) row
+    static_only = rows[1]  # n_outer=1: static pre-filter + one inner solve, zero re-blocking
+    final = rows[-1]  # converged (or capped) row
 
     n0 = baseline["n_inundated"]
     row = {k: "" for k in FIELDNAMES}
@@ -217,7 +215,7 @@ def main() -> None:
                 tile_rows = run_tile_trace(cfg, tile_id, overrides, args.max_outer_iterations, args.max_rounds,
                                            epsilon, outer_convergence_pct)
                 for row in tile_rows:
-                    print(f"  {row['solve_pass']:>8} outer {row['n_outer']}: iter_time={row['iter_time_s']}s  "
+                    print(f"  outer {row['n_outer']}: iter_time={row['iter_time_s']}s  "
                           f"n_rounds_used={row['n_rounds_used']}"
                           f"{'  (stopped early)' if row['outer_stopped_early'] else ''}  "
                           f"pct_blocked_cumulative={row['pct_blocked_cumulative']}%  "

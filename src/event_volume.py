@@ -1,9 +1,7 @@
-"""Event-volume corrections to the eikonal flood depth (candidates A, B and C).
+"""Event-volume corrections to the eikonal flood depth (candidates A and C).
 
 A, `basin_volume_cap`: the volume entering each enclosed basin over its sill (broad-crested
 weir, storm-tide hydrograph) caps the basin's fill, as RFSM (Gouldby et al. 2008).
-B, `duration_friction_multiplier`: friction is raised where the water stands above the
-controlling elevation (`spill_level`) only briefly during the hydrograph peak.
 C, `VolumeCap`: the most water each coast-connected flood patch can store during the
 hydrograph, with in- and outflow at a constant velocity, caps the patch; cells are kept in
 access order.
@@ -71,14 +69,6 @@ def spill_level(dem: np.ndarray, sources: np.ndarray) -> np.ndarray:
     crest inside an enclosed basin. Unreachable cells are +inf.
     """
     return _priority_flood(np.asarray(dem, dtype=np.float64), np.asarray(sources, dtype=np.bool_))
-
-
-def time_within_peak(hydrograph: np.ndarray, dt_s: float, head_m: np.ndarray) -> np.ndarray:
-    """Return how long (s) the hydrograph stays within `head_m` of its peak, per head value."""
-    sorted_h = np.sort(np.asarray(hydrograph, dtype=np.float64))
-    threshold = sorted_h[-1] - np.asarray(head_m, dtype=np.float64)
-    n_above = len(sorted_h) - np.searchsorted(sorted_h, threshold, side="right")
-    return n_above * dt_s
 
 
 def weir_inflow_volume(sill_hydrograph: np.ndarray, sill_level: float, crest_width_m: float, dt_s: float,
@@ -159,45 +149,6 @@ def basin_volume_cap(
                         "crest_width_m": width_m, "inflow_m3": v_in, "eikonal_m3": v_eik,
                         "capped": bool(capped), "touches_edge": bool(touches_edge)})
     return out, records
-
-
-def duration_friction_multiplier(
-    depth: np.ndarray,
-    dem: np.ndarray,
-    fill: np.ndarray,
-    hydrograph_for_cells,
-    dt_s: float,
-    t_ref_s: float,
-    alpha: float,
-    max_multiplier: float = 10.0,
-) -> np.ndarray:
-    """Return a per-cell friction multiplier clip((T_ref / T)^alpha, 1, max_multiplier).
-
-    The correction only raises the attenuation, where the water stands near its peak for less
-    than T_ref (a short peak cannot push the full level inland); longer events keep the
-    calibrated rate.
-
-    T is how long the water level stands above the controlling elevation (the spill
-    level: local ground on rising terrain, the sill crest behind one), from a first
-    eikonal solve: the time the forcing hydrograph is within (level - spill) of its peak.
-    `hydrograph_for_cells(rows, cols)` returns (series_by_group, group_index_per_cell).
-    Dry cells get 1.
-    """
-    mult = np.ones(depth.shape, dtype=np.float32)
-    wet = depth > 0
-    rows, cols = np.nonzero(wet)
-    if rows.size == 0:
-        return mult
-    head = (dem[rows, cols] + depth[rows, cols]) - np.minimum(fill[rows, cols], dem[rows, cols] + depth[rows, cols])
-    series, group = hydrograph_for_cells(rows, cols)
-    duration = np.empty(rows.size)
-    for g, h in enumerate(series):
-        sel = group == g
-        if sel.any():
-            duration[sel] = time_within_peak(h, dt_s, head[sel])
-    duration = np.maximum(duration, dt_s)
-    mult[rows, cols] = np.clip((t_ref_s / duration) ** alpha, 1.0, max_multiplier)
-    return mult
 
 
 # COAST-HG RP100 storm-tide hydrographs; only the shape around the peak is used, so the
@@ -332,8 +283,8 @@ FILL_ORDERS = ("level", "distance")
 class VolumeCap:
     """Correction C: cap each coast-connected flood patch at the most it can store in the storm.
 
-    `station_lonlat` (n, 2), `series` (n, t) and `dt_s` are the hydrographs near the tile, as
-    DurationCorrection's (only their shape relative to the peak is used; -inf: no data, no flow).
+    `station_lonlat` (n, 2), `series` (n, t) and `dt_s` are the hydrographs near the tile
+    (m, any datum; only their shape relative to the peak is used; -inf: no data, no flow).
     `crs` is the solver grid's CRS when it is not EPSG:4326.
     """
 
@@ -454,48 +405,6 @@ class VolumeCap:
         return out, records
 
 
-@dataclass
-class DurationCorrection:
-    """Correction B: friction x (t_ref / T)^alpha, T from the local storm-tide hydrograph.
-
-    `station_lonlat` (n, 2) and `series` (n, t) are the hydrographs near the tile (m, any
-    datum), `dt_s` their time step. `crs` is the solver grid's CRS when it is not EPSG:4326.
-    """
-
-    station_lonlat: np.ndarray
-    series: np.ndarray
-    dt_s: float
-    t_ref_s: float
-    alpha: float
-    max_multiplier: float = 10.0
-    crs: object = None
-
-    def station_index(self, shape: tuple[int, int], transform) -> np.ndarray:
-        """Return the nearest station per cell on a HYDROGRAPH_LOOKUP_COARSEN grid (coarse array)."""
-        return nearest_station_grid(self.station_lonlat, shape, transform, self.crs)
-
-    def multiplier(self, depth: np.ndarray, dem: np.ndarray, sources: np.ndarray, transform) -> np.ndarray:
-        """Return the friction multiplier for a first-solve `depth` (`dem` effective, m)."""
-        wet = depth > 0
-        mult = np.ones(depth.shape, dtype=np.float32)
-        if not wet.any():
-            return mult
-        # Spill levels only matter on the wet cells; crop to their bounding box (plus sources
-        # inside it) to keep the priority flood small on large tiles.
-        rows, cols = np.nonzero(wet)
-        win = (slice(max(rows.min() - 1, 0), rows.max() + 2), slice(max(cols.min() - 1, 0), cols.max() + 2))
-        fill = np.full(depth.shape, np.inf)
-        fill[win] = spill_level(dem[win], sources[win])
-        coarse = self.station_index(depth.shape, transform)
-
-        def hydrograph_for_cells(r, c):
-            k = HYDROGRAPH_LOOKUP_COARSEN
-            return self.series, coarse[np.minimum(r // k, coarse.shape[0] - 1), np.minimum(c // k, coarse.shape[1] - 1)]
-
-        return duration_friction_multiplier(depth, dem, fill, hydrograph_for_cells, self.dt_s, self.t_ref_s,
-                                            self.alpha, self.max_multiplier)
-
-
 def load_coast_hg(
     nc_path: str | Path,
     bounds_lonlat: tuple[float, float, float, float],
@@ -507,7 +416,7 @@ def load_coast_hg(
     `bounds_lonlat` = (lon_min, lat_min, lon_max, lat_max). Falls back to the nearest station
     when none lies within the buffer (tiles far from any GTSM output point). Reads COAST-HG, or
     a generator file (GENERATOR_VARIABLE) sliced at `return_period`; its samples outside a
-    station's window are NaN and become -inf, which time_within_peak never counts.
+    station's window are NaN and become -inf.
     """
     with xr.open_dataset(nc_path) as ds:
         lon = ds["station_x_coordinate"].values.astype(np.float64)

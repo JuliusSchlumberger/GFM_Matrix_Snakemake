@@ -29,8 +29,6 @@ DISPLAY_LABEL = {
     "eikonal_landcover": "Eikonal, land-cover rate",
     "eikonal_uniform_cap": "Eikonal, uniform rate + volume cap",
     "eikonal_landcover_cap": "Eikonal, land-cover rate + volume cap",
-    "eikonal_uniform_duration": "Eikonal, uniform rate + duration",
-    "eikonal_landcover_duration": "Eikonal, land-cover rate + duration",
 }
 COUNTS = ("matched_km2", "model_only_km2", "sfincs_only_km2")
 COUNTS_POP = ("matched_pop", "model_only_pop", "sfincs_only_pop")  # people; absent in results without population
@@ -79,13 +77,12 @@ def load_results(base_dir: Path, tile_ids: list[str] | None = None) -> dict[int,
 
 
 def run_label(key: str, results: dict[int, dict]) -> str:
-    """Return a display label for run `key`: the variant's name and its parameter/alpha."""
+    """Return a display label for run `key`: the variant's name and its parameter."""
     for r in results.values():
         e = (r.get("runs") or {}).get(key)
         if e:
             label = DISPLAY_LABEL[e["variant"]]
             extra = [f"{'fsf' if 'landcover' in e['variant'] else 'rate'} {e['parameter']:g}"] if e["parameter"] is not None else []
-            extra += [f"alpha {e['alpha']:g}"] if e["alpha"] is not None else []
             return f"{label} ({', '.join(extra)})" if extra else label
     return key
 
@@ -101,7 +98,7 @@ def run_tables(results: dict[int, dict]) -> tuple[pd.DataFrame, pd.DataFrame]:
         for key, e in (r.get("runs") or {}).items():
             v = e["vs_sfincs"]
             rows.append({"tile_id": tid, "group": r["group"], "run_key": key, "variant": e["variant"],
-                         "parameter": e["parameter"], "alpha": e["alpha"], **{c: v[c] for c in COUNTS},
+                         "parameter": e["parameter"], **{c: v[c] for c in COUNTS},
                          **{c: v.get(c, np.nan) for c in COUNTS_POP},
                          "HT": v["HT"], "FAR": v["FAR"], "CSI": v["CSI"], "bias": v["bias"]})
     per_tile = pd.DataFrame(rows)
@@ -115,7 +112,7 @@ def run_tables(results: dict[int, dict]) -> tuple[pd.DataFrame, pd.DataFrame]:
             p = g[list(COUNTS_POP)].sum(min_count=1)
             first = g.iloc[0]
             pooled.append({"group": group, "run_key": key, "variant": first.variant, "parameter": first.parameter,
-                           "alpha": first.alpha, "n_tiles_scored": len(g), **s.to_dict(),
+                           "n_tiles_scored": len(g), **s.to_dict(),
                            **metrics_from_counts(s["matched_km2"], s["model_only_km2"], s["sfincs_only_km2"]),
                            "n_tiles_pop": int(g[COUNTS_POP[0]].notna().sum()), **p.to_dict(),
                            **{f"{m}_pop": val for m, val in metrics_from_counts(*p.to_numpy()).items()}})
@@ -150,7 +147,7 @@ def depth_accuracy_table(base_dir: Path, results: dict[int, dict], workers: int 
     only). Weights: area (km2) and pop (people). Tiles without the histogram file are skipped.
     `workers` > 1 sums contiguous blocks of tiles in parallel and adds the blocks in order.
     """
-    tiles = [(tid, r["group"], {k: (e["variant"], e["parameter"], e["alpha"]) for k, e in r["runs"].items()})
+    tiles = [(tid, r["group"], {k: (e["variant"], e["parameter"]) for k, e in r["runs"].items()})
              for tid, r in results.items()]
     n_blocks = max(1, min(workers, len(tiles)))
     jobs = [(base_dir, [tiles[i] for i in idx]) for idx in np.array_split(np.arange(len(tiles)), n_blocks)]
@@ -169,8 +166,8 @@ def depth_accuracy_table(base_dir: Path, results: dict[int, dict], workers: int 
     rows = []
     for (group, key, weight), h in sorted(acc.items()):
         both, sfincs_only, model_only = h
-        variant, parameter, alpha = meta[key]
-        head = {"group": group, "run_key": key, "variant": variant, "parameter": parameter, "alpha": alpha,
+        variant, parameter = meta[key]
+        head = {"group": group, "run_key": key, "variant": variant, "parameter": parameter,
                 "n_tiles": n_tiles.get((group, key), 0), "weight": weight}
         for cells, by_class in (("both_wet", both), ("reference_wet", both + sfincs_only)):
             for label, hc in zip(SFINCS_CLASS_LABELS, by_class):
@@ -210,8 +207,7 @@ def select_runs(pooled: pd.DataFrame, select_by: str = "CSI_pop", select_group: 
             raise ValueError(f"no {select_by} for variant {variant}: cannot select its run")
         best = g.loc[score.idxmax()]
         entry = {"run_key": best.run_key,
-                 "parameter": None if pd.isna(best.parameter) else float(best.parameter),
-                 "alpha": None if pd.isna(best.alpha) else float(best.alpha)}
+                 "parameter": None if pd.isna(best.parameter) else float(best.parameter)}
         for group in (*GROUPS, "all"):
             row = pooled[(pooled.group == group) & (pooled.run_key == best.run_key)]
             entry[group] = ({m: (int(row.iloc[0][m]) if m == "n_tiles_scored" else float(row.iloc[0][m]))

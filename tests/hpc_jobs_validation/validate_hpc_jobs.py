@@ -1,12 +1,15 @@
 """Generated HPC job chains on a synthetic site: job count, tiles per job, dependencies, job shape."""
 
 import csv
+import json
 import shlex
 import sys
 from argparse import Namespace
 from pathlib import Path
 
+import pandas as pd
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hpc_fixture as fx  # noqa: E402
@@ -19,6 +22,7 @@ import generate_hpc_exposure_jobs as exposure  # noqa: E402
 import generate_hpc_postprocess_job as post  # noqa: E402
 import generate_hpc_preprocess_job as pre  # noqa: E402
 import generate_hpc_simulation_jobs as sim  # noqa: E402
+import generate_round_cap_jobs as round_cap  # noqa: E402
 import generate_window_test_jobs as window_test  # noqa: E402
 from hpc_common import THREAD_ENV  # noqa: E402
 
@@ -223,7 +227,7 @@ def test_sfincs_stage2_lpt_and_post(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_stage2(tmp_path)
     args = Namespace(config=str(cfg), base_dir_name=base.name, dedup_dir_name=f"{base.name}_dedup", n_jobs=2, boundary_mode="coast",
-                     phase="sweep", overhead_min=35.0, sfincs_min_per_mcell=12.5, eikonal_min_per_mcell=10.0,
+                     overhead_min=35.0, sfincs_min_per_mcell=12.5, eikonal_min_per_mcell=10.0,
                      time_margin=1.5, post=True, submit=False, profile_set=["sfincs_post.mem=120G"], post_shards=4)
     jobs = _chain(tmp_path, sfincs.cmd_stage2(args))
     shards = [f"cal_post_sweep_shard{k}" for k in range(4)]
@@ -231,7 +235,9 @@ def test_sfincs_stage2_lpt_and_post(tmp_path) -> None:
     out = base / "hpc_jobs_stage2"
     assert [(out / f"tiles_00{j}.txt").read_text().split() for j in (0, 1)] == [["3"], ["1", "2"]]
     assert all(jobs[s]["after"] == ["cal_final_000", "cal_final_001"] for s in shards)
-    assert jobs["cal_post_sweep"]["after"] == shards and jobs["cal_post_sweep_dedup"]["after"] == shards
+    assert jobs["cal_post_sweep"]["after"] == shards
+    # the dedup analysis reads tables the raw analysis writes
+    assert jobs["cal_post_sweep_dedup"]["after"] == [*shards, "cal_post_sweep"]
     assert jobs["cal_post_sweep"]["mem"] == "120G"
     shard2 = (out / "post_sweep_shard2.sbatch").read_text()
     assert "compute_tile_drivers.py" in shard2 and "--shard 2/4" in shard2 and "compute_calibration_result_dedup.py" in shard2
@@ -246,7 +252,7 @@ def test_sfincs_stage2_lpt_and_post(tmp_path) -> None:
 def test_sfincs_post_without_dedup_reruns_both_analyses_only(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_stage2(tmp_path)
-    args = Namespace(config=str(cfg), base_dir_name=base.name, dedup_dir_name=f"{base.name}_dedup", phase="sweep",
+    args = Namespace(config=str(cfg), base_dir_name=base.name, dedup_dir_name=f"{base.name}_dedup",
                      submit=False, profile_set=[], dedup=False, post_shards=2, rescore=False)
     jobs = _chain(tmp_path, sfincs.cmd_post(args))
     out = base / "hpc_jobs_stage2"
@@ -260,13 +266,47 @@ def test_sfincs_post_without_dedup_reruns_both_analyses_only(tmp_path) -> None:
 def test_sfincs_post_rescore_scores_each_shard_before_its_drivers_and_dedup(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_stage2(tmp_path)
-    args = Namespace(config=str(cfg), base_dir_name=base.name, dedup_dir_name=f"{base.name}_dedup", phase="sweep",
+    args = Namespace(config=str(cfg), base_dir_name=base.name, dedup_dir_name=f"{base.name}_dedup",
                      submit=False, profile_set=[], dedup=True, post_shards=2, rescore=True)
     _chain(tmp_path, sfincs.cmd_post(args))
     shard1 = (base / "hpc_jobs_stage2" / "post_sweep_shard1.sbatch").read_text()
     rescore = shard1.index("compute_calibration_result.py")
     assert "--shard 1/2 || exit 1" in shard1[rescore:].splitlines()[0]
     assert rescore < shard1.index("compute_tile_drivers.py") < shard1.index("compute_calibration_result_dedup.py")
+
+
+def test_sfincs_round_cap_resolves_only_stopped_tiles_with_the_higher_cap(tmp_path) -> None:
+    cfg = fx.make_fixture(tmp_path)
+    base = fx.add_sfincs_stage2(tmp_path)
+    flooding = {"max_rounds": {"landcover": 80, "uniform": 80}}
+    (base / "resolved_config.yml").write_text(yaml.safe_dump({"simulation": {"flooding": flooding}}))
+    entries = {"eikonal_uniform_cap": ("eikonal_uniform_cap_rate0.1", 0.1),
+               "eikonal_landcover_cap": ("eikonal_landcover_cap_fsf0.3", 0.3)}
+    (base / "variant_selection.json").write_text(json.dumps(
+        {"variants": {v: {"run_key": k, "parameter": p} for v, (k, p) in entries.items()}}))
+    rows = [{"tile_id": t, "run_key": k, "all_inner_converged": ok, "solve_s": 10.0}
+            for k, _ in entries.values() for t, ok in ((1, True), (2, False), (3, k.endswith("0.3")))]
+    pd.DataFrame(rows).to_csv(base / "variant_runs_solver.csv", index=False)
+    args = Namespace(config=str(cfg), base_dir_name=base.name, effect_dir_name="calibration_round_cap",
+                     dedup_dir_name=f"{base.name}_dedup",
+                     max_rounds=1000, n_jobs=2, hours=24, submit=False, profile_set=[])
+    jobs = _chain(tmp_path, round_cap.generate(args))
+    effect = base.parent / "calibration_round_cap"
+    assert list(jobs) == ["round_cap_000", "round_cap_001", "round_cap_compare"]
+    assert jobs["round_cap_compare"]["after"] == ["round_cap_000", "round_cap_001"]
+    assert (effect / "tile_ids.txt").read_text().split() == ["2", "3"]
+    caps = yaml.safe_load((effect / "resolved_config.yml").read_text())["simulation"]["flooding"]["max_rounds"]
+    assert caps == {"landcover": 1000, "uniform": 1000}
+    tile2 = (effect / "hpc_jobs" / "round_cap_000.sbatch").read_text()
+    assert "calibration_round_cap/2/outputs_at_cap " in tile2
+    assert f"{base.name}/resolved_config.yml" in tile2  # the calibration's own cap
+    assert "calibration_round_cap/2/outputs " in tile2 and "--run eikonal_landcover_cap:0.3" in tile2
+    tile3 = (effect / "hpc_jobs" / "round_cap_001.sbatch").read_text()
+    assert "--run eikonal_uniform_cap:0.1" in tile3 and "landcover" not in tile3
+    compare = (effect / "hpc_jobs" / "round_cap_compare.sbatch").read_text()
+    assert f"--base-dir-name {base.name}_dedup --raster-base-dir-name {base.name}" in compare
+    with pytest.raises(SystemExit, match="must exceed"):
+        round_cap.generate(Namespace(**{**vars(args), "max_rounds": 80}))
 
 
 def test_sfincs_window_test_runs_every_window_per_tile_then_compares(tmp_path) -> None:

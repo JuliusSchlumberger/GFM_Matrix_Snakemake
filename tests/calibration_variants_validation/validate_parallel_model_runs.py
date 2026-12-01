@@ -15,7 +15,7 @@ from calibration_paths import run_path  # noqa: E402
 from config_utils import materialize_config  # noqa: E402
 from process_pool import process_pool  # noqa: E402
 
-RUNS = [("eikonal_landcover", 0.35, None), ("eikonal_uniform", 0.125, None), ("bathtub", None, None)]
+RUNS = [("eikonal_landcover", 0.35), ("eikonal_uniform", 0.125), ("bathtub", None)]
 
 
 def _tile(out_dir: Path) -> dict:
@@ -34,11 +34,37 @@ def _tile(out_dir: Path) -> dict:
 
 def _depths(out_dir: Path) -> dict[str, np.ndarray]:
     out = {}
-    for name, parameter, alpha in RUNS:
-        key = rcm.run_key(name, parameter, alpha)
+    for name, parameter in RUNS:
+        key = rcm.run_key(name, parameter)
         with rasterio.open(run_path(out_dir, key)) as src:
             out[key] = src.read(1)
     return out
+
+
+def test_last_round_change_is_recorded_only_for_solves_stopped_at_the_cap(tmp_path) -> None:
+    for cap, stopped in ((2, True), (80, False)):
+        tile = _tile(tmp_path / str(cap))
+        rng = np.random.default_rng(0)
+        # a serpentine channel: each bend needs a further round
+        tile["dem"][:] = 6.0
+        for c in range(2, 29, 4):
+            tile["dem"][1:19, c] = 0.5
+            tile["dem"][1 if c % 8 == 2 else 18, c:c + 5] = 0.5
+        tile["dem"][18, :3] = 0.5
+        tile["base_friction"] = tile["base_friction"] * rng.uniform(0.5, 1.5, tile["dem"].shape).astype(np.float32)
+        tile["flooding"] = {**tile["flooding"], "max_rounds": {"landcover": cap, "uniform": cap}}
+        rcm._set_tile(tile)
+        (_, record, _), = rcm._solve("eikonal_landcover", 0.35, ["eikonal_landcover"])
+        solver = record["solver"]
+        assert all(solver["inner_converged_per_outer"]) is not stopped
+        assert len(solver["last_round_per_outer"]) == solver["outer_iterations_used"]
+        for change, converged in zip(solver["last_round_per_outer"], solver["inner_converged_per_outer"]):
+            assert (change is None) == converged
+            if change:
+                assert 0 <= change["n_land_cells"] <= change["n_cells"]
+                assert change["depth_change_sum_m"] >= 0.03 * change["n_cells"]
+        if stopped:
+            assert max(c["n_cells"] for c in solver["last_round_per_outer"] if c) > 0
 
 
 def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path) -> None:
@@ -53,6 +79,6 @@ def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path) -> None:
     for key in a:
         assert np.array_equal(a[key], b[key]), key
     assert any((d > 0).any() for d in a.values())  # something floods
-    eik = seq_records[rcm.run_key("eikonal_landcover", 0.35, None)]
-    assert eik["solver"] == par_records[rcm.run_key("eikonal_landcover", 0.35, None)]["solver"]
+    eik = seq_records[rcm.run_key("eikonal_landcover", 0.35)]
+    assert eik["solver"] == par_records[rcm.run_key("eikonal_landcover", 0.35)]["solver"]
     assert len(eik["solver"]["inner_rounds_per_outer"]) == eik["solver"]["outer_iterations_used"]

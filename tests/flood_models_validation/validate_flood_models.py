@@ -92,30 +92,26 @@ def test_straight_line_attenuates_with_distance() -> None:
     assert diag["model"] == "straight_line"
 
 
-def test_level_models_refuse_the_duration_correction() -> None:
+def test_straight_line_needs_a_rate() -> None:
     dem, mask, rows, cols = _strip_tile()
-    with pytest.raises(ValueError):
-        flood_depth_dense(dem, mask, np.ones_like(dem), TRANSFORM, seed_rows=rows, seed_cols=cols,
-                          seed_values=np.ones(len(rows)), model="bathtub", duration_correction=object(), **CELLS)
     with pytest.raises(ValueError):
         flood_depth_dense(dem, mask, np.ones_like(dem), TRANSFORM, seed_rows=rows, seed_cols=cols,
                           seed_values=np.ones(len(rows)), model="straight_line", **CELLS)
 
 
-def test_variant_flooding_sets_model_parameter_and_duration() -> None:
+def test_variant_flooding_sets_model_parameter_and_cap() -> None:
     flooding = {"model": "eikonal", "friction_source": "landcover", "friction_scale_factor": 0.25,
-                "uniform_attenuation_m_per_km": 0.2, "duration_correction": {"enabled": True, "alpha": 1.0},
+                "uniform_attenuation_m_per_km": 0.2,
                 "volume_cap": {"enabled": False}}
-    v = variant_flooding(flooding, "eikonal_uniform_duration", 0.15, 0.5)
+    v = variant_flooding(flooding, "eikonal_uniform_cap", 0.15)
     assert (v["model"], v["friction_source"], v["uniform_attenuation_m_per_km"]) == ("eikonal", "uniform", 0.15)
-    assert v["duration_correction"] == {"enabled": True, "alpha": 0.5}
-    assert flooding["duration_correction"]["alpha"] == 1.0
+    assert v["volume_cap"]["enabled"] and not flooding["volume_cap"]["enabled"]
     b = variant_flooding(flooding, "bathtub", 0.4)
-    assert b["model"] == "bathtub" and not b["duration_correction"]["enabled"] and b["friction_scale_factor"] == 0.25
+    assert b["model"] == "bathtub" and b["friction_scale_factor"] == 0.25
     assert parameter_key("eikonal_landcover") == "friction_scale_factor" and parameter_key("bathtub") is None
-    assert run_key("eikonal_landcover_duration", 0.25, 1.0) == "eikonal_landcover_duration_fsf0.25_a1"
+    assert run_key("eikonal_landcover_cap", 0.25) == "eikonal_landcover_cap_fsf0.25"
     assert run_key("straight_line", 0.2) == "straight_line_rate0.2"
-    assert len(VARIANTS) == 11
+    assert len(VARIANTS) == 9
     for name, spec in VARIANTS.items():  # a capped variant differs from its base only in the cap
         assert {**VARIANTS[base_variant(name)], "cap": spec["cap"]} == spec
     assert variant_flooding(flooding, "bathtub_connected_cap")["volume_cap"]["enabled"]
@@ -127,7 +123,6 @@ def test_variant_config_moves_outputs_and_keeps_inputs() -> None:
     config = {"simulation": {"model_outputs": "{root}/x/model_outputs", "preprocessing_inputs_dir": None,
                              "flooding": {"model": "eikonal", "friction_source": "landcover",
                                           "friction_scale_factor": 0.25, "uniform_attenuation_m_per_km": 0.2,
-                                          "duration_correction": {"enabled": True, "alpha": 1.0},
                                           "volume_cap": {"enabled": False}}},
               "postprocessing": {"merged_outputs": "{root}/x/merged"},
               "visualization": {"output_dir": "{root}/x/figures"},
@@ -152,8 +147,8 @@ def test_solve_trace_sees_every_sweep_and_outer_iteration_without_changing_the_r
         def __init__(self):
             self.starts, self.sweeps, self.outers = [], 0, []
 
-        def solve_started(self, solve_pass, outer, depth_of):
-            self.starts.append((solve_pass, outer))
+        def solve_started(self, outer, depth_of):
+            self.starts.append(outer)
 
         def sweep(self, t, change):
             self.sweeps += 1
@@ -168,5 +163,5 @@ def test_solve_trace_sees_every_sweep_and_outer_iteration_without_changing_the_r
     rec = Recorder()
     traced, _ = flood_depth_dense(dem, mask, np.full_like(dem, 0.01 / 30.0), TRANSFORM, trace=rec, **kw)
     assert np.array_equal(plain, traced)
-    assert rec.starts == [("first", n) for n in range(1, len(rec.outers) + 1)]
+    assert rec.starts == list(range(1, len(rec.outers) + 1))
     assert rec.sweeps == 4 * sum(r for _, r in rec.outers)

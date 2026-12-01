@@ -51,7 +51,7 @@ def main() -> None:
                         help="also write each scenario running these flood-model variants")
     parser.add_argument("--selection", default=None,
                         help="variant_selection.json of the SFINCS calibration; without it, --variants run "
-                             "at config.yml's friction_scale_factor / uniform_attenuation_m_per_km and alpha")
+                             "at config.yml's friction_scale_factor / uniform_attenuation_m_per_km")
     args = parser.parse_args()
     variants = list(VARIANTS) if "all" in args.variants else args.variants
     selection = json.loads(Path(args.selection).read_text())["variants"] if args.selection else None
@@ -69,10 +69,9 @@ def main() -> None:
             run = selection.get(variant) if selection is not None else None
             if run is None and selection is not None and VARIANTS[variant]["friction_source"] is not None:
                 raise SystemExit(f"{args.selection} has no run for {variant}")
-            run = run or {"parameter": None, "alpha": None}
+            run = run or {"parameter": None}
             v_path = out_dir / f"{name}__{variant}_materialized.yml"
-            materialize_config(_CONFIG_DIR / "config.yml", [variant_config(merged, variant, run["parameter"],
-                                                                          run["alpha"])], v_path)
+            materialize_config(_CONFIG_DIR / "config.yml", [variant_config(merged, variant, run["parameter"])], v_path)
             print(f"wrote {v_path}")
 
 

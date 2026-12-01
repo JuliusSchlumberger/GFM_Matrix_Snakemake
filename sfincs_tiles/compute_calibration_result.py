@@ -176,7 +176,7 @@ def compute_result(tile_dir: Path, flooding: dict, core_mask: np.ndarray | None 
         if rshape != shape:
             continue
         wet = score & np.isfinite(depth) & (depth > WET_THRESHOLD_M)
-        result["runs"][key] = {"variant": meta["variant"], "parameter": meta["parameter"], "alpha": meta["alpha"],
+        result["runs"][key] = {"variant": meta["variant"], "parameter": meta["parameter"],
                                "flooded_km2": float(wet.sum() * cell_km2), "depth": _depth_stats(depth, wet),
                                "vs_sfincs": _compare(depth, wet, ref), "solver": meta.get("solver"),
                                "runtime_s": meta.get("runtime_s")}

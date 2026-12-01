@@ -37,7 +37,7 @@ not used for decisions. Scope: global, at the GESLA 4.1 gauges (1,154 sites with
 
 Scripts, in run order: `levels_pairs.py`, `extract_gtsm_series.py --stations-csv`,
 `levels_gesla_extract.py`, `levels_tides.py`, `levels_analysis.py`, `levels_extremes.py`,
-`shapes_events.py`, `shapes_analysis.py`, `duration_experiment.py`, `duration_analysis.py`.
+`shapes_events.py`, `shapes_analysis.py`, `duration_experiment.py`.
 Quality sites (698 of 1,154): harmonic fit over >= 3 y explaining >= 50% of the variance, GTSM
 station within 10 km.
 
@@ -184,7 +184,7 @@ Durations (hours; local MSL = 0; B's T = time within f x (peak - MSL) of the pea
   exposure") 0.58-0.60, B t_ref = T(head) of the median COAST-HG hydrograph ("relative to the
   calibration hydrograph") 0.64-0.82. These hold fsf at the tile values (7.5 / 12), so they
   rank the forms partly by how well each matches that level; see the refit below.
-- **Refit per form** (`duration_refit.py`, 405 runs on sloping strips, fsf grid 1-12, one fsf
+- **Refit per form** (405 runs on sloping strips, fsf grid 1-12, one fsf
   per form chosen by RMSE of log extent ratio):
 
   | Form | alpha | best fsf | log RMSE | spread within terrain | ratio, run < 6 h / 6-24 h / > 24 h |
@@ -214,11 +214,10 @@ Durations (hours; local MSL = 0; B's T = time within f x (peak - MSL) of the pea
   is the production form without the lower clip. Caveats: uniform 1-D strips, uniform friction,
   no channels or sills; only the ranking and the mechanisms transfer, not the ratios.
 
-## 1. What the branch does today (duration correction B)
+## 1. Duration correction B (not in the flood model)
 
 - **Form:** friction x m, with m = clip((t_ref / T)^alpha, 1, 10), alpha = 1, t_ref = 12 h,
-  production `friction_scale_factor` 7.5. Config: `simulation.flooding.duration_correction`.
-  Code: `src/event_volume.py` `DurationCorrection`, `duration_friction_multiplier`.
+  production `friction_scale_factor` 7.5.
 - **Input is a duration per wet cell, not a factor.** First solve, then per wet cell
   head = local eikonal level - spill level (priority flood from sea + seeds, Barnes 2014).
   T = time the forcing hydrograph stays within `head` of its peak

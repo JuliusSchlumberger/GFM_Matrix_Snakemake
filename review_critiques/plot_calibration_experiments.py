@@ -26,8 +26,6 @@ BASE = DATA_ROOT / "calibration_roughness_SFINCS"
 VARIANT_STYLE = {
     "landcover": ("land-cover-indexed rate", "k", "-o"),
     "A_volume_cap": ("A: basin volume cap", "tab:blue", "-s"),
-    "B_duration_a0.5": ("B: duration friction a=0.5", "tab:orange", "-^"),
-    "B_duration_a1": ("B: duration friction a=1", "tab:red", "-v"),
 }
 
 
@@ -124,59 +122,6 @@ def plot_c2(df: pd.DataFrame, fig_dir: Path) -> pd.DataFrame:
     return table
 
 
-def plot_c2_under_b(df: pd.DataFrame, fig_dir: Path) -> None:
-    lu = df[df.variant == "landcover"]
-    rate_per_fsf = lu[lu.param == 12.0].mean_m_per_km.median() / 12.0
-    curves = [("landcover", "land-cover-indexed rate", "k", "-o", rate_per_fsf),
-              ("uniform", "uniform", "tab:green", "-s", 1.0),
-              ("B_duration_a0.5", "B a=0.5 on land-cover", "tab:orange", "--^", rate_per_fsf),
-              ("B_duration_a1", "B a=1 on land-cover", "tab:red", "--v", rate_per_fsf),
-              ("B_uniform_a0.5", "B a=0.5 on uniform", "tab:olive", ":D", 1.0),
-              ("B_uniform_a1", "B a=1 on uniform", "tab:cyan", ":P", 1.0)]
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-    for variant, label, color, style, to_rate in curves:
-        sub = df[df.variant == variant]
-        if sub.empty:
-            continue
-        m = sub.groupby("param").apply(metrics)
-        for ax, key in zip(axes, ["CSI", "bias"]):
-            ax.plot(m.index * to_rate, m[key], style, color=color, label=label)
-    for ax, key in zip(axes, ["CSI", "bias"]):
-        ax.set_xscale("log")
-        ax.set_xlabel("attenuation rate (m/km); land-cover: median tile mean rate")
-        ax.set_ylabel(f"pooled {key}")
-        ax.grid(alpha=0.3)
-    axes[1].axhline(1.0, color="k", lw=0.8)
-    axes[0].legend(fontsize=8)
-    fig.suptitle("Critique 2 under correction B: land-cover vs uniform attenuation, with and without B")
-    fig.tight_layout()
-    fig.savefig(fig_dir / "C2_3_landcover_vs_uniform_under_B.png", dpi=140)
-    plt.close(fig)
-
-
-def plot_c3_t_ref(df: pd.DataFrame, fig_dir: Path) -> None:
-    runs = [("B_duration_a0.5_tref6h", "6 h"), ("B_duration_a0.5", "12 h"), ("B_duration_a0.5_tref24h", "24 h")]
-    subsets = {label: df[(df.variant == v) & (df.param == 9.0)] for v, label in runs}
-    if any(sub.empty for sub in subsets.values()):
-        return
-    m = pd.DataFrame({label: metrics(sub) for label, sub in subsets.items()}).T
-    base = metrics(df[(df.variant == "landcover") & (df.param == 9.0)])
-    fig, axes = plt.subplots(1, 3, figsize=(13, 4))
-    for ax, key in zip(axes, ["CSI", "bias", "FAR"]):
-        ax.bar(m.index, m[key], color="tab:orange")
-        ax.axhline(base[key], color="k", ls="--", label="no correction (fsf 9)")
-        ax.set_title(f"pooled {key}")
-        ax.set_xlabel("T_ref")
-        ax.grid(alpha=0.3, axis="y")
-    axes[0].set_ylim(0.5, 0.75)
-    axes[0].legend(fontsize=8)
-    fig.suptitle("Correction B sensitivity to the reference duration T_ref (a=0.5, land-cover fsf 9)")
-    fig.tight_layout()
-    fig.savefig(fig_dir / "C3_5_t_ref_sensitivity.png", dpi=140)
-    plt.close(fig)
-    m.to_csv(fig_dir / "C3_table_t_ref.csv")
-
-
 def plot_c3(df: pd.DataFrame, worst: list[str], fig_dir: Path) -> pd.DataFrame:
     rows = []
     fig, axes = plt.subplots(1, 3, figsize=(19, 5))
@@ -198,7 +143,7 @@ def plot_c3(df: pd.DataFrame, worst: list[str], fig_dir: Path) -> pd.DataFrame:
         ax.grid(alpha=0.3)
     axes[1].axhline(1.0, color="k", lw=0.8)
     axes[0].legend(fontsize=8)
-    fig.suptitle("Critique 3: event-volume corrections, recalibrated over the friction scale factor")
+    fig.suptitle("Critique 3: basin volume cap, recalibrated over the friction scale factor")
     fig.tight_layout()
     fig.savefig(fig_dir / "C3_1_pooled_corrections_vs_fsf.png", dpi=140)
     plt.close(fig)
@@ -211,7 +156,6 @@ def plot_c3(df: pd.DataFrame, worst: list[str], fig_dir: Path) -> pd.DataFrame:
     bars += [(v, p, f"{VARIANT_STYLE[v][0]} (fsf {p:g})", VARIANT_STYLE[v][1])
              for v, p in table.loc[table.groupby("variant").CSI.idxmax()].set_index("variant").fsf.items()
              if v != "landcover"]
-    bars.append(("B_uniform_a0.5", 0.1, "B a=0.5 on uniform 0.1 m/km", "tab:olive"))
     fig, ax = plt.subplots(figsize=(16, 5))
     width = 0.8 / len(bars)
     for i, (variant, param, label, color) in enumerate(bars):
@@ -259,7 +203,7 @@ def plot_c3_basins(results_dir: Path, fig_dir: Path) -> None:
 
 def plot_maps(results_dir: Path, fig_dir: Path) -> None:
     variants = [("landcover_fsf12", "land-cover fsf 12"), ("A_fsf12", "A: volume cap fsf 12"),
-                ("B_fsf12_a1", "B: duration a=1 fsf 12"), ("uniform_0.2", "uniform 0.2 m/km")]
+                ("uniform_0.2", "uniform 0.2 m/km")]
     cmap = matplotlib.colors.ListedColormap(["#ececec", "#3182bd", "#de2d26", "#fd8d3c"])
     for npz in sorted((results_dir / "maps").glob("*.npz")):
         d = np.load(npz)
@@ -307,11 +251,7 @@ def plot_maps(results_dir: Path, fig_dir: Path) -> None:
 
 
 VALIDATION_LABELS = {("landcover", 9.0): "land-cover fsf 9", ("landcover", 12.0): "land-cover fsf 12",
-                     ("uniform", 0.1): "uniform 0.1", ("uniform", 0.15): "uniform 0.15",
-                     ("B_duration_a0.5", 9.0): "B a=0.5, land-cover fsf 9",
-                     ("B_duration_a1", 7.5): "B a=1, land-cover fsf 7.5",
-                     ("B_uniform_a0.5", 0.1): "B a=0.5, uniform 0.1",
-                     ("B_uniform_a1", 0.1): "B a=1, uniform 0.1"}
+                     ("uniform", 0.1): "uniform 0.1", ("uniform", 0.15): "uniform 0.15"}
 
 
 def plot_validation(df_fit: pd.DataFrame, worst: list[str], results_dir: Path, fig_dir: Path) -> None:
@@ -364,52 +304,6 @@ def plot_validation(df_fit: pd.DataFrame, worst: list[str], results_dir: Path, f
     plt.close(fig)
 
 
-def plot_final_maps(results_dir: Path, fig_dir: Path) -> None:
-    variants = [("landcover_fsf12", "land-cover fsf 12"), ("uniform_0.1", "uniform 0.1 m/km"),
-                ("B_lc_fsf9_a0.5", "B a=0.5, land-cover fsf 9"), ("B_uniform_0.1_a0.5", "B a=0.5, uniform 0.1")]
-    cmap = matplotlib.colors.ListedColormap(["#ececec", "#3182bd", "#de2d26", "#fd8d3c"])
-    for npz in sorted((results_dir / "maps_final").glob("*.npz")):
-        d = np.load(npz)
-        score = d["score"]
-        ref = score & (np.nan_to_num(d["sfincs"].astype(np.float32)) > 0.10)
-        any_wet = ref.copy()
-        for key, _ in variants:
-            any_wet |= score & (np.nan_to_num(d[key].astype(np.float32)) > 0.10)
-        if not any_wet.any():
-            continue
-        rows, cols = np.nonzero(any_wet)
-        win = (slice(max(rows.min() - 20, 0), rows.max() + 20), slice(max(cols.min() - 20, 0), cols.max() + 20))
-        fig, axes = plt.subplots(2, 3, figsize=(15, 10.5))
-        axes = axes.ravel()
-        sf = np.where(ref, np.nan_to_num(d["sfincs"].astype(np.float32)), np.nan)
-        im = axes[0].imshow(sf[win], cmap="Blues", vmin=0, vmax=3)
-        basins = ((d["fill"] - d["dem"]) > 0.05) & np.isfinite(d["fill"])
-        axes[0].contour(basins[win], levels=[0.5], colors="tab:purple", linewidths=0.4)
-        axes[0].set_title("SFINCS hmax (m); purple = enclosed basins")
-        fig.colorbar(im, ax=axes[0], fraction=0.04)
-        mult = np.where(d["lc_fsf9"].astype(np.float32) > 0, d["mult_lc_fsf9"].astype(np.float32), np.nan)
-        im = axes[1].imshow(mult[win], cmap="magma_r", norm=matplotlib.colors.LogNorm(1, 10))
-        axes[1].set_title("B friction multiplier (T_ref/T)^0.5 from the first solve (land-cover fsf 9)",
-                          fontsize=9)
-        fig.colorbar(im, ax=axes[1], fraction=0.04)
-        for ax, (key, title) in zip(axes[2:], variants):
-            wet = score & (np.nan_to_num(d[key].astype(np.float32)) > 0.10)
-            cls = np.zeros(wet.shape, dtype=int)
-            cls[wet & ref], cls[wet & ~ref], cls[~wet & ref] = 1, 2, 3
-            tp, fp, fn = (cls == 1).sum(), (cls == 2).sum(), (cls == 3).sum()
-            ax.imshow(cls[win], cmap=cmap, vmin=-0.5, vmax=3.5, interpolation="nearest")
-            ax.set_title(f"{title}, CSI {tp / max(1, tp + fp + fn):.2f}")
-        for ax in axes:
-            ax.set_axis_off()
-        handles = [plt.Rectangle((0, 0), 1, 1, color=cmap(i)) for i in (1, 2, 3)]
-        fig.legend(handles, ["both wet", "eikonal only (over-prediction)", "SFINCS only (under-prediction)"],
-                   loc="lower center", ncol=3)
-        fig.suptitle(f"Tile {npz.stem}: best configurations and the B multiplier (scored land, wet > 0.10 m)")
-        fig.tight_layout(rect=(0, 0.04, 1, 0.96))
-        fig.savefig(fig_dir / f"C3_6_final_maps_tile{npz.stem}.png", dpi=100)
-        plt.close(fig)
-
-
 def plot_representative(results_dir: Path, fig_dir: Path) -> None:
     path = results_dir / "representative" / "results.jsonl"
     if not path.exists():
@@ -427,16 +321,14 @@ def plot_representative(results_dir: Path, fig_dir: Path) -> None:
     table["median_tile_CSI"] = rep.groupby(["variant", "param"]).apply(lambda d: tile_csi(d).median()).values
     table.to_csv(fig_dir / "R1_table_representative.csv", index=False)
 
-    styles = {"landcover": ("land-cover-indexed rate", "k", "-o"), "B1_landcover": ("B on land-cover", "tab:red", "--v"),
-              "uniform": ("uniform rate", "tab:green", "-s"), "B1_uniform": ("B on uniform", "tab:cyan", ":P")}
+    styles = {"landcover": ("land-cover-indexed rate", "k", "-o"),
+              "uniform": ("uniform rate", "tab:green", "-s")}
     fig, axes = plt.subplots(2, 2, figsize=(14, 8), sharex="col")
-    for col, (frame, xlabel) in enumerate([(("landcover", "B1_landcover"), "friction_scale_factor"),
-                                           (("uniform", "B1_uniform"), "uniform rate (m/km)")]):
-        for variant in frame:
-            m = table[table.variant == variant]
-            label, color, style = styles[variant]
-            axes[0, col].plot(m.param, m.CSI, style, color=color, label=label)
-            axes[1, col].plot(m.param, m.bias, style, color=color, label=label)
+    for col, (variant, xlabel) in enumerate([("landcover", "friction_scale_factor"), ("uniform", "uniform rate (m/km)")]):
+        m = table[table.variant == variant]
+        label, color, style = styles[variant]
+        axes[0, col].plot(m.param, m.CSI, style, color=color, label=label)
+        axes[1, col].plot(m.param, m.bias, style, color=color, label=label)
         axes[0, col].set_ylabel("pooled CSI")
         axes[1, col].set_ylabel("pooled bias")
         axes[1, col].axhline(1.0, color="k", lw=0.8)
@@ -444,25 +336,23 @@ def plot_representative(results_dir: Path, fig_dir: Path) -> None:
         axes[0, col].legend(fontsize=8)
     for ax in axes.ravel():
         ax.grid(alpha=0.3)
-    fig.suptitle(f"Representative comparison on {n} random SFINCS tiles (production correction B, alpha 1)")
+    fig.suptitle(f"Representative comparison on {n} random SFINCS tiles")
     fig.tight_layout()
     fig.savefig(fig_dir / "R1_pooled_vs_parameter.png", dpi=140)
     plt.close(fig)
 
     best = table.loc[table.groupby("variant").CSI.idxmax()].set_index("variant")
-    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
     per_tile = {v: tile_csi(rep[(rep.variant == v) & (rep.param == best.loc[v, "param"])]) for v in styles}
     axes[0].boxplot([per_tile[v].dropna() for v in styles], showmeans=True)
     axes[0].set_xticks(np.arange(1, len(styles) + 1))
     axes[0].set_xticklabels([f"{styles[v][0]}\n({best.loc[v, 'param']:g})" for v in styles], fontsize=8)
     axes[0].set_title("per-tile CSI at each variant's best setting")
-    for ax, (a, b, title) in zip(axes[1:], [("B1_landcover", "landcover", "B gain, land-cover"),
-                                           ("B1_landcover", "B1_uniform", "land-cover - uniform (both B)")]):
-        diff = (per_tile[a] - per_tile[b].reindex(per_tile[a].index)).dropna()
-        ax.hist(diff, bins=50, color=styles[a][1], alpha=0.7)
-        ax.axvline(0, color="k")
-        ax.set_title(f"{title}: median {diff.median():+.3f}, {(diff > 0).mean():.0%} tiles > 0", fontsize=10)
-        ax.set_xlabel("per-tile CSI difference")
+    diff = (per_tile["landcover"] - per_tile["uniform"].reindex(per_tile["landcover"].index)).dropna()
+    axes[1].hist(diff, bins=50, color=styles["landcover"][1], alpha=0.7)
+    axes[1].axvline(0, color="k")
+    axes[1].set_title(f"land-cover - uniform: median {diff.median():+.3f}, {(diff > 0).mean():.0%} tiles > 0", fontsize=10)
+    axes[1].set_xlabel("per-tile CSI difference")
     for ax in axes:
         ax.grid(alpha=0.3)
     fig.tight_layout()
@@ -487,17 +377,14 @@ def plot_distance(results_dir: Path, fig_dir: Path) -> None:
 
     styles = {"distance_unconnected": ("straight line, no connectivity", "tab:gray", ":x"),
               "distance": ("straight line, coast-connected", "tab:purple", "-D"),
-              "uniform": ("eikonal, uniform rate", "tab:green", "-s"),
-              "B1_uniform": ("eikonal + B, uniform rate", "tab:cyan", ":P")}
+              "uniform": ("eikonal, uniform rate", "tab:green", "-s")}
     fig, axes = plt.subplots(1, 3, figsize=(18, 5))
     for variant, (label, color, style) in styles.items():
         m = table[table.variant == variant]
         axes[0].plot(m.param, m.CSI, style, color=color, label=label)
         axes[1].plot(m.param, m.bias, style, color=color, label=label)
-    for variant, color in [("landcover", "k"), ("B1_landcover", "tab:red")]:
-        axes[0].axhline(best.loc[variant, "CSI"], color=color, lw=0.9, ls="--",
-                        label=f"best {'eikonal + B' if variant.startswith('B') else 'eikonal'}, land-cover "
-                              f"(fsf {best.loc[variant, 'param']:g})")
+    axes[0].axhline(best.loc["landcover", "CSI"], color="k", lw=0.9, ls="--",
+                    label=f"best eikonal, land-cover (fsf {best.loc['landcover', 'param']:g})")
     axes[1].axhline(1.0, color="k", lw=0.8)
     for ax, ylabel in zip(axes[:2], ["pooled CSI", "pooled bias"]):
         ax.set_xscale("log")
@@ -508,14 +395,14 @@ def plot_distance(results_dir: Path, fig_dir: Path) -> None:
     def best_tile_csi(variant):
         return tile_csi(rep[(rep.variant == variant) & (rep.param == best.loc[variant, "param"])])
 
-    x, y = best_tile_csi("distance"), best_tile_csi("B1_landcover")
+    x, y = best_tile_csi("distance"), best_tile_csi("landcover")
     y = y.reindex(x.index)
     axes[2].scatter(y, x, s=8, alpha=0.5, color="tab:purple")
     axes[2].plot([0, 1], [0, 1], color="k", lw=0.8)
     diff = (x - y).dropna()
     axes[2].set_title(f"per tile: median {diff.median():+.3f}; straight line worse by > 0.2 "
                       f"on {(diff < -0.2).mean():.0%} of tiles", fontsize=10)
-    axes[2].set_xlabel(f"CSI eikonal + B, land-cover (fsf {best.loc['B1_landcover', 'param']:g})")
+    axes[2].set_xlabel(f"CSI eikonal, land-cover (fsf {best.loc['landcover', 'param']:g})")
     axes[2].set_ylabel(f"CSI straight line, coast-connected ({best.loc['distance', 'param']:g} m/km)")
     for ax in axes:
         ax.grid(alpha=0.3)
@@ -550,12 +437,9 @@ def main() -> None:
     df = df[coverage == n_tiles]
     plot_v0(df, fig_dir)
     plot_c2(df, fig_dir)
-    plot_c2_under_b(df, fig_dir)
     plot_c3(df, [w for w in worst if w in set(df.tile_id)], fig_dir)
-    plot_c3_t_ref(df, fig_dir)
     plot_c3_basins(results_dir, fig_dir)
     plot_maps(results_dir, fig_dir)
-    plot_final_maps(results_dir, fig_dir)
     plot_validation(df, worst, results_dir, fig_dir)
     plot_representative(results_dir, fig_dir)
     plot_distance(results_dir, fig_dir)

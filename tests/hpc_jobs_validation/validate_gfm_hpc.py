@@ -214,13 +214,9 @@ def test_stage1_coast_mode_screens_only_and_selects_for_its_boundary(tmp_path, m
 def test_rerun_dry_run_and_guards(tmp_path, submitted, capsys) -> None:
     cfg, base = _rerun_site(tmp_path)
     assert sfincs.run("rerun", _rerun_args(cfg, base, part="models", reset_runs=True, dry_run=True)) is None
-    assert "would reset 3 tile(s) for phase sweep, 6 model raster(s) (1 listed without" in capsys.readouterr().out
+    assert "would reset 3 tile(s), 6 model raster(s) (1 listed without" in capsys.readouterr().out
     assert (base / "1" / "outputs" / "calibration_run.done").exists()
     assert (base / "hpc_jobs_stage2" / "final_007.sbatch").exists()
-    with pytest.raises(SystemExit, match="variant_selection.json"):
-        sfincs.run("rerun", _rerun_args(cfg, base, part="models", phase="duration"))
-    with pytest.raises(SystemExit, match="sweep phase"):
-        sfincs.run("rerun", _rerun_args(cfg, base, part="sfincs", phase="duration"))
     (base / "tile_ids.txt").unlink()
     with pytest.raises(SystemExit, match="tile_ids.txt"):
         sfincs.run("rerun", _rerun_args(cfg, base, part="models"))
@@ -281,7 +277,7 @@ def test_hydrax_plan_keeps_its_step_ids() -> None:
     assert [s["id"] for s in plan["steps"]] == [
         "product", "materialize", "production_preprocess", "reset_studies", "studies_preprocess", "sweep_landcover",
         "sweep_uniform", "wet_tiles", "obstacle_coupling", "study_figures", "reset_sfincs", "sfincs_sweep",
-        "sfincs_duration", "choose_parameters", "rematerialize", "approve_production", "production_run"]
+        "choose_parameters", "rematerialize", "approve_production", "production_run"]
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
 
 
@@ -346,7 +342,7 @@ def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
                         "--out", "{root}/case/validation{variant}/map.png"]]}
     base = {"simulation": {"model_outputs": "{root}/case/model_outputs", "flooding": {
                 "model": "eikonal", "friction_source": "landcover", "friction_scale_factor": 0.35,
-                "duration_correction": {"enabled": False}, "volume_cap": {"enabled": False}}},
+                "volume_cap": {"enabled": False}}},
             "postprocessing": {"merged_outputs": "{root}/case/merged_results"},
             "validation": {"output_dir": "{root}/case/validation", "runs": runs}}
     v = variant_config(base, "eikonal_uniform_cap")

@@ -80,8 +80,8 @@ def test_ratio_covariate_recovers_a_power_law_and_falls_back_to_it() -> None:
 
 
 def test_storm_tide_source_picks_the_files() -> None:
-    cfg = {"boundary_conditions": {"storm_tide_source": "gfm_product", "storm_tide_product_dir": "/p/product"},
-           "simulation": {"flooding": {"duration_correction": {"coast_hg_path": "/p/COAST-HG_RP100.nc"}}}}
+    cfg = {"boundary_conditions": {"storm_tide_source": "gfm_product", "storm_tide_product_dir": "/p/product",
+                                   "coast_hg_path": "/p/COAST-HG_RP100.nc"}}
     assert storm_tide_levels_path(cfg, "/p/COAST-RP.nc") == Path("/p/product/GFM_storm_tide_levels.nc")
     assert storm_tide_hydrograph_path(cfg) == Path("/p/product/GFM_storm_tide_hydrographs.nc")
     cfg["boundary_conditions"]["storm_tide_source"] = "coast_rp"

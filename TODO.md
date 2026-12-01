@@ -84,20 +84,123 @@ import renamed modules (pipeline_plots, analysis_figures, exposure_grid, ...) ne
   fringe, 7-30 km from the sea, ground 1.6-1.8 m, SFINCS depth 0.3-0.9 m. Forcing stays within 0.5 m of its
   peak 8.8 h continuously at 65-75 deg vs 3.3-4.5 h elsewhere; among flat tiles (reach > 0.3) every region
   underpredicts when that exceeds 8 h (landcover fsf0.3: bias 0.90 Arctic, 0.92 elsewhere) and overpredicts
-  under 4 h (1.14). The sweep runs have no duration correction; production has it on (alpha 1,
-  t_ref_h 12). Local test (100 tiles, uniform rate, UTM): the production correction (T = total time
-  within the head of the peak) removes the Arctic underprediction (pooled bias 0.83 -> 1.00, CSI
-  0.77 -> 0.85 at 0.1 m/km) but floods more elsewhere at the same base rate; T as the longest unbroken
-  stretch does not do better. No variant beats no correction on pooled CSI at the tested rates
-  (0.0125-0.2, too coarse to place B's own optimum). The duration phase as written cannot settle it:
-  [run_calibration_models.py:156](sfincs_tiles/run_calibration_models.py#L156) fixes the rate/fsf at the
-  sweep's no-B optimum and varies only alpha (DURATION_ALPHAS); with the clip, B only adds
-  attenuation, so B's own optimum rate/fsf lies at or below the no-B one. Decide whether to keep B at
-  all (short peaks = macrotidal coasts, where the eikonal overpredicts) or to sweep rate/fsf with B.
-  Benched until the SFINCS calibration is final. Open: t_ref 12 h has no physical basis (CSI moves
-  < 0.01 for 6-24 h); alpha 0.5 fits the 1-D refit as well as 1 (much milder: 1.4x at T = 6 h vs 2x);
-  max_multiplier 10 has no justification on record. Planned test: 100 SFINCS tiles, no B vs clipped
-  B at alpha 0.5 and 1, each at its own best rate (0.05-0.125), split by forcing range.
+  under 4 h (1.14).
+- **Hop-wave propagation dies out with hop_distance; no seam/alignment bug (2026-12-01, local-input
+  England + Wales full-country runs).** `collect_neighbor_wave_seeds` (src/boundaries.py:300-373) seeds
+  a hop=N tile only from the flooded cells of hop<N neighbours that fall inside the two tiles' real bbox
+  overlap (checked: overlaps are several km2, not bare-touching bboxes - not a geometry bug); if that
+  shared overlap has zero wet cells in the neighbour (because that neighbour's own flooding didn't reach
+  that far), the tile gets a zero raster (`skipped_tiles/*.txt`: "no non-zero water level found in any
+  available overlapping earlier-wave tile") and the zero cascades into the next hop. Joining skip logs to
+  `hop_distance` (England: `processed_inputs/mask/validation/england_fine_tiles_all_england.gpkg`; Wales:
+  `wales_fine_tiles_wales.gpkg`), RP100/SLR_0:
+  | hop | England skip rate (n tiles) | Wales skip rate (n tiles) |
+  |---|---|---|
+  | 0 | 0% (967) | 0% (244) |
+  | 1 | 66% (279) | 38% (60) |
+  | 2 | 80% (165) | 36% (25) |
+  | 3 | 92% (121) | 56% (9) |
+  | 4 | 95% (87) | 100% (5) |
+  | 5-8 | 92-97% | 100% (3, hop5) |
+  | 9-13 | 100% (66 tiles total) | - |
+  Wales mean wet depth among solved tiles also collapses with hop (hop0 5.04 m -> hop1-3 ~1.5-2.0 m ->
+  hop4-5 0 m, every tile dry), and edge continuity is clean (14 sampled adjacent-tile boundary pairs:
+  mean depth jump 0.006 m at hop_delta=0, 0.059 m at hop_delta=1, matching DEM jumps of ~0 m - merges are
+  exact per-pixel copies, no resampling seam). This is the dominant driver of England's catastrophic
+  full-country local-input underprediction (`metrics_GBR_england_ea_floodzone3_sea_RP100_SLR_0.csv`:
+  HR=0.225, FAR=0.301, CSI=0.205, bias=0.322 - England is only 53% hop=0 tiles, 1,836 total) and a real
+  but smaller contributor for Wales (95% hop 0-2; see Section 6 below). Friction/model variant
+  (`eikonal_landcover_cap`/`eikonal_uniform`/`eikonal_uniform_cap`) changes Wales's whole-country bias by
+  < 0.01 in either direction - consistent with this being a propagation-reach problem, not a friction-rate
+  one. Corrects the Section 6 "hop-distance propagation confirmed working" note below: that was true for
+  the specific small funnel sample tested (hop 0-3, strong estuary flooding that happened to keep reaching
+  every tile), not a general property - at country scale the wave provably runs out of water by hop 2-5
+  depending on region. **Decided (user, 2026-12-01): this decay is correct, expected behaviour, not a
+  bug** - if a lower-hop neighbour genuinely has no flood depth at the tile it shares with a higher-hop
+  tile, that higher-hop tile correctly has nothing to seed from; no code change needed here. Document it
+  as a known reach limit of independent per-tile hop solves rather than chasing it as an error. Analysis
+  scripts and per-tile/per-edge CSVs + a FN-by-hop diagnostic map in
+  `C:\Users\schlumbe\AppData\Local\Temp\claude\42efb37473d5816f\257e0e8b-a252-455f-a4f0-2fb86915deb7\scratchpad\wales_hop_analysis\`
+  (session scratchpad, not durable - rerun before relying on it again).
+  **Speed-up idea (user, 2026-12-01), not yet built:** once a whole hop wave comes back 100% zero for a
+  given (RP, SLR, variant), every tile at a higher hop_distance in that same scenario is guaranteed zero
+  too (seeding only ever draws from strictly-lower-hop neighbours, so a fully-dry wave N can never un-dry
+  wave N+1). Stop dispatching simulation jobs for waves > N for that scenario and write their
+  `waterdepth_*.tif` directly as zero rasters (same `write_zero_waterdepth` + `skipped_tiles` logging path
+  `run_tile_scenario` already uses for a no-upstream-flooding skip), instead of submitting and running the
+  solver on tiles already known to be dry. Only safe once a wave is fully (not mostly) zero: England hop
+  4-8 are 92-97% dry, not useable; hop 9-13 (66 tiles) are the clean 100% case this would actually skip
+  for RP100/SLR_0; Wales hop 4-5 (8 tiles) likewise. Needs the "fully zero" check done per (RP, SLR,
+  variant) before the next wave's jobs are generated - hook into whichever of
+  `generate_hpc_simulation_jobs.py` / `run_simulate_waves.py` currently decides wave-by-wave dispatch.
+  Savings scale with how many high hop_distance tiles a region has (small for Wales here, bigger for
+  larger/flatter domains where many waves are needed); not built, not estimated end-to-end yet.
+- **England's catastrophic full-country FZ3 score is more likely the wrong benchmark than a model problem
+  (user, 2026-12-01).** `england_ea_floodzone3_sea` (`snakemake_workflow/config/data_catalog_validation.yml:106-128`)
+  is the EA "Flood Map for Planning" Flood Zone 3 - by EA's own published methodology this product shows
+  the flood extent **ignoring existing flood defences** (a precautionary planning product), not the
+  defended, realistic extent. GFM's local-input England run uses the real 1m LIDAR DTM, which resolves
+  actual sea walls/embankments as terrain and therefore respects real defences - so it will structurally
+  underflood relative to an undefended benchmark wherever a real defence exists, independently of anything
+  the solver does. Evidence so far (not yet a full defended-terrain check):
+  - Ruled out as "wrong RP bracket": the catalog already compares both RP100 and RP250 against the same
+    fixed FZ3 polygon (`comparison_return_periods: [100, 250]`, "~200yr bracketed by native model RPs" -
+    intentional). Both brackets score almost identically badly (RP100 HR=0.225/bias=0.322; RP250
+    HR=0.238/bias=0.345, same `benchmark_wet_km2`=5208.67 km2) - a real RP-bracket problem would show RP250
+    closing most of the gap; it does not, so RP choice is not the main driver.
+  - England vs Wales asymmetry is consistent with this: Wales's NRW benchmark is the same kind of product
+    ("Flood Map for Planning: Sea Flood Zones", presumably also undefended) but Wales's coast (Severn
+    Estuary, Menai Strait samples) is far less engineered than England's (Thames Estuary, Essex, Humber,
+    Wash sea walls) - less defended coastline, less undefended-vs-defended gap, matching Wales's much
+    smaller miss (HR 0.79-0.86) vs England's (HR 0.225-0.238).
+  - `validation/rescore_england_fz3.py` is the catalog-documented scorer for this benchmark key, but it
+    reads from the global merged-chunk grid (`postprocessing.merged_outputs`), not the local-input native
+    tile mosaic - it was never run against `england_local_input/all_england` (checked: no output anywhere
+    under that tree); the actual score came from the generic `validate_country.py` path instead, same as
+    every other local-input benchmark. Not itself the cause (Wales uses the identical generic path and
+    scores fine), but means the England-specific scorer's own handling (if it differs) was never exercised
+    here either.
+  - Not yet explained by this hypothesis alone: FAR is also high for England (0.30-0.31, vs Wales's 0.086)
+    - an undefended-benchmark-too-generous explanation predicts mostly missed area (low HR), not a lot of
+    extra model-only flooding (high FAR). **Correction (2026-12-01): "as already found for Wales" below
+    was wrong - retract.** Wales's own documented mechanism (Section 6, ~line 1468) is the opposite
+    direction: 1m LIDAR resolving small real barriers causes *missed* benchmark-wet area (low FAR, 0.012,
+    not high), not extra false alarms. England's high-FAR cause is still genuinely open.
+  - **Actionable, not yet done:** neither the England nor Wales full-country local-/global-input numbers
+    quoted anywhere in this entry use the project's standard 1km false-positive buffer
+    (`validation/rescore_1km_fp_buffer.py` / `_local.py`, Bates et al. 2021 / Wing et al. 2017 convention,
+    already implemented) - `validate_country.py` (grep confirms: no buffer logic) was used for all of them,
+    same gap already found and fixed once for the 15-tile SF Bay/England comparison (Section 5, ~line 1153:
+    buffering dropped England-global RP100 FAR 0.422->0.386, RP250 0.420->0.385, a real but modest ~3.5pp
+    effect there). Rerunning the full-country England/Wales local- and global-input FZ3 scores through the
+    buffered rescorer would show how much of the current 0.30-0.32 FAR is edge-positional mismatch
+    (benchmark polygon boundary vs model cell boundary, within 1km) versus genuine false alarms elsewhere -
+    a concrete, bounded next step, not a benchmark-source problem we can't fix ourselves.
+  - **Confirmed by the global-input comparison (2026-12-01):** the hypothesis makes a falsifiable
+    prediction - a coarse ~30m DeltaDTM run cannot resolve metre-scale sea walls as terrain, so it should
+    NOT respect real defences and should score close to the undefended FZ3 benchmark (bias near 1), unlike
+    the defence-respecting local-input (1m LIDAR) run. Checked `wales_global_input/validation/GBR/
+    metrics_GBR_RP{100,250}_SLR_0.csv`, `region=="england"`, `benchmark_key=="england_ea_floodzone3_sea"`:
+    RP100 HR=0.694, FAR=0.309, bias=1.006; RP250 HR=0.717, FAR=0.319, bias=1.052 - essentially unbiased and
+    a huge improvement over local-input's RP100 HR=0.225/bias=0.322, RP250 HR=0.238/bias=0.345 against the
+    *identical* benchmark polygon. This is strong, direct support for the undefended-benchmark explanation:
+    the only structural difference between the two runs that plausibly flips bias from 0.33 (badly
+    under-flooding) to ~1.0 (unbiased) is DEM resolution's ability to represent defences as terrain.
+    Also resolves the FAR puzzle above: FAR is elevated in BOTH local-input (0.30-0.31) and global-input
+    (0.31-0.32) England runs, at nearly the same level - so the high-FAR component is a separate,
+    resolution-independent issue (benchmark polygon generalization / coverage gaps, as already found for
+    Wales), not caused by or diagnostic of the defended-vs-undefended question.
+  - Next step (not done): spot-check 2-3 known-defended England locations (e.g. Thames Estuary/Canvey
+    Island, a Lincolnshire or Essex sea wall) in the merged local depth raster against the DEM - does the
+    model stop water at a linear wall-like DEM ridge while FZ3 shows flooding beyond it? If confirmed, the
+    correct comparison product is EA's "Risk of Flooding from Rivers and Sea" (RoFRS), which does account
+    for defences, not Flood Map for Planning FZ2/FZ3 - or the model needs to be run in an explicitly
+    undefended mode (defences removed from the DEM) before comparing to FZ2/FZ3.
+  - Standing confound on all of this (already logged, not re-investigated this session): the known,
+    unfixed coastline-seed/static-level coordinate bug ("Rerun all local-input solves..." bullet in the
+    "Reviewer critiques" section below, `flood_model.py cell_lonlat`, ~0.8 m average seed-level error for
+    England/Wales) is still present in these same Nov 27-29 runs - any of the numbers above could shift
+    somewhat once that is fixed and rerun.
 
 ## Reviewer critiques (branch `review-critiques`)
 
@@ -109,14 +212,8 @@ Decided and implemented:
   default. The static level S = MDT + SLR fingerprint spreads by coast connectivity without
   attenuation and acts as sea; only the storm tide on top attenuates. Bangkok tiles: 1.8-2.7x the
   attenuated flooded area from +0.5 m SLR, identical at SLR 0.
-- **Duration correction B (critique 3):** `simulation.flooding.duration_correction` on, alpha 1,
-  t_ref 12 h, COAST-HG shape of the nearest station per cell, second solve (~2x runtime). On SFINCS
-  RP100 tiles: pooled CSI 0.742 -> 0.763 on 498 random tiles (median tile unchanged; the gain comes
-  from a minority of overflooded basins), false alarms down; t_ref 6-24 h changes CSI by < 0.01. The
-  weir volume cap (A) changed nothing and stays in `src/event_volume.py` only for the experiments.
-  These numbers are for the clipped form clip((t_ref/T)^alpha, 1, 10), which is the form in code
-  (the unclipped variant was tried and reverted: B is a short-peak correction only). Tile
-  simulations run while the clip was off must be rerun (Snakemake does not see the change).
+- **Event volume (critique 3):** the weir volume cap (A) changed nothing and stays in
+  `src/event_volume.py` only for the experiments; the storm-volume cap (C) is kept.
 - **Land-cover friction (critique 2):** kept, described as a land-cover-indexed attenuation rate
   (docs/methods_02 §2.2, code comments; config keys and file names unchanged). Land-cover and
   uniform attenuation are within 0.005 pooled CSI on 498 random tiles, with and without B.
@@ -141,7 +238,7 @@ Open:
 - **Hydrax reruns: eikonal studies (500 tiles), SFINCS calibration (1,500 tiles), local
   comparisons (2026-11-09).** Everything runs from `hpc/plans/hydrax_rerun.yml` under
   `hpc/harness.py` (120 cores): product -> materialize -> production inputs -> studies, SFINCS
-  (stage 1 -> sweep + post job -> duration), local base runs + validation, local variants (all,
+  (stage 1 -> sweep + post job), local base runs + validation, local variants (all,
   user). The global production run and its national-map validation (Scotland, New Brunswick)
   come later, separately (user). Open:
   - The harness has not met SLURM yet: run `hpc/plans/smoke.yml` on Hydrax first.
@@ -197,11 +294,11 @@ Open:
     2020 baseline offset); methods_04a (SFINCS harness without a static level; old fsf units in
     "Structural limitations"); README outputs (`*_v2`); eikonal.py:211 epsilon; the 0.25 friction
     provenance (fitted with knn 15 / power 2, no static level) until the recalibration.
-- **Flood-model comparison and calibration (branch `model-variants`).** Seven variants share
+- **Flood-model comparison and calibration (branch `model-variants`).** The variants share
   seeds, coastline, static level and wet rule (`src/flood_variants.py`, `flood_model.FLOOD_MODELS`):
   bathtub, connected bathtub (IDW of the seed levels), straight-line attenuation (exact max over
   seeds of level - rate x distance), eikonal with a uniform or a land-cover rate (obstacle
-  coupling), and both eikonals with the duration correction. Built and tested; the steps below
+  coupling). Built and tested; the steps below
   run with the new storm-tide forcing (user, 2026-11-09):
   1. Hydrax: product rebuild with coastline nodes, SFINCS forcing and runs, then
      `calibration_split.py` (30 % calibration / 70 % validation by tile-id hash; check
@@ -209,13 +306,12 @@ Open:
   2. Solver studies per friction source (`gfm_hpc.py studies sweep | obstacle --source landcover`
      at friction_scale_factor 0.25, and `--source uniform --uniform-attenuation-m-per-km 0.2`); set `max_rounds` and
      `obstacle_coupling.max_outer_iterations` per friction source in the variant configs.
-  3. `gfm_hpc.py sfincs rerun --part models --phase sweep --reset-runs --submit`: friction
+  3. `gfm_hpc.py sfincs rerun --part models --reset-runs --submit`: friction
      factor and uniform rate on the calibration tiles; post job writes variant_selection.json.
-  4. `--phase duration`: alpha of both duration variants at their base variant's value.
   5. A `selected` phase (not in `generate_calibration_jobs.py` yet): every variant at its selected run on all tiles; validation-group
      scores in variant_selection.json and `plot_validation_results.py --group validation`.
   6. Best variant (pooled CSI on the calibration group) -> config.yml `simulation.flooding`
-     (model, friction_source, parameter, alpha); production run on Hydrax.
+     (model, friction_source, parameter); production run on Hydrax.
   7. Local cases: `materialize_configs.py <scenario> --variants all --selection
      <variant_selection.json>` for england/wales/scotland/sf_bay local and global input; run and
      score each `<scenario>__<variant>_materialized.yml` with the scenario's usual commands.
@@ -249,7 +345,7 @@ Open:
   `boundary_conditions.storm_tide_source: gfm_product` is the default; `src/storm_tide_product.py`,
   `preparation/prepare_storm_tide_product.py`; method and gauge validation in
   `boundary_test/INPUT_ANALYSIS.md` §8.4-8.5). The source drives the scenario levels
-  (`prepare_boundary_conditions`), the eikonal seeds and static level, correction B's hydrographs
+  (`prepare_boundary_conditions`), the eikonal seeds and static level, the volume cap's hydrographs
   (`boundaries.storm_tide_hydrograph_path`) and the SFINCS forcing shapes (`sfincs_tiles/gfm_config`).
   Done on `<data_root>` (2026-11-07): `run_preparation.py storm_tide_product
   boundary_conditions` without the TC mask, cache (~29 GB) under
@@ -355,8 +451,8 @@ Open:
     product levels file; each node blends its knn nearest stations' corrected skew-surge models
     and convolves them with its own gauge-corrected FES tide; the seeds take IDW over stations and
     nodes together. Scored by `open_guesses.py coastline_nodes`. Open:
-    - Nodes have no hydrograph: the duration correction takes the nearest station's, whose tide
-      range can be smaller (estuary heads), so the time near the peak is too long there.
+    - Nodes have no hydrograph: the volume cap takes the nearest station's, whose tide
+      range can be smaller (estuary heads), so it stays near its peak too long there.
     - A node blends stations by distance only, across an isthmus too (Chignecto: Fundy and
       Northumberland Strait stations); the tide is the node's own.
   5. Global rerun with flags (tail-uncertain, TC-coast, fallback-r); test 10 afterwards revises
@@ -442,7 +538,7 @@ Open:
     real macrotidal gulfs where neither atlas is checked.
   - No gauge override of the levels; r carries the gauges' information only through the surge.
   - The hydrographs of the 15 COAST-RP-fallback stations are Gaussian on the FES tide.
-  - Hydrograph maxima off time 0 (4.1% overall, 3.2% at RP100; 64% one day away, 19% one
+  - Hydrograph maxima off time 0 (3.2% overall, 3.4% at RP100; 59% one day away, 20% one
     tidal cycle): a neighbouring high water of the diurnal inequality or spring-neap cycle is
     higher than the centre one; median excess 1.6 cm, 99% < 21 cm. Kept: the maximum is the RP
     level, which is what SFINCS and B use; recentring the window on the maximum would only be
@@ -521,7 +617,7 @@ Open:
      - Seasonal gap: not in B (a few cm against RP100 MAE 0.22 m; r absorbs part of it at gauges);
        revisit if B leaves negative RP100 bias in EAS/WNA/SEA.
      - No change indicated: ET in the mask, r rule and fallback, despike, surge-tide independence.
-  4. Node hydrographs / T tables for correction B (head in m, not x·peak) and node levels at the
+  4. Node hydrographs for the volume cap and node levels at the
      SFINCS boundary; test one Fundy tile against GeoNB.
   5. National design levels (WBI, CFB, Daigle 2020) in the level validation, if data available.
 - **Per-RP hydrograph generator** (`src/storm_tide_hydrograph.rp_hydrograph`, generator_smooth;
@@ -550,23 +646,14 @@ Open:
   extend `surge_correction.RPS` to 1000 and compare the convolution's GPD tail against COAST-RP's.
 - **Open input-assessment questions** (FES-tide recombination of COAST-RP, surge deficit, FES
   basin-head rule, TC hydrograph source; absolute MSL + MDT deferred): `boundary_test/INPUT_ANALYSIS.md` §8.
-- **Duration correction B: reference duration and one-sided clip.** The water stays above MSL
-  for more than 12 h in a third of observed annual maxima (microtidal median 20 h, macrotidal 7 h).
-  B's T is cumulative over the hydrograph window, and SFINCS shows that the absolute duration,
-  not the shape, sets the reach. On synthetic SFINCS floodplains with fsf refitted per form,
-  m proportional to T^-alpha without the lower clip fits best; the production form (t_ref 12 h,
-  clip >= 1) is close; "the hydrograph's longest exposure" and "T of the calibration hydrograph
-  at the same head" are worse. Decided: one-sided clip kept (B only raises attenuation for short
-  peaks), alpha 1, hydrograph source the per-RP generator (COAST-HG's neighbouring high waters are
-  too low: B's T 5 h vs 15 h observed).
 - **COAST-RP at TC-dominated stations** is 0.2-0.25 m below GESLA GEV even with its TC
   component (Japan/E Asia, US Atlantic+Gulf); GESLA records may also undersample TCs.
   Test 9 answers it: the skew-surge ratio correction halves the RP10 bias there but leaves RP100
   at -0.10 m (MAE 0.32 m), so TC stations need the STORM-based route of test 10.
 - **fsf grid between 7.5 and 9:** the optimum may lie between the tested values (bias crosses 1
   near 8.7). Refine only if the bias matters more than the last 0.005 CSI.
-- **HPC calibration tooling uses neither the static level nor B:** `sfincs_tiles/run_calibration_models.py` calls
-  `flood_depth_dense` without the static level or B, so stage-1/2 calibration results describe the
+- **HPC calibration tooling does not use the static level:** `sfincs_tiles/run_calibration_models.py` calls
+  `flood_depth_dense` without the static level, so stage-1/2 calibration results describe the
   old physics. Wire it when `sfincs_tiles/` may be touched.
 - **`run_eikonal_dag.py` OOM tile split:** `tile_split.split_tile` reads the mask from
   `model_outputs/<tile>/inputs`; with `preprocessing_inputs_dir` set it raises FileNotFoundError
@@ -591,14 +678,14 @@ Open:
   Upper Gulf of Thailand stations (13.46 N, 100.2-100.7 E) get 5.16 m at T = 1.5 m; the global
   0.1-99.9 percentiles are -3.9 / +4.3 m. Affects both propagation variants.
 - **Materialized configs on the cluster:** re-materialize after pulling (new keys `protection.rule`,
-  `protection.minimum_rp`, `flooding.slr_propagation`, `flooding.duration_correction`, new paths).
+  `protection.minimum_rp`, `flooding.slr_propagation`, `boundary_conditions.coast_hg_path`, new paths).
 - **Cluster runs (not planned for now):** SFINCS at +1 m / +2 m SLR (benchmark for 1a) and at
-  RP10 / RP1000 on ~100 tiles (transferability, critique 1b, now with B on; RP100 COAST-HG shape
+  RP10 / RP1000 on ~100 tiles (transferability, critique 1b; RP100 COAST-HG shape
   shifted to each RP peak).
 
 ## Open methods questions
 
-- **TC hydrograph shapes**: the code uses none; the product on `<data_root>` (23 November) still has the donor-gauge / Gaussian shapes. Rebuild the product's hydrographs; levels do not change. Affected: the `*_cap` and duration variants (B and C are off in production) and the SFINCS forcing; the size of the effect on the friction calibration is not measured. STORM-forced shapes (test 10) remain open.
+- **TC hydrograph shapes**: the code uses none; the product on `<data_root>` (23 November) still has the donor-gauge / Gaussian shapes. Rebuild the product's hydrographs; levels do not change. Affected: the `*_cap` variants (off in production) and the SFINCS forcing; the size of the effect on the friction calibration is not measured. STORM-forced shapes (test 10) remain open.
 - **Hydrograph generator, earlier 1979-2024 run still read by**: `boundary_test/sill_experiment.py:183`, `boundary_test/surge_tail_check.py:65` (`generator_*` without the `_1950` tag). fig31 needs the rebuilt product's durations (no TC shapes).
 - **IJsselmeer and Markermeer are ocean-coded and connected to the North Sea in the native mask**
   (tile 1677 `inputs/mask.tif`: code 1, same 8-connected ocean body as the North Sea and the
@@ -607,29 +694,6 @@ Open:
   Find where the bodies connect (a diagonal leak across the dam or a sluice gap) and whether
   other dammed lakes are affected (Haringvliet, Zeeland, Thames barrier) before the production run.
   Found by `sfincs_tiles/build_coast_forcing.py smoothness` (findings_coast_boundary.md, stage 0b).
-
-- **The duration correction takes each cell's nearest hydrograph station** (`event_volume.station_index`),
-  so its hydrograph, and the duration multiplier from it, steps where the nearest station switches.
-  In macrotidal water neighbouring stations differ by metres away from the peak (stage 0b of
-  findings_coast_boundary.md: up to 6.6 m low-water difference between adjacent coastline cells in
-  tile 891). An inverse-distance blend of the knn stations' series, as the seeds, removed the steps
-  there. Decide whether the duration correction should blend; it changes production results and
-  the calibrated `friction_scale_factor`.
-
-- **Duration correction's multiplier is derived from a first eikonal pass's own depth
-  (`event_volume.DurationCorrection.multiplier`: head = depth above the cell's spill level,
-  `duration = time_within_peak(hydrograph, head)`), not from directly comparing the boundary
-  forcing's time series to each cell's own elevation.** Raised while building
-  `docs/figure_scripts/generate_flood_variant_examples.py` (methods_02_flood_depth.md §2.5): the
-  two-pass, head-based design is real production behaviour (confirmed by reading
-  `src/event_volume.py` and methods_02 §2.4), not something specific to that figure. That figure's
-  box C now shows the direct, single-pass alternative instead
-  (`elevation_duration_multiplier`: `duration` = how long the boundary forcing alone exceeds a
-  cell's own elevation, no first solve needed) for comparison - illustrative only, not a claim
-  that it is the better algorithm. Whether production's actual `event_volume.DurationCorrection`
-  should move to this direct measure is still an open question - changing it would affect the
-  calibrated `duration_refit.py`/`friction_scale_factor` values (§2.2/§2.4), so needs a deliberate
-  decision, not a silent code change.
 
 ## Figures needing a pass under the new "Figures (deliverables)" rules
 
@@ -1351,6 +1415,10 @@ simulate (wave-by-wave through hop=3, 42 `waterdepth_*.tif` each, 0 errors) - ho
 propagation confirmed working for `wales_lidar_dem` the same way as England's Wash test:
 tile 20 (hop=3, the furthest tile) shows real, physically sensible flooding (0.52% wet,
 1.95-4.08m depths) correctly seeded from its lower-hop neighbours, not degenerate/all-dry.
+**Caveat added (2026-12-01):** this held for this specific small funnel sample (strong estuary
+flooding that kept reaching every tile through hop=3); at full-country scale the hop wave
+provably runs dry well before that in many places (see the new "Solver" section bullet above,
+"Hop-wave propagation dies out with hop_distance") - do not generalize this sample's result.
 Merge: `merge_england_local_tiles.py` (unmodified) for local-native, `merge_chunk`
 (targeted, see above) for global - both produced physically sensible depths (global
 `N50W005` chunk: 27% wet, 0.02-11.8m).
@@ -1400,12 +1468,16 @@ carry the same small bias; not re-run this session (see still-open below).
 - Per the explicit scope boundary for this pass: the full-Wales fine-tile grid was not
   built, no full-country Wales simulation was run, and no local-vs-HPC call was made - all
   deferred to a follow-up pass, mirroring England's own still-open full-1836-tile status.
+  **Done since (2026-11-27..29, Hydrax):** the full-country run (346 tiles, hop 0-5, all 4
+  model variants, local and global input) completed; see the full-country metrics below and
+  the "Hop-wave propagation" Solver bullet above.
 - The local-vs-global HR/FAR contrast above (local misses more of the benchmark but is
   more precise where it does flag) is only a one-region, one-sample observation - not
   compared against England's own Scilly/Wash numbers yet. `friction_scale_factor x
   pixel_size_m` ruled out as a cause (user, 2026-11-06): attenuation per grid cell scales
   linearly with pixel size, so the cost per metre of travel is identical at 1m and 30m -
-  not a resolution-dependent bias. Leading (still untested) hypothesis: the only inputs
+  not a resolution-dependent bias. Leading hypothesis (**confirmed, 2026-12-01**, severn_estuary
+  + menai_strait samples from the full-country run): the only inputs
   that actually differ between `wales_local_input`/`wales_global_input` are the DEM (1m
   LIDAR vs DeltaDTM, ~25-31m at this latitude) and the boundary (`ea_coastal_design_sea_levels`
   vs COAST-RP); local's FAR dropping ~10x (0.012->0.001) alongside its HR dropping
@@ -1415,8 +1487,18 @@ carry the same small bias; not re-run this session (see still-open below).
   propagation to cells NRW's generalized FZ3 extent still counts as flooded; NRW's
   known_caveats note "defences and wave run-up treatment not reviewed" and give no DEM
   resolution of their own, so the assumption that the benchmark was itself made at LIDAR
-  resolution is unconfirmed. Not tested: whether the missed cells cluster near known
-  small-scale terrain features, or near the boundary-condition source difference instead.
+  resolution is unconfirmed. Confirmed directly: false-negative (benchmark-wet, model-dry)
+  cells sit at systematically higher DEM elevation than true-positive (hit) cells at every
+  hop level sampled (median +2.8 m at hop0, +3.3 m at hop1, +1.5 m at hop2) - this holds even
+  at hop=0, with no hop-propagation involved at all, so it is a real, separate cause from the
+  hop-decay one. At hop>=2 a second, larger-magnitude cause takes over: FN rate jumps from
+  11.5% (hop0) / 13.2% (hop1) to 54.1% (hop2) / 99.1% (hop3) of that hop level's own
+  benchmark-wet area - almost all of it the hop-wave-decay effect above, not DEM resolution.
+  hop>=2 is a small share of benchmark area in these two samples (5.6%) so it is not most of
+  the missed km2 there, but the whole-country FN rate (21.2%, from the official metrics CSV)
+  is notably higher than either sampled sub-region's (14.4% / 16.6%), so other stretches of
+  the Welsh coast likely carry more hop>=2 area and a bigger share of this cause - not yet
+  checked at full-country pixel scale (see Solver-section caveat on why).
 - The two agreement PNGs look visually similar despite the 1m vs ~28m resolution gap for a
   separate, confirmed (not hypothesized) reason: `plot_local_vs_global_agreement.py` renders
   both panels into one `figsize=[10,10]*2, dpi=300` figure (~3000x3000 px/panel). Local's
@@ -1509,22 +1591,13 @@ Brunswick skipped for the identical reason (user, 2026-11-06).
   (bootstrap difference -0.11..+0.02), latitude fixed 0.32 m. England (54 tiles): -0.36 / -0.35 m, scatter 0.32 / 0.20 m. Global re-solves with the MDT
   0.34 m lower: SF Bay CSI 0.454 -> 0.509, bias 2.17 -> 1.90; England RP100 flooded area -8.6 % (24 tiles). Decide MDT and offset together,
   before the next production run.
-  **Sea-surface test (DTU21 MSS WGS84 - published EGM2008 = sea level in DeltaDTM's frame, 80,109 coastal points below 66 deg):** production
-  (MDT - offset) is +0.36 m median, scatter (MAD-sd) 0.29, |error| > 0.5 m at 33 %; SE Asia +0.24 / 0.30 / 25 %. Open ocean: MDT - (MSS - EGM2008) =
-  0.296 + 0.264 P2(sin lat), residual sd 0.029 m (P2 term = mean-tide MSS against tide-free EGM2008, theory 0.257; constant: ellipsoid potential,
-  theory 0.262); the offset raises that sd to 0.14 m. Cause: the offset keeps GOCO06s' noise at degrees 200-300 (GOCO06s' formal error exceeds
-  EGM2008's from degree 202; cumulative 1.5 cm to degree 200, 14.6 cm to 300), which the filtered MDT does not contain. Offset cut at degree 200,
-  geodetic latitude, zero-tide GOCO06s made tide-free, MDT minus the open-ocean term: SE Asia scatter 0.30 -> 0.20 (no offset 0.24), median |error| 0.37 ->
-  0.12 m (all), 0.28 -> 0.13 (SE Asia); independent gauges (104) +0.33 / 0.23 -> +0.02 / 0.10. Coastal sea level changes by median -0.31 m
-  (5-95 %: -0.65..+0.09), SE Asia -0.18 (-0.57..+0.26). Decide before the next production run; no code changed.
-  Preferred to the cut: the published combined model XGM2019e (GOCO06s + surface gravity, zero tide, ICGEM) in the offset, no cutoff of ours: coast scatter
-  0.164 m, SE Asia 0.176, S Asia 0.155, gauges 0.103 (cut at 200: 0.175 / 0.204 / 0.170 / 0.099; GOCO06s weighted by formal errors: 0.173 / 0.195 / 0.169 / 0.107).
-  MDT conventions measured (DTU21 MSS, > 200 km offshore, |lat| < 60, ~150 km smoothing): MDT - (MSS - EGM2008) = 0.2962 [0.295, 0.297] + 0.2644 [0.262, 0.267] P2,
-  residual sd 0.018 m, no basin or latitude pattern left. Predicted: T/P ellipsoid potential (62636858.57) minus the published EGM2008 grid's own
-  (62636855.69: its zero-degree term is -0.410 m, from the coefficients) = 0.294 m; mean tide minus tide-free 0.257 P2. The IHRS value 62636853.4 has the
-  wrong sign (-0.234 m). Gauges after both: median +0.035 m, slope 0.08 [-0.09, 0.26]. A crust (tide-free land) term makes the gauges worse
-  (0.20 [0.04, 0.39]): leave out. Left: repeat with the CNES-CLS22 MSS (AVISO login); depth > 1000 m instead of distance.
-  Done in code: `convert_conventions: true`, XGM2019e offset (exact, coast scatter 0.163 m, SE Asia 0.177, gauges 0.119), the same shift in `sfincs_tiles/mdt.py`;
+  **Vertical reference, evidence (CNES-CLS22 mean sea surface - published EGM2008 = sea level in DeltaDTM's frame):** the geoid the MDT's producer
+  subtracted (MSS - MDT) is GOCO06s at the T/P ellipsoid's level surface, mean tide: rms 0.016 m of 15 combinations, next best 0.074. MDT - (MSS - EGM2008) over
+  the open ocean 0.2952 + 0.2647 P2 m (predicted 0.294 + 0.258 P2). At 80,126 coastal points median +0.325 m as released, -0.013 m as used; scatter
+  EGM2008 0.176, GOCO06s to degree 300 with EGM2008 above 0.252, with nothing above 0.351, XGM2019e 0.145 m (SE Asia 0.197 / 0.239 / 0.346 / 0.135). 104 gauges +0.344 -> +0.023 m. A crust (tide-free land)
+  term makes the gauges worse: left out. Land (DeltaDTM + EGM2008 - ICESat-2) -0.04 m at 65 lowlands worldwide.
+  Reproduced by `input_analysis/vertical_datum_check.py` (with a land check against ICESat-2 at 65 lowlands worldwide).
+  Done in code: `convert_conventions: true`, XGM2019e offset (exact, coast scatter 0.145 m, SE Asia 0.135, gauges 0.119), the same shift in `sfincs_tiles/mdt.py`;
   rebuilt by `hpc/plans/sfincs_rerun.yml` (`levels`, `production_preprocess`). Every other scenario with global levels (Bangkok, deltas, calibration_500,
   global-input twins) needs a new preprocessing. Open: the hybrid bridges (`odn_osgm15`, `navd88_geoid18`) still lead to GOCO06s' absolute geoid
   (`rasters.check_vertical_datum` refuses such a DEM with global levels); Scotland needs a bridge to the EGM2008 grid + offset.
@@ -1982,14 +2055,12 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
 - [ ] Tile 1359: `run_sfincs_tile.py postprocessing failed` (job 297351); SFINCS output exists, rescore it.
 
 ## SFINCS calibration vs production, remaining differences
-- [ ] Duration variants take SFINCS's line hydrographs (`sfincs_tiles/run_calibration_models.py:202`), production the product hydrographs per cell (`src/eikonal_runner.py` `build_duration_correction`).
 - [ ] Calibration runs have no static two-component level (`sfincs_tiles/run_calibration_models.py:9-12`); at SLR_0 it is MDT + 0.049 m.
 - [ ] `sfincs_tiles/run_final_tile.sh:55` copies `boundaries_RP100_SLR_0.gpkg` only when missing: after a product rebuild the calibration dir must be reset (plan step `reset_sfincs`) or the copies go stale.
 - [ ] `build_line_forcing.py` drops forcing points > 55 km from any hydrograph station (tile 1082: 19 of 264); SFINCS fills those cells from the neighbouring points. Check how many tiles lose points after the rerun.
 - [ ] Tile 891 (Cobequid Bay head, -63.8 to -63.6 E, 45.3-45.4 N): production eikonal seeds up to 19.15 m RP100 (product A; 467 C1 forcing points > 10 m). Check the station/coastline-node levels there after product B (`sfincs_tiles/findings_coast_boundary.md`, stage 1).
 - [ ] Seeds stay local (`flood_model.flood_depth_dense` blocks the open sea): production and calibration eikonal outputs predate it and are not re-run by Snakemake (code edits are not a rerun trigger). Re-run production and the calibration sweep, then re-check friction_scale_factor (calibrated with levels crossing the sea). Tile 891 fsf0.35 vs R3 SFINCS: eikonal-only 150 -> 58 km2, CSI 0.734 -> 0.838; tiles 31/646 small gains, 978 unchanged.
 - [ ] Tile 891 eikonal-only patch at -64.46 E, 45.12 N (after local seeds): fed over 6 km of land from an 8.87 m seed; product A's boundary points jump 4.46 -> 8.89 m within 2 km on the west shore of Minas Basin (points 938/939 of `boundaries_RP100_SLR_0.gpkg`, -64.377 E 45.126/45.146 N). Product B has 7.65/7.43 m there. Re-check once the calibration inputs are re-extracted from product B. Cobequid Bay head is still 19.10 m in product B.
-- [ ] `duration_correction` is off in production; `friction_scale_factor` 0.35 / `uniform_attenuation_m_per_km` 0.125 are calibrated without it. Re-enabling it needs a recalibration with it on (see the benched duration question).
 - [ ] Local validation plan (`hpc/plans/local_validation.yml`): `solve_minutes` in the six `*_input.yml` `hpc.wave_packing` are estimates (1 m: 2 min, production tiles: 1 min, SF Bay 10 m: 0.5 min). After the first runs, refit them from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and peak memory from `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves missing triples for `gfm_hpc run simulate --resume`.
 - [ ] Local validation plan: variants run at config.yml's parameters (fsf 0.35, rate 0.125), the capped ones not calibrated on their own; rematerialize with `--selection <variant_selection.json>` once the SFINCS post job writes it.
 - [ ] Local scoring of all England (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8192 px blocks over the VRT of ~300 chunks; runtime at that size unmeasured (validation profile: 2 days).
@@ -2004,14 +2075,20 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
 - [ ] Exposure reduce jobs glob every `pass1_batch_*.json` / `pass2_batch_*.pkl` (`generate_hpc_exposure_jobs.py` `_add_reduce_shares`, `_add_reduce_write`): parts of an earlier dispatch with more batches would be added too; unchecked.
 - [ ] Postprocess snakemake batches staged the tile grid with a fresh mtime and could run every rule, so each merge job re-preprocessed and re-solved all its tiles (`--rerun-triggers=mtime`), racing parallel batches over the same inputs. Fixed for new jobs (`src/hpc_common.py` `stage_tile_grid_lines`, `generate_hpc_postprocess_job.py` `--allowed-rules`); production merged chunks written by hydrax_rerun before the fix may hold tiles solved inside merge jobs.
 - [ ] England local packing: wave-0 jobs of 216 solves took ~3 h on 4 cores (~3.3 core-min per solve vs `solve_minutes: 2.0`); refit with the run timings (see the `solve_minutes` item above).
-- [ ] `make_boundary_forcing_figures.py` fig24 fails on build B: `WL_scenarios` holds stations and coastline nodes (477,695 points), the figure expects the 22,670 stations (broadcast ValueError).
 - [ ] `boundary_test/review_diagnostics.py` and `docs/figure_scripts/plot_gauge_validation.py` still label the "all gauges within 25 km" tide rule "25 km (production)"; production uses the through-water (OSM) rule.
-- [ ] Docs disagree with the final `levels.parquet` / `hydrograph_info.parquet`: station r median is 1.27 with 1,202 stations at the cap of 2 (docs: 1.18 and 203; `docs/storm_tide_hydrographs.md:106`, `boundary_test/INPUT_ANALYSIS.md:967`), and 18.5 % of stations use the +-120 h window (docs: 2.7 %, `docs/storm_tide_hydrographs.md:136`; 2.1 % in INPUT_ANALYSIS 8.3 is the gauge test).
 - [ ] The SFINCS calibration on `<data_root>` (1,500 tiles) and the selected `friction_scale_factor` 0.35 / `uniform_attenuation_m_per_km` 0.125 rest on a 70 h window around the peak; the builder simulates the whole hydrographs. Rerun SFINCS and the sweep, then re-select (10-tile window test: area +20 %, uniform optimum 0.125 -> 0.1). The `_cap` runs and duration runs on the old SFINCS models raise (`sfincs_tiles/run_calibration_models.py` `sfincs_hydrographs`).
 - [ ] 150 of the 1,500 calibration tiles blend ±72 h and ±120 h stations and simulate only ±72 h (`sfincs_tiles/build_line_forcing.py` `common_window`); a seam-free ±120 h needs the product to build ±120 h series for the neighbours of long-surge stations.
-- [ ] Product hydrographs of 302 stations (RP100) exceed the level at time 0 by > 1 cm elsewhere in their window (max 0.71 m): the peak is off-centre, so `time_within_peak` and the common shape reference use that peak. Check the generator's high-water selection (`src/storm_tide_product.py:623`).
-- [ ] `docs/methods_02_flood_depth.md` §2.5 panel (i) (figure and its numbers) predates the storage-balance volume cap: regenerate with `docs/figure_scripts/generate_flood_variant_examples.py` (1,829 of 5,010 cells kept instead of 2,137).
-- [ ] Volume cap fill order (`src/event_volume.py` `VolumeCap.apply`): kept cells keep their full depth, highest level first, so a small volume cut on a thin inland wedge removes much area (tile 970, earlier sloping-surface trial: 6 % volume -> 16 % area). Decide whether a capped patch should lower its surface instead.
+- [ ] Product hydrographs of 445 stations (RP100, north of 60 S) exceed the level at time 0 by > 1 cm elsewhere in their window (max 0.86 m over all RPs): the peak is off-centre, so `time_within_peak` and the common shape reference use that peak. Check the generator's high-water selection (`src/storm_tide_product.py:623`).
 - [ ] After the tile-grid rebuild (`hpc/plans/sfincs_rerun.yml` `tiles_swap`): the global-input tile subsets under `processed_inputs/mask/{validation,calibration}` hold old tile ids; rebuild before any run of `*_global_input` (`local_validation.yml` `global_tiles`). Delete `model_outputs*.before_rebuild` by hand.
-- [ ] After the SFINCS rerun: rerun the solver studies on `calibration_500_tiles` (`gfm_hpc.py studies`, `hpc/plans/hydrax_rerun.yml` steps): new tile grid and new hydrographs (duration correction).
-- [ ] Remove the duration correction (correction B) everywhere: `*_duration` variants (`src/flood_variants.py`), `DURATION_ALPHAS` (`sfincs_tiles/calibration_paths.py`), phase `duration` (`sfincs_tiles/run_calibration_models.py`, `generate_calibration_jobs.py`), `DurationCorrection` (`src/event_volume.py`), config `duration_correction`, step `sfincs_duration` (`hpc/plans/hydrax_rerun.yml`), docs/methods. The volume cap stays.
+- [ ] After the SFINCS rerun: rerun the solver studies on `calibration_500_tiles` (`gfm_hpc.py studies`, `hpc/plans/hydrax_rerun.yml` steps): new tile grid .
+- [ ] `england_lidar_dem` (`data_catalog_local_input.yml`) now points at the EA 2m DTM
+  (`preparation/ea_coastal_dtm.py`, `lidar_dem_2m/dtm_2m_2022_coastal.vrt`), swapped from the
+  1m product to test whether the 2m-vs-undefended-benchmark DEM/benchmark mismatch
+  (TODO.md ~line 138, "England's catastrophic full-country FZ3 score...") narrows the local-
+  vs-global gap. Not yet run: needs `python preparation/run_preparation.py ea_coastal_dtm
+  --config snakemake_workflow/config/config.yml` (fresh download, same WCS tile loop, new
+  directory so the old 1m tiles under `lidar_dem/` are untouched), then re-running
+  `england_local_input`. `preparation/convert_england_dtm_to_goco06s.py` still hardcodes
+  `dtm_1m_2022_coastal.vrt` (line 156) and is now stale relative to the catalog - unused while
+  `native_datum: native` (no GOCO06s bridging), but will break if that opt-in step is ever run;
+  update its `vrt_path` first if so.

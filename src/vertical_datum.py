@@ -113,8 +113,8 @@ def _tide_system(gfc_path: str | Path) -> str:
     raise ValueError(f"{gfc_path} states no tide_system")
 
 
-def _tide_free_coefficients(gfc_path: str | Path, lmax: int, gm: float, r0: float) -> np.ndarray:
-    # 4-pi normalised (2, lmax + 1, lmax + 1), rescaled to (gm, r0), tide free.
+def tide_free_coefficients(gfc_path: str | Path, lmax: int, gm: float, r0: float) -> np.ndarray:
+    """Return a model's coefficients (2, lmax + 1, lmax + 1), 4-pi normalised, rescaled to (gm, r0), tide free."""
     import pyshtools as pysh
 
     coeffs = retry_transient_io(pysh.SHGravCoeffs.from_file, str(gfc_path), format="icgem")
@@ -130,30 +130,41 @@ def _tide_free_coefficients(gfc_path: str | Path, lmax: int, gm: float, r0: floa
 
 def compute_geoid_offset_grid(
     target_gfc: str | Path, egm2008_gfc: str | Path, step_deg: float = GEOID_OFFSET_STEP_DEG,
+    lmax: int | None = None,
 ) -> tuple[np.ndarray, Affine, str]:
     """Compute the global geoid offset N_EGM2008 - N_target in metres.
 
     Inputs are ICGEM .gfc files. Both models are taken tide free, to the target's maximum degree
-    and above the same level surface, so the offset is their difference in shape only (degree 2
+    (or `lmax`) and above the same level surface, so the offset is their difference in shape only (degree 2
     up). Evaluated on the WGS84 ellipsoid at geodetic cell centres (Bruns' formula). Returns
     `(offset, transform, crs)`: a north-up float32 grid, lon -180..180. The default step and degree
     2190 take several minutes.
     """
-    import pyshtools as pysh
     from rasterio.transform import from_origin
 
-    lmax = _lmax_of(target_gfc)
+    lmax = lmax or _lmax_of(target_gfc)
+    gm, r0 = GM_M3_S2, EGM2008_RADIUS_M
+    diff = tide_free_coefficients(egm2008_gfc, lmax, gm, r0) - tide_free_coefficients(target_gfc, lmax, gm, r0)
+    diff[:, :2, :] = 0.0
+    return geoid_height_grid(diff, gm, r0, step_deg), from_origin(-180.0, 90.0, step_deg, step_deg), "EPSG:4326"
+
+
+def geoid_height_grid(coeffs: np.ndarray, gm: float, r0: float, step_deg: float) -> np.ndarray:
+    """Return the geoid height (m) of anomalous-potential coefficients on the WGS84 ellipsoid (Bruns' formula).
+
+    `coeffs` as `tide_free_coefficients`. North-up float32 grid of geodetic cell centres, lon -180..180.
+    """
+    import pyshtools as pysh
+
+    lmax = coeffs.shape[1] - 1
     n_lon, n_lat = round(360.0 / step_deg), round(180.0 / step_deg)
     if lmax > n_lon // 2:
         raise ValueError(f"{step_deg} deg cells cannot hold degree {lmax}")
-    gm, r0 = GM_M3_S2, EGM2008_RADIUS_M
-    diff = _tide_free_coefficients(egm2008_gfc, lmax, gm, r0) - _tide_free_coefficients(target_gfc, lmax, gm, r0)
-    diff[:, :2, :] = 0.0
     degree, order = np.tril_indices(lmax + 1)  # PlmBar's packing
-    cos_c, sin_c = diff[0][degree, order], diff[1][degree, order]
+    cos_c, sin_c = coeffs[0][degree, order], coeffs[1][degree, order]
     phase = np.exp(1j * np.arange(lmax + 1) * np.radians(-180.0 + step_deg / 2.0))
     e2 = WGS84_F * (2.0 - WGS84_F)
-    offset = np.empty((n_lat, n_lon), dtype=np.float32)
+    height = np.empty((n_lat, n_lon), dtype=np.float32)
     for i in range(n_lat):
         lat = np.radians(90.0 - step_deg * (i + 0.5))
         s2 = np.sin(lat) ** 2
@@ -166,8 +177,8 @@ def compute_geoid_offset_grid(
                                         - 1j * np.bincount(order, sin_c * legendre, lmax + 1)) / 2.0
         spectrum[0] *= 2.0
         normal_gravity = 9.7803253359 * (1.0 + 0.00193185265241 * s2) / np.sqrt(1.0 - e2 * s2)
-        offset[i] = np.fft.irfft(spectrum, n_lon) * n_lon * gm / (r * normal_gravity)
-    return offset, from_origin(-180.0, 90.0, step_deg, step_deg), "EPSG:4326"
+        height[i] = np.fft.irfft(spectrum, n_lon) * n_lon * gm / (r * normal_gravity)
+    return height
 
 
 def _lmax_of(gfc_path: str | Path) -> int:

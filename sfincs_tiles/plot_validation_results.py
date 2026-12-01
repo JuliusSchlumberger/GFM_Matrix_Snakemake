@@ -5,7 +5,7 @@ Writes {base}/figures/*_<run key>[_<group>] and {base}/metrics_overview_table_<r
 
 Usage:
     python plot_validation_results.py --base-dir-name calibration_roughness_SFINCS \
-        --run-key eikonal_landcover_duration_fsf0.25_a1 --group validation
+        --run-key eikonal_landcover_fsf0.25 --group validation
 """
 
 from __future__ import annotations

@@ -51,7 +51,6 @@ WEIGHT_STYLE = {"area": "-", "pop": "--"}
 SHORT_LABEL = {"straight_line": "Straight line", "straight_line_cap": "Straight line + cap",
                "eikonal_uniform": "Eik. uniform", "eikonal_landcover": "Eik. land-cover",
                "eikonal_uniform_cap": "Eik. uniform + cap", "eikonal_landcover_cap": "Eik. land-cover + cap",
-               "eikonal_uniform_duration": "Eik. uniform + dur.", "eikonal_landcover_duration": "Eik. land-cover + dur.",
                "bathtub_connected": "Connected bathtub"}
 TOLERANCE_VARIANTS = ("eikonal_uniform_cap", "eikonal_landcover_cap", "bathtub_connected")
 TOLERANCE_STYLE = {"eikonal_uniform_cap": ("#0072B2", "-"), "eikonal_landcover_cap": ("#CC79A7", "--"),
@@ -68,8 +67,6 @@ MIN_CLASS_KM2 = 0.1  # a tile counts in a depth class's spread with at least thi
 
 
 def swept_axis(variant: str) -> tuple[str, str]:
-    if variant.endswith("_duration"):
-        return "alpha", "Duration exponent"
     if "landcover" in variant:
         return "parameter", "fsf"
     return "parameter", "Rate (m/km)"
@@ -121,7 +118,7 @@ def plot(depth: pd.DataFrame, pooled: pd.DataFrame, selection: dict, group: str,
     plt.close(fig)
     write_caption(out, [
         f"Depth and extent agreement vs SFINCS per run, {group} group - each column is one swept "
-        "variant, run against its own friction parameter (or duration exponent alpha).",
+        "variant, run against its own friction parameter.",
         "Row 1: share of SFINCS-wet cells within 10/20/50 cm (colour), solid = area-weighted, "
         "dashed = population-weighted. Row 2: bias (eikonal - SFINCS, m) on both-wet cells, by "
         "SFINCS depth class (colour). Row 3: CSI (extent), solid = area, dashed = population.",

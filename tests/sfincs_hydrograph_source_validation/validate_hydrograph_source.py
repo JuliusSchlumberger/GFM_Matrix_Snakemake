@@ -91,9 +91,8 @@ def test_config_picks_the_hydrograph_file_of_the_storm_tide_source() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         cfg = {"paths": {"root": "/data", "processed_inputs_dir": "{root}/processed_inputs"},
                "boundary_conditions": {"storm_tide_source": "gfm_product",
-                                       "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product"},
-               "simulation": {"flooding": {"duration_correction": {
-                   "coast_hg_path": "{root}/inputs/COAST_HG/COAST-HG_RP100.nc"}}}}
+                                       "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
+                                       "coast_hg_path": "{root}/inputs/COAST_HG/COAST-HG_RP100.nc"}}
         path = Path(tmp) / "config.yml"
         path.write_text(yaml.safe_dump(cfg))
         assert storm_tide_hydrograph_path(path) == Path(

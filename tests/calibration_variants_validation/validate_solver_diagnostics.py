@@ -8,11 +8,11 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sfincs_tiles"))
 from collect_solver_diagnostics import sfincs_timing, solver_rows, summarize  # noqa: E402
 
-EIKONAL = {"variant": "eikonal_landcover", "parameter": 0.35, "alpha": None, "solve_s": 12.3, "runtime_s": 13.0,
+EIKONAL = {"variant": "eikonal_landcover", "parameter": 0.35, "solve_s": 12.3, "runtime_s": 13.0,
            "solver": {"obstacle_coupling": True, "outer_iterations_used": 3, "outer_converged": True,
                       "inner_rounds_per_outer": [9, 4, 2], "inner_converged_per_outer": [True, True, True],
                       "newly_blocked_per_outer": [500, 12, 0], "last_blocking_outer": 2}}
-BATHTUB = {"variant": "bathtub", "parameter": None, "alpha": None, "solve_s": 0.4, "runtime_s": 0.6,
+BATHTUB = {"variant": "bathtub", "parameter": None, "solve_s": 0.4, "runtime_s": 0.6,
            "solver": {"model": "bathtub"}}
 
 
@@ -22,6 +22,15 @@ def test_eikonal_run_reports_rounds_blocking_and_solve_time() -> None:
     assert (eik["inner_rounds_per_outer"], eik["max_inner_rounds"], eik["all_inner_converged"]) == ("9 4 2", 9, True)
     assert (eik["last_blocking_outer"], eik["solve_s"]) == (2, 12.3)
     assert rows["bt"]["max_inner_rounds"] is None and rows["bt"]["solve_s"] == 0.4
+
+
+def test_last_round_change_reports_the_stopped_solve_with_most_changing_cells() -> None:
+    few = {"n_cells": 3, "n_land_cells": 1, "depth_change_sum_m": 9.0, "depth_change_max_m": 5.0}
+    many = {"n_cells": 40, "n_land_cells": 2, "depth_change_sum_m": 4.0, "depth_change_max_m": 0.3}
+    run = {**EIKONAL, "solver": {**EIKONAL["solver"], "last_round_per_outer": [few, many, None]}}
+    (row,) = solver_rows("1", {"a": run})
+    assert (row["last_round_n_cells"], row["last_round_depth_change_sum_m"]) == (40, 4.0)
+    assert solver_rows("1", {"a": EIKONAL})[0]["last_round_n_cells"] is None
 
 
 def test_sfincs_timing_reads_the_log_summary(tmp_path) -> None:

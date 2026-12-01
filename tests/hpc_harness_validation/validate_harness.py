@@ -238,3 +238,21 @@ def test_plan_paths_must_be_absolute(tmp_path) -> None:
     plan.write_text("name: t\nmax_cores: 1\nstate_dir: ${SURELY_UNSET_VAR_XYZ}/x\nsteps: []\n")
     with pytest.raises(SystemExit):
         harness.load_plan(plan)
+
+
+def test_a_failed_step_removed_from_the_plan_neither_stops_the_run_nor_is_retried(tmp_path, monkeypatch) -> None:
+    import pytest
+    plan = {"name": "t", "max_cores": 2, "state_dir": tmp_path / "state", "steps": [{"id": "a", "run": "true"}]}
+    ctl = Controller(plan, None, False, 0)
+    ctl.states.update(a={"status": "done"}, gone={"status": "failed"}, gone_running={"status": "running"})
+    harness.save_step_states(plan, ctl.states)
+    monkeypatch.setattr(harness, "print_status", lambda plan: None)
+
+    def no_more_polling(s):
+        raise AssertionError("still polling")
+
+    monkeypatch.setattr(harness.time, "sleep", no_more_polling)
+    ctl.run()
+    assert harness.load_step_states(plan)["gone"] == {"status": "failed"}
+    with pytest.raises(SystemExit, match="no failed"):
+        harness.retry(plan, None)

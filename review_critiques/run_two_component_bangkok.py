@@ -30,8 +30,8 @@ def _solve_scenario(config_path: str, out_dir: str, return_period: str, waterlev
     cfg = load_config(config_path)
     sim = cfg["simulation"]
     prep = sim.get("preprocessing_inputs_dir") or sim["model_outputs"]
-    # Isolates critique 1a: two-component propagation only, no duration correction.
-    flooding = {**sim["flooding"], "slr_propagation": "two_component", "duration_correction": {"enabled": False}}
+    # Isolates critique 1a: two-component propagation only.
+    flooding = {**sim["flooding"], "slr_propagation": "two_component"}
     grid = load_tile_grid(cfg["tile_grid"]["path"]).sort_values("hop_distance")
     records = []
     for tile_id in grid["tile_id"].astype(int).astype(str):

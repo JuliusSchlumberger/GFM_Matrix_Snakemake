@@ -266,8 +266,8 @@ def fig08_profiles_by_rp(out: Path, dest: Path) -> None:
         COAST-HG's next-day high water lies within the observed range, but between the high
         waters it drains to about -0.3 of the peak where observed events stay near mean sea
         level. On meso- and macrotidal coasts (b, d) COAST-HG's neighbouring high waters are
-        lower than every observed class. Both mean a shorter time near the peak, i.e. a shorter T
-        for the eikonal duration correction. Test 7 (fig09) traces the meso- and macrotidal
+        lower than every observed class. Both mean a shorter time near the peak, i.e. a shorter T.
+        Test 7 (fig09) traces the meso- and macrotidal
         deficit to COAST-HG's tide window, not to its surge.
         """)
 
@@ -942,9 +942,9 @@ def fig10_generator_acceptance(out: Path, dest: Path) -> None:
         The station record is production's GTSM-ERA5 1950-2024. Events of a return period are the
         annual maxima whose empirical return period is within a factor 2 of it; where the target
         exceeds a record's largest empirical RP, they are its two largest events. Hydrographs are
-        scaled to COAST-RP and normalised by their peak. Where
-        COAST-RP's cyclone part exceeds its extratropical part the surge shape is that of another
-        quality gauge within 50 km, otherwise a Gaussian; a gauge is never scored with its own shape.
+        scaled to COAST-RP and normalised by their peak. The
+        surge shape is the station's own GTSM events everywhere (a Gaussian where they hold no usable
+        surge). The production file itself is scored by product_gauge_scores.py.
 
         Passing cases: smoothed generator {passes['generator_smooth']} of {cells['generator_smooth']},
         raw generator {passes['generator']} of {cells['generator']}, HGRAPHER {passes['hgrapher']} of
@@ -1181,14 +1181,14 @@ def fig15_level_product_hydrographs(product: Path, dest: Path) -> None:
         Storm-tide hydrographs of the level product at four example stations (the COAST-RP station
         nearest each named place) for RP10, RP100 and RP1000, 10-min steps, ±72 h around the peak.
         Each peak is the product's RP level; dotted lines mark COAST-RP's total level at the same RP.
-        The legend names the surge shape: gtsm events (median smoothed surge of the station's GTSM
-        annual maxima of matching empirical RP), tc gauge (median surge-dominated event of a gauge
-        within 50 km), tc gaussian (Gaussian placeholder where there is no such gauge).
+        The legend names the surge shape: gtsm events (median positive part of the smoothed surge of the
+        station's GTSM annual maxima of matching empirical RP, scaled; negative part in metres); a Gaussian
+        (8 h half width) replaces it where the events hold no usable surge.
 
         Reading: at Dunkerque the levels are 0.6-0.85 m below COAST-RP, which carries GTSM's too-large
         tide; at Kiel they are 0.3-0.9 m above it, where the Baltic gauges side with the new product
-        (fig14). At the TC-dominated Galveston and Hiron Point the RP100 and RP1000 levels are
-        COAST-RP's (its TC rate dominates there); only the shape is new.
+        (fig14). At Galveston and Hiron Point the shape comes from the station's GTSM events too, although
+        cyclones dominate the RP100 and RP1000 levels.
         """)
 
 
@@ -1358,8 +1358,7 @@ def fig18_product_durations(product: Path, dest: Path) -> None:
         {med["rp100_t025_hr"]:.0f} h against {med["coast_hg_t025_hr"]:.0f} h at RP100 and T(0.5)
         {med["rp100_t05_hr"]:.0f} h against {med["coast_hg_t05_hr"]:.0f} h. T falls with RP
         (T(0.25) {med["rp2_t025_hr"]:.0f} h at RP2, {med["rp1000_t025_hr"]:.0f} h at RP1000), as the
-        gauges show (fig10), which a single COAST-HG shape cannot. The duration correction B reads
-        T from these hydrographs, so a longer T lowers its friction multiplier.
+        gauges show (fig10), which a single COAST-HG shape cannot.
         """)
 
 
@@ -1644,16 +1643,18 @@ def fig23_peak_offsets(product: Path, dest: Path) -> None:
     save_figure(fig, dest / "fig23_peak_offsets.png")
     plt.close(fig)
     rp100 = p[p.rp == 100]
+    hours = off.offset_hr.abs()
+    day, cycle, hour = hours.between(23, 26).mean(), hours.between(11, 14).mean(), (hours <= 1).mean()
     describe(dest / "fig23_peak_offsets.png", f"""
         Hydrographs whose maximum is not at time 0, the high water the generator's surge is
         centred on. (a) Their share by return period and tidal type (form factor (K1 + O1) /
         (M2 + S2) of the FES tide). (b) Where the maximum falls instead. (c) How far it exceeds the
         level at time 0. Every maximum equals the RP level, which is what the SFINCS forcing and
-        correction B use.
+        the volume cap use.
 
         Reading: {len(off) / len(p):.1%} of all hydrographs and {(rp100.offset_hr != 0).mean():.1%}
-        at RP100 peak elsewhere, most often at RP2 in semidiurnal tides. In 64% the maximum is
-        one day away (+-24.8 h), in 19% one tidal cycle (+-12.4 h), in 8% within the hour around
+        at RP100 peak elsewhere, most often at RP2 in semidiurnal tides. In {day:.0%} the maximum is
+        one day away (+-24.8 h), in {cycle:.0%} one tidal cycle (+-12.4 h), in {hour:.0%} within the hour around
         time 0: the window's centre high water is the median tide at the annual maxima, but a
         neighbouring high water (diurnal inequality, spring-neap cycle) is higher, and the slowly
         varying surge lifts it above the centre. Half of them exceed the time-0 level by less
@@ -1663,21 +1664,31 @@ def fig23_peak_offsets(product: Path, dest: Path) -> None:
         """)
 
 
+TC_RAISE_M = 0.223  # tc_shifts.csv, basin "all"
+
+
 def fig24_datum_terms(processed: Path, dest: Path) -> None:
     mdt = xr.open_dataset(processed / "MDT_mapped_on_coastal_points.nc")
     coast = xr.open_dataset(processed / "COAST-RP_preprocessed.nc")
     product = xr.open_dataset(processed / "GFM_storm_tide_levels_preprocessed.nc")
-    t = pd.DataFrame({"lon": mdt.station_x_coordinate.values, "lat": mdt.station_y_coordinate.values,
-                      "mdt": mdt.MDT.values, "offset": mdt.SLR_baseline_offset.values,
-                      "level_change": product.storm_tide_rp_0100.values - coast.storm_tide_rp_0100.values})
+    # The product's coastline nodes follow the COAST-RP stations.
+    stations = slice(0, coast.sizes["stations"])
+    shift = mdt.MDT_convention_shift.values[stations] * mdt.MDT_convention_shift.attrs["applied_to_scenario_files"]
+    if not np.array_equal(mdt.station_x_coordinate.values[stations], coast.station_x_coordinate.values):
+        raise ValueError("the first stations of the MDT file are not COAST-RP's")
+    t = pd.DataFrame({"lon": coast.station_x_coordinate.values, "lat": coast.station_y_coordinate.values,
+                      "mdt": mdt.MDT.values[stations] + shift, "shift": shift,
+                      "offset": mdt.SLR_baseline_offset.values[stations],
+                      "level_change": product.storm_tide_rp_0100.values[stations] - coast.storm_tide_rp_0100.values})
     t = t[t.lat > PRODUCTION_MIN_LAT]
     t["change"] = t.level_change + t.offset
     unchanged = int((t.level_change.abs() < 1e-4).sum())
-    panels = (("mdt", Normalize(-1.5, 1.5), "MDT CNES-CLS22, MSL above the GOCO06s geoid (m)",
+    raised = int((t.level_change - TC_RAISE_M).abs().lt(1e-3).sum())
+    panels = (("mdt", Normalize(-1.5, 1.5), "MDT as added: MSL above the DEM's geoid (m)",
                [-1.5, -0.75, 0, 0.75, 1.5]),
               ("offset", Normalize(-0.12, 0.12), "2020 offset, MSL rise 1995-2014 to 2020 (m)",
                [-0.12, -0.06, 0, 0.06, 0.12]),
-              ("change", Normalize(-0.5, 0.5), "WL_scenarios RP100 at SLR 0, new - former (m)",
+              ("change", Normalize(-0.5, 0.5), "RP100 level + 2020 offset, product - COAST-RP (m)",
                [-0.5, -0.25, 0, 0.25, 0.5]))
     fig = plt.figure(figsize=(10, 19))
     for k, (col, norm, label, ticks) in enumerate(panels):
@@ -1707,30 +1718,30 @@ def fig24_datum_terms(processed: Path, dest: Path) -> None:
     panel_letters(ax, "d")
     save_figure(fig, dest / "fig24_datum_terms.png")
     plt.close(fig)
-    q = t[["mdt", "offset", "level_change", "change"]].quantile([0.05, 0.5, 0.95])
+    q = t[["mdt", "shift", "offset", "level_change", "change"]].quantile([0.05, 0.5, 0.95])
     describe(dest / "fig24_datum_terms.png", f"""
         The terms that turn a storm-tide level (above local MSL) into the total level of the
         WL_scenarios files, at the {len(t):,} stations north of 60 S: total = storm tide + MDT +
         2020 offset + SLR fingerprint (`preparation/prepare_boundary_conditions.py`). (a) The mean
-        dynamic topography, local MSL above the geoid of the DEM (CNES-CLS22, 1993-2012 mean). (b)
+        dynamic topography as added: CNES-CLS22 (1993-2012 mean), converted to the level surface and tide
+        system of the DEM, which is on XGM2019e (docs/methods_01 §4; conversion {q['shift'][0.5]:.2f} m at the
+        median station, {q['shift'][0.05]:.2f} to {q['shift'][0.95]:.2f} m). (b)
         The 2020 offset: AR6's global-mean rise from 1995-2014 to 2020 (0.049 m), spread regionally
         with the SLR fingerprint, so that SLR 0 means the sea level of 2020 rather than of the MDT
-        epoch. (c) The change of the RP100 level at SLR 0 between the former WL_scenarios (COAST-RP
-        + MDT) and the current ones (storm-tide product + MDT + 2020 offset); the MDT is the same in
-        both and cancels. (d) Distribution of the change and its two parts.
+        epoch. (c) The RP100 level of the product plus the 2020 offset, minus COAST-RP's level; the MDT
+        is not part of the difference. (d) Distribution of the change and its two parts.
 
         Reading: the MDT spans {q.mdt[0.05]:.2f} to {q.mdt[0.95]:.2f} m (5-95%), highest in the
         Indo-Pacific warm pool and lowest in the North Atlantic, the Arctic and the Southern Ocean;
         it is the largest datum term. The offset is {q.offset[0.5] * 100:.1f} cm at the median
         station ({q.offset[0.05] * 100:.1f} to {q.offset[0.95] * 100:.1f} cm): near zero or negative
         where land still rises after the last glaciation (Hudson Bay, the Baltic, Alaska), above the
-        global 4.9 cm on the US Gulf and Atlantic coasts and in South-east Asia. The change of the WL_scenarios level is dominated by the
+        global 4.9 cm on the US Gulf and Atlantic coasts and in South-east Asia. The change is dominated by the
         storm-tide product (median {q.level_change[0.5] * 100:+.1f} cm, 5-95% {q.level_change[0.05]:+.2f}
         to {q.level_change[0.95]:+.2f} m, its pattern as in fig12); the offset adds a few centimetres
-        almost everywhere (median total {q.change[0.5] * 100:+.1f} cm). The step at zero in (d) is
-        {unchanged:,} stations whose product level equals COAST-RP: the 15 GTSM fallbacks and
-        tropical stations where COAST-RP's TC part alone sets RP100 and therefore sets the
-        product's RP100 too.
+        almost everywhere (median total {q.change[0.5] * 100:+.1f} cm). The step at +{TC_RAISE_M:.2f} m in (d) is
+        tropical stations where COAST-RP's TC part alone sets RP100: the product raises it by this much
+        ({raised:,} stations within 1 mm). {unchanged:,} stations equal COAST-RP within 0.1 mm, the 15 GTSM fallbacks among them.
         """)
 
 

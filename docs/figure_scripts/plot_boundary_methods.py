@@ -300,7 +300,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product-dir", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--scores", type=Path, default=scratch / "smooth_check/gauge_scores.parquet")
+    parser.add_argument("--scores", type=Path, default=scratch / "rebuild_figs/gauge_scores.parquet")
     parser.add_argument("--variant", default="production", help="row of --scores that is the production method")
     parser.add_argument("--sites", type=Path, default=scratch / "level_sources/analysis/levels_sites.csv")
     parser.add_argument("--coast-hg-scores", type=Path,

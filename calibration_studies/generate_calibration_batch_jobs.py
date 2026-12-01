@@ -116,9 +116,7 @@ def generate(study: str, config_path: str | Path, *, friction_source: str = "lan
     px_by_tile_id = load_pixel_counts(all_tile_ids, domain_tiles_path)
     batches = lpt_pack(px_by_tile_id, n_nodes)
     sizes = [len(b) for b in batches]
-    # Correction B solves every tile twice (production flood_depth_dense), and so do the studies.
-    passes = 2 if local_config["simulation"]["flooding"]["duration_correction"]["enabled"] else 1
-    hours_per_batch = [passes * estimate_worst_case_hours(b, px_by_tile_id, spec["worst_case_sweeps_per_tile"])
+    hours_per_batch = [estimate_worst_case_hours(b, px_by_tile_id, spec["worst_case_sweeps_per_tile"])
                        for b in batches]
     max_hours = max(hours_per_batch) if hours_per_batch else 0.0
     print(f"{n_nodes} node(s), {min(sizes)}-{max(sizes)} tile(s) each (LPT bin-packed by estimated pixel count)")

@@ -10,9 +10,7 @@ production's own solver code paths directly (seeding, friction scaling,
 sweep order, convergence check), not a reimplementation.
 
 The caps apply only to the eikonal models, so each study runs once per
-friction source (land cover, uniform rate), without duration correction B.
-A source's caps also serve its duration variant, which re-solves the same
-tile with a scaled friction field.
+friction source (land cover, uniform rate).
 
 The studies solve to ceilings well above any production cap (100 sweep
 rounds; 15 outer iterations at 40 inner rounds). The figures mark

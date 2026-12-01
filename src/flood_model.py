@@ -16,7 +16,7 @@ from scipy.spatial import cKDTree
 from sklearn.neighbors import BallTree
 
 from eikonal import solve_eikonal_dense
-from event_volume import DurationCorrection, VolumeCap
+from event_volume import VolumeCap
 
 
 LAND_CODE = 0
@@ -48,12 +48,11 @@ MIN_FRICTION_M_PER_M = 0.001 / 30.0
 class SolveTrace:
     """Observe flood_depth_dense's eikonal solves; every hook is a no-op here.
 
-    `solve_pass` is "first", or "duration" for the solve with correction B's friction; `outer`
-    is 0 without obstacle coupling, else the outer iteration (1-based). `depth_of` maps a
+    `outer` is 0 without obstacle coupling, else the outer iteration (1-based). `depth_of` maps a
     water level grid to the solve's flood depth (coast-connected, 0 where dry).
     """
 
-    def solve_started(self, solve_pass: str, outer: int, depth_of) -> None:
+    def solve_started(self, outer: int, depth_of) -> None:
         pass
 
     def sweep(self, t: np.ndarray, change: float) -> None:
@@ -390,7 +389,6 @@ def flood_depth_dense(
     outer_convergence_pct: float = 0.01,
     waterlevel_epsilon_m: float = WATERLEVEL_EPSILON_M,
     static_level: np.ndarray | None = None,
-    duration_correction: DurationCorrection | None = None,
     volume_cap: VolumeCap | None = None,
     model: str = "eikonal",
     attenuation_m_per_m: float | None = None,
@@ -426,10 +424,6 @@ def flood_depth_dense(
     would carry the highest coastal level everywhere), and only the storm tide on top
     attenuates inland of the new shore.
 
-    `duration_correction` (event_volume.DurationCorrection) scales friction by how long the
-    first solve's water stands above the spill level during the storm-tide peak (up where
-    briefly, down where long), and solves again with that friction.
-
     `volume_cap` (event_volume.VolumeCap) then keeps, in each coast-connected patch holding more
     water above the real ground (`dem` before `effective_dem`) than it can store at any time of the
     storm-tide hydrograph, only the cells that volume reaches first: highest level first, or for
@@ -439,15 +433,13 @@ def flood_depth_dense(
     seeds (static seeds included): "bathtub" and "bathtub_connected" take `seed_level_idw`
     (k, idw_power), the latter kept where connected to the coastline; "straight_line" takes
     `straight_line_level` at `attenuation_m_per_m`, connected.
-    `friction`, obstacle coupling and the sweep settings are unused there; duration correction
-    needs a solve and is refused, as is the volume cap for the unconnected "bathtub".
+    `friction`, obstacle coupling and the sweep settings are unused there; the volume cap is
+    refused for the unconnected "bathtub".
 
     `trace` (SolveTrace) observes every eikonal solve: its sweeps and outer iterations.
     """
     if model not in FLOOD_MODELS:
         raise ValueError(f"flood_depth_dense: model {model!r} not in {FLOOD_MODELS}")
-    if model != "eikonal" and duration_correction is not None:
-        raise ValueError(f"flood_depth_dense: duration correction needs the eikonal solve, not {model!r}")
     if model == "bathtub" and volume_cap is not None:
         raise ValueError("flood_depth_dense: the volume cap needs coast-connected patches, not 'bathtub'")
     if model == "straight_line" and attenuation_m_per_m is None:
@@ -541,11 +533,11 @@ def flood_depth_dense(
         out[open_sea_coast] = np.maximum(friction, land_max)[open_sea_coast]
         return out
 
-    def solve(friction: np.ndarray, solve_pass: str) -> tuple[np.ndarray, dict]:
+    def solve(friction: np.ndarray) -> tuple[np.ndarray, dict]:
         friction = keep_seeds_local(friction)
         if not obstacle_coupling:
             if trace is not None:
-                trace.solve_started(solve_pass, 0, depth_from)
+                trace.solve_started(0, depth_from)
             t = solve_eikonal_dense(
                 friction, coastline_rows, coastline_cols, -initial, waterlevel_epsilon_m,
                 cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m,
@@ -566,7 +558,7 @@ def flood_depth_dense(
         for outer in range(max_outer_iterations):
             n_outer = outer + 1
             if trace is not None:
-                trace.solve_started(solve_pass, n_outer, depth_from)
+                trace.solve_started(n_outer, depth_from)
             t, inner_diag = solve_eikonal_dense(
                 friction_b, coastline_rows, coastline_cols, -initial, waterlevel_epsilon_m,
                 cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m,
@@ -613,15 +605,7 @@ def flood_depth_dense(
         depth[flood] = waterlevel[flood] - dem[flood]
         return depth
 
-    waterlevel, diagnostics = solve(friction, "first")
-    if duration_correction is not None:
-        sources = mask == ocean_code
-        sources[coastline_rows, coastline_cols] = True
-        multiplier = duration_correction.multiplier(depth_from(waterlevel), dem, sources, transform)
-        corrected = multiplier != 1.0
-        waterlevel, diagnostics = solve(friction * multiplier, "duration")
-        diagnostics["n_duration_corrected_cells"] = int(corrected.sum())
-        diagnostics["mean_duration_multiplier"] = float(multiplier[corrected].mean()) if corrected.any() else 1.0
+    waterlevel, diagnostics = solve(friction)
 
     if static_wet is not None:
         diagnostics["n_static_wet_cells"] = int(static_wet.sum())

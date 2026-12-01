@@ -2,8 +2,7 @@
 
 Writes {base}/variant_runs_{per_tile,pooled}.csv and {base}/variant_selection.json: per
 variant the run with the best population-weighted CSI pooled over all tiles (--select-by), its score
-in every group, and the best variant. run_calibration_models.py reads the selection for its
-duration phase. {base}/variant_runs_depth_accuracy.csv reports each run's depth
+in every group, and the best variant. {base}/variant_runs_depth_accuracy.csv reports each run's depth
 agreement (within 10-50 cm, bias, MAE per SFINCS depth class, area and population); it does not
 enter the selection.
 
@@ -49,7 +48,7 @@ def main() -> None:
     per_tile, pooled = run_tables(results)
     retry_transient_io(per_tile.to_csv, base_dir / PER_TILE_NAME, index=False)
     retry_transient_io(pooled.to_csv, base_dir / "variant_runs_pooled.csv", index=False)
-    cal = pooled[pooled.group == "calibration"].sort_values(["variant", "parameter", "alpha"])
+    cal = pooled[pooled.group == "calibration"].sort_values(["variant", "parameter"])
     for r in cal.itertuples():
         print(f"{r.run_key}: n={r.n_tiles_scored}, CSI={r.CSI:.4f}, bias={r.bias:.4f}, HT={r.HT:.4f}, FAR={r.FAR:.4f}, "
               f"CSI_pop={r.CSI_pop:.4f}, bias_pop={r.bias_pop:.4f}")
@@ -58,7 +57,7 @@ def main() -> None:
     if len(depth):
         retry_transient_io(depth.to_csv, base_dir / "variant_runs_depth_accuracy.csv", index=False)
         ref = depth[(depth.group == "calibration") & (depth.cells == "reference_wet") & (depth.sfincs_class_m == "all")]
-        ref = ref.sort_values(["variant", "parameter", "alpha"])
+        ref = ref.sort_values(["variant", "parameter"])
         if len(ref):
             print("\nDepth vs SFINCS on every SFINCS-wet cell, calibration group (area / population; report only):")
         for key, g in ref.groupby("run_key", sort=False):

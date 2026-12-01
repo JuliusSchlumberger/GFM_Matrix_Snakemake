@@ -4,9 +4,9 @@ _flooding = config["simulation"]["flooding"]
 
 
 def _hydrograph_input(wildcards):
-    # The duration correction's hydrographs change the result (eikonal only).
-    on = _flooding["model"] == "eikonal" and _flooding["duration_correction"]["enabled"]
-    return [str(storm_tide_hydrograph_path(config))] if on else []
+    # The volume cap's budget comes from the storm-tide hydrographs (no cap on the unconnected bathtub).
+    capped = _flooding["volume_cap"]["enabled"] and _flooding["model"] != "bathtub"
+    return [str(storm_tide_hydrograph_path(config))] if capped else []
 
 
 def _static_level_input(wildcards):

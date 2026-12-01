@@ -79,6 +79,14 @@ _DRIVER_DEFINITIONS = {
                    "stretch the SFINCS forcing hydrograph stays above min + 0.8 (max - min) (separate high tides "
                    "do not add up)",
 }
+# noun phrases of the caption sentence (driver_message)
+_DRIVER_NOUNS = {
+    "river_pct": "river and channel share", "reach_km": "connected-bathtub reach",
+    "friction_m_per_km": "land-cover attenuation", "surge_range_m": "forcing range",
+    "peak_level_spread_m": "peak-level spread", "overtop_coast_pct": "share of coastline below the peak level",
+    "lake_pct": "lake share", "enclosed_pct": "share of the bathtub zone behind a sill",
+    "peak_hold_h": "unbroken time near the storm-tide peak",
+}
 METRICS = (("CSI", "CSI"), ("HT", "Hit rate"), ("FAR", "False alarm ratio"))
 N_BOOTSTRAP = 1000
 BOOTSTRAP_SEED = 0
@@ -105,7 +113,7 @@ TIE_CSI = 0.005  # parameters within this of a tile's best CSI count as equally 
 SAME_CSI = 0.01  # a tile prefers another value only if it gains at least this much CSI
 CLASS_COLORS = {"lower": "#56B4E9", "same": MUTED, "higher": "#D55E00"}
 CLASS_LABELS = {"lower": "Lower value better", "same": "Global value as good", "higher": "Higher value better"}
-# (label, variant compared, baseline variant), each at its selected run
+# (label, variant compared, baseline variant); contrast_table picks the runs
 CONTRASTS = (
     ("Land-cover vs uniform rate, both capped", "eikonal_landcover_cap", "eikonal_uniform_cap"),
     ("Volume cap vs none, uniform rate", "eikonal_uniform_cap", "eikonal_uniform"),
@@ -128,8 +136,6 @@ def _run_label(entry: dict, variant: str) -> str:
     extra = []
     if entry.get("parameter") is not None:
         extra.append(f"{'fsf' if 'landcover' in variant else 'rate'} {entry['parameter']:g}")
-    if entry.get("alpha") is not None:
-        extra.append(f"alpha {entry['alpha']:g}")
     return DISPLAY_LABEL[variant] + (f" ({', '.join(extra)})" if extra else "")
 
 
@@ -344,6 +350,27 @@ def driver_correlations(per_tile: pd.DataFrame, drivers: pd.DataFrame, runs: dic
                          "partial_spearman_rho_p5": np.percentile(boot_partial[:, i], 5),
                          "partial_spearman_rho_p95": np.percentile(boot_partial[:, i], 95)})
     return data, pd.DataFrame(rows)
+
+
+def driver_message(table: pd.DataFrame, labels: dict[str, str]) -> str:
+    """Return the caption sentence: per run, the drivers whose partial-rho interval excludes 0.
+
+    `table`: driver_correlations. Strongest driver first.
+    """
+    parts = []
+    for variant, g in table.groupby("variant", sort=False):
+        g = g.sort_values("partial_spearman_rho", key=np.abs, ascending=False)
+        more = g[g["partial_spearman_rho_p5"] > 0]
+        less = g[g["partial_spearman_rho_p95"] < 0]
+        clauses = []
+        for word, d in (("more", more), ("less", less)):
+            if len(d):
+                named = ", ".join(f"{_DRIVER_NOUNS[r.driver]} ({r.partial_spearman_rho:+.2f})" for r in d.itertuples())
+                clauses.append(f"{word} on tiles with a larger {named}")
+        parts.append(f"{labels[variant]} floods "
+                     + (" and ".join(clauses) or "no more or less with any of the drivers"))
+    return ("Flooded area relative to SFINCS (partial Spearman rho, only drivers whose 90 % interval excludes 0): "
+            + "; ".join(parts) + ".")
 
 
 def plot_driver_scatter(data: dict[str, pd.DataFrame], table: pd.DataFrame, labels: dict[str, str],
@@ -572,9 +599,19 @@ def plot_optimum_drivers(optimum: pd.DataFrame, drivers: pd.DataFrame, out_path:
     return pd.DataFrame(rows)
 
 
+def _uncapped_twin(per_tile: pd.DataFrame, capped_key: str, variant: str) -> str:
+    parameter = per_tile.loc[per_tile["run_key"] == capped_key, "parameter"].iloc[0]
+    keys = per_tile.loc[(per_tile["variant"] == variant) & (per_tile["parameter"] == parameter), "run_key"].unique()
+    if len(keys) != 1:
+        raise ValueError(f"{capped_key}: expected one {variant} run at parameter {parameter}, found {list(keys)}")
+    return keys[0]
+
+
 def contrast_table(per_tile: pd.DataFrame, runs: dict[str, str], min_union_km2: float) -> pd.DataFrame:
     """Per tile, the CSI change of each CONTRASTS pair (compared minus baseline) and its class.
 
+    Each variant runs at its selected parameter, except that a volume-cap contrast compares the
+    capped run with the uncapped run of the same parameter, to show the cap alone.
     Only tiles where both runs flood at least `min_union_km2` together with SFINCS; a change
     smaller than SAME_CSI counts as "same". Adds the SFINCS flooded area.
     """
@@ -582,14 +619,17 @@ def contrast_table(per_tile: pd.DataFrame, runs: dict[str, str], min_union_km2: 
     for label, compared, baseline in CONTRASTS:
         if compared not in runs or baseline not in runs:
             continue
+        baseline_key = runs[baseline]
+        if compared == f"{baseline}_cap":
+            baseline_key = _uncapped_twin(per_tile, runs[compared], baseline)
         a = _scored(per_tile, runs[compared], min_union_km2)
-        b = _scored(per_tile, runs[baseline], min_union_km2)
+        b = _scored(per_tile, baseline_key, min_union_km2)
         b = b.assign(sfincs_km2=b["matched_km2"] + b["sfincs_only_km2"])
         m = a[["tile_id", "CSI"]].merge(b[["tile_id", "CSI", "sfincs_km2"]], on="tile_id",
                                         suffixes=("_compared", "_baseline")).dropna()
         d = m["CSI_compared"] - m["CSI_baseline"]
         cls = np.where(d >= SAME_CSI, "better", np.where(d <= -SAME_CSI, "worse", "same"))
-        parts.append(m.assign(contrast=label, compared=runs[compared], baseline=runs[baseline], d_csi=d, cls=cls))
+        parts.append(m.assign(contrast=label, compared=runs[compared], baseline=baseline_key, d_csi=d, cls=cls))
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
 
@@ -628,7 +668,7 @@ def plot_variant_contrasts(contrasts: pd.DataFrame, per_tile: pd.DataFrame, rhos
                              gridspec_kw={"height_ratios": [1.2, 0.9]})
     size_edges = (0, 5, 20, 100, 500, np.inf)
     size_labels = ("< 5", "5-20", "20-100", "100-500", "> 500")
-    lines = []
+    lines, message = [], []
     for j, label in enumerate(labels):
         g = contrasts[contrasts["contrast"] == label]
         compared, baseline = g["compared"].iloc[0], g["baseline"].iloc[0]
@@ -669,6 +709,8 @@ def plot_variant_contrasts(contrasts: pd.DataFrame, per_tile: pd.DataFrame, rhos
         lines.append(f"{label} ({compared} vs {baseline}, n = {len(g)} tiles): better on {share['better']:.0f} % of "
                      f"tiles ({area['better']:.0f} % of SFINCS flooded area), worse on {share['worse']:.0f} % "
                      f"({area['worse']:.0f} %); pooled CSI change {pooled_all:+.3f}")
+        message.append(f"{label}: CSI changes by at least {SAME_CSI} on {100 - share['same']:.0f} % of the tiles "
+                       f"({share['better']:.0f} % better, {share['worse']:.0f} % worse), pooled {pooled_all:+.3f}")
         for i in range(2):
             panel_letters(axes[i, j], "abcd"[i * len(labels) + j], fontsize=8, label=label if i == 0 else None)
     handles = [matplotlib.patches.Patch(color=CONTRAST_COLORS[c], label=CONTRAST_LABELS[c])
@@ -682,11 +724,10 @@ def plot_variant_contrasts(contrasts: pd.DataFrame, per_tile: pd.DataFrame, rhos
                  .reindex(CONTRAST_ORDER, fill_value=0.0) * 100)
         extra.append(f"{label} (not drawn): better on {share['better']:.0f} %, worse on {share['worse']:.0f} % of tiles")
     write_caption(out_path, [
-        "The volume cap leaves most of the flooded area unchanged: it corrects the few tiles that flood far too much "
-        "and costs a little on many small tiles that were already unbiased. Land cover instead of a uniform rate "
-        "changes most tiles, with gains and losses that nearly cancel.",
+        "; ".join(message) + ".",
         f"Per tile, CSI of the first run in the panel header minus CSI of the second (the baseline), each at its "
-        f"selected run. Colour: the first run gains or loses at least {SAME_CSI} CSI (counted 'better' / 'worse' "
+        "selected run; volume cap: both at the capped variant's selected parameter. "
+        f"Colour: the first run gains or loses at least {SAME_CSI} CSI (counted 'better' / 'worse' "
         "below), or stays within it. Tiles where both runs score.",
         "(a, b) Spearman rho between each tile property and the CSI change; bar: 90 % interval over "
         f"{N_BOOTSTRAP} tile bootstrap resamples. The properties are correlated with each other, so a rho marks "
@@ -744,15 +785,12 @@ def main() -> None:
     pair = {v: runs[v] for v in (REFERENCE_VARIANT, best) if v in runs}
     data, table = driver_correlations(per_tile, drivers, pair, args.min_union_km2, BATHTUB_DRIVERS)
     plot_driver_scatter(data, table, labels, fig_dir / "disagreement_drivers.png", BATHTUB_DRIVERS,
-                        "Where SFINCS floods less than the static models: tiles with many river channels and a "
-                        "long connected bathtub reach inland.")
+                        driver_message(table, labels))
     best_data, best_table = driver_correlations(per_tile, drivers, {best: runs[best]}, args.min_union_km2,
                                                 EIKONAL_DRIVERS)
     plot_driver_scatter(best_data, best_table, labels, fig_dir / "disagreement_drivers_eikonal.png",
                         EIKONAL_DRIVERS,
-                        "What is left for the calibrated eikonal: it floods more than SFINCS where the storm tide "
-                        "rises and falls quickly (large forcing range), where water enters through few gaps in the "
-                        "coast or fills land behind sills, and less where the storm tide holds its peak for long.")
+                        driver_message(best_table, labels))
     table = pd.concat([table.assign(driver_set="bathtub"), best_table.assign(driver_set="eikonal")],
                       ignore_index=True)
     table_path = fig_dir / "disagreement_drivers.csv"

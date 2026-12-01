@@ -13,13 +13,17 @@ from pathlib import Path
 RETURN_PERIOD = "RP100"
 WATERLEVEL_NAME = "SLR_0"
 # Sweep grids of the calibration group: land-cover friction_scale_factor (per metre, x the
-# subgrid cell size) and uniform attenuation (m/km); duration exponents at the best of each.
+# subgrid cell size) and uniform attenuation (m/km).
 FRICTION_SCALE_FACTORS = (0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.8)
 UNIFORM_RATES_M_PER_KM = (0.05, 0.075, 0.1, 0.125, 0.15, 0.2, 0.3, 0.45)
-DURATION_ALPHAS = (0.25, 0.5, 0.75, 1.0, 1.5)
-RUNS_NAME = "model_runs.json"  # per tile: run key -> variant, parameter, alpha, solver diagnostics
+RUNS_NAME = "model_runs.json"  # per tile: run key -> variant, parameter, solver diagnostics
 SELECTION_NAME = "variant_selection.json"  # per base dir: the calibrated run of each variant
 PER_TILE_NAME = "variant_runs_per_tile.csv"  # per base dir: every run's scores on every tile
+# per re-solve dir (compute_round_cap_effect.py)
+ROUND_CAP_EFFECT_NAME = "round_cap_effect.csv"
+POOLED_ROUND_CAP_EFFECT_NAME = "pooled_round_cap_effect.csv"
+ROUND_CAP_AT_CAP_NAME = "round_cap_at_cap.csv"  # solver table of the solves repeated at the calibration's cap
+AT_CAP_DIR_NAME = "outputs_at_cap"  # per tile: the runs repeated at the calibration's cap
 # per tile, beside calibration_result.json: "<run key>__<area|pop>" -> flood_agreement.depth_diff_hists
 DEPTH_ACCURACY_NAME = "calibration_depth_accuracy.npz"
 # per tile: "<run key>__<area|pop>" -> flood_agreement.depth_given_model_hists

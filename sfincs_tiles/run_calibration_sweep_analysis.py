@@ -1,8 +1,9 @@
 """Run the SFINCS calibration analysis on whatever tiles have a calibration_result.json.
 
 Steps (subprocesses): 1 compute_variant_metrics.py (run tables, variant_selection.json),
-plot_depth_accuracy.py (depth accuracy per run) and, for the raw results,
+plot_depth_accuracy.py (depth accuracy per run), for the raw results
 collect_solver_diagnostics.py (sweep rounds, outer iterations and solve time per run),
+plot_solver_convergence.py (the same of the selected runs as a figure),
 plot_runtime_vs_csi.py (runtime against CSI of the selected runs and SFINCS); 2 the best variant's run by pooled population-weighted CSI (--select-by); 3 plot_worst_tiles_panel.py; 4
 plot_validation_results.py; 5 compute_tile_drivers.py and plot_tile_plausibility.py (metric
 distributions, drivers of disagreement); 6 plot_sfincs_tile_diagnostics.py forcing figures for
@@ -102,6 +103,7 @@ def main() -> None:
         _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common, *common_subset])
     if not args.raster_base_dir_name:  # the dedup base dir holds no model_runs.json
         _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
+    _run([python, str(_THIS_DIR / "plot_solver_convergence.py"), *common, *raster])
     _run([python, str(_THIS_DIR / "plot_runtime_vs_csi.py"), *common, *raster, *common_subset])
     best = _best_run(root, args)
     _run([python, str(_THIS_DIR / "plot_worst_tiles_panel.py"), *common, *raster,

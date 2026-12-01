@@ -7,7 +7,7 @@ Per event, in hours:
                      marks runs that reach the window edge (true duration is longer)
   cum_above_msl      cumulative time above MSL in the window
   t_within_<f>       time the level is within f x (peak - MSL) of the peak, cumulative over the
-                     window: the T of correction B (`event_volume.time_within_peak`) for a cell
+                     window: the cumulative time above a cell's level, for a cell
                      whose head over its spill level is that fraction of the storm tide
   surge_dur50        contiguous time the surge residual stays above half its maximum
 plus the peak, the tide and surge at the peak, and the empirical return period of the event

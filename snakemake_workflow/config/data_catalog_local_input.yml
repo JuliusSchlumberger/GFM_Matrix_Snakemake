@@ -12,16 +12,19 @@
 england_lidar_dem:
   data_type: RasterDataset
   driver: raster
-  path: inputs/validation/England/new_inputs/lidar_dem/dtm_1m_2022_coastal.vrt
+  path: inputs/validation/England/new_inputs/lidar_dem_2m/dtm_2m_2022_coastal.vrt
   crs: 27700
   filesystem: local
   nodata: -3.4028235e+38
   meta:
     category: topography
     description: >
-      EA LIDAR Composite DTM 1m (2022), fetched tile-by-tile via WCS 2.0.1
+      EA LIDAR Composite DTM 2m (2022), fetched tile-by-tile via WCS 2.0.1
       (preparation/ea_coastal_dtm.py) over a 30 km coastal buffer, mosaicked as
-      a VRT over 5604 tiles. Local-input counterpart to deltadtm for England.
+      a VRT. Local-input counterpart to deltadtm for England. Same source
+      dataset as the 1m product (whose tiles/VRT remain on disk under the
+      sibling lidar_dem/ directory), different WCS coverage
+      (09ea3b37-df3a-4e8b-ac69-fb0842227b04__Lidar_Composite_Elevation_DTM_2m).
     vertical_reference: ODN (Newlyn) via OSGM15 - confirmed via the EA Survey
       Data Catalogue's vertical-accuracy page (absolute height error <=15cm
       RMSE, relative <=5cm; OSGM15 used for surveys after 2016-08-26, which
@@ -32,10 +35,10 @@ england_lidar_dem:
       the geoid grids' own resampling noise to freeboard. See TODO.md.
     native_datum: native # extract_dem's per-tile dem_source/native_datum/pixel_size_m lookup - no-op (TODO.md)
     hybrid_grid_raster_path: "{root}/inputs/validation/England/new_inputs/lidar_dem/uk_os_OSGM15_GB.tif" # unused while native_datum=native; kept for a future mixed-source scenario
-    pixel_size_m: 1
+    pixel_size_m: 2
     nodata_value: -3.4028235e+38
     source_author: Environment Agency
-    source_url: https://www.data.gov.uk/dataset/f0db0249-f17b-4036-9e65-309148c97ce4/national-lidar-programme
+    source_url: https://environment.data.gov.uk/dataset/09ea3b37-df3a-4e8b-ac69-fb0842227b04
     source_access: open download (WCS 2.0.1, no credentials)
     source_notes: >
       python preparation/run_preparation.py ea_coastal_dtm (opt-in step). 30 km
@@ -82,18 +85,21 @@ ea_coastal_design_sea_levels:
 wales_lidar_dem:
   data_type: RasterDataset
   driver: raster
-  path: inputs/validation/Wales/new_inputs/lidar_dem/wales_dtm_32bit_cog.tif
+  path: inputs/validation/Wales/new_inputs/lidar_dem_2m/wales_dtm_2m_cog.tif
   crs: 27700  # confirmed via gdalinfo this session (OSGB36/British National Grid)
   filesystem: local
   nodata: -9999
   meta:
     category: topography
     description: >
-      Single 45GB COG DTM covering Wales (191007 x 233000 px), from NRW's
-      LiDAR tile catalogue archive, resampled to a uniform 1m grid (confirmed
-      via gdalinfo - source tiles vary 0.25-2m by tile/date per NRW's own
-      catalogue metadata, but this composite COG is uniform). Local-input
-      counterpart to deltadtm for Wales.
+      NRW's single 45GB 1m COG DTM covering Wales (191007 x 233000 px, from
+      NRW's LiDAR tile catalogue archive - source tiles vary 0.25-2m by
+      tile/date per NRW's own catalogue metadata, but the composite COG is
+      uniform), resampled to 2m (-r average, -tap; preparation/
+      wales_resample_2m_dem.py - no separate NRW-published 2m product
+      exists, unlike England's WCS-served 1m/2m pair). The 1m COG remains on
+      disk under the sibling lidar_dem/ directory. Local-input counterpart to
+      deltadtm for Wales.
     vertical_reference: "ODN (Ordnance Datum Newlyn) - confirmed via
       LiDAR_Guidance_2018.pdf (NRW, Oct 2018, alongside the COG in
       new_inputs/lidar_dem/): 'All our data is OSGB36 British National Grid,
@@ -103,7 +109,7 @@ wales_lidar_dem:
       natively, NOT bridged to GOCO06s (native_datum below), same reasoning
       as england_lidar_dem."
     native_datum: native # DEM and boundary both native ODN - see vertical_reference above
-    pixel_size_m: 1  # confirmed via gdalinfo this session (geoTransform: 1.0 x, -1.0 y)
+    pixel_size_m: 2
     nodata_value: -9999
     source_author: Natural Resources Wales
     source_url: https://datamap.gov.wales/maps/lidar-viewer/metadata_detail

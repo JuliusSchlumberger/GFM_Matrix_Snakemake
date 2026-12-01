@@ -15,7 +15,7 @@ CLI names and config.yml preparation.* switches):
   boundary_conditions - storm-tide levels + SLR fingerprint scenario NetCDFs
   sync_gtsm           - download raw hourly GTSM reanalysis water levels (opt-in
                         only - name it explicitly; not part of the default step set)
-  ea_coastal_dtm      - download the EA LIDAR Composite DTM 1m (2022) for coastal
+  ea_coastal_dtm      - download the EA LIDAR Composite DTM 2m (2022) for coastal
                         England (opt-in only, same reason as sync_gtsm)
   england_dtm_goco06s - convert the EA coastal DTM (ODN via OSGM15) to GOCO06s,
                         per tile (opt-in only, same reason as sync_gtsm; needs
@@ -25,6 +25,8 @@ CLI names and config.yml preparation.* switches):
                         sync_gtsm)
   scotland_lidar_dem  - download Scottish public-sector LIDAR DTM tiles for the
                         Firth of Forth region (opt-in only, same reason as sync_gtsm)
+  wales_resample_2m_dem - resample the NRW Wales 1m LIDAR composite COG to 2m
+                        (opt-in only, same reason as sync_gtsm)
 
 Usage:
     python preparation/run_preparation.py \
@@ -63,6 +65,7 @@ import scotland_lidar_dem  # noqa: E402
 import sf_bay_usgs10m_dem  # noqa: E402
 import sync_deltadtm  # noqa: E402
 import sync_gtsm_water_levels  # noqa: E402
+import wales_resample_2m_dem  # noqa: E402
 
 ALL_STEPS = [
     "sync_deltadtm",
@@ -76,6 +79,7 @@ ALL_STEPS = [
     "england_dtm_goco06s",
     "sf_bay_usgs10m_dem",
     "scotland_lidar_dem",
+    "wales_resample_2m_dem",
 ]
 
 # Opt-in only: excluded from the default step set even though no config.yml
@@ -87,6 +91,7 @@ ALL_STEPS = [
 # `run_preparation.py` with no arguments.
 _OPT_IN_STEPS = {
     "sync_gtsm", "ea_coastal_dtm", "england_dtm_goco06s", "sf_bay_usgs10m_dem", "scotland_lidar_dem",
+    "wales_resample_2m_dem",
 }
 
 
@@ -218,7 +223,7 @@ def main() -> None:
 
     if "ea_coastal_dtm" in selected:
         results["ea_coastal_dtm"] = _run_step(
-            ea_coastal_dtm.run, "Download EA LIDAR Composite DTM 1m (2022), coastal England",
+            ea_coastal_dtm.run, "Download EA LIDAR Composite DTM 2m (2022), coastal England",
             args.fail_fast, config=cfg,
         )
     else:
@@ -251,6 +256,15 @@ def main() -> None:
     else:
         print("\n  [ SKIP ] Download Scottish LIDAR DTM (opt-in - name it explicitly: "
               "run_preparation.py scotland_lidar_dem)")
+
+    if "wales_resample_2m_dem" in selected:
+        results["wales_resample_2m_dem"] = _run_step(
+            wales_resample_2m_dem.run, "Resample NRW Wales LIDAR DTM 1m -> 2m",
+            args.fail_fast, config=cfg,
+        )
+    else:
+        print("\n  [ SKIP ] Resample NRW Wales LIDAR DTM to 2m (opt-in - name it explicitly: "
+              "run_preparation.py wales_resample_2m_dem)")
 
     total = time.time() - t_start
     print(f"\n{'=' * 60}")

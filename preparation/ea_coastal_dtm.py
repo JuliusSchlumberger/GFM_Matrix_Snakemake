@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Download the EA LIDAR Composite DTM 1m (2022) for coastal England.
+Download the EA LIDAR Composite DTM 2m (2022) for coastal England.
 
   1. build the OS 5 km tile grid and keep tiles within --buffer m of the coast
   2. fetch each tile via the Defra Data Services Platform's WCS 2.0.1 service
@@ -19,6 +19,7 @@ Requires: geopandas, shapely, requests; GDAL python bindings for `mosaic`.
 """
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import geopandas as gpd
@@ -40,6 +41,17 @@ from config_utils import retry_transient_io  # noqa: E402
 # left uncovered (checked at 2.5 km steps to 15 km, then 20/25/30 km).
 _BUFFER_M = 30000
 
+# The Defra gateway enforces a short burst-rate limit, confirmed empirically
+# (2026-12-01): ~20 sequential requests within ~10s (no concurrency involved)
+# started returning 429 "You are making too many requests", recovering again
+# within 15s. It is request-COUNT-based, not a concurrent-connections cap -
+# running several requests in parallel (tried first) exhausted the same quota
+# faster and made things worse. This pacing (one request at a time, >=0.75s
+# apart) stays well under the ~2 req/s observed burst threshold.
+_MIN_REQUEST_INTERVAL_S = 0.75
+_RATE_LIMIT_RETRIES = 4
+_RATE_LIMIT_BACKOFF_S = 20
+
 BNG = "EPSG:27700"
 LETTERS = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
 TILE = 5000
@@ -56,14 +68,13 @@ TILE = 5000
 # "Survey Data - Download" resource on data.gov.uk, which now points at an
 # interactive-only app, plus its sibling WCS resource, which is live and
 # standard OGC): https://environment.data.gov.uk/spatialdata/
-# lidar-composite-digital-terrain-model-dtm-1m/wcs - confirmed working
-# end-to-end (GetCapabilities, DescribeCoverage, a real GetCoverage request
-# verified byte-identical with/without geotiff:compression=LZW, ~5x smaller
-# with it). One coverage spans all of England at native 1 m resolution, so a
+# lidar-composite-digital-terrain-model-dtm-2m/wcs - confirmed working
+# end-to-end (GetCapabilities, a real GetCoverage request returning a valid
+# GeoTIFF). One coverage spans all of England at native 2 m resolution, so a
 # GetCoverage subset request per tile is simpler than the old job-queue
 # methods - no polling, no AOI-batching, no result-URL harvesting.
-WCS_SERVER = "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wcs"
-WCS_COVERAGE_ID = "13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m"
+WCS_SERVER = "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-2m/wcs"
+WCS_COVERAGE_ID = "09ea3b37-df3a-4e8b-ac69-fb0842227b04__Lidar_Composite_Elevation_DTM_2m"
 
 
 # ---------------------------------------------------------------- OS grid --
@@ -136,35 +147,63 @@ def prune_stale_tiles(tiles, outdir) -> int:
     return removed
 
 
+def _get_coverage(session, minx, miny, maxx, maxy):
+    params = {
+        "service": "WCS", "version": "2.0.1", "request": "GetCoverage",
+        "coverageId": WCS_COVERAGE_ID,
+        "subset": [f"E({minx},{maxx})", f"N({miny},{maxy})"],
+        "format": "image/tiff",
+        "geotiff:compression": "LZW",
+    }
+    return session.get(WCS_SERVER, params=params, timeout=300)
+
+
 def download_wcs(tiles, outdir):
-    """One WCS GetCoverage request per tile, its full 5 km extent in one shot."""
+    """One WCS GetCoverage request per tile, paced to stay under the server's
+    burst-rate limit, with backoff-and-retry on 429 (unlike a genuine
+    "no coverage here" 404, a 429 is transient and must not be treated as a
+    permanent skip - that silently drops real coastal tiles).
+    """
     session = requests.Session()
+    last_request_t = 0.0
     for _, t in tiles.iterrows():
         dst = outdir / f"{t.tile}.tif"
         if dst.exists():
             continue
         minx, miny, maxx, maxy = t.geometry.bounds
-        params = {
-            "service": "WCS", "version": "2.0.1", "request": "GetCoverage",
-            "coverageId": WCS_COVERAGE_ID,
-            "subset": [f"E({minx},{maxx})", f"N({miny},{maxy})"],
-            "format": "image/tiff",
-            "geotiff:compression": "LZW",
-        }
-        try:
-            r = session.get(WCS_SERVER, params=params, timeout=300)
-        except requests.RequestException as ex:
-            print("skip", dst.name, f"request failed: {ex}", file=sys.stderr)
-            continue
-        if r.status_code != 200 or not r.content.startswith((b"II*\x00", b"MM\x00*")):
-            print("skip", dst.name, r.status_code, r.content[:200], file=sys.stderr)
-            continue
-        # retry_transient_io: an SMB blip on the shared P:\ root raises
-        # FileNotFoundError/OSError here even though outdir still exists -
-        # confirmed in a real 29289s run that died on tile TR34ne this way,
-        # losing every tile still queued behind it.
-        retry_transient_io(dst.write_bytes, r.content)
-        print("got", dst.name)
+
+        for attempt in range(_RATE_LIMIT_RETRIES + 1):
+            wait = _MIN_REQUEST_INTERVAL_S - (time.monotonic() - last_request_t)
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                r = _get_coverage(session, minx, miny, maxx, maxy)
+            except requests.RequestException as ex:
+                print("skip", dst.name, f"request failed: {ex}", file=sys.stderr)
+                break
+            finally:
+                last_request_t = time.monotonic()
+
+            if r.status_code == 429:
+                if attempt < _RATE_LIMIT_RETRIES:
+                    print(f"rate-limited {dst.name}, retrying in {_RATE_LIMIT_BACKOFF_S}s "
+                          f"(attempt {attempt + 1}/{_RATE_LIMIT_RETRIES})", file=sys.stderr)
+                    time.sleep(_RATE_LIMIT_BACKOFF_S)
+                    continue
+                print("skip", dst.name, "still rate-limited after retries - will "
+                      "retry on next run", file=sys.stderr)
+                break
+            if r.status_code != 200 or not r.content.startswith((b"II*\x00", b"MM\x00*")):
+                print("skip", dst.name, r.status_code, r.content[:200], file=sys.stderr)
+                break
+
+            # retry_transient_io: an SMB blip on the shared P:\ root raises
+            # FileNotFoundError/OSError here even though outdir still exists -
+            # confirmed in a real 29289s run that died on tile TR34ne this way,
+            # losing every tile still queued behind it.
+            retry_transient_io(dst.write_bytes, r.content)
+            print("got", dst.name)
+            break
 
 
 # ----------------------------------------------------------------- mosaic --
@@ -187,8 +226,8 @@ def mosaic(outdir):
             dropped += 1
             continue
         tifs.append(tif)
-    gdal.BuildVRT(str(outdir / "dtm_1m_2022_coastal.vrt"), tifs)
-    print(f"{len(tifs)} rasters -> {outdir / 'dtm_1m_2022_coastal.vrt'} "
+    gdal.BuildVRT(str(outdir / "dtm_2m_2022_coastal.vrt"), tifs)
+    print(f"{len(tifs)} rasters -> {outdir / 'dtm_2m_2022_coastal.vrt'} "
           f"({dropped} no-coverage tiles dropped)")
 
 
@@ -205,7 +244,11 @@ def run(config: dict) -> None:
     whatever's still on disk and fetches only what's newly missing, and mosaic
     always rescans and rewrites the VRT (cheap - just a rglob + BuildVRT).
     """
-    out_root = Path(config["paths"]["root"]) / "inputs" / "validation" / "England" / "new_inputs" / "lidar_dem"
+    # Separate directory from the existing 1m tiles (lidar_dem/): both use the
+    # same OS 5km tile-name convention, so sharing a directory would make
+    # download_wcs's dst.exists() skip-check silently keep stale 1m tiles
+    # instead of fetching the 2m coverage.
+    out_root = Path(config["paths"]["root"]) / "inputs" / "validation" / "England" / "new_inputs" / "lidar_dem_2m"
     retry_transient_io(out_root.mkdir, parents=True, exist_ok=True)
 
     tiles_path = out_root / "coastal_tiles.gpkg"

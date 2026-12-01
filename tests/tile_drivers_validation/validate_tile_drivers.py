@@ -11,7 +11,8 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 from calibration_paths import shard, threaded_map  # noqa: E402
 from compute_tile_drivers import DRIVER_COLUMNS, read_drivers, tile_drivers  # noqa: E402
 from plot_tile_plausibility import (  # noqa: E402
-    BATHTUB_DRIVERS, EIKONAL_DRIVERS, contrast_driver_rhos, contrast_table, driver_correlations, optimum_summary, per_tile_optimum, plot_driver_scatter,
+    BATHTUB_DRIVERS, EIKONAL_DRIVERS, contrast_driver_rhos, contrast_table, driver_correlations, driver_message,
+    optimum_summary, per_tile_optimum, plot_driver_scatter,
     plot_metric_distributions, plot_optimum_drivers, plot_optimum_gain, plot_sweep_metric, plot_variant_contrasts,
     sweep_table,
 )
@@ -175,6 +176,20 @@ def test_shards_split_the_tiles_without_overlap_or_gap() -> None:
     assert shard(tiles, None) == tiles
 
 
+def test_driver_message_names_only_drivers_whose_interval_excludes_zero() -> None:
+    table = pd.DataFrame({"variant": "eikonal_uniform_cap",
+                          "driver": ["lake_pct", "peak_hold_h", "surge_range_m"],
+                          "partial_spearman_rho": [0.2, -0.3, 0.02],
+                          "partial_spearman_rho_p5": [0.1, -0.4, -0.05],
+                          "partial_spearman_rho_p95": [0.3, -0.2, 0.09]})
+    labels = {"eikonal_uniform_cap": "Eikonal"}
+    text = driver_message(table, labels)
+    assert "more on tiles with a larger lake share (+0.20)" in text
+    assert "less on tiles with a larger unbroken time near the storm-tide peak (-0.30)" in text
+    assert "forcing range" not in text
+    assert "no more or less" in driver_message(table[table.driver == "surge_range_m"], labels)
+
+
 def test_read_drivers_joins_shard_parts_and_ignores_outdated_files(tmp_path: Path) -> None:
     row = {c: 1.0 for c in DRIVER_COLUMNS}
     pd.DataFrame([{"tile_id": 1, **row}]).to_csv(tmp_path / "tile_drivers.csv", index=False)
@@ -196,15 +211,19 @@ def test_contrast_classes_follow_the_csi_change(tmp_path: Path) -> None:
     for i in range(30):
         base = 0.6
         gain = (0.1, 0.0, -0.1)[i % 3]  # compared better, as good, worse
-        for variant, key, csi in (("eikonal_uniform", "u", base), ("eikonal_uniform_cap", "uc", base + gain),
-                                  ("eikonal_landcover", "l", base), ("eikonal_landcover_cap", "lc", base + gain)):
-            rows.append({"tile_id": i, "variant": variant, "run_key": key, "CSI": csi,
+        for variant, key, parameter, csi in (
+                ("eikonal_uniform", "u", 0.1, base), ("eikonal_uniform_cap", "uc", 0.1, base + gain),
+                ("eikonal_landcover", "l", 0.3, base), ("eikonal_landcover_cap", "lc", 0.3, base + gain),
+                ("eikonal_landcover", "l_other", 0.35, base - 0.3)):
+            rows.append({"tile_id": i, "variant": variant, "run_key": key, "parameter": parameter, "CSI": csi,
                          "matched_km2": 10.0, "model_only_km2": 1.0, "sfincs_only_km2": 1.0})
     per_tile = pd.DataFrame(rows)
-    runs = {"eikonal_uniform": "u", "eikonal_uniform_cap": "uc", "eikonal_landcover": "l", "eikonal_landcover_cap": "lc"}
+    runs = {"eikonal_uniform": "u", "eikonal_uniform_cap": "uc", "eikonal_landcover": "l_other", "eikonal_landcover_cap": "lc"}
     c = contrast_table(per_tile, runs, 1.0)
     cap = c[c["contrast"] == "Volume cap vs none, uniform rate"].sort_values("tile_id")
     assert list(cap["cls"][:3]) == ["better", "same", "worse"]
+    land = c[c["contrast"] == "Volume cap vs none, land-cover rate"]
+    assert set(land["baseline"]) == {"l"}  # the capped run's parameter, not the uncapped variant's selected run
     assert (c.loc[c["contrast"] == "Land-cover vs uniform rate, both capped", "cls"] == "same").all()
     drivers = pd.DataFrame({"tile_id": range(30), **{d[0]: np.linspace(1, 10, 30) for d in EIKONAL_DRIVERS}})
     rho = contrast_driver_rhos(c, drivers, n_boot=20)

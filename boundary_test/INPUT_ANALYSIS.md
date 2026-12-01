@@ -32,7 +32,7 @@ outside this note.
 | **FES2022** | ocean-tide atlas, 34 harmonic constituents, assimilates altimetry and gauges; includes an atmospheric (radiational) S2 forcing, as FES2014 did (Lyard et al., 2021) | global grid, 1/30 deg | zero-mean by construction | candidate replacement for the GTSM tide |
 | **COAST-RP** | storm-tide return levels (RP 1-1000 y) per GTSM station (Dullaart et al., 2021): GTSM surge statistics (extratropical, ETC) and STORM synthetic cyclones (tropical, TC; Bloemendaal et al., 2020), combined with the tide | 23,226 stations; separate ETC-only and TC-only (9,609 stations) files | GTSM model MSL, no MDT | boundary level in production (+ MDT + 2020 offset + SLR) |
 | **COAST-HG** | one RP100 storm-tide hydrograph per COAST-RP station (HGRAPHER; Dullaart et al., 2023), 149 h at 10 min, average- and spring-tide variants | as COAST-RP | as COAST-RP; its peak equals COAST-RP RP100 exactly | hydrograph shape for the duration correction and for SFINCS calibration forcing |
-| **MDT CNES-CLS22** | mean dynamic topography: mean sea surface above the geoid (successor of CNES-CLS18; Mulet et al., 2021) | global ocean, 1/8 deg | GOCO06s geoid, mean of 1993-2012 | converts COAST-RP from local MSL to the DEM's geoid datum |
+| **MDT CNES-CLS22** | mean dynamic topography: mean sea surface above the geoid (successor of CNES-CLS18; Mulet et al., 2021) | global ocean, 1/8 deg | GOCO06s geoid at the TOPEX/Poseidon ellipsoid's level surface, mean tide; mean of 1993-2012 | converts COAST-RP from local MSL to the DEM's geoid datum, after conversion to the DEM's conventions (§7) |
 | **IPCC AR6 sea-level projections** | regional and global-mean SLR relative to 1995-2014 (Fox-Kemper et al., 2021; Garner et al., 2021) | gauges + 1 deg grid | relative to 1995-2014 | SLR fingerprints, the 2020 offset (§7) and the analysis SLR axis |
 
 Definitions used throughout:
@@ -429,10 +429,12 @@ factors bring them to COAST-RP RP100):
 
 ## 6. Implications for the duration correction
 
-The eikonal friction is multiplied by m = clip((t_ref / T)^α, 1, 10), with t_ref = 12 h. A longer
+(The flood model has no duration correction; this section records the analysis of the one tested.)
+
+The eikonal friction was multiplied by m = clip((t_ref / T)^α, 1, 10), with t_ref = 12 h. A longer
 T gives a smaller m, less friction and a longer inland reach, which is the physically expected
 direction. The forms of m were compared on 540 synthetic 1-D SFINCS floodplains
-(`duration_experiment.py`, `duration_refit.py`), with fsf refitted per form:
+(`duration_experiment.py`), with fsf refitted per form:
 
 - In SFINCS, absolute duration sets the inland reach where terrain allows a long reach. Under
   steady forcing there is no level loss.
@@ -451,7 +453,8 @@ direction. The forms of m were compared on 540 synthetic 1-D SFINCS floodplains
 
 ## 7. Datum epoch of the zero-SLR scenario
 
-`total_wl = storm_tide(RP) + MDT + baseline_offset + SLR_fingerprint` (`preparation/prepare_boundary_conditions.py`).
+`total_wl = storm_tide(RP) + MDT + baseline_offset + SLR_fingerprint` (`preparation/prepare_boundary_conditions.py`),
+with the MDT in the DEM's level surface and tide system (below).
 
 - COAST-RP is relative to model MSL and MDT is a 1993-2012 mean, so storm tide + MDT is the sea
   level of about 2003.
@@ -464,17 +467,20 @@ direction. The forms of m were compared on 540 synthetic 1-D SFINCS floodplains
   cancels in total(SLR) - total(SLR_0) (`boundaries.static_station_levels`).
 - The residual mismatch is the two years between the MDT epoch and the AR6 baseline (~6 mm).
 - **Geoid consistency.** CNES-CLS22 is referenced to GOCO06s; DeltaDTM (Pronk et al., 2024) is
-  delivered on EGM2008 and converted to GOCO06s before use (`src/vertical_datum.py`: EGM2008
-  truncated to the GOCO06s degree, the offset added to the DEM), so forcing and DEM share one
-  geoid. Collings et al. (2024) work on EGM2008 instead.
+  delivered on EGM2008 and converted to XGM2019e (degree 2190; `src/vertical_datum.py`), which
+  contains GOCO06s plus the short wavelengths that GOCO06s lacks (it ends at degree 300 and is
+  noisy above about degree 200). The MDT is converted from its own level surface (TOPEX/Poseidon
+  ellipsoid) and tide system (mean tide) to those of the EGM2008 grid by −0.294 − 0.258 P2(sin φ) m
+  (`mdt_conventions.mdt_convention_shift`): −0.165 m at the equator, −0.405 m at 52°. Derivation,
+  evidence and comparison with Seeger & Minderhoud (2026): docs/methods_01 §4. Collings et al.
+  (2024) work on EGM2008 instead.
 - **Literature context.** Adding an MDT to a model-MSL level is the treatment used by Collings
   et al. (2024) (CNES-CLS18 to EGM2008) and Wing et al. (2024). Chaudhuri et al. (2027) skip it,
   arguing that EGM2008 approximates MSL globally; the MDT reaches ±1 m (western Pacific, western
   boundary currents, Southern Ocean), so that assumption is a regional bias of that size.
   Coastal MDT is itself extrapolated from altimetry over the last 10-20 km (Mulet et al., 2021,
-  quote errors up to 0.1 m), and the absolute datum step is the one part of the chain not yet
-  tested here. GNSS stations co-located with gauges (SONEL; Woodworth et al., 2012) give the
-  ellipsoidal height needed to test it.
+  quote errors up to 0.1 m). The absolute datum step is tested at gauges tied to GNSS (as in
+  Woodworth et al., 2012; §8.1, test 4).
 
 ## 8. What to test, decide and refine first
 
@@ -501,16 +507,14 @@ within each tier. Items 1-4 use only data already extracted for this note; none 
    of annual means. The difference per region is the size of the interannual-MSL term that the
    production level does not contain; largest expected in the Baltic and NE Pacific. Result:
    about 1 cm at RP10, within the fit noise at RP100.
-4. **Deferred.** **Close the absolute-datum test.** For gauges with a known tie between the gauge
-   datum and the ellipsoid: ellipsoidal height of gauge MSL - geoid height should equal the MDT at
-   the station to ~0.1 m. The DEM-geoid part is settled: DeltaDTM is converted to GOCO06s (§7).
-   Two routes:
-   - SONEL GNSS at gauges: needs the ULR ellipsoidal height and the antenna-to-gauge-zero tie,
-     and a GESLA series on that same zero; the usable sample is small and assembled by hand.
-   - National datums: NOAA's datum API gives MSL (1983-2001 epoch) relative to NAVD88 at the US
-     gauges; NAVD88 → ellipsoid with NGS GEOID18, then → GOCO06s, correcting the 2-3 cm of
-     sea-level rise between the NOAA and MDT epochs. ODN, NAP and NHN follow the same way with
-     their national geoid models.
+4. **Done** (docs/methods_01 §4; `input_analysis/vertical_datum_check.py`). **Close the absolute-datum test.**
+   At 104 gauges tied to the ellipsoid (PSMSL ellipsoidal links, mean sea level 1993-2012): MDT minus
+   (ellipsoidal height of gauge MSL - EGM2008 geoid) is +0.344 m in the median for the MDT as
+   released and +0.023 m as used (§7), robust standard deviation 0.132 and 0.119 m. The gauges
+   lie mostly in well-surveyed regions and cannot tell XGM2019e from EGM2008 (0.106 m); the case for
+   XGM2019e rests on altimetry at the coast (80,126 points: 0.145 against 0.176 m, Southeast Asia
+   0.135 against 0.197 m). Land height above mean sea level against lidar and gauges: -0.07 m at 125 US gauges,
+   +0.10 m in England (53 tiles).
 5. **Tide-corrected level by skew-surge convolution** (replaces the earlier "recombine like
    COAST-RP" idea; at the gauges it is the third combination of test 2). Per GTSM station: skew surge from the GTSM-ERA5 series (1979-2024; or
    1950-2024 from GTSM-ERA5-E, Muis et al., 2025), GPD on its tail with a tidal covariate where
@@ -796,29 +800,28 @@ production's ceiling on the high water (§8.4).
 
 | Variant | Cells passing | Median deviation from the gauge, T(0.25) / T(0.5) / nb24 |
 |---|---|---|
-| generator, smoothed surge (adopted) | 12 of 20 | 13% / 6% / 2% |
-| generator, raw residual | 7 of 20 | 15% / 9% / 3% |
-| generator, observed surge-tide phasing | 5 of 20 | 17% / 10% / 4% |
-| generator, shape from mean limb durations | 0 of 20 | 29% / 15% / 6% |
+| generator, smoothed surge (adopted) | 14 of 20 | 7% / 4% / 3% |
+| generator, raw residual | 8 of 20 | 15% / 9% / 3% |
+| generator, observed surge-tide phasing | 6 of 20 | 16% / 7% / 5% |
+| generator, shape from mean limb durations | 2 of 20 | 28% / 11% / 6% |
 | HGRAPHER port | 0 of 20 | 54% / 18% / 16% |
 | COAST-HG (RP100 only) | 0 of 4 | 57% / 31% / 11% |
 
 - **COAST-HG's main error is fixed.** The next-day high water lies within 10% of the gauges in every
-  cell except microtidal RP 25 (+20%), and T(0.25) is 8-17 h against the gauges' 9-22 h (COAST-HG
+  cell except microtidal RP 25 (+20%), RP 50 (+16%) and RP 100 (+12%), and T(0.25) is 10-17 h against the gauges' 9-22 h (COAST-HG
   5-6 h, HGRAPHER 5-9 h). T(0.25) falls with RP less than observed between RP 2 and RP 10: the
-  ratio is 0.94-1.08 against the gauges' 1.13-1.19.
-- **Remaining misses:** T(0.25) at RP 2 is too short in every class (10 vs 14.5 h on 0-1 m, 13 vs
-  15.5 h on 1-2 m, 14 vs 16.5 h on 2-4 m, 16 vs 22 h above 4 m; T(0.5) also on 0-1 m, -16%). It is
-  also short at RP 10 (-20%) and RP 100 (-20%) on 0-1 m and at RP 100 above 4 m (-15%). Microtidal
-  RP 25 misses on the next-day high water. Scaling the raw-residual generator to the gauge events'
+  ratio is 0.94-1.15 against the gauges' 1.13-1.19.
+- **Remaining misses:** T(0.25) at RP 2 is too short on 0-1 m (10 vs 14.5 h; T(0.5) also, -16%),
+  1-2 m (13 vs 15.5 h) and above 4 m (16 vs 22 h), and at RP 10 on 0-1 m (-20%). Microtidal
+  RP 25 and RP 50 miss on the next-day high water. Scaling the raw-residual generator to the gauge events'
   own peaks instead of COAST-RP leaves the RP 2 deficit unchanged below 2 m (T(0.25) 0.62 and 0.84
   of the gauges), so it lies in the shape there; on 2-4 m coasts it recovers most of it (0.85 to
   0.97) and above 4 m little (0.82 to 0.86). On microtidal coasts all synthetic hydrographs drain
   lower between high waters than the gauges (generator about -0.15 of the peak, COAST-HG -0.3):
   the observed surge tail of test 7 is missing.
-- **Profile RMSE criterion:** passed in 4 of 20 cells by the adopted variant. The benchmark, GTSM's
+- **Profile RMSE criterion:** passed in 5 of 20 cells by the adopted variant. The benchmark, GTSM's
   own events, is a median over many events and therefore smoother than any single hydrograph; the
-  generator exceeds it by a median 0.02 of the peak. The criterion as written is too strict for a
+  generator exceeds it by a median 0.01 of the peak. The criterion as written is too strict for a
   single synthetic event and should be restated (e.g. no more than 0.03 of the peak above GTSM's).
 - **Profile RMSE in metres** (x COAST-RP peak, per site, median): generator 9-18 cm on 0-1 m
   coasts, 17-24 cm on 1-2 m, 25-35 cm on 2-4 m, 42-58 cm above 4 m; above GTSM's own events by
@@ -886,14 +889,14 @@ production's ceiling on the high water (§8.4).
   sill-test flood volume ratio within +-10% as a direct check: met in all 8 cells.
 - **Overflow scores, all sites** (`generator_validation.py`, ex090 / ex075 = time integral of the
   peak-normalised level above 0.9 / 0.75, ratio of the medians to the gauge events'). The adopted
-  generator passes 3 of 20 cells (the +-15% shape test: 12). It exceeds the gauges in no cell, so
-  the costly error is absent; it falls short instead: ex090 0.94-0.99 on 0-1 m coasts, 0.79-0.87 on
-  1-2 m, 0.75-0.81 on 2-4 m, 0.54-0.84 above 4 m (lowest at RP 2); ex075 0.71-1.00. GTSM's own
+  generator passes 4 of 20 cells (the +-15% shape test: 14). It exceeds the gauges by more than 10%
+  in no cell, so the costly error is absent; it falls short instead: ex090 0.94-1.06 on 0-1 m coasts, 0.80-0.89 on
+  1-2 m, 0.76-0.80 on 2-4 m, 0.54-0.85 above 4 m (lowest at RP 2); ex075 0.71-1.04. GTSM's own
   events pass 15 of 20 (ex090 0.88-1.09, ex075 0.82-1.22); their misses are all on 0-1 m and >4 m
   coasts. Rebuilding GTSM's events step by step (ex090, 1-2 / 2-4 / >4 m, RP 10): scaled 1.05 /
   0.97 / 1.01, smoothed 1.19 / 1.19 / 1.19, recentred 1.10 / 1.05 / 1.03, tide scaled to MHWS_FES
   0.97 / 0.95 / 0.80, median surge shape 0.92 / 0.84 / 0.68, FES tide window (the generator) 0.87 /
-  0.79 / 0.77. The shortfall is spread over the last three steps: the lower FES tide (-10 to -22%),
+  0.79 / 0.73. The shortfall is spread over the last three steps: the lower FES tide (-10 to -22%),
   the median surge shape (-5 to -15%) and the FES high-water window (-5 to -6%, but +13% above 4 m).
 - **Decision: the generator (smoothed surge) is accepted as is.** Its overflow shortfall is the
   mild direction of error, and its flood volume behind the test 11 sills lies within 10% of the
@@ -902,8 +905,12 @@ production's ceiling on the high water (§8.4).
 - **Rejected variants:** keeping the observed surge-tide phasing adds nothing; averaging limb
   durations per level (the HGRAPHER construction) narrows the shape further. Smoothing the residual
   is what helps, by removing the ripple whose highest bump otherwise sets the normalisation.
-- In this test tropical-cyclone RPs (12% of the site-RP cases) use a neighbour gauge's surge shape
-  within 50 km, otherwise the Gaussian; production uses none (below). Only 2.1% of stations needed the ±120 h window. FES2014 was not applied.
+- Only 2.1% of the gauge stations needed the ±120 h window (19% of all stations north of 60 S). FES2014 was not applied.
+- **The production file** (`product_gauge_scores.py`, 695 gauges whose station uses FES2022): the product's own
+  hydrographs, on its own levels, pass 15 of 20 cells (median deviation 12% / 3% / 2%). The misses are
+  T(0.25) at RP 2 and RP 10 below a 2 m range (-15 to -24%) and, below 1 m, RP 25 (T(0.25) +22%, next-day high water
+  +18%). Overflow above 0.9 x peak is 0.91-1.07 of the gauges' on 0-1 m, 0.65-0.86 above. 3 of these
+  3,475 hydrographs are the kink Gaussian.
 
 **TC shapes.** Production's levels at 695 of the quality gauges, only the surge-shape rule varied
 (a gauge is never its own donor; cells within ±15% of 20; T(0.25) / T(0.5) / nb24 median deviation):
@@ -968,7 +975,7 @@ FES2022, FES2014, COAST-RP), into `boundary_conditions.storm_tide_product_dir`:
   capped at 2.0.
   - The leave-one-out MAE is the same for any cap between 1.5 and 2.5; 2.0 is about the gauge
     p90.
-  - Station r: median 1.18. 203 stations are capped; 13,583 take the power law (no 3 gauges within
+  - Station r: median 1.27 (1.14 where gauges lie within 500 km). 1,202 stations are capped, 999 of them on the power law; 13,583 take the power law (no 3 gauges within
     500 km).
 - *TC part.* COAST-RP_TC, raised by one shift (fitted in the build at the TC-dominated gauges of
   all basins against the gauge's own skew-surge convolution, trial shifts 0-0.4 m), enters as an
@@ -1047,9 +1054,9 @@ Where the new product departs strongly from COAST-RP, the gauges side with the n
   6.78 m.
 
 **Hydrographs** (fig15).
-- *Shape source* at RP100: GTSM events at 20,453 stations, TC Gaussian at 2,488, TC gauge shape at
-  269, the GTSM-QA Gaussian at 15, the no-surge Gaussian at 1. The TC share grows from 5% at RP2
-  to 15% at RP1000; with the ERA5 cyclones in the ETC fit, the ETC rate dominates more often.
+- *Shape source* at RP100: GTSM events at 23,147 stations, the kink Gaussian at 63, the GTSM-QA
+  Gaussian at 15, the no-surge Gaussian at 1. Over all RPs the kink Gaussian holds 601 of 209,034
+  hydrographs (0.3%), at 196 stations, most at RP25 and above.
 - *Window and tide.* Median window ±72 h. The median tide at the annual-maximum peaks is 1.2 x
   MHWS, the same as the k of §8.3.
 
@@ -1112,7 +1119,7 @@ group and the Falklands. One of them is doubtful: in São Marcos Bay (Maranhão)
   `prepare_boundary_conditions` reads it in place of COAST-RP and keeps the same 22,670
   stations north of 60 S; MDT, the 2020 offset and SLR are added as before.
 - `GFM_storm_tide_hydrographs.nc`: `storm_tide_hydrograph` (station, return period, time).
-  Correction B reads it at the scenario's RP (`event_volume.load_coast_hg`). The SFINCS forcing
+  The volume cap reads it at the scenario's RP (`event_volume.load_coast_hg`). The SFINCS forcing
   takes its RP100 hydrograph, cut to COAST-HG's time axis, and shifts it to the tile boundary's
   level as before (`sfincs_tiles/build_line_forcing.py`).
 
@@ -1123,10 +1130,10 @@ TODO.md.
 
 **Durations** (`product_durations.py`, fig18). Production with COAST-HG uses one RP100
 hydrograph per station for every RP. The product's hydrographs are wider over nearly the whole
-coast: median T(0.25) 12 h against 6 h at RP100, and T(0.5) 35 h against 23 h. T falls with the
-RP, as the gauges show (fig10): T(0.25) is 13 h at RP2 and 11 h at RP1000. The product is
-narrower than COAST-HG only where the TC Gaussian replaces the shape (Gulf of Mexico, the
-Caribbean, Pacific islands). Correction B reads T from these hydrographs, so the longer T lowers
+coast: median T(0.25) 12 h against 6 h at RP100, and T(0.5) 37 h against 23 h. T falls with the
+RP, as the gauges show (fig10), though little in the median over all stations: T(0.25) is 13 h at RP2
+and 12 h at RP1000 (19 and 13 h above a 4 m range). The product is narrower than COAST-HG on parts of
+the Gulf of Mexico, the Caribbean, the Baltic and the Arctic and on some Pacific islands. Correction B (not in the model) read T from these hydrographs, so the longer T lowers
 its friction multiplier. That is why fsf must be recalibrated with the product.
 
 ### 8.6 The product's estimated rules, tested
@@ -1193,15 +1200,15 @@ convolution of the gauge's own skew surges with its own tide.
   - 41 flagged stations have no gauge within 150 km. Most are FES2022 artefacts of known
     basins (Magellan, Gulf of California, Ungava). Some lie in real macrotidal gulfs (Khambhat,
     Incheon), where neither atlas is checked.
-- *Hydrograph maxima off time 0.* 4.1% of all hydrographs and 3.3% at RP100 peak away from the
+- *Hydrograph maxima off time 0.* 3.2% of all hydrographs and 3.4% at RP100 peak away from the
   centre high water, most often at RP2 in semidiurnal tides.
-  - Where the maximum falls instead: 64% a day away (±24.8 h), 19% one tidal cycle away
-    (±12.4 h), 8% within the hour.
+  - Where the maximum falls instead: 59% a day away (±24.8 h), 20% one tidal cycle away
+    (±12.4 h), 11% within the hour.
   - The centre is the median tide at the annual maxima. A neighbouring high water (diurnal
     inequality, spring-neap cycle) is higher, and the slowly varying surge lifts it above the
     centre.
-  - Half exceed the time-0 level by less than 1.6 cm and 99% by less than 20 cm. The maximum
-    is the RP level in every case, which is what SFINCS and correction B use.
+  - Half exceed the time-0 level by less than 2.0 cm and 99% by less than 24 cm. The maximum
+    is the RP level in every case, which is what SFINCS and the volume cap use.
 
 ### 8.7 Validation of the production levels at the gauges
 
@@ -1365,7 +1372,7 @@ positive bias and the macrotidal coasts' RP2 spread (spring range > 4 m: RP2 MAE
 |---|---|---|---|
 | Still-water extremes | GTSM-ERA5 skew surge (1950-2024) x gauge ratio r, GPD with the shape pooled over 300 km, convolved with the tide; ERA5 cyclones masked, COAST-RP_TC (STORM) + one 0.22 m shift added as a rate | RFA after Sweet et al. (2020, 2022): GPD on pooled, normalised daily maxima; gauges where >= 3 within 400 km (851 of 5,975 1° cells), otherwise GTSM-ERA5 (4,555 cells) or single-site GTSM-ERA5 (569 cells); shape capped at 0.35 | skew-surge return levels from a global SSJPM on GTSM-ERA5, bias-corrected at gauges (Alexandre and Chaudhuri, 2025) |
 | Tide | FES2022 (FES2014 where the version rule fires), scaled by the GESLA gauges within 25 km reached through water | FES2014: MHHW/MLLW scale the index flood; GTSM surge laid on FES2014 tide | HAT from FES2022b added to the skew-surge RP level |
-| Vertical reference | local MSL + CNES-CLS22 MDT (GOCO06s) + 2020 offset | 2011 epoch MSL + CNES-CLS18 MDT to EGM2008; RP1 bias-corrected to single-site fits (mean 8 cm) | none: EGM2008 taken as MSL |
+| Vertical reference | local MSL + CNES-CLS22 MDT (converted to the level surface and tide system of EGM2008; DEM on XGM2019e) + 2020 offset | 2011 epoch MSL + CNES-CLS18 MDT to EGM2008; RP1 bias-corrected to single-site fits (mean 8 cm) | none: EGM2008 taken as MSL |
 | Waves | none | 20% ERA5 Hs on exposed coasts (50 km fetch test) | none in the published description |
 | Time dimension | per-RP hydrograph per station → T → friction multiplier (eikonal); RP100 hydrograph (SFINCS) | none for return-period maps | none (static friction attenuation on DeltaDTM) |
 | Resolution | 23,226 COAST-RP stations + 455,337 coastline nodes (one per FES2022 cell of DeltaDTM coastline) | ~1 km coastline points (3.4 million) | 0.1° ESL points joined to FES vertices within 20 km |
@@ -1423,21 +1430,19 @@ each script's docstring for further arguments):
     `atlas_rule_sensitivity.py`
 13. `coast_hg_decompose.py` (after `shapes_events.py`)
 14. `duration_experiment.py` (local SFINCS)
-15. `duration_analysis.py`
-16. `duration_refit.py`
-17. `generator_validation.py` (then `--sample 150 --tag _swap` for the step diagnostics),
+15. `generator_validation.py` (then `--sample 150 --tag _swap` for the step diagnostics),
     `surge_tail_check.py`
-18. `sill_experiment.py` (local SFINCS, after `generator_validation.py`), then `sill_analysis.py`
-19. `surge_correction.py`
-20. `export_input_tables.py`
-21. `input_analysis/make_boundary_forcing_figures.py` (the summary figures and their descriptions)
-22. `preparation/run_preparation.py storm_tide_product` (§8.4; ~6 h on 4 workers, into
+16. `sill_experiment.py` (local SFINCS, after `generator_validation.py`), then `sill_analysis.py`
+17. `surge_correction.py`
+18. `export_input_tables.py`
+19. `input_analysis/make_boundary_forcing_figures.py` (the summary figures and their descriptions)
+20. `preparation/run_preparation.py storm_tide_product` (§8.4; ~6 h on 4 workers, into
     `boundary_conditions.storm_tide_product_dir`)
-23. `level_product_gauges.py`, `level_product_qa.py` (`--product-dir`), `station_interpolation.py`,
-    `product_durations.py` (`--out-dir` = that directory), `open_guesses.py cap despike tc_mask
+21. `level_product_gauges.py`, `level_product_qa.py` (`--product-dir`), `station_interpolation.py`,
+    `product_durations.py` (`--out-dir` = that directory), `product_gauge_scores.py`, `open_guesses.py cap despike tc_mask
     fes_rule peaks` (`--product-dir`, §8.6), then the figure script with `--product-dir` for
     fig12-fig23
-24. §8.7, each with `--product-dir <storm_tide_product_dir> --dest-dir <dir>`:
+22. §8.7, each with `--product-dir <storm_tide_product_dir> --dest-dir <dir>`:
     `level_product_gauges.py`; `open_guesses.py ingredients`; `review_diagnostics.py basin_fit_cv
     tc_raise shift_bootstrap tc_mask_et tide_neighbours gauge_series gauge_analysis
     despike_tracks` (`gauge_analysis` reads `gauge_series`'s output). For the record comparison
@@ -1656,12 +1661,11 @@ Santamaria-Aguilar, S. and Vafeidis, A. T. (2018). Are extreme skew surges indep
 water levels in a mixed semidiurnal tidal regime? Journal of Geophysical Research: Oceans, 123.
 https://doi.org/10.1029/2018JC014282
 
-SONEL (Système d'Observation du Niveau des Eaux Littorales). GNSS at tide gauges and ellipsoidal
-heights. https://www.sonel.org
-
 Stammer, D., Ray, R. D., Andersen, O. B., et al. (2014). Accuracy assessment of global
 barotropic ocean tide models. Reviews of Geophysics, 52, 243-282.
 https://doi.org/10.1002/2014RG000450
+
+Seeger, K. and Minderhoud, P. S. J. (2026). Nature, 652, 667-674; addendum Nature, 657, E8-E14.
 
 Sweet, W. V., Genz, A. S., Obeysekera, J. and Marra, J. J. (2020). A regional frequency analysis
 of tide gauges to assess Pacific coast flood risk. Frontiers in Marine Science, 7, 581769.

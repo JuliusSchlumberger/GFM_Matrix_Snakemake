@@ -1,6 +1,6 @@
 # Hydrax rerun under one 144-core budget: storm-tide product -> production inputs -> eikonal solver
-# studies (500 tiles, land cover and uniform) and SFINCS calibration (1,500 tiles, both groups, two
-# phases) -> decision: solver caps and flood model -> validation runs and scores
+# studies (500 tiles, land cover and uniform) and SFINCS calibration (1,500 tiles, both
+# groups) -> decision: solver caps and flood model -> validation runs and scores
 # (hpc/plans/local_validation.yml) -> decision: production -> production run with postprocessing,
 # exposure and flood totals, which keeps the global-input runs' tile results.
 # Step order is also release priority. Steps marked destructive delete old outputs on <data_root>;
@@ -74,12 +74,11 @@ steps:
     after: [wet_tiles]
     run: gfm_hpc studies obstacle --source landcover uniform --submit
 
-  # Per friction source; a source's caps also serve its duration variant.
   - id: study_figures
     after: [obstacle_coupling]
     run: gfm_hpc studies figures --source landcover uniform --submit
 
-  # ── SFINCS calibration, 1,500 tiles: stage 1 -> selection -> sweep (+ post job) -> duration ──
+  # ── SFINCS calibration, 1,500 tiles: stage 1 -> selection -> sweep (+ post job) ──
   # Also removes both variant_selection.json files, so nothing downstream can read an old selection.
   - id: reset_sfincs
     destructive: true
@@ -91,16 +90,9 @@ steps:
     after: [production_preprocess, reset_sfincs]
     run: gfm_hpc sfincs stage1 --n-tiles 1500 $SFINCS_POST --submit
 
-  - id: sfincs_duration
-    after: [sfincs_sweep]
-    run: |
-      "$PY" sfincs_tiles/calibration_split.py --config "$R/calibration_roughness_SFINCS/resolved_config.yml" \
-        || echo "WARNING: calibration_split.py failed (balance report only; the duration phase does not read it)"
-      gfm_hpc sfincs rerun --part models --phase duration $SFINCS_POST --submit
-
   # ── decision: solver caps and flood model, from the studies and the SFINCS calibration ──
   - id: choose_parameters
-    after: [study_figures, sfincs_duration]
+    after: [study_figures, sfincs_sweep]
     gate: >-
       set simulation.flooding in config.yml: max_rounds and obstacle_coupling.max_outer_iterations
       per friction source (figures_root/500_tiles/<source>) and the best flood-model variant

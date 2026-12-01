@@ -1,19 +1,15 @@
 """Run the flood-model variants for one calibration tile on SFINCS's 30 m subgrid.
 
-Phases (src/flood_variants.py names the variants; every phase also runs the bathtubs, capped too):
-  sweep     calibration tiles: straight_line and eikonal_uniform over UNIFORM_RATES_M_PER_KM,
-            eikonal_landcover over FRICTION_SCALE_FACTORS; each capped too
-  duration  calibration tiles: both duration variants over DURATION_ALPHAS, at the parameter
-            variant_selection.json picked for their base variant
-  selected  every tile: each variant at its run in variant_selection.json
+Every tile runs the bathtubs, straight_line and eikonal_uniform over UNIFORM_RATES_M_PER_KM and
+eikonal_landcover over FRICTION_SCALE_FACTORS (src/flood_variants.py), each capped too.
 A tile's group is calibration_split.split_group. Seeds, coastline and solver settings are
 production's (flood_model, config simulation.flooding); the forcing is the SFINCS run's, the
-duration correction and the volume cap take its boundary hydrographs. No static (two-component) level: the
+volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
 The solves run in parallel, one per core of the job. Existing outputs are skipped.
 
 Usage:
-    python run_calibration_models.py --config <resolved_config.yml> --tile-id 1122 --phase sweep
+    python run_calibration_models.py --config <resolved_config.yml> --tile-id 1122
     python run_calibration_models.py --config <resolved_config.yml> --tile-id 1122 --run eikonal_uniform:0.1
 """
 
@@ -36,15 +32,15 @@ import yaml
 from pyproj import Transformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from event_volume import DurationCorrection, VolumeCap  # noqa: E402
-from flood_model import apply_volume_cap, flood_depth_dense, idw_seed_values_at  # noqa: E402
+from event_volume import VolumeCap  # noqa: E402
+from flood_model import SolveTrace, apply_volume_cap, flood_depth_dense, idw_seed_values_at  # noqa: E402
 from flood_variants import VARIANTS, base_variant, max_rounds, run_key, variant_flooding  # noqa: E402
 from process_pool import available_cpus, process_pool  # noqa: E402
 from rasters import WATERDEPTH_NODATA_INT16, decode_waterlevel_cm, encode_waterdepth_cm, grid_spacing_m  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    DURATION_ALPHAS, FRICTION_SCALE_FACTORS, RETURN_PERIOD, RUNS_NAME, SELECTION_NAME, UNIFORM_RATES_M_PER_KM,
+    FRICTION_SCALE_FACTORS, RETURN_PERIOD, RUNS_NAME, UNIFORM_RATES_M_PER_KM,
     WATERLEVEL_NAME, run_path,
 )
 from calibration_split import split_group  # noqa: E402
@@ -141,35 +137,28 @@ def _jsonable(o):
     return o
 
 
-PHASES = ("sweep", "duration")
 BATHTUBS = ("bathtub", "bathtub_connected", "bathtub_connected_cap")
 
 
-def phase_runs(phase: str, selection: dict | None) -> list[tuple[str, float | None, float | None]]:
-    """Return the (variant, parameter, alpha) runs of `phase`, the same on every tile.
+def calibration_runs() -> list[tuple[str, float | None]]:
+    """Return the (variant, parameter) runs, the same on every tile.
 
     Both groups run every run, so each group gets the same per-run table; the runs are
     picked by calibration_results.select_runs.
     """
-    runs = [(name, None, None) for name in BATHTUBS]
-    if phase == "sweep":
-        runs += [(v, r, None) for v in ("straight_line", "straight_line_cap", "eikonal_uniform", "eikonal_uniform_cap")
-                 for r in UNIFORM_RATES_M_PER_KM]
-        runs += [(v, f, None) for v in ("eikonal_landcover", "eikonal_landcover_cap") for f in FRICTION_SCALE_FACTORS]
-    elif phase == "duration":
-        for name in ("eikonal_uniform_duration", "eikonal_landcover_duration"):
-            parameter = selection["variants"][name.removesuffix("_duration")]["parameter"]
-            runs += [(name, parameter, a) for a in DURATION_ALPHAS]
+    runs = [(name, None) for name in BATHTUBS]
+    runs += [(v, r) for v in ("straight_line", "straight_line_cap", "eikonal_uniform", "eikonal_uniform_cap")
+             for r in UNIFORM_RATES_M_PER_KM]
+    runs += [(v, f) for v in ("eikonal_landcover", "eikonal_landcover_cap") for f in FRICTION_SCALE_FACTORS]
     return runs
 
 
-def parse_run(spec: str) -> tuple[str, float | None, float | None]:
-    """Parse VARIANT[:PARAMETER[:ALPHA]]."""
-    name, *rest = spec.split(":")
+def parse_run(spec: str) -> tuple[str, float | None]:
+    """Parse VARIANT[:PARAMETER]."""
+    name, _, parameter = spec.partition(":")
     if name not in VARIANTS:
         raise SystemExit(f"--run {spec}: unknown variant {name!r} (one of {', '.join(VARIANTS)})")
-    values = [float(x) if x else None for x in rest] + [None, None]
-    return name, values[0], values[1]
+    return name, float(parameter) if parameter else None
 
 
 def simulated_hours(sfincs_inp: Path) -> float:
@@ -182,7 +171,7 @@ def simulated_hours(sfincs_inp: Path) -> float:
 def sfincs_hydrographs(sfincs_dir: Path) -> tuple[np.ndarray, np.ndarray, float]:
     """Return the SFINCS run's boundary hydrographs: (station lonlat, series m, dt s).
 
-    Raises ValueError where they do not span SFINCS's simulated time: the corrections then
+    Raises ValueError where they do not span SFINCS's simulated time: the volume cap then
     would not see the event SFINCS saw.
     """
     hydro = pd.read_csv(sfincs_dir / "corrected_hydrographs.csv")
@@ -197,14 +186,6 @@ def sfincs_hydrographs(sfincs_dir: Path) -> tuple[np.ndarray, np.ndarray, float]
             float(np.median(np.diff(hydro.elapsed_hr))) * 3600.0)
 
 
-def sfincs_duration_correction(sfincs_dir: Path, crs, duration_config: dict) -> DurationCorrection:
-    """Build correction B from the SFINCS run's own boundary hydrographs (matched points)."""
-    return DurationCorrection(
-        *sfincs_hydrographs(sfincs_dir),
-        t_ref_s=float(duration_config["t_ref_h"]) * 3600.0, alpha=float(duration_config["alpha"]),
-        max_multiplier=float(duration_config["max_multiplier"]), crs=crs)
-
-
 def sfincs_volume_cap(sfincs_dir: Path, crs, cap_config: dict) -> VolumeCap:
     """Build correction C from the SFINCS run's own boundary hydrographs (matched points)."""
     return VolumeCap(*sfincs_hydrographs(sfincs_dir), velocity_m_s=float(cap_config["velocity_m_s"]),
@@ -212,16 +193,14 @@ def sfincs_volume_cap(sfincs_dir: Path, crs, cap_config: dict) -> VolumeCap:
 
 
 def main() -> None:
-    """Run one phase (or the --run list) for one tile, skipping existing outputs."""
+    """Run the calibration runs (or the --run list) for one tile, skipping existing outputs."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tile-id", required=True)
     parser.add_argument("--config", required=True, help="config.yml or the base dir's resolved_config.yml")
     parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
-    parser.add_argument("--phase", choices=PHASES, default="sweep")
-    parser.add_argument("--selection-dir-name", default=None,
-                        help="base dir holding variant_selection.json (default: <base-dir-name>_dedup)")
-    parser.add_argument("--run", action="append", default=None, metavar="VARIANT[:PARAMETER[:ALPHA]]",
-                        help="run these instead of the phase (repeatable)")
+    parser.add_argument("--run", action="append", default=None, metavar="VARIANT[:PARAMETER]",
+                        help="run these instead (repeatable)")
+    parser.add_argument("--out-dir", type=Path, default=None, help="default: the tile's outputs directory")
     parser.add_argument("--overwrite", action="store_true", help="redo outputs that already exist")
     args = parser.parse_args()
 
@@ -232,22 +211,14 @@ def main() -> None:
     river_code = int(config["tile_generation"]["river_code"])
     base_dir = root / args.base_dir_name
     tile_dir = base_dir / args.tile_id
-    out_dir = tile_dir / "outputs"
+    out_dir = args.out_dir or tile_dir / "outputs"
     sfincs_dir = tile_dir / "sfincs_model"
     group = split_group(args.tile_id)
 
-    if args.run:
-        runs = [parse_run(spec) for spec in args.run]
-    else:
-        # The owned-area scoring (compute_calibration_result_dedup.py) picks the runs: each place counts once.
-        selection_path = root / (args.selection_dir_name or f"{args.base_dir_name}_dedup") / SELECTION_NAME
-        selection = json.loads(selection_path.read_text()) if selection_path.exists() else None
-        if args.phase != "sweep" and selection is None:
-            raise SystemExit(f"phase {args.phase} needs {selection_path} (compute_variant_metrics.py)")
-        runs = phase_runs(args.phase, selection)
+    runs = [parse_run(spec) for spec in args.run] if args.run else calibration_runs()
     todo = [r for r in runs if args.overwrite or not run_path(out_dir, run_key(*r)).exists()]
     if not todo:
-        print(f"tile {args.tile_id} ({group}): {len(runs)} run(s) of phase {args.phase} already done")
+        print(f"tile {args.tile_id} ({group}): {len(runs)} run(s) already done")
         return
 
     boundaries = retry_transient_io(gpd.read_file, tile_dir / "inputs" / f"boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg")
@@ -270,8 +241,8 @@ def main() -> None:
     all_runs = json.loads(runs_path.read_text()) if runs_path.exists() else {}
     # One solve per base run; its capped twin post-processes the same depth.
     solves: dict[tuple, list[str]] = {}
-    for name, parameter, alpha in todo:
-        solves.setdefault((base_variant(name), parameter, alpha), []).append(name)
+    for name, parameter in todo:
+        solves.setdefault((base_variant(name), parameter), []).append(name)
     tile = {"dem": solver_dem, "mask": solver_mask, "base_friction": base_friction, "transform": transform,
             "crs": crs, "seed_rows": seed_rows, "seed_cols": seed_cols, "seed_values": seed_values,
             "cell_dx_m": cell_dx_m, "cell_dy_m": cell_dy_m, "flooding": flooding, "river_code": river_code,
@@ -287,6 +258,40 @@ def main() -> None:
                       flush=True)
 
 
+class LastRoundTrace(SolveTrace):
+    """Record how much the flood depth changes in the last round of each solve stopped at the cap.
+
+    `per_outer` has one entry per outer iteration: None for a converged solve, else the cells whose
+    depth changes by more than epsilon_m (all and land), their summed and their largest change (m).
+    Depth, not water level: a cell first reached above its ground jumps by ~99 m in level.
+    """
+
+    def __init__(self, mask: np.ndarray, max_rounds: int, epsilon_m: float) -> None:
+        self.land = mask == LAND_CODE
+        self.last_round_start = 4 * (max_rounds - 1)
+        self.epsilon_m = epsilon_m
+        self.per_outer: list[dict | None] = []
+
+    def solve_started(self, outer: int, depth_of) -> None:
+        self.depth_of, self.n_sweeps, self.before = depth_of, 0, None
+
+    def sweep(self, t: np.ndarray, change: float) -> None:
+        # the state before the last round is the one after the sweep that ends the round before it
+        self.n_sweeps += 1
+        if self.n_sweeps == self.last_round_start:
+            self.before = self.depth_of(-t[1:, 1:])
+
+    def outer_done(self, outer, waterlevel, blocked, pct_newly_blocked, inner) -> None:
+        if inner["converged"] or self.before is None:
+            self.per_outer.append(None)
+            return
+        change = np.abs(self.depth_of(waterlevel) - self.before)
+        changed = change > self.epsilon_m
+        self.per_outer.append({"n_cells": int(changed.sum()), "n_land_cells": int((changed & self.land).sum()),
+                               "depth_change_sum_m": float(change[changed].sum(dtype=np.float64)),
+                               "depth_change_max_m": float(change.max())})
+
+
 _TILE: dict = {}
 
 
@@ -294,20 +299,18 @@ def _set_tile(tile: dict) -> None:
     _TILE.update(tile)
 
 
-def _solve(name: str, parameter: float | None, alpha: float | None,
-           outputs: list[str]) -> list[tuple[str, dict, int]]:
+def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple[str, dict, int]]:
     """Solve one base run on the worker's tile, write it and its capped twin; return their records."""
     t = _TILE
     flooding, oc = t["flooding"], t["flooding"]["obstacle_coupling"]
     spec = VARIANTS[name]
-    v_flooding = variant_flooding(flooding, name, parameter, alpha)
+    v_flooding = variant_flooding(flooding, name, parameter)
     rate_m_per_m = float(v_flooding["uniform_attenuation_m_per_km"]) / 1000.0
     if spec["friction_source"] == "uniform":
         friction = np.full(t["dem"].shape, rate_m_per_m, dtype=np.float32)
     else:
         friction = t["base_friction"] * np.float32(v_flooding["friction_scale_factor"])
-    duration = (sfincs_duration_correction(t["sfincs_dir"], t["crs"], v_flooding["duration_correction"])
-                if spec["duration"] else None)
+    trace = LastRoundTrace(t["mask"], max_rounds(v_flooding), float(flooding["waterlevel_epsilon_m"]))
     t0 = time.monotonic()
     waterdepth, diagnostics = flood_depth_dense(
         t["dem"], t["mask"], friction, t["transform"],
@@ -319,24 +322,26 @@ def _solve(name: str, parameter: float | None, alpha: float | None,
         outer_convergence_pct=float(oc["outer_convergence_pct"]),
         max_rounds=max_rounds(v_flooding),
         waterlevel_epsilon_m=float(flooding["waterlevel_epsilon_m"]),
-        duration_correction=duration, model=spec["model"], attenuation_m_per_m=rate_m_per_m,
+        model=spec["model"], attenuation_m_per_m=rate_m_per_m, trace=trace,
     )
+    if trace.per_outer:
+        diagnostics["last_round_per_outer"] = trace.per_outer
     solve_s = time.monotonic() - t0
     records = []
     for output in outputs:
         t1 = time.monotonic()
         depth, diag = waterdepth, diagnostics
         if VARIANTS[output]["cap"]:
-            cap_config = variant_flooding(flooding, output, parameter, alpha)["volume_cap"]
+            cap_config = variant_flooding(flooding, output, parameter)["volume_cap"]
             depth, cap_diag = apply_volume_cap(
                 waterdepth, t["dem"], t["mask"], t["seed_rows"], t["seed_cols"], t["seed_values"],
                 sfincs_volume_cap(t["sfincs_dir"], t["crs"], cap_config), t["transform"],
                 t["cell_dx_m"], t["cell_dy_m"], spec["model"])
-            diag = {**diagnostics, **cap_diag, "base_run": run_key(name, parameter, alpha)}
-        key = run_key(output, parameter, alpha)
+            diag = {**diagnostics, **cap_diag, "base_run": run_key(name, parameter)}
+        key = run_key(output, parameter)
         _write_waterdepth(depth, t["transform"], t["crs"], run_path(t["out_dir"], key))
         runtime = solve_s + time.monotonic() - t1
-        records.append((key, {"variant": output, "parameter": parameter, "alpha": alpha,
+        records.append((key, {"variant": output, "parameter": parameter,
                               "solver": _jsonable(diag), "solve_s": round(solve_s, 1),
                               "runtime_s": round(runtime, 1)}, int((depth > 0).sum())))
     return records

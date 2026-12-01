@@ -221,7 +221,7 @@ def storm_tide_hydrograph_path(config: dict) -> Path:
     one RP100 hydrograph per station (`event_volume.load_coast_hg` reads both).
     """
     if storm_tide_source(config) == "coast_rp":
-        return Path(config["simulation"]["flooding"]["duration_correction"]["coast_hg_path"])
+        return Path(config["boundary_conditions"]["coast_hg_path"])
     return Path(config["boundary_conditions"]["storm_tide_product_dir"]) / PRODUCT_HYDROGRAPHS_FILENAME
 
 

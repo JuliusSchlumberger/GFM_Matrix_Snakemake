@@ -108,15 +108,16 @@ boundary_conditions:
   stations_cache_prebuilt: false
 
   # Storm-tide levels (per station and RP, local MSL) and hydrographs for every model: eikonal
-  # seeds and static level, duration correction B, SFINCS forcing. Both sources share COAST-RP's
+  # seeds and static level, volume cap, SFINCS forcing. Both sources share COAST-RP's
   # stations, so MDT, SLR fingerprints and the station search are the same.
   #   gfm_product: GTSM-ERA5 skew surges on the FES tide, scaled by the gauge surge ratio, plus
   #     COAST-RP's TC part; one hydrograph per RP (run_preparation.py storm_tide_product, which
   #     writes storm_tide_product_dir; boundary_test/INPUT_ANALYSIS.md §8.4-8.5)
   #   coast_rp: COAST-RP levels (data catalog `coast_rp`) and COAST-HG's RP100 hydrograph for
-  #     every RP (simulation.flooding.duration_correction.coast_hg_path)
+  #     every RP (coast_hg_path)
   storm_tide_source: "gfm_product"
   storm_tide_product_dir: "{processed_inputs_dir}/storm_tide_product"
+  coast_hg_path: "{root}/inputs/COAST_HG/COAST-HG_RP100.nc"
 
   # IPCC AR6 regional SLR projection (SSP-RCP code) and confidence level used to
   # build the SLR fingerprints. Not an SLR level: those are waterlevel_names below.
@@ -234,12 +235,11 @@ simulation: # Used by: preprocessing rules
     default_friction: 0.002
     # Runtime multiplier on the decoded per-metre attenuation rate, not baked into
     # compute_friction.py; the solver takes the tile's cell size in metres from its grid.
-    # SFINCS-calibrated by population-weighted CSI (1500 tiles, overlaps merged, no duration
-    # correction): 0.35; area CSI peaks at 0.3. See docs/methods_02_flood_depth.md §2.2.
+    # SFINCS-calibrated by population-weighted CSI (1500 tiles, overlaps merged): 0.35; area CSI peaks at 0.3. See docs/methods_02_flood_depth.md §2.2.
     friction_scale_factor: 0.35
     # Flood model (flood_model.FLOOD_MODELS): eikonal, bathtub, bathtub_connected or straight_line.
     # src/flood_variants.py names the compared combinations of model, friction source and
-    # duration correction.
+    # volume cap.
     model: "eikonal"
     # Attenuation rate of the eikonal: landcover (friction.tif x friction_scale_factor) or uniform.
     friction_source: "landcover"
@@ -281,23 +281,9 @@ simulation: # Used by: preprocessing rules
     # attenuated: the total level (storm tide + MDT + SLR) attenuates from the coastline.
     slr_propagation: "two_component"
 
-    # Correction B (event_volume.DurationCorrection): where the first solve's water stands
-    # above the spill level (the sill behind a ridge, else the ground) for only T hours of the
-    # COAST-HG storm-tide peak, the attenuation rate is multiplied by clip((t_ref_h / T)^alpha, 1,
-    # max_multiplier), and the tile is solved again (~2x runtime): only peaks shorter than t_ref_h
-    # get more attenuation. alpha 1: 1-D SFINCS refit (boundary_test/duration_refit.py).
-    # The hydrographs come from boundary_conditions.storm_tide_source: the product's per-RP file,
-    # or coast_hg_path (COAST-HG, RP100 only, its shape used for every RP and SLR).
-    duration_correction:
-      enabled: false
-      alpha: 1.0
-      t_ref_h: 12.0
-      max_multiplier: 10.0
-      coast_hg_path: "{root}/inputs/COAST_HG/COAST-HG_RP100.nc"
-
-    # Correction C (event_volume.VolumeCap), after B; every model but the unconnected bathtub.
+    # Correction C (event_volume.VolumeCap); every model but the unconnected bathtub.
     # Each coast-connected flood patch holds at most the largest volume it stores at any time of
-    # the storm-tide hydrograph (B's hydrographs, peak at the nearest seed level): water enters
+    # the storm-tide hydrograph (of storm_tide_source, peak at the nearest seed level): water enters
     # where the sea is above the water inside and leaves where it is below, at a constant
     # velocity over the real ground of land, lake and river cells. Taken as the smallest over
     # rings 1..n_rings cells inland of the seeds. A patch holding more keeps only the cells that

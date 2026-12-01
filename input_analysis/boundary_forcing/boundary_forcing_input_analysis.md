@@ -220,23 +220,24 @@ HGRAPHER-RP in GCFM_UUdev):
   annual maxima of the same RP class (1.18-1.28 × MHWS by regime, test 7), applied to the FES MHWS.
 - **Window:** ±72 h, extended to ±120 h where the station's events outlast it (surge-dominated
   microtidal coasts).
-- **Surge shape:** the median normalised GTSM surge of the station's events of that RP class; for
-  RP >= 50, beyond the 46-year record, the shape of its largest events (RP 20-45), with only the
-  amplitude following the RP. The GTSM residual is smoothed by a 13-h running mean first, which
+- **Surge shape:** the median GTSM surge of the station's events of that RP class, its positive part
+  normalised and scaled, its negative part kept in metres; from RP100 on, beyond the 75-year record,
+  the shape of the two largest events, with only the amplitude following the RP. The GTSM residual is smoothed by a 13-h running mean first, which
   removes the tidal-period ripple of tide-surge interaction.
-- **Tropical cyclones:** the scaled surge part of TC-driven gauge events where a gauge lies within
-  50 km, otherwise a Gaussian of 8 h half width, until STORM-forced GTSM shapes are available
+- **Tropical cyclones:** the same construction, until STORM-forced GTSM shapes are available
   (test 10).
-- **Peak:** the surge is scaled so that tide + surge reaches the RP peak level (COAST-RP for now).
+- **Fallback:** a Gaussian of 8 h half width where the events hold no usable surge (0.3% of the
+  hydrographs).
+- **Peak:** the surge is scaled so that tide + surge reaches the RP level.
 
 **Acceptance test** (fig10, fig11; all 698 quality sites, RP 2-100). A tidal class and RP passes
 when T(0.25), T(0.5) and the next-day high water are all within ±15% of the gauges' own events of
-that RP window. On production's 1950-2024 record the generator passes 12 of 20 cases, the HGRAPHER
-port 0 of 20 and COAST-HG 0 of 4; its median deviation from the gauges is 13% for T(0.25) against
-54-57% for those two. The next-day high water is within 10% of the gauges everywhere except
-microtidal RP 25 (+20%). Still missed: T(0.25) at RP 2 in every class (15-31% too short), at RP 10
-and RP 100 on microtidal coasts (-20%) and at RP 100 above 4 m (-15%), and on microtidal coasts the
-levels between high waters (the observed surge tail is missing). Scaling to the gauges' own peaks
+that RP window. On production's 1950-2024 record the generator, scaled to COAST-RP, passes 14 of 20 cases, the HGRAPHER
+port 0 of 20 and COAST-HG 0 of 4; its median deviation from the gauges is 7% for T(0.25) against
+54-57% for those two. The production file itself, on its own levels, passes 15 of 20 (695 gauges). The
+next-day high water is within 10% of the gauges everywhere except on microtidal coasts at RP 25-100
+(+12 to +20%). Still missed: T(0.25) at RP 2 except on 2-4 m coasts (16-31% too short) and at RP 10
+on microtidal coasts (-20%), and on microtidal coasts the levels between high waters (the observed surge tail is missing). Scaling to the gauges' own peaks
 leaves the RP 2 deficit unchanged below 2 m tidal range, so it lies in the shape there. Rejected along
 the way: keeping the observed surge-tide phasing (no gain) and building the shape from mean limb
 durations as HGRAPHER does (narrower still).
@@ -360,7 +361,7 @@ below (`boundary_test/open_guesses.py`, stage names in brackets).
   (0.27 m against 0.10 m). GTSM-ERA5 alone (cyclones masked) is 0.16 m low at RP100 (MAE 0.32 m), r = 1.22 at the
   median gauge. Where fewer than 3 gauges lie within 500 km, r follows the gauges' power law in
   the GTSM RP10 skew surge (leave-one-out error 15% against 10% with neighbours).
-  Durations: T(0.25) / T(0.5) at RP2 -18% / -9% against the gauges' events, within their
+  Durations: T(0.25) / T(0.5) at RP2 -18% / -8% against the gauges' events, at RP100 -4% / -3%, within their
   event-to-event spread except on macrotidal coasts.
 
 ## Figures
@@ -390,7 +391,7 @@ below (`boundary_test/open_guesses.py`, stage names in brackets).
 | `fig21_tc_mask` | gauge scores at TC coasts for variants of the cyclone mask |
 | `fig22_fes_rule` | FES2022 / FES2014 MHWS against the gauges where the version rule fires or is grown |
 | `fig23_peak_offsets` | hydrographs whose maximum is off the centre high water: share, offset, excess |
-| `fig24_datum_terms` | MDT, 2020 offset and the change of the WL_scenarios level (product + offset against COAST-RP) |
+| `fig24_datum_terms` | MDT as added, 2020 offset and the product + offset against COAST-RP |
 | `fig25_long_record` | GPD shapes and RP1000 on 1950-2024 against 1979-2024; ERA5 before and after 1979 |
 | `fig26_pooled_shape` | shape stability and heavy shapes against the pooling radius; gauge scores of the variants |
 | `fig27_tide_correction` | FES tide amplitude against GESLA, uncorrected and gauge-corrected; MAE by radius |

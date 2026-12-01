@@ -97,8 +97,8 @@ LANDCOVER_COLORS = ("#D9C9A3", "#CDCB6E", "#C8963E", "#2E7D32")
 # simulation.flooding.volume_cap default; VOLUME_CAP_VELOCITY_M_S does NOT (that default,
 # 1.0 m/s, swamps this tiny 1 m/cell domain's whole storage in a single entry cell's inflow -
 # tried and found to cap nothing at all, at any n_rings). Tuned down here, for this domain only,
-# for a visible but moderate cap - most of the flooded patch survives, only its outermost,
-# highest-attenuated cells are trimmed - see build_volume_cap.
+# for a visible cap: 60 % of the patch's volume is kept and its most attenuated, shallow
+# inland cells dry (from 0.0015 m/s nothing is capped) - see build_volume_cap.
 VOLUME_CAP_VELOCITY_M_S = 0.0007
 VOLUME_CAP_N_RINGS = 6
 
@@ -205,7 +205,7 @@ def build_hydrograph() -> np.ndarray:
     """A synthetic single-peak 24h storm tide (m), peaking at SEED_LEVEL_M.
 
     Feeds event_volume.VolumeCap's storm-volume budget (run_base_variants); only its shape
-    relative to the peak matters there, as event_volume.DurationCorrection's hydrographs.
+    relative to the peak matters there.
     """
     t = np.arange(HYDROGRAPH_N_STEPS)
     peak = HYDROGRAPH_N_STEPS // 2

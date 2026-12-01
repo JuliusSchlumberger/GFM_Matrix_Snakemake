@@ -34,6 +34,8 @@ def _join(values) -> str | None:
     return None if values is None else " ".join(str(v) for v in values)
 
 
+# run_calibration_models.LastRoundTrace
+LAST_ROUND_FIELDS = ("n_cells", "n_land_cells", "depth_change_sum_m", "depth_change_max_m")
 SFINCS_LOG_FIELDS = {"Total time": "sfincs_s", "Average time step (s)": "sfincs_mean_dt_s"}
 
 
@@ -50,6 +52,13 @@ def sfincs_timing(log_path: Path) -> dict[str, float | None]:
     return out
 
 
+def last_round_change(per_outer: list[dict | None] | None) -> dict[str, float | None]:
+    """Return the last-round change of the stopped solve with the most changing cells, else None."""
+    stopped = [c for c in per_outer or [] if c]
+    worst = max(stopped, key=lambda c: c["n_cells"]) if stopped else {}
+    return {f"last_round_{k}": worst.get(k) for k in LAST_ROUND_FIELDS}
+
+
 def solver_rows(tile_id: str, runs: dict) -> list[dict]:
     """Return one row per run of a tile's model_runs.json."""
     rows = []
@@ -58,7 +67,7 @@ def solver_rows(tile_id: str, runs: dict) -> list[dict]:
         rounds = s.get("inner_rounds_per_outer")
         rows.append({
             "tile_id": tile_id, "run_key": key, "variant": run["variant"],
-            "parameter": run.get("parameter"), "alpha": run.get("alpha"),
+            "parameter": run.get("parameter"),
             "outer_iterations_used": s.get("outer_iterations_used"),
             "outer_converged": s.get("outer_converged"),
             "inner_rounds_per_outer": _join(rounds),
@@ -67,6 +76,7 @@ def solver_rows(tile_id: str, runs: dict) -> list[dict]:
             "all_inner_converged": all(s["inner_converged_per_outer"]) if rounds else None,
             "newly_blocked_per_outer": _join(s.get("newly_blocked_per_outer")),
             "last_blocking_outer": s.get("last_blocking_outer"),
+            **last_round_change(s.get("last_round_per_outer")),
             "solve_s": run.get("solve_s"), "runtime_s": run.get("runtime_s"),
         })
     return rows

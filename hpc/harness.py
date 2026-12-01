@@ -481,9 +481,10 @@ class Controller:
             self.release(tasks)
             self.update_steps(load_tasks(self.queue_dir))
             save_step_states(self.plan, self.states)
-            if not any(st["status"] == "running" for st in self.states.values()) and not self.start_ready_steps():
+            states = plan_states(self.plan, self.states)
+            if not any(st["status"] == "running" for st in states.values()) and not self.start_ready_steps():
                 print_status(self.plan)
-                blocked = {sid: st["status"] for sid, st in self.states.items()
+                blocked = {sid: st["status"] for sid, st in states.items()
                            if st["status"] in ("failed", "interrupted", "awaiting_decision")
                            and (not self.only or sid in self.only)}
                 if blocked:
@@ -508,6 +509,12 @@ def describe_job(task: Task) -> str:
                      *([task.error] if task.error else []), *([f"log {out}"] if out and task.real_id else [])])
 
 
+def plan_states(plan: dict, states: dict) -> dict[str, dict]:
+    """Return the states of the plan's steps; steps.json also keeps steps removed from the plan."""
+    ids = {s["id"] for s in plan["steps"]}
+    return {sid: st for sid, st in states.items() if sid in ids}
+
+
 def waiting_on(plan: dict, states: dict, blocked: set[str]) -> list[str]:
     """Return the pending steps that wait, directly or not, on a `blocked` step."""
     out: list[str] = []
@@ -528,7 +535,7 @@ def dependants(plan: dict, step: str) -> list[str]:
 
 def retry(plan: dict, step: str | None) -> None:
     """Request a rerun of `step`, or of every failed or interrupted step."""
-    states = load_step_states(plan)
+    states = plan_states(plan, load_step_states(plan))
     if step is not None and step not in states:
         raise SystemExit(f"unknown or never-started step {step!r}")
     steps = [step] if step else [sid for sid, st in states.items() if st["status"] in ("failed", "interrupted")]

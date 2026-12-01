@@ -4,19 +4,17 @@
 # Idempotent: each step is skipped when its output exists. A failure appends to
 # outputs/calibration_run.failed (cleared on success) and exits 0 so the job's tile loop continues.
 # calibration_run.done skips the tile; calibration_run.step holds the running step.
-# CAL_PHASE (sweep | duration, default sweep) picks run_calibration_models.py's phase.
 # SFINCS_BOUNDARY_MODE coast (default): forced SFINCS_COAST_OFFSET_CELLS (default 3) cells seaward of
 # the eikonal's coastline with its seed levels (findings_coast_boundary.md); line: along the station
 # boundary line.
 # Site values come from the exports of the stage-2 job header (generate_calibration_jobs.py).
-# Usage: BASE_DIR_NAME=calibration_roughness_SFINCS [SFINCS_THREADS=4] CAL_PHASE=sweep bash run_final_tile.sh <tile_id>
+# Usage: BASE_DIR_NAME=calibration_roughness_SFINCS [SFINCS_THREADS=4] bash run_final_tile.sh <tile_id>
 set -uo pipefail
 unset PROJ_LIB PROJ_DATA GDAL_DATA
 
 TILE_ID="${1:?usage: run_final_tile.sh <tile_id>}"
 BASE_DIR_NAME="${BASE_DIR_NAME:-calibration_roughness_SFINCS}"
 SFINCS_THREADS="${SFINCS_THREADS:-${SLURM_CPUS_PER_TASK:-4}}"
-CAL_PHASE="${CAL_PHASE:-sweep}"
 BOUNDARY_MODE="${SFINCS_BOUNDARY_MODE:-coast}"
 COAST_OFFSET_CELLS="${SFINCS_COAST_OFFSET_CELLS:-3}"
 case "$BOUNDARY_MODE" in coast|line) ;; *) echo "run_final_tile.sh: SFINCS_BOUNDARY_MODE must be coast or line" >&2; exit 1;; esac
@@ -104,9 +102,9 @@ if [ ! -f "$SM/sfincs.inp" ] || [ ! -f "$SM/subgrid/dep_subgrid.tif" ]; then
 fi
 
 # Each run is skipped when its raster exists.
-step "models_$CAL_PHASE"
+step "models"
 "$GFM_PY" run_calibration_models.py --tile-id "$TILE_ID" --config "$CONFIG" --base-dir-name "$BASE_DIR_NAME" \
-  --phase "$CAL_PHASE" || fail "run_calibration_models.py --phase $CAL_PHASE failed"
+  || fail "run_calibration_models.py failed"
 
 if [ ! -f "$SM/sfincs_map.nc" ]; then
   step "sfincs_run"

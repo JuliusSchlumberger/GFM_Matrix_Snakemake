@@ -2,9 +2,8 @@
 
 Tiles come from select_study_candidate_tiles.py's candidate_tiles.txt. Each tile is solved by
 production's own path (eikonal_runner.solve_wave0_tile: inputs, seeds, two-component static level,
-duration correction B, block sweeps) with obstacle coupling off and up to MAX_ROUNDS_CEILING
-rounds; the solver stops once a round's max change <= --epsilon. With correction B production
-solves twice (solve_pass "first", then "duration" with the corrected friction); both are traced.
+block sweeps) with obstacle coupling off and up to MAX_ROUNDS_CEILING
+rounds; the solver stops once a round's max change <= --epsilon.
 A tile dry at the first sweep is logged DRY and stopped (the candidate pool is over-provisioned).
 Writes one CSV per tile with per-sweep depth-change metrics.
 
@@ -72,14 +71,14 @@ def _depth_change_metrics(depth_prev: np.ndarray, depth_curr: np.ndarray, n_cell
 
 
 class SweepTrace(SolveTrace):
-    """Record one row per sweep of every solve pass."""
+    """Record one row per sweep."""
 
     def __init__(self, tile_id: int):
         self.tile_id = tile_id
         self.rows: list[dict] = []
 
-    def solve_started(self, solve_pass, outer, depth_of) -> None:
-        self.solve_pass, self.depth_of = solve_pass, depth_of
+    def solve_started(self, outer, depth_of) -> None:
+        self.depth_of = depth_of
         self.sweep_count, self.prev_depth, self.t0 = 0, None, time.perf_counter()
 
     def sweep(self, t, change) -> None:
@@ -88,9 +87,9 @@ class SweepTrace(SolveTrace):
         if self.prev_depth is None:
             self.prev_depth = np.zeros_like(depth)  # implicit all-dry "sweep 0"
         n_inundated = int((depth > 0).sum())
-        if self.solve_pass == "first" and self.sweep_count == 1 and n_inundated == 0:
+        if self.sweep_count == 1 and n_inundated == 0:
             raise DryTile
-        row = {"tile": self.tile_id, "solve_pass": self.solve_pass, "n_cells": depth.size,
+        row = {"tile": self.tile_id, "n_cells": depth.size,
                "sweep_count": self.sweep_count, "cum_time_s": round(time.perf_counter() - self.t0, 3),
                "sweep_max_change_raw": round(float(change), 8), "n_inundated": n_inundated,
                "depth_mean": round(float(depth[depth > 0].mean()), 4) if n_inundated else 0.0,
@@ -101,7 +100,7 @@ class SweepTrace(SolveTrace):
 
 
 def run_tile_sweep_trace(config: dict, tile_id: int, overrides: dict, epsilon: float) -> tuple[list[dict], bool, bool]:
-    """Trace one tile's production solve; return (rows, is_wet, round_converged of the last pass)."""
+    """Trace one tile's production solve; return (rows, is_wet, round_converged)."""
     trace = SweepTrace(tile_id)
     try:
         solve_wave0_tile(config, tile_id, RETURN_PERIOD, WATERLEVEL_NAME, _REPO_ROOT, trace=trace,
@@ -109,13 +108,12 @@ def run_tile_sweep_trace(config: dict, tile_id: int, overrides: dict, epsilon: f
                          **overrides)
     except DryTile:
         return trace.rows, False, False
-    last = [r for r in trace.rows if r["solve_pass"] == trace.rows[-1]["solve_pass"]]
-    converged = max(r["sweep_max_change_raw"] for r in last[-SWEEPS_PER_ROUND:]) <= epsilon
+    converged = max(r["sweep_max_change_raw"] for r in trace.rows[-SWEEPS_PER_ROUND:]) <= epsilon
     return trace.rows, True, converged
 
 
 FIELDNAMES = [
-    "tile", "solve_pass", "n_cells", "sweep_count", "cum_time_s", "sweep_max_change_raw", "n_inundated",
+    "tile", "n_cells", "sweep_count", "cum_time_s", "sweep_max_change_raw", "n_inundated",
     "depth_mean", "depth_sum", "depth_max", "max_depth_change_abs", "median_depth_change_abs",
     "mean_depth_change_abs", "n_newly_flooded", "n_cells_changed", "pct_cells_changed", "status",
 ]
@@ -168,7 +166,7 @@ def main() -> None:
             try:
                 tile_rows, is_wet, round_converged = run_tile_sweep_trace(cfg, tile_id, overrides, args.epsilon)
                 for row in tile_rows:
-                    print(f"  {row['solve_pass']:>8} sweeps={row['sweep_count']:3d}  cum_time={row['cum_time_s']}s  "
+                    print(f"  sweeps={row['sweep_count']:3d}  cum_time={row['cum_time_s']}s  "
                           f"n_inundated={row['n_inundated']:,}  depth_sum={row['depth_sum']}  "
                           f"max_change={row['max_depth_change_abs']}  "
                           f"n_newly_flooded={row['n_newly_flooded']:,}  "
@@ -177,10 +175,10 @@ def main() -> None:
                     f.flush()
                 if is_wet:
                     wet_tiles.append(tile_id)
-                    n_rounds = sum(r["solve_pass"] == tile_rows[-1]["solve_pass"] for r in tile_rows) // SWEEPS_PER_ROUND
+                    n_rounds = len(tile_rows) // SWEEPS_PER_ROUND
                     conv_label = f"round-converged at round {n_rounds}" if round_converged else \
                         f"did NOT converge within {MAX_ROUNDS_CEILING} rounds"
-                    print(f"  SUMMARY: wet, last pass {conv_label} ({len(wet_tiles)}/{n_tiles_wanted} selected so far)",
+                    print(f"  SUMMARY: wet, {conv_label} ({len(wet_tiles)}/{n_tiles_wanted} selected so far)",
                           flush=True)
                 else:
                     print("  SUMMARY: DRY at sweep 1 - excluded", flush=True)

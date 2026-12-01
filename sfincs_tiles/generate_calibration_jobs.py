@@ -5,17 +5,17 @@ bridge job (afterany) that selects tiles and runs `stage2 --submit`.
 --boundary-mode (coast | line) is the SFINCS boundary of run_final_tile.sh; it also sets which
 tiles are eligible (coast: every screened tile; line: a suitable line and a passed pre-flight).
 stage2: spreads unfinished tiles over jobs, longest processing time first, plus the post jobs
-(afterany): --post-shards jobs for the tile drivers and the dedup, then the raw and the dedup
+(afterany): --post-shards jobs for the tile drivers and the dedup, then the raw and after it the dedup
 analysis (variant_selection.json, figures) as two jobs.
-post: the post jobs of a phase alone (--no-dedup: reuse the existing dedup results; --rescore:
+post: the post jobs alone (--no-dedup: reuse the existing dedup results; --rescore:
 rewrite the raw calibration results from the rasters first).
-rerun: resets a finished calibration's tiles in place (`--part models`: one phase of the flood-model
-runs; `--part sfincs`: forcing, SFINCS model build and run, then the sweep) and writes stage 2.
+rerun: resets a finished calibration's tiles in place (`--part models`: the flood-model
+runs; `--part sfincs`: forcing, SFINCS model build and run, then the flood-model runs) and writes stage 2.
 
 Usage (normally through hpc/gfm_hpc.py sfincs ...):
     python generate_calibration_jobs.py stage1 [--submit]
     python generate_calibration_jobs.py stage2 --submit   # what the bridge job runs
-    python generate_calibration_jobs.py rerun --part models --phase duration [--reset-runs] [--dry-run] [--submit]
+    python generate_calibration_jobs.py rerun --part models [--reset-runs] [--dry-run] [--submit]
 
 Job resources: the sfincs_* profiles of config_hpc.yml (--profile-set to override).
 """
@@ -34,9 +34,9 @@ sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "src"))
 from gfm_config import read_root  # noqa: E402
 
-# Eikonal solves per tile, in units of the 10-solve sweep of eikonal_min_per_mcell, by phase
-# (run_calibration_models.phase_runs; a duration run solves twice, bathtubs ~free).
-RUN_LOAD = {"sweep": 1.8, "duration": 2.0}
+# Eikonal solves per tile, in units of the 10 solves of eikonal_min_per_mcell
+# (run_calibration_models.calibration_runs; capped twins and bathtubs ~free).
+RUN_LOAD = 1.8
 DONE_MARKER = "calibration_run.done"
 TILE_MARKERS = ("calibration_run.done", "calibration_run.failed", "calibration_run.step")
 FALLBACK_MCELLS = 2.0  # tile without a pre-flight record
@@ -130,16 +130,16 @@ def cmd_stage1(args) -> str:
     return submit
 
 
-def _add_post_job(chain, linux_config: dict, base_dir_name: str, dedup_dir_name: str, phase: str,
+def _add_post_job(chain, linux_config: dict, base_dir_name: str, dedup_dir_name: str,
                   after: list[str], dedup: bool = True, n_shards: int = POST_SHARDS,
                   rescore: bool = False) -> list[str]:
-    """Add a phase's post jobs; return their names.
+    """Add the post jobs; return their names.
 
     n_shards jobs each compute their share of the tile drivers and (with `dedup`) of the dedup
-    results. Then, both after all shards, one job writes the progress report and the raw
-    analysis (variant_selection.json, figures; it merges the driver parts) and one the dedup
-    analysis, which stops when a dedup shard did not finish. `dedup` False reuses the existing
-    dedup results. `rescore` first rewrites every tile's raw calibration result from its
+    results. Then, after all shards, one job writes the progress report and the raw analysis
+    (variant_selection.json, figures; it merges the driver parts) and, after it, one the dedup
+    analysis, which reads the raw one's solver and driver tables and stops when a dedup shard
+    did not finish. `dedup` False reuses the existing dedup results. `rescore` first rewrites every tile's raw calibration result from its
     rasters (each shard its share).
     """
     root = linux_config["paths"]["root"]
@@ -147,7 +147,7 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, dedup_dir_name:
     cd = f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1'
     shards = []
     for k in range(n_shards):
-        spec, name = f"{k}/{n_shards}", f"cal_post_{phase}_shard{k}"
+        spec, name = f"{k}/{n_shards}", f"cal_post_sweep_shard{k}"
         chain.add(name, "sfincs_post", [
             cd,
             *([f'"$SFINCS_PY" compute_calibration_result.py --config {cfg} --base-dir-name {base_dir_name} '
@@ -155,15 +155,15 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, dedup_dir_name:
             f'"$GFM_PY" compute_tile_drivers.py --config {cfg} --base-dir-name {base_dir_name} --shard {spec}',
             *([f'"$SFINCS_PY" compute_calibration_result_dedup.py --config {cfg} --base-dir-name {base_dir_name} '
                f"--out-dir-name {dedup_dir_name} --shard {spec} || exit 1"] if dedup else []),
-        ], after=after, filename=f"post_{phase}_shard{k}.sbatch", errexit=False)
+        ], after=after, filename=f"post_sweep_shard{k}.sbatch", errexit=False)
         shards.append(name)
-    raw = f"cal_post_{phase}"
+    raw = "cal_post_sweep"
     chain.add(raw, "sfincs_post", [
         cd,
         f'"$GFM_PY" check_calibration_progress.py --config {cfg} --base-dir-name {base_dir_name}',
         f'"$GFM_PY" run_calibration_sweep_analysis.py --config {cfg} --base-dir-name {base_dir_name}',
-    ], after=shards, filename=f"post_models_{phase}.sbatch", errexit=False)
-    deduped = f"cal_post_{phase}_dedup"
+    ], after=shards, filename="post_models_sweep.sbatch", errexit=False)
+    deduped = "cal_post_sweep_dedup"
     guard = [
         f'n_ok=$(ls {root}/{dedup_dir_name}/dedup_shard_*of{n_shards}.ok 2>/dev/null | wc -l)',
         f'[ "$n_ok" -eq {n_shards} ] || {{ echo "dedup incomplete: $n_ok of {n_shards} shard(s) finished"; exit 1; }}',
@@ -172,7 +172,7 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, dedup_dir_name:
         cd, *guard,
         f'"$GFM_PY" run_calibration_sweep_analysis.py --config {cfg} --base-dir-name {dedup_dir_name} '
         f"--raster-base-dir-name {base_dir_name}",
-    ], after=shards, filename=f"post_models_{phase}_dedup.sbatch", errexit=False)
+    ], after=[*shards, raw], filename="post_models_sweep_dedup.sbatch", errexit=False)
     return [*shards, raw, deduped]
 
 
@@ -180,7 +180,7 @@ def cmd_stage2(args) -> str | None:
     """Write the stage-2 jobs for unfinished tiles (+ post job); return the submit script's Linux path.
 
     Per-tile minutes = overhead_min + active Mcells (pre-flight) x
-    (sfincs_min_per_mcell + eikonal_min_per_mcell x RUN_LOAD[phase]). None when every tile is done.
+    (sfincs_min_per_mcell + eikonal_min_per_mcell x RUN_LOAD). None when every tile is done.
     """
     from hpc_common import lpt_pack
 
@@ -195,7 +195,7 @@ def cmd_stage2(args) -> str | None:
         pf = base / "boundary_lines" / "preflight" / f"{tid}.json"
         mcells = json.loads(pf.read_text()).get("n_active", 0) / 1e6 if pf.exists() else FALLBACK_MCELLS
         est[tid] = args.overhead_min + mcells * (args.sfincs_min_per_mcell
-                                                 + args.eikonal_min_per_mcell * RUN_LOAD[args.phase])
+                                                 + args.eikonal_min_per_mcell * RUN_LOAD)
     if not est:
         print(f"Nothing to do: {n_done} tile(s) already done.")
         return None
@@ -221,17 +221,17 @@ def cmd_stage2(args) -> str | None:
             f"# {len(tids)} tile(s), estimated {load / 60:.1f} h (generate_calibration_jobs.py stage2)",
             "while read -r TILE; do",
             '  [ -n "$TILE" ] || continue',
-            f"  BASE_DIR_NAME={args.base_dir_name} CAL_PHASE={args.phase} SFINCS_BOUNDARY_MODE={args.boundary_mode} "
+            f"  BASE_DIR_NAME={args.base_dir_name} SFINCS_BOUNDARY_MODE={args.boundary_mode} "
             f'bash {linux_config["paths"]["code_root"]}/sfincs_tiles/run_final_tile.sh "$TILE" </dev/null',
             f"done < {lout}/tiles_{j:03d}.txt",
         ], filename=f"final_{j:03d}.sbatch", resources={"time": _slurm_hours(hours)}, errexit=False,
             env="sfincs", exports=exports)
     if args.post:
-        _add_post_job(chain, linux_config, args.base_dir_name, args.dedup_dir_name, args.phase, chain.names(),
+        _add_post_job(chain, linux_config, args.base_dir_name, args.dedup_dir_name, chain.names(),
                       n_shards=args.post_shards)
     submit = chain.write_submit("submit_all.sh")
     loads.sort()
-    print(f"{len(est)} tile(s) to run ({n_done} already done) over {len(loads)} job(s), phase {args.phase}")
+    print(f"{len(est)} tile(s) to run ({n_done} already done) over {len(loads)} job(s)")
     print(f"estimated hours per job: {loads[0] / 60:.1f}-{loads[-1] / 60:.1f} (x{args.time_margin:g} margin for "
           f"--time; total {sum(loads) / 60:.0f} h)")
     if args.submit:
@@ -240,14 +240,14 @@ def cmd_stage2(args) -> str | None:
 
 
 def cmd_post(args) -> str:
-    """Write the post job of `--phase` alone and its submit script."""
+    """Write the post jobs alone and its submit script."""
     linux_config = _hpc_view(args.config, args.profile_set)
     base = read_root(Path(args.config)) / args.base_dir_name
     lout = f"{linux_config['paths']['root']}/{args.base_dir_name}/hpc_jobs_stage2"
     chain = _chain(linux_config, base / "hpc_jobs_stage2", lout)
-    _add_post_job(chain, linux_config, args.base_dir_name, args.dedup_dir_name, args.phase, [], dedup=args.dedup,
+    _add_post_job(chain, linux_config, args.base_dir_name, args.dedup_dir_name, [], dedup=args.dedup,
                   n_shards=args.post_shards, rescore=args.rescore)
-    submit = chain.write_submit(f"submit_post_{args.phase}.sh")
+    submit = chain.write_submit("submit_post_sweep.sh")
     if args.submit:
         _submit(submit)
     return submit
@@ -287,7 +287,7 @@ def cmd_rerun(args) -> str | None:
 
     The rerun takes its settings (solver caps, rates) from `--config` as it stands now: it rewrites
     the calibration's resolved_config.yml. Guards: tile_ids.txt exists; the checkout has the code
-    the part needs; a non-sweep phase needs the sweep's variant_selection.json. `--dry-run` only
+    the part needs. `--dry-run` only
     reports what would be reset.
     """
     root = read_root(Path(args.config))
@@ -295,23 +295,18 @@ def cmd_rerun(args) -> str | None:
     if not (base / "tile_ids.txt").exists():
         raise SystemExit(f"no {base / 'tile_ids.txt'}")
     if args.part == "models":
-        if "def phase_runs" not in (_HERE / "run_calibration_models.py").read_text(encoding="utf-8"):
-            raise SystemExit(f"{_HERE / 'run_calibration_models.py'} has no phase_runs - sync the code first")
-        selection = root / args.dedup_dir_name / "variant_selection.json"
-        if args.phase != "sweep" and not selection.exists():
-            raise SystemExit(f"--phase {args.phase} needs {selection} - run the sweep phase and its post job first")
+        if "def calibration_runs" not in (_HERE / "run_calibration_models.py").read_text(encoding="utf-8"):
+            raise SystemExit(f"{_HERE / 'run_calibration_models.py'} has no calibration_runs - sync the code first")
     else:
         if not (_HERE / "connected_forcing.py").exists():
             raise SystemExit(f"{_HERE / 'connected_forcing.py'} missing - sync the code first")
         if "--coast-offset-cells" not in (_HERE / "run_final_tile.sh").read_text(encoding="utf-8"):
             raise SystemExit(f"{_HERE / 'run_final_tile.sh'} has no coast boundary - sync the code first")
-        if args.phase != "sweep":
-            raise SystemExit("--part sfincs reruns the sweep phase; run --part models for other phases")
 
     counts = reset_tiles(base, args.part, args.reset_runs, args.dry_run)
     if not args.dry_run:
         _write_resolved_config(Path(args.config), base, args.profile_set)
-    what = f"{counts['tiles']} tile(s) for phase {args.phase}"
+    what = f"{counts['tiles']} tile(s)"
     if args.reset_runs:
         what += f", {counts['rasters']} model raster(s)"
     if args.dry_run:
@@ -356,8 +351,6 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
         parser.add_argument("--n-tiles", type=int, default=1500)
         parser.add_argument("--stage1-hours", type=int, default=24)
         return
-    parser.add_argument("--phase", choices=["sweep", "duration"], default="sweep",
-                        help="run_calibration_models.py phase (CAL_PHASE of run_final_tile.sh)")
     parser.add_argument("--dedup-dir-name", default=None, help="post job: default <base-dir-name>_dedup")
     parser.add_argument("--post-shards", type=int, default=POST_SHARDS,
                         help="post jobs splitting the tile drivers and the dedup (each a sfincs_post job)")

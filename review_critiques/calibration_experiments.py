@@ -1,7 +1,7 @@
 """Score eikonal variants against the existing SFINCS RP100 calibration results, per tile.
 
 Variants: land-cover-indexed rate (fsf sweep), uniform attenuation (critique 2), basin volume
-cap A and duration-scaled friction B (critique 3). Solves on SFINCS's 30 m subgrid with the
+cap A (critique 3). Solves on SFINCS's 30 m subgrid with the
 production solver settings, scored as compute_calibration_result (land & SFINCS-active,
 wet > 0.10 m). Reads the calibration tiles read-only; appends records to --out-dir/results.jsonl.
 
@@ -29,13 +29,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
 import run_calibration_models as rcm  # noqa: E402
-from event_volume import (  # noqa: E402
-    DurationCorrection,
-    basin_volume_cap,
-    duration_friction_multiplier,
-    load_coast_hg,
-    spill_level,
-)
+from event_volume import basin_volume_cap, spill_level  # noqa: E402
 from flood_agreement import WET_THRESHOLD_M, confusion_counts  # noqa: E402
 from flood_model import effective_dem, flood_depth_dense, prune_to_coast_connected  # noqa: E402
 from sfincs_grid import active_on_subgrid  # noqa: E402
@@ -48,12 +42,6 @@ DATA_ROOT = read_root(Path(__file__).resolve().parents[1] / "snakemake_workflow"
 BASE = DATA_ROOT / "calibration_roughness_SFINCS"
 LU_FSF = [6.0, 9.0, 12.0, 15.0, 18.0]
 UNIFORM_M_PER_KM = [0.1, 0.15, 0.2, 0.3, 0.45, 0.6]
-B_FSF = [9.0, 12.0]
-B_ALPHA = [0.5, 1.0]
-B_T_REF_S = 12 * 3600.0
-EXT_B_FSF = [6.0, 7.5]
-EXT_T_REF_H = [6.0, 24.0]
-EXT_B_UNIFORM_M_PER_KM = [0.1, 0.15]
 SOLVER = dict(ocean_code=1, river_code=3, obstacle_coupling=True, max_outer_iterations=4,
               outer_convergence_pct=0.01, max_rounds=40, waterlevel_epsilon_m=0.03)
 MAP_TILES_DOWNSAMPLE = 3
@@ -115,9 +103,6 @@ def run_tile(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]:
     def hydro_cell(r, c):
         return t["series"][int(t["point_tree"].query([r, c])[1])]
 
-    def hydro_cells(rows, cols):
-        return t["series"], t["point_tree"].query(np.column_stack([rows, cols]))[1]
-
     land = t["score"]
     records = []
     maps = {"sfincs": t["sfincs"]}
@@ -139,13 +124,6 @@ def run_tile(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]:
             with open(Path(out_dir) / "basins.jsonl", "a", encoding="utf-8") as f:
                 for b in basins:
                     f.write(json.dumps({"tile_id": tile_id, **b}) + "\n")
-        if fsf in B_FSF:
-            for alpha in B_ALPHA:
-                mult = duration_friction_multiplier(base, t["dem"], fill, hydro_cells, t["dt_s"], B_T_REF_S, alpha)
-                b_depth = solve(t, t["friction"] * fsf * mult)
-                add(f"B_duration_a{alpha:g}", fsf, b_depth)
-                if fsf == 12.0 and alpha == 1.0:
-                    maps["B_fsf12_a1"] = b_depth
     for rate in UNIFORM_M_PER_KM:
         depth = solve(t, np.full(t["dem"].shape, rate * t["cell_m"] / 1000))
         add("uniform", rate, depth)
@@ -161,153 +139,49 @@ def run_tile(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]:
     return records
 
 
-def run_tile_extended(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]:
-    """Second stage: B at lower fsf, T_ref sensitivity, and B on uniform friction."""
-    t0 = time.perf_counter()
-    t = load_tile(tile_id)
-    if t["seeds"] is None:
-        return [{"tile_id": tile_id, "variant": "no_seeds"}]
-    sources = np.zeros(t["dem"].shape, dtype=bool)
-    sources[t["seeds"][0], t["seeds"][1]] = True
-    fill = spill_level(t["dem"], sources | (t["mask"] == rcm.OCEAN_CODE))
-
-    def hydro_cells(rows, cols):
-        return t["series"], t["point_tree"].query(np.column_stack([rows, cols]))[1]
-
-    records = []
-
-    def add(variant: str, param: float, depth: np.ndarray) -> None:
-        records.append({"tile_id": tile_id, "variant": variant, "param": param, **score(t, depth)})
-
-    def with_b(friction: np.ndarray, alpha: float, t_ref_s: float = B_T_REF_S) -> np.ndarray:
-        base = solve(t, friction)
-        mult = duration_friction_multiplier(base, t["dem"], fill, hydro_cells, t["dt_s"], t_ref_s, alpha)
-        return base, solve(t, friction * mult)
-
-    for fsf in EXT_B_FSF:
-        for alpha in B_ALPHA:
-            base, b_depth = with_b(t["friction"] * fsf, alpha)
-            add(f"B_duration_a{alpha:g}", fsf, b_depth)
-        if fsf not in LU_FSF:
-            add("landcover", fsf, base)
-    for t_ref_h in EXT_T_REF_H:
-        _, b_depth = with_b(t["friction"] * 9.0, 0.5, t_ref_h * 3600.0)
-        add(f"B_duration_a0.5_tref{t_ref_h:g}h", 9.0, b_depth)
-    for rate in EXT_B_UNIFORM_M_PER_KM:
-        for alpha in B_ALPHA:
-            _, b_depth = with_b(np.full(t["dem"].shape, rate * t["cell_m"] / 1000), alpha)
-            add(f"B_uniform_a{alpha:g}", rate, b_depth)
-    for r in records:
-        r["elapsed_s_tile"] = round(time.perf_counter() - t0, 1)
-    return records
-
-
 def run_tile_validation(tile_id: str, out_dir: str, save_maps: bool, configs: list | None = None) -> list[dict]:
     """Out-of-sample stage: the candidate configurations (VALIDATION_CONFIGS) on fresh tiles."""
     t0 = time.perf_counter()
     t = load_tile(tile_id)
     if t["seeds"] is None:
         return [{"tile_id": tile_id, "variant": "no_seeds"}]
-    sources = np.zeros(t["dem"].shape, dtype=bool)
-    sources[t["seeds"][0], t["seeds"][1]] = True
-    fill = spill_level(t["dem"], sources | (t["mask"] == rcm.OCEAN_CODE))
-
-    def hydro_cells(rows, cols):
-        return t["series"], t["point_tree"].query(np.column_stack([rows, cols]))[1]
-
     records = []
-    base_depths = {}
-    for variant, param, alpha in VALIDATION_CONFIGS if configs is None else configs:
-        is_uniform = variant.startswith("uniform") or variant.startswith("B_uniform")
-        if is_uniform:
+    for variant, param in VALIDATION_CONFIGS if configs is None else configs:
+        if variant == "uniform":
             friction = np.full(t["dem"].shape, param * t["cell_m"] / 1000)
         else:
             friction = t["friction"] * param
-        if (is_uniform, param) not in base_depths:
-            base_depths[(is_uniform, param)] = solve(t, friction)
-        depth = base_depths[(is_uniform, param)]
-        if alpha is not None:
-            mult = duration_friction_multiplier(depth, t["dem"], fill, hydro_cells, t["dt_s"], B_T_REF_S, alpha)
-            depth = solve(t, friction * mult)
-        records.append({"tile_id": tile_id, "variant": variant, "param": param, **score(t, depth),
+        records.append({"tile_id": tile_id, "variant": variant, "param": param, **score(t, solve(t, friction)),
                         "elapsed_s_tile": round(time.perf_counter() - t0, 1)})
     return records
 
 
-def run_tile_maps(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]:
-    """Map stage: depth maps and B friction multipliers of the best configurations."""
-    t0 = time.perf_counter()
-    t = load_tile(tile_id)
-    if t["seeds"] is None:
-        return [{"tile_id": tile_id, "variant": "no_seeds"}]
-    sources = np.zeros(t["dem"].shape, dtype=bool)
-    sources[t["seeds"][0], t["seeds"][1]] = True
-    fill = spill_level(t["dem"], sources | (t["mask"] == rcm.OCEAN_CODE))
-
-    def hydro_cells(rows, cols):
-        return t["series"], t["point_tree"].query(np.column_stack([rows, cols]))[1]
-
-    uniform = np.full(t["dem"].shape, 0.1 * t["cell_m"] / 1000)
-    maps = {"sfincs": t["sfincs"], "landcover_fsf12": solve(t, t["friction"] * 12.0)}
-    for key, friction in [("lc_fsf9", t["friction"] * 9.0), ("uniform_0.1", uniform)]:
-        base = solve(t, friction)
-        mult = duration_friction_multiplier(base, t["dem"], fill, hydro_cells, t["dt_s"], B_T_REF_S, 0.5)
-        maps[key], maps[f"mult_{key}"], maps[f"B_{key}_a0.5"] = base, mult, solve(t, friction * mult)
-    k = MAP_TILES_DOWNSAMPLE
-    np.savez_compressed(Path(out_dir) / "maps_final" / f"{tile_id}.npz",
-                        dem=t["dem"][::k, ::k], score=t["score"][::k, ::k], fill=fill[::k, ::k],
-                        **{n: a[::k, ::k].astype(np.float16) for n, a in maps.items()})
-    return [{"tile_id": tile_id, "variant": "maps", "elapsed_s_tile": round(time.perf_counter() - t0, 1)}]
-
-
-# (variant, fsf or m/km, B alpha or None), chosen from the main and extended stages.
+# (variant, fsf or m/km), chosen from the main stage.
 VALIDATION_CONFIGS = [
-    ("landcover", 9.0, None),
-    ("landcover", 12.0, None),
-    ("uniform", 0.1, None),
-    ("uniform", 0.15, None),
-    ("B_duration_a0.5", 9.0, 0.5),
-    ("B_duration_a1", 7.5, 1.0),
-    ("B_uniform_a0.5", 0.1, 0.5),
-    ("B_uniform_a1", 0.1, 1.0),
+    ("landcover", 9.0),
+    ("landcover", 12.0),
+    ("uniform", 0.1),
+    ("uniform", 0.15),
 ]
 
-# Representative comparison: land-cover vs uniform, with and without B (alpha 1), on
-# REPRESENTATIVE_N random tiles, through the production DurationCorrection (COAST-HG station
-# nearest to each cell, effective DEM) rather than the per-tile SFINCS forcing points.
+# Representative comparison: land-cover vs uniform on REPRESENTATIVE_N random tiles.
 REPRESENTATIVE_N = 500
 REP_LU_FSF = [6.0, 7.5, 9.0, 12.0]
 REP_UNIFORM_M_PER_KM = [0.075, 0.1, 0.125]
-REP_ALPHA = 1.0
-COAST_HG_NC = DATA_ROOT / "inputs" / "COAST_HG" / "COAST-HG_RP100.nc"
 
 
 def run_tile_representative(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]:
-    """Representative stage: production B on land-cover and uniform friction."""
+    """Representative stage: land-cover and uniform friction."""
     t0 = time.perf_counter()
     t = load_tile(tile_id)
     if t["seeds"] is None:
         return [{"tile_id": tile_id, "variant": "no_seeds"}]
     shape = t["dem"].shape
-    to_lonlat = Transformer.from_crs(t["crs"], "EPSG:4326", always_xy=True)
-    xs, ys = to_lonlat.transform(*[np.array(v) for v in rasterio.transform.xy(
-        t["transform"], [0, 0, shape[0] - 1, shape[0] - 1], [0, shape[1] - 1, 0, shape[1] - 1])])
-    lonlat, series, dt_s = load_coast_hg(COAST_HG_NC, (min(xs), min(ys), max(xs), max(ys)))
-    correction = DurationCorrection(lonlat, series, dt_s, B_T_REF_S, REP_ALPHA, crs=t["crs"])
-    sources = t["mask"] == rcm.OCEAN_CODE
-    sources[t["seeds"][0], t["seeds"][1]] = True
-    dem_eff = effective_dem(t["dem"], t["mask"])
-
     records = []
     runs = [("landcover", fsf, t["friction"] * fsf) for fsf in REP_LU_FSF]
     runs += [("uniform", rate, np.full(shape, rate * t["cell_m"] / 1000)) for rate in REP_UNIFORM_M_PER_KM]
     for variant, param, friction in runs:
-        base = solve(t, friction)
-        mult = correction.multiplier(base, dem_eff, sources, t["transform"])
-        corrected = solve(t, friction * mult)
-        for name, depth in [(variant, base), (f"B{REP_ALPHA:g}_{variant}", corrected)]:
-            records.append({"tile_id": tile_id, "variant": name, "param": param, **score(t, depth),
-                            "n_coast_hg": len(lonlat)})
+        records.append({"tile_id": tile_id, "variant": variant, "param": param, **score(t, solve(t, friction))})
     for r in records:
         r["elapsed_s_tile"] = round(time.perf_counter() - t0, 1)
     return records
@@ -354,26 +228,19 @@ def run_tile_distance(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]
     return records
 
 
-# Brackets the uniform-rate optimum with and without B on the fitting sample.
-BRACKET_CONFIGS = [
-    ("uniform", 0.125, None),
-    ("B_uniform_a0.5", 0.075, 0.5),
-    ("B_uniform_a0.5", 0.125, 0.5),
-    ("B_uniform_a1", 0.075, 1.0),
-    ("B_uniform_a1", 0.125, 1.0),
-]
+# Brackets the uniform-rate optimum on the fitting sample.
+BRACKET_CONFIGS = [("uniform", 0.125)]
 
 
 def run_tile_bracket(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]:
     return run_tile_validation(tile_id, out_dir, save_maps, BRACKET_CONFIGS)
 
 
-STAGES = {"main": (run_tile, "results.jsonl"), "extended": (run_tile_extended, "results_extended.jsonl"),
+STAGES = {"main": (run_tile, "results.jsonl"),
           "bracket": (run_tile_bracket, "results_bracket.jsonl"),
           "representative": (run_tile_representative, "representative/results.jsonl"),
           "distance": (run_tile_distance, "representative/results_distance.jsonl"),
-          "validation": (run_tile_validation, "results_validation.jsonl"),
-          "maps": (run_tile_maps, "maps_final_log.jsonl")}
+          "validation": (run_tile_validation, "results_validation.jsonl")}
 
 
 def select_tiles(n_random: int, seed: int = 0) -> tuple[list[str], set[str]]:
@@ -406,12 +273,9 @@ def main() -> None:
     run_fn, results_name = STAGES[args.stage]
     out_dir = Path(args.out_dir)
     (out_dir / "maps").mkdir(parents=True, exist_ok=True)
-    (out_dir / "maps_final").mkdir(parents=True, exist_ok=True)
     tiles, worst = select_tiles(args.n_random)
     if args.stage == "validation":
         tiles, worst = select_validation_tiles(args.n_random, set(tiles)), set()
-    elif args.stage == "maps":
-        tiles = sorted(worst)
     elif args.stage in ("representative", "distance"):
         tiles, worst = select_representative_tiles(REPRESENTATIVE_N), set()
         (out_dir / "representative").mkdir(exist_ok=True)
@@ -422,11 +286,10 @@ def main() -> None:
     if results.exists():
         done = {json.loads(line)["tile_id"] for line in results.read_text().splitlines() if line.strip()}
     todo = [t for t in tiles if t not in done]
-    if args.stage != "maps":
-        sample_name = {"validation": "sample_validation.json",
-                       "representative": "representative/sample.json",
-                       "distance": "representative/sample.json"}.get(args.stage, "sample.json")
-        (out_dir / sample_name).write_text(json.dumps({"tiles": tiles, "worst": sorted(worst)}, indent=1))
+    sample_name = {"validation": "sample_validation.json",
+                   "representative": "representative/sample.json",
+                   "distance": "representative/sample.json"}.get(args.stage, "sample.json")
+    (out_dir / sample_name).write_text(json.dumps({"tiles": tiles, "worst": sorted(worst)}, indent=1))
     print(f"{len(todo)} of {len(tiles)} tiles to run, {args.workers} workers", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         futures = {pool.submit(run_fn, t, str(out_dir), t in worst): t for t in todo}

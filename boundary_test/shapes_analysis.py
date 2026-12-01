@@ -9,7 +9,7 @@ Tables:
   shapes_rp_trend.csv   per source and range class: Spearman correlation of each measure with the
                         event's empirical return period, pooled over sites (rank within site)
 Figures: shapes_profiles.png (median normalised profile per range class and source),
-shapes_durations.png (distribution of time above MSL and of B's T against 12 h).
+shapes_durations.png (distribution of time above MSL and of T against 12 h).
 
 Usage:
     python boundary_test/shapes_analysis.py --out-dir .cleanup_baseline/level_sources
@@ -144,7 +144,7 @@ def plot_durations(ev: pd.DataFrame, dest: Path) -> None:
         ax.title.set_fontsize(10)
         _style(ax)
     axes[0].legend(frameon=False, fontsize=8)
-    fig.suptitle("Durations per event (dashed: t_ref = 12 h of correction B)", color=INK)
+    fig.suptitle("Durations per event (dashed: 12 h)", color=INK)
     fig.tight_layout()
     fig.set_dpi(140)
     _save(fig, dest / "shapes_durations.png")

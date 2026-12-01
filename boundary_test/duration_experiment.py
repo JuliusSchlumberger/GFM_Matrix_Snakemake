@@ -96,7 +96,7 @@ def read_zsmax(run_dir: Path) -> np.ndarray:
 
 
 def duration_measures(h: np.ndarray, head: np.ndarray) -> dict:
-    """Per head (m below the peak): B's T, contiguous T around the peak, and the excess volume."""
+    """Per head (m below the peak): cumulative T, contiguous T around the peak, and the excess volume."""
     peak = h.max()
     k = int(np.argmax(h))
     thr = peak - head[:, None]
