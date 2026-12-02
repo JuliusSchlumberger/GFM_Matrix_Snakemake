@@ -380,8 +380,9 @@ below (`boundary_test/open_guesses.py`, stage names in brackets).
 | `fig10_generator_acceptance` | acceptance test: T(0.25), T(0.5) and next-day high water by RP and tidal class |
 | `fig11_generator_profiles` | median generated hydrographs against the gauges, HGRAPHER and COAST-HG |
 | `fig12_level_product_maps` | RP100 level of the product minus COAST-RP, and the surge ratio r, as maps |
+| `figS2_surge_ratio_map` | the surge ratio r as a map (fig12 panel b alone) |
 | `fig13_level_product_by_rp` | product minus COAST-RP by RP: total, FES tide alone, with r |
-| `fig14_level_product_gauges` | COAST-RP and the product (r left one out) against the gauges, RP10 and RP100 |
+| `fig2_levels_vs_gauges` (fig14) | COAST-RP and the product (r left one out) against the gauges, RP10 and RP100 |
 | `fig15_level_product_hydrographs` | product hydrographs at Dunkerque, Kiel, Galveston and Hiron Point |
 | `fig16_station_interpolation` | leave-one-out interpolation error by neighbours, power and station spacing |
 | `fig17_level_product_qa` | the QA failure modes at three stations, skew surges before and after |
@@ -394,9 +395,9 @@ below (`boundary_test/open_guesses.py`, stage names in brackets).
 | `fig24_datum_terms` | MDT as added, 2020 offset and the product + offset against COAST-RP |
 | `fig25_long_record` | GPD shapes and RP1000 on 1950-2024 against 1979-2024; ERA5 before and after 1979 |
 | `fig26_pooled_shape` | shape stability and heavy shapes against the pooling radius; gauge scores of the variants |
-| `fig27_tide_correction` | FES tide amplitude against GESLA, uncorrected and gauge-corrected; MAE by radius |
+| `figS5_tide_correction` (fig27) | FES tide amplitude against GESLA, uncorrected and gauge-corrected; MAE by radius |
 | `fig28_tile_interpolation` | test 4: station-level IDW against surge IDW on the local tide, with and without the tide correction |
-| `fig29_level_uncertainty` | RP100 level uncertainty per component and the dominant component per 5-degree cell |
+| `figS3_level_uncertainty` (fig29) | RP100 level uncertainty per component and the dominant component per 5-degree cell |
 | `fig30_surge_accuracy` | gauge ratio r, its leave-one-out error, and GTSM / COAST-RP / product RP100 against the gauges |
 | `fig31_duration_uncertainty` | T(0.25) and T(0.5) of the generator, GTSM and COAST-HG against the gauges' events |
 

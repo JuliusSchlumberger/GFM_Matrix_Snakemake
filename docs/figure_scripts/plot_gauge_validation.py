@@ -1,7 +1,9 @@
 """Draw the gauge-validation figures of INPUT_ANALYSIS.md §8.7 from the exported tables.
 
 Reads boundary_test/input_analysis_data/gauge_validation/ (`export_gauge_validation.py`) and writes
-gauge_validation_{regions,tc_raise,tide_neighbours}.{png,pdf,txt} into docs/.
+figS4_cyclone_raise and gauge_validation_{regions,tide_neighbours}.{png,pdf,txt} into --out-dir
+(default: {paths.figures_root}/input_forcing_qa;
+the last two in its other/ subdirectory).
 
 Usage:
     python docs/figure_scripts/plot_gauge_validation.py [--tables <dir>] [--out-dir <dir>]
@@ -22,11 +24,11 @@ import pandas as pd  # noqa: E402
 from matplotlib.colors import BoundaryNorm, ListedColormap  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "analysis"))
+sys.path[:0] = [str(REPO / "src"), str(REPO / "analysis")]
 import _figure_style as fs  # noqa: E402
+from config_utils import load_config  # noqa: E402
 
 TABLES = REPO / "boundary_test" / "input_analysis_data" / "gauge_validation"
-OUT_DIR = REPO / "docs"
 WIDTH_IN = fs.DOUBLE_COLUMN_MM / fs.MM_PER_INCH
 MM = 1 / fs.MM_PER_INCH
 PRODUCT, COAST_RP = "new, r left out", "COAST-RP"
@@ -162,7 +164,7 @@ def tc_raise(tables: Path, out_dir: Path) -> None:
     fs.panel_letters(ax_basin, "d", fontsize=LETTER_PT)
     ax_basin.legend(frameon=False, loc="upper left", bbox_to_anchor=(-0.35, -0.28), handletextpad=0.3)
     fig.subplots_adjust(left=0.3, right=0.97, top=0.95, bottom=0.24, wspace=0.18)
-    path = out_dir / "gauge_validation_tc_raise.png"
+    path = out_dir / "figS4_cyclone_raise.png"
     fs.save_figure(fig, path)
     plt.close(fig)
     _caption(path, [
@@ -255,13 +257,18 @@ def tide_neighbours(tables: Path, out_dir: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tables", default=str(TABLES))
-    parser.add_argument("--out-dir", default=str(OUT_DIR))
+    parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
+    parser.add_argument("--out-dir", default=None, help="default: {paths.figures_root}/input_forcing_qa")
     args = parser.parse_args()
-    tables, out_dir = Path(args.tables), Path(args.out_dir)
+    tables = Path(args.tables)
+    out_dir = (Path(args.out_dir) if args.out_dir
+               else Path(load_config(args.config)["paths"]["figures_root"]) / "input_forcing_qa")
     out_dir.mkdir(parents=True, exist_ok=True)
     fs.apply_style()
-    for draw in (regions, tc_raise, tide_neighbours):
-        draw(tables, out_dir)
+    (out_dir / "other").mkdir(exist_ok=True)
+    tc_raise(tables, out_dir)  # Fig. S4 of the methods text
+    for draw in (regions, tide_neighbours):
+        draw(tables, out_dir / "other")
 
 
 if __name__ == "__main__":

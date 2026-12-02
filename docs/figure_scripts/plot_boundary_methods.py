@@ -1,10 +1,12 @@
 """Draw the figures of the boundary-forcing methods text, each with a .txt description.
 
 Main entry: `main`; reads the storm-tide product and its cache (--product-dir) and the gauge test
-scores (--scores, --sites); writes boundary_{workflow,hydrograph_steps,hydrograph_test,broken_stations}.
+scores (--scores, --sites); writes Fig. 1, 3, 4 and S1 of the methods text (fig1_workflow,
+fig3_hydrograph_steps, fig4_hydrograph_test, figS1_broken_stations) into --out-dir
+(default: {paths.figures_root}/input_forcing_qa).
 
 Usage:
-    python docs/figure_scripts/plot_boundary_methods.py --product-dir <dir> --out-dir <dir>
+    python docs/figure_scripts/plot_boundary_methods.py --product-dir <dir> [--out-dir <dir>]
         [--scores <parquet>] [--sites <csv>] [--coast-hg-scores <parquet>] [--only NAME ...]
 """
 
@@ -27,6 +29,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "src"), str(REPO / "analysis")]
 import _figure_style as fs  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
+from config_utils import load_config  # noqa: E402
 import tide_prediction as tp  # noqa: E402
 from gtsm_series import load_series, station_series  # noqa: E402
 from skew_surge import SPIKE_M, despike  # noqa: E402
@@ -92,7 +95,7 @@ def workflow(product: Path, args, dest: Path) -> None:
     _arrow(ax, 116, 11.5, 126, 11.5)
     ax.plot([28, 28, 152], [3, 0.8, 0.8], color=fs.INK, lw=0.8, clip_on=False)
     _arrow(ax, 152, 0.8, 152, 3.4)
-    path = dest / "boundary_workflow.png"
+    path = dest / "fig1_workflow.png"
     fs.save_figure(fig, path)
     plt.close(fig)
     _caption(path, """The boundary forcing is built in seven steps from four data sets. Blue-grey boxes: input data;
@@ -176,7 +179,7 @@ def hydrograph_steps(product: Path, args, dest: Path) -> None:
         a.set_xlim(-half, half)
         a.set_xticks(np.arange(-72, 73, 24))
     fig.tight_layout()
-    path = dest / "boundary_hydrograph_steps.png"
+    path = dest / "fig3_hydrograph_steps.png"
     fs.save_figure(fig, path)
     plt.close(fig)
     _caption(path, f"""A hydrograph is the tide of the station's own extremes plus the typical shape of its surges, scaled to
@@ -224,7 +227,7 @@ def hydrograph_test(product: Path, args, dest: Path) -> None:
     fig.tight_layout(rect=(0, 0.12, 1, 1))
     fig.legend(handles, labels, frameon=False, ncol=5, fontsize=7, loc="lower center", title="Spring tidal range",
                title_fontsize=7)
-    path = dest / "boundary_hydrograph_test.png"
+    path = dest / "fig4_hydrograph_test.png"
     fs.save_figure(fig, path)
     plt.close(fig)
     _caption(path, f"""The hydrographs match the gauges within 15% in {passed.sum()} of {passed.size} cases; the misses are
@@ -281,7 +284,7 @@ def broken_stations(product: Path, args, dest: Path) -> None:
         fs.style_axes_muted(a)
         fs.panel_letters(a, "bcdefghijklmnop"[k], fontsize=7.5,
                          label=f"{bad.lon[s]:.1f}°E, {-bad.lat[s]:.1f}°S: {int(bad.gtsm_jumps[s])} jumps")
-    path = dest / "boundary_broken_stations.png"
+    path = dest / "figS1_broken_stations.png"
     fs.save_figure(fig, path)
     plt.close(fig)
     _caption(path, f"""At {len(bad)} stations on the Arafura coast of New Guinea the GTSM-ERA5 surge is numerically broken, so
@@ -299,7 +302,8 @@ def main() -> None:
     scratch = REPO / ".cleanup_baseline"
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product-dir", type=Path, required=True)
-    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
+    parser.add_argument("--out-dir", type=Path, default=None, help="default: {paths.figures_root}/input_forcing_qa")
     parser.add_argument("--scores", type=Path, default=scratch / "rebuild_figs/gauge_scores.parquet")
     parser.add_argument("--variant", default="production", help="row of --scores that is the production method")
     parser.add_argument("--sites", type=Path, default=scratch / "level_sources/analysis/levels_sites.csv")
@@ -307,6 +311,8 @@ def main() -> None:
                         default=scratch / "level_sources/analysis/generator_scores_1950.parquet")
     parser.add_argument("--only", nargs="*", choices=sorted(FIGURES), default=list(FIGURES))
     args = parser.parse_args()
+    if args.out_dir is None:
+        args.out_dir = Path(load_config(args.config)["paths"]["figures_root"]) / "input_forcing_qa"
     args.out_dir.mkdir(parents=True, exist_ok=True)
     fs.apply_style()
     for name in args.only:

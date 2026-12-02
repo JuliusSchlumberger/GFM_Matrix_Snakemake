@@ -2,7 +2,8 @@
 
 Arms (ARMS): control as the calibration (bank-derived lake/river surface floored at local MSL,
 started dry); msl_wet with every lake/river flat at the 2020 local MSL and the sea-connected ones
-started wet. Inputs are read from the calibration (--source-base-dir-name under paths.root) and
+started wet; carved with the control surface of sea-connected lakes/rivers lowered so it never
+falls going upstream and the mouth at local MSL (build_elevation "carved"), started dry. Inputs are read from the calibration (--source-base-dir-name under paths.root) and
 never written; everything goes to --out. Per arm the model is built, then SFINCS
 (--sfincs-threads) and the flood-model runs (gfm env, --model-workers) run side by side: the runs
 need the built subgrid and boundary hydrographs, not SFINCS's output. Finished steps are skipped;
@@ -39,7 +40,8 @@ from compute_calibration_result import compute_result, population_path  # noqa: 
 from gfm_config import load_config, msl_inputs, read_root, resolve_catalog_path, storm_tide_hydrograph_path  # noqa: E402
 from run_sfincs_tile import compute_max_inundation  # noqa: E402
 
-ARMS = {"control": ("filled", False), "msl_wet": ("msl", True)}  # arm -> (lake_river_surface, wet_channels)
+# arm -> (lake_river_surface, wet_channels)
+ARMS = {"control": ("filled", False), "msl_wet": ("msl", True), "carved": ("carved", False)}
 COAST_OFFSET_CELLS = 3  # as run_final_tile.sh
 PLACEHOLDERS = ("{root}", "{processed_inputs_dir}", "{code_root}")
 PREP_RASTERS = ("elevation_combined*.tif", "manning_n*.tif")  # model build inputs, not SFINCS inputs
@@ -94,8 +96,10 @@ def build_arm(tile_id: str, arm: str, source: Path, out_root: Path, config_path:
             read_msl_stations(*msl_inputs(config_path)), int(flooding["knn"]), float(flooding["idw_power"]),
             lake_river_surface=surface)
         write_elevation(sfincs_dir / "elevation_combined.tif", combined, info)
+        carved = (f", {info['n_lake_river_lowered']} of {info['n_lake_river_sea_connected']} sea-connected px lowered "
+                  f"(max {info['lake_river_lowered_max_m']:.2f} m)" if "n_lake_river_sea_connected" in info else "")
         print(f"tile {tile_id} {arm}: elevation, local MSL {info['msl_m_min']:+.3f}..{info['msl_m_max']:+.3f} m, "
-              f"{info['n_lake_river_at_msl']} of {info['n_lake_river_cells']} lake/river px at MSL", flush=True)
+              f"{info['n_lake_river_at_msl']} of {info['n_lake_river_cells']} lake/river px at MSL{carved}", flush=True)
     if not (sfincs_dir / "manning_n.tif").exists():
         build_manning_n(inputs / "friction.tif", sfincs_dir / "manning_n.tif")
     if not (sfincs_dir / "sfincs.inp").exists() or not (sfincs_dir / "subgrid" / "dep_subgrid.tif").exists():
@@ -244,7 +248,7 @@ def main() -> None:
     if done:
         score(done, args.arms, out_root, cfg["simulation"]["flooding"], population_path(config_path))
         subprocess.run([str(args.gfm_python), str(_HERE / "plot_channel_test.py"), "--base", str(out_root),
-                        "--tiles", *done], check=True)
+                        "--tiles", *done, "--arms", *args.arms], check=True)
         print(f"\nWrote channel_test_*.csv and quicklook/ in {out_root}")
     if failed:
         sys.exit("failed tile(s): " + "; ".join(f"{t} ({e})" for t, e in failed.items()))

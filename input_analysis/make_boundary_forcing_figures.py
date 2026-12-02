@@ -2,7 +2,8 @@
 
 Reads the tables written by the `boundary_test/` scripts (INPUT_ANALYSIS.md §10) from
 <out-dir>/ and <out-dir>/analysis/ (fig12-17: the level product in --product-dir),
-and writes figNN_*.png + figNN_*.txt into --dest (default: {paths.figures_root}/input_forcing_qa).
+and writes figNN_*.png + figNN_*.txt into --dest (default: {paths.figures_root}/input_forcing_qa);
+the methods-text figures are named by its numbering (figS2_...), all others go to its other/ subdirectory.
 Figures carry no titles; everything a reader needs to decode them is in the description file.
 
 Usage:
@@ -1064,6 +1065,36 @@ def fig12_level_product_maps(product: Path, dest: Path) -> None:
         500 km.
         """)
 
+
+def figS2_surge_ratio_map(product: Path, dest: Path) -> None:
+    lev = _product(product)
+    lev = lev[lev.lat > PRODUCTION_MIN_LAT]
+    r = lev.r.iloc[np.argsort(np.abs(np.log(lev.r.to_numpy())))]
+    fig = plt.figure(figsize=(10, 5.6))
+    ax = fig.add_axes([0.02, 0.12, 0.96, 0.86], projection=MAP_PROJ)
+    ax.set_global()
+    _land(ax)
+    sc = ax.scatter(lev.loc[r.index, "lon"], lev.loc[r.index, "lat"], c=r, s=3, cmap="PuOr_r",
+                    norm=LogNorm(1 / 1.5, 1.5), linewidths=0, transform=PC, zorder=2)
+    ax.spines["geo"].set_edgecolor(MUTED)
+    cax = fig.add_axes([0.25, 0.08, 0.5, 0.025])
+    cb = fig.colorbar(sc, cax=cax, orientation="horizontal", extend="both")
+    cb.ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    cb.set_ticks([1 / 1.5, 0.8, 1, 1.25, 1.5], labels=["0.67", "0.8", "1", "1.25", "1.5"])
+    cb.set_label("surge ratio r (gauge / GTSM skew surge at RP10)")
+    save_figure(fig, dest / "figS2_surge_ratio_map.png")
+    plt.close(fig)
+    describe(dest / "figS2_surge_ratio_map.png", f"""
+        GTSM's skew surge is raised on most coasts: r is above 1 at {(lev.r > 1).mean():.0%} of the
+        {len(lev):,} stations north of 60 S that production uses (median {lev.r.median():.2f}).
+
+        The surge ratio r applied to the GTSM skew surges (Equal Earth projection; land in grey): the
+        inverse-distance mean of the gauge ratios within 500 km (at least 3 gauges), otherwise the gauges'
+        power law of r in the station's GTSM RP10 skew surge, capped at 2. Orange = GTSM's surge is too
+        small (r > 1), purple = too large; logarithmic scale, r beyond 0.67 or 1.5 in the end colours
+        ({int(((lev.r < 1 / 1.5) | (lev.r > 1.5)).sum()):,} stations). Stations closest to r = 1 are drawn
+        first. Uniform r marks coasts without 3 gauges within 500 km.
+        """)
 
 def fig13_level_product_by_rp(product: Path, dest: Path) -> None:
     lev = _product(product)
@@ -2127,7 +2158,7 @@ def fig31_duration_uncertainty(product: Path, dest: Path) -> None:
         """)
 
 
-PRODUCT_FIGURES = {"fig12": fig12_level_product_maps, "fig13": fig13_level_product_by_rp,
+PRODUCT_FIGURES = {"fig12": fig12_level_product_maps, "figS2": figS2_surge_ratio_map, "fig13": fig13_level_product_by_rp,
                    "fig14": fig14_level_product_gauges, "fig15": fig15_level_product_hydrographs,
                    "fig16": fig16_station_interpolation, "fig17": fig17_level_product_qa,
                    "fig18": fig18_product_durations,
@@ -2137,6 +2168,16 @@ PRODUCT_FIGURES = {"fig12": fig12_level_product_maps, "fig13": fig13_level_produ
                    "fig29": fig29_level_uncertainty, "fig30": fig30_surge_accuracy,
                    "fig31": fig31_duration_uncertainty}
 
+
+# Figures of the boundary-forcing methods text, written under its numbering; all others go to OTHER_SUBDIR.
+METHODS_TEXT_FIGURES = {"fig14": "fig2_levels_vs_gauges", "figS2": "figS2_surge_ratio_map",
+                        "fig29": "figS3_level_uncertainty", "fig27": "figS5_tide_correction"}
+OTHER_SUBDIR = "other"
+
+
+def _rename_outputs(dest: Path, name: str, stem: str) -> None:
+    for path in sorted(dest.glob(f"{name}_*.*")):
+        path.replace(dest / f"{stem}{path.suffix}")
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2154,13 +2195,17 @@ def main() -> None:
     processed = Path(args.processed_dir) if args.processed_dir else Path(args.product_dir).parent
     dest.mkdir(parents=True, exist_ok=True)
     apply_style()
+    (dest / OTHER_SUBDIR).mkdir(exist_ok=True)
     for name in args.only or {**FIGURES, **PRODUCT_FIGURES, **PROCESSED_FIGURES}:
+        fig_dest = dest if name in METHODS_TEXT_FIGURES else dest / OTHER_SUBDIR
         if name in FIGURES:
-            FIGURES[name](out, dest)
+            FIGURES[name](out, fig_dest)
         elif name in PROCESSED_FIGURES:
-            PROCESSED_FIGURES[name](processed, dest)
+            PROCESSED_FIGURES[name](processed, fig_dest)
         else:
-            PRODUCT_FIGURES[name](Path(args.product_dir), dest)
+            PRODUCT_FIGURES[name](Path(args.product_dir), fig_dest)
+        if name in METHODS_TEXT_FIGURES:
+            _rename_outputs(dest, name, METHODS_TEXT_FIGURES[name])
         print(f"wrote {name}", flush=True)
 
 

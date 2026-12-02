@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 import rasterio
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -34,3 +35,14 @@ def test_quicklook_writes_one_png_per_tile(tmp_path: Path) -> None:
     _write_depth(tmp_path / "msl_wet" / "7" / "sfincs_model" / "hmax_subgrid.tif", depth)
     out = plot_tile("7", tmp_path, tmp_path / "quicklook", "abc1234")
     assert out.exists() and out.stat().st_size > 0
+
+
+def test_quicklook_compares_every_arm_with_control_and_needs_control_first(tmp_path: Path) -> None:
+    depth = np.full((40, 50), np.nan, dtype=np.float32)
+    depth[:, :20] = 1.0
+    for arm in ("control", "msl_wet", "carved"):
+        _write_depth(tmp_path / arm / "7" / "sfincs_model" / "hmax_subgrid.tif", depth)
+    out = plot_tile("7", tmp_path, tmp_path / "quicklook", "abc1234", ("control", "msl_wet", "carved"))
+    assert out.exists() and out.stat().st_size > 0
+    with pytest.raises(ValueError):
+        plot_tile("7", tmp_path, tmp_path / "quicklook", "abc1234", ("carved", "control"))

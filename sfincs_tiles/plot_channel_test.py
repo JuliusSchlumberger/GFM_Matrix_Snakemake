@@ -1,10 +1,10 @@
-"""Quick-look maps of the channel test: SFINCS max depth per arm and msl_wet minus control.
+"""Quick-look maps of the channel test: SFINCS max depth of control and each other arm, and their difference.
 
-One PNG per tile in <base>/quicklook, <base> the run_channel_test.py output folder.
-Diagnostics only (fixed colour scales). Runs in the gfm env.
+One PNG per tile in <base>/quicklook (one row per arm compared with control), <base> the
+run_channel_test.py output folder. Diagnostics only (fixed colour scales). Runs in the gfm env.
 
 Usage:
-    python plot_channel_test.py --base .cleanup_baseline/channel_test --tiles 970 1005
+    python plot_channel_test.py --base .cleanup_baseline/channel_test --tiles 970 1005 --arms control carved
 """
 
 from __future__ import annotations
@@ -40,29 +40,32 @@ def depth_difference(control: np.ndarray, test: np.ndarray) -> np.ndarray:
     return np.where(both_dry, np.nan, np.nan_to_num(test) - np.nan_to_num(control))
 
 
-def plot_tile(tile_id: str, base: Path, out_dir: Path, git_hash: str) -> Path:
+def plot_tile(tile_id: str, base: Path, out_dir: Path, git_hash: str,
+              arms: tuple[str, ...] = ("control", "msl_wet")) -> Path:
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    control = read_depth(base / "control" / tile_id / "sfincs_model" / "hmax_subgrid.tif")
-    test = read_depth(base / "msl_wet" / tile_id / "sfincs_model" / "hmax_subgrid.tif")
-    diff = depth_difference(control, test)
-    fig, axes = plt.subplots(1, 3, figsize=(15, 5), constrained_layout=True)
-    for ax, arr, title, cmap, vmin, vmax in (
-        (axes[0], control, "control", "Blues", 0.0, DEPTH_MAX_M),
-        (axes[1], test, "msl_wet", "Blues", 0.0, DEPTH_MAX_M),
-        (axes[2], diff, "msl_wet - control", "PuOr", -DIFF_MAX_M, DIFF_MAX_M),
-    ):
-        im = ax.imshow(arr, cmap=cmap, vmin=vmin, vmax=vmax, interpolation="nearest")
-        ax.set_title(title)
-        ax.set_axis_off()
-        fig.colorbar(im, ax=ax, shrink=0.7, extend="max" if vmin == 0.0 else "both",
-                     label="Max depth (m)" if vmin == 0.0 else "Depth difference (m)")
-    flooded_px = [int(np.isfinite(a).sum()) for a in (control, test)]
-    fig.suptitle(f"SFINCS channel test, tile {tile_id}, RP100 SLR 0, {git_hash} | flooded px (decimated) "
-                 f"control {flooded_px[0]}, msl_wet {flooded_px[1]}")
+    if len(arms) < 2 or arms[0] != "control":
+        raise ValueError(f"arms must start with control and name at least one other arm, not {arms}")
+    depth = {arm: read_depth(base / arm / tile_id / "sfincs_model" / "hmax_subgrid.tif") for arm in arms}
+    fig, axes = plt.subplots(len(arms) - 1, 3, figsize=(15, 5 * (len(arms) - 1)), constrained_layout=True,
+                             squeeze=False)
+    for row, arm in zip(axes, arms[1:]):
+        for ax, arr, title, cmap, vmin, vmax in (
+            (row[0], depth["control"], "control", "Blues", 0.0, DEPTH_MAX_M),
+            (row[1], depth[arm], arm, "Blues", 0.0, DEPTH_MAX_M),
+            (row[2], depth_difference(depth["control"], depth[arm]), f"{arm} - control", "PuOr", -DIFF_MAX_M,
+             DIFF_MAX_M),
+        ):
+            im = ax.imshow(arr, cmap=cmap, vmin=vmin, vmax=vmax, interpolation="nearest")
+            ax.set_title(title)
+            ax.set_axis_off()
+            fig.colorbar(im, ax=ax, shrink=0.7, extend="max" if vmin == 0.0 else "both",
+                         label="Max depth (m)" if vmin == 0.0 else "Depth difference (m)")
+    flooded_px = ", ".join(f"{arm} {int(np.isfinite(depth[arm]).sum())}" for arm in arms)
+    fig.suptitle(f"SFINCS channel test, tile {tile_id}, RP100 SLR 0, {git_hash} | flooded px (decimated) {flooded_px}")
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"channel_test_{tile_id}.png"
     fig.savefig(out, dpi=100)
@@ -74,6 +77,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", type=Path, required=True, help="run_channel_test.py output folder")
     parser.add_argument("--tiles", nargs="+", required=True)
+    parser.add_argument("--arms", nargs="+", default=["control", "msl_wet"], help="control first, then the compared arms")
     args = parser.parse_args()
 
     base = args.base
@@ -82,7 +86,7 @@ def main() -> None:
     failed = []
     for t in args.tiles:
         try:
-            print(f"wrote {plot_tile(t, base, base / 'quicklook', git_hash)}")
+            print(f"wrote {plot_tile(t, base, base / 'quicklook', git_hash, tuple(args.arms))}")
         except (OSError, ValueError) as e:
             failed.append(t)
             print(f"tile {t}: {e}", file=sys.stderr)

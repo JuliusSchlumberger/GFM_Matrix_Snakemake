@@ -1283,7 +1283,7 @@ where they have a physical reason and score at least as well; none is tuned to t
 - *COAST-RP_TC raise.* Without a raise, the TC-dominated gauges are 0.13 m low at RP100 (MAE
   0.361 m), since both cyclone sources are too low (§8.1, §8.6). Fitted at RP100 on the
   TC-dominated gauges, scored with the 300 km neighbourhood left out (bias / MAE, m; the 164
-  TC-dominated gauges whose station has a TC part; figure `gauge_validation_tc_raise`):
+  TC-dominated gauges whose station has a TC part; figure `figS4_cyclone_raise`):
 
   | raise | fit | TC-dominated RP100 | TC-dominated RP2 MAE | E. Asia RP100 bias |
   |---|---|---|---|---|
