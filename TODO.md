@@ -2092,48 +2092,115 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
   `dtm_1m_2022_coastal.vrt` (line 156) and is now stale relative to the catalog - unused while
   `native_datum: native` (no GOCO06s bridging), but will break if that opt-in step is ever run;
   update its `vrt_path` first if so.
-- [ ] **Wales's 2m-resampled-DEM test (`preparation/wales_resample_2m_dem.py`, full 346-tile
-  all-Wales grid) does NOT replicate England's defended/undefended-benchmark bias flip, and the
-  run isn't a clean test of it (2026-12-02).** `validate_wales_local_input` job 305287,
-  `wales_nrw_floodzone_seas` benchmark: local (2m) country-wide RP100 HR=0.450/FAR=0.0067/
-  bias=0.453, RP250 HR=0.502/FAR=0.0070/bias=0.506 - still badly underflooding (bias far below 1,
-  same direction as England's local-input problem), and now scores WORSE than global-input
-  (DeltaDTM ~25-30m) on the identical benchmark: global country-wide RP100 HR=0.651/FAR=0.0226,
-  RP250 HR=0.668/FAR=0.0260 (sub-region: severn_estuary 0.793/0.804, menai_strait 0.835/0.849).
-  Local-vs-global gap widened, not narrowed, the opposite of England's result (bias 0.32 -> 1.0
-  there). Not a clean resolution-only test though: the only prior local baseline is the small
-  Severn Estuary/Menai Strait sample at 1m, hop<=3 (HR 0.775-0.80, Section 6 above) - this run
-  is full-country, hop 0-5, and the already-documented hop-wave decay (flood wave runs dry by
-  hop 2-5 in many places, "decided correct, expected behaviour", Solver section above) is a
-  real independent confound on top of the DEM swap, and plausibly explains most of the
-  country-wide HR drop by itself. `rescore_floodzone3_local.py` only wrote a country-wide "wales"
-  row this run (`--region wales` hardcoded in `wales_local_input.yml:66`), no severn_estuary/
-  menai_strait sub-region breakdown for local - but `plot_local_vs_global_agreement.py`'s own
-  panel annotations give a same-region number anyway: severn_estuary local (2m) HR=0.49/CSI=0.49/
-  bias=0.49 (RP100), HR=0.58/CSI=0.58/bias=0.58 (RP250) (`validation/agreement_severn_RP{100,250}
-  _SLR_0.png`) - a real, same-region drop from the 1m baseline's 0.775/0.80 (Section 6 above), not
-  an artifact of the country-wide comparison. **Spatial pattern argues against the DEM-resolution
-  hypothesis as the main driver**: the local panel's underprediction is dominated by one large,
-  solid, contiguous dry block covering most of the outer estuary's south/English bank (roughly
-  Weston-super-Mare/Clevedon/Portishead, lon -3.09..-2.98, lat 51.51..51.58 - labelled "EA LIDAR +
-  EA boundary" in the plot despite this being the `wales_local_input` scenario), where the model
-  shows literally zero depth while global agrees with the benchmark almost everywhere there; this
-  block shrinks a little at RP250 vs RP100 (binary wet/dry by RP, not a graded edge). That is the
-  signature of a connectivity/seeding gap (consistent with the already-documented hop-distance
-  decay, not re-confirmed for this specific block) or an English/Welsh catalog-boundary issue on
-  this Wales-scenario tile grid, not of "2m DEM smooths out small real defences" - that mechanism
-  would show as a thin band hugging the benchmark's wet-area boundary, which IS visible separately,
-  but only as a minor contributor, along the river channel margins further upstream (north of
-  ~51.60). Not yet checked: which tile id(s) cover that SW block, whether they're in
-  `skipped_tiles` (107 entries, all the known benign "no non-zero water level in any overlapping
-  earlier-wave tile" reason - none of the ones sampled so far are geographically in this area) or
-  have a genuine all-zero `results/waterdepth_*.tif`, and their `hop_distance`/near_coast status.
-  No Menai Strait local (2m) score or map exists at all this run (same-region rerun needed there
-  too). To isolate the DEM-resolution effect the way England's test did: rerun local-input at 2m
-  restricted to just the severn_estuary/menai_strait sample (closer scope match to the 1m
-  baseline), or get a full-country 1m-DEM local score to diff against this full-country 2m one -
-  but first explain the SW block, since if it's a connectivity/boundary artifact it will swamp any
-  resolution signal in either comparison.
+- [ ] **Wales's 2m-resampled-DEM test does NOT replicate England's defended/undefended-benchmark
+  bias flip - and the comparison to the 1m baseline is confounded by two independent calibration
+  changes, not (mainly) by DEM resolution (2026-12-02, thorough root-cause pass below).**
+  `preparation/wales_resample_2m_dem.py`, full 346-tile all-Wales grid, `validate_wales_local_input`
+  job 305287, `wales_nrw_floodzone_seas` benchmark: local (2m) country-wide RP100 HR=0.450/
+  FAR=0.0067/bias=0.453, RP250 HR=0.502/FAR=0.0070/bias=0.506 - badly underflooding, and now scores
+  WORSE than global-input (DeltaDTM ~25-30m) on the identical benchmark (global country-wide RP100
+  HR=0.651/FAR=0.0226, RP250 HR=0.668/FAR=0.0260; sub-region severn_estuary 0.793/0.804, menai_strait
+  0.835/0.849). Same-region check against the agreement-map panel's own annotations: severn_estuary
+  local (2m) HR=0.49 (RP100)/0.58 (RP250), down from the 1m baseline's 0.775/0.80 (Section 6 above) -
+  confirmed a real, same-footprint regression (see ID-reuse check below), not a scope artifact.
+  **Investigation (several false leads corrected in sequence, root cause below) - picked the biggest
+  visible under-prediction block in the severn_estuary panel (south/English bank, lon -3.09..-2.98,
+  lat 51.51..51.58) and traced it down to 8 tiles (232, 236, 237, 240, 241, 294, 295, 297, found by
+  scanning every tile's `inputs/model_bbox.json`):
+  1. *Not a connectivity/seeding gap*: none of the 8 are in `skipped_tiles`; their
+     `results/waterdepth_RP100_SLR_0.tif` have real, substantial wet fractions (0.4-46%) and
+     plausible depths once the unit was read correctly (`src/rasters.py` `DEM_SCALE`/`src/merge.py`
+     `WATERDEPTH_SCALE` = 100, i.e. int16 CENTIMETRES, not the mm I first assumed - real max depths
+     are ~13-14 m, consistent with the Severn's extreme tidal range and a DEM min of -5 to -6 m there).
+  2. *Not simply "real defended high ground" either*: per-tile wet-cell water surface (dem_m+depth_m)
+     is tight and consistent (tile 241 median 8.10 m, p10-p90 7.68-8.23 m) - a real local design
+     level. A large fraction of each tile's dry cells sit BELOW it (tile 232: 47% below the wet p10;
+     tile 241: 73%) - the opposite of the defended-high-ground signature, which would put dry cells
+     above the water surface. Tile 297 is the outlier (only 9.5%), so not uniform across the block.
+  3. *Not the scoring script mis-flagging permanent water as a miss*: the single steepest-looking
+     gateway cell I first sampled (dem=0 m, mask.tif ocean-class) WAS correctly excluded when I
+     reproduced the real scoring call (`validation.window_scoring_domain`) end-to-end with the
+     project's own catalogs - `domain_mask` was all-False there (correctly treated as permanent
+     water). But reproducing the same call over the whole visually-flagged bbox shows the dominant
+     category is genuinely UNDER/FN (40.7% of the box; AGREE only 2.1%, NODATA/water-excluded only
+     19.2%) - so permanent-water misclassification explains only a minority of the area, not the
+     defect. (Also noticed in passing: the panel's "Local input (EA LIDAR + EA boundary)" title is a
+     hardcoded string in `plot_local_vs_global_agreement.py:328`, always shown regardless of which
+     scenario's data is actually plotted - cosmetic, not a data bug.)
+  4. *Not the 8-tile-connected-component "biggest blob" either* - that was the ocean mask itself
+     (`mask.tif` ocean_code, `src/flood_model.py` `coastline_mask`/`open_sea_mask`: confirmed
+     correctly edge-connected, not treated as inland "pond" speckle). Re-ran the connected-component
+     search excluding ocean cells: the real land-only under-prediction blob in tile 241 is 1.83M
+     cells, hop_distance 0 (self-seeded from boundary stations, not hop-dependent), `outcome: solved`
+     with `outer_converged`/`inner_converged: true` throughout (`run_timings/241_RP100_SLR_0.json`) -
+     the solver ran to completion, this isn't a truncated/non-converged solve. None of these 1.83M
+     cells are themselves coastline cells (0 overlap) - they sit 0.5-2.6 km inland (min 513 px at
+     2 m), relying on friction-attenuated propagation, not direct sea contact.
+  5. *Not a 2m-averaging-creates-a-barrier artifact*: sampled 30 random cells in that land blob
+     against the ORIGINAL 1m source COG (`wales_dtm_32bit_cog.tif`) at the identical location - 2m
+     and 1m elevations agree closely (usually <0.1 m, worst ~0.4 m apart), real elevations 5.4-7.6 m,
+     i.e. these cells sit only 0.1-2.3 m below the local ~7.7-8.1 m design level, not at some
+     artificially-raised value. No averaging-created-barrier signature found.
+  6. **Root cause (confirmed via `git log -p -- snakemake_workflow/config/config.yml`): the
+     calibration itself changed between the two runs, independent of DEM resolution.** The 1m Severn
+     Estuary baseline ran 2026-11-06 (Section 6 above). Commit `9f06459` ("local validation",
+     2026-11-26) recalibrated `simulation.flooding.friction_scale_factor` from 0.25 to 0.35 (+40%
+     attenuation per metre travelled - SFINCS-calibrated on a much larger 1500-tile sample,
+     deliberate and documented, not an accident) and simultaneously toggled
+     `duration_correction.enabled` true->false (further changed false->true->false and eventually
+     removed from config entirely by Dec 1, so its net final state is murkier - flagged but not
+     resolved). `friction_scale_factor: 0.35` is confirmed unchanged through this run's actual
+     simulate step (wave jobs ran 2026-12-02 02:10-03:10, confirmed via `hpc_jobs/logs`; the next
+     config.yml change to this area, commit `f46f502` "one-pass solver", landed at 07:53 the same
+     day, AFTER simulation had already run - also explains why `run_timings` shows the "sweeps" +
+     `obstacle_coupling` solver path, not today's new default `eikonal_solver: one_pass`). A 40%
+     higher attenuation-per-metre directly reduces inland flood reach everywhere, which is exactly
+     the mechanism in play here (land 0.5-2.6 km inland, 0.1-2.3 m below the local level, failing to
+     flood). **This means the 0.775/0.80 (1m) vs 0.49/0.58 (2m) severn_estuary comparison is not a
+     clean DEM-resolution test - it is confounded by a real, substantial, independently-motivated
+     recalibration that happened in between**, and likely explains some or most of the apparent
+     regression on its own.
+  7. **Correction (user pushback, 2026-12-02): point 6 does NOT explain new-local-vs-new-global,
+     only new-local-vs-old-local - retracted that broader implication.** User's objection is
+     correct: the per-metre friction rate is applied along the real physical path length regardless
+     of grid resolution (cost-distance integrates rate x metres travelled), `wales_global_input.yml`
+     has no override, so it inherits the identical current `friction_scale_factor: 0.35` - so the
+     SAME scalar change cannot, by itself, explain local scoring worse than global within today's
+     run (it predicts a similar-sized regression on both sides, not an asymmetric one), and global's
+     severn_estuary score barely moved (0.820->0.793) while local's cratered (0.775->0.49) is the
+     tell. Checked instead whether today's "global" number is even a fresh 0.35-era result: it is
+     NOT - `wales_global_input/merged_results/chunks/waterdepth_N50W005_RP100_SLR_0.tif` (the chunk
+     covering severn_estuary) is dated 2026-11-29 03:46, with `provenance_N50W005_RP100_SLR_0.tif`
+     showing production tile **2463** as the sole contributing tile there (confirmed real, non-
+     nodata depth values, not an empty/placeholder merge). But production tile 2463 (bare
+     `model_outputs/2463`, same for neighbours 2455/2457/2459/2461) currently has only an `inputs/`
+     folder, rebuilt 2026-11-30 07:46-09:13 (AFTER that merge), and NO `results/` at all - i.e. its
+     prior solve was wiped (presumably by the ongoing `hydrax_rerun` production controller re-
+     prepping it for a fresh solve) and it has not been re-solved since. So the Nov-29 merged chunk
+     our validation job actually read is an orphaned snapshot of whatever calibration was active
+     when 2463 was last (really) solved - quite possibly still friction_scale_factor=0.25, same as
+     the Nov-6 baseline - not a verified 0.35-era result. **Net: "global barely moved" is most likely
+     because it's reading the same/similar stale data both times, not because attenuation is
+     resolution-independent (which is still true in principle) - so neither "new local vs new
+     global" nor "global is unaffected by the recalibration" should be trusted as a finding right
+     now.** The one comparison that remains solid is old-1m-local (confirmed 0.25, 2026-11-06) vs
+     new-2m-local (confirmed 0.35, this run) - a real, dated, same-scenario confound - but it says
+     nothing about local vs global, and the global side of this whole validation needs the
+     production rerun to actually finish (and be confirmed fresh-dated) before it means anything.
+  Still open / not fully resolved: (a) whether the remaining gap (if any, after accounting for the
+  calibration change) is pure friction-decay over distance or the obstacle-coupling method's own
+  documented limitation (monotonic blocked-set growth, Kasmalkar et al. 2024 "Flow-Tub") over-
+  extending a once-blocked patch - distinguishable only by re-running `flood_depth_dense` for tile
+  241 with a `SolveTrace` to see whether the 1.83M-cell blob is already blocked after outer iteration
+  1 (pure decay) or only later (cascade); (b) the cleanest fix for the open question itself: rerun
+  the old 1m severn_estuary/menai_strait sample under the CURRENT config (friction_scale_factor=0.35)
+  to isolate calibration-era effects from DEM-resolution effects, i.e. hold calibration fixed and
+  vary only DEM resolution. **ID-reuse/renumbering ruled out** as a separate explanation: the old 1m
+  run's own tile grid (`processed_inputs/mask/validation/wales_fine_tiles_severn_estuary.gpkg`, 21
+  tiles, still on disk) has 8 tiles intersecting the SW block bbox at hop_distance 0-1, so that area
+  was in-domain and scored back then too - not newly-scored territory. No Menai Strait local (2m)
+  score or map exists at all this run (`--region wales` only, `wales_local_input.yml:66`) - needs
+  its own rerun with `--region menai_strait` for a comparable number there.
 - [ ] Decide: replace the sweeps by a heap (fast-marching) solve in `src/eikonal.py:198` `solve_eikonal_dense` (changes results). On 69 calibration tiles the land error of the sweeps comes from `waterlevel_epsilon_m` (0.03 m per round), not from the round cap; inner solves never oscillate, blocked cells would only unblock under unconverged (tolerance-stopped) solves. `docs/methods_02_flood_depth.md:534` (two-state oscillation) is not reproduced.
 - [ ] Methods docs describe the sweeps as the eikonal model: rewrite `docs/methods_02_flood_depth.md` (solver, §2.2 calibrated values) and `docs/methods_03_calibration_sensitivity.md` for `eikonal_solver: one_pass` (`src/eikonal_one_pass.py`) once the calibration rerun (`rerun --part eikonal --archive sweeps`) is in; then recalibrate `friction_scale_factor` / `uniform_attenuation_m_per_km` in `snakemake_workflow/config/config.yml:239,248` from its `variant_selection.json`.
 - [ ] Production eikonal outputs predate `eikonal_solver: one_pass` and are not rerun by Snakemake (code/config edits are not a rerun trigger here): rerun production once the calibration is settled.
