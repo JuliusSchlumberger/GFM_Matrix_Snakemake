@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-WET_THRESHOLD_M = 0.10  # reporting "flooded" cutoff; the model itself floods any depth > 0
+WET_THRESHOLD_M = 0.01  # "flooded" for scoring: the DEM's 1 cm resolution and SFINCS's default twet_threshold
 
 # Depth bin edges (m); depth_joint_hist adds <first/>last catch-all bins.
 DEPTH_CORR_FINE_EDGES = np.arange(0.0, 3.01, 0.1)
@@ -93,10 +93,10 @@ def _safe_div(a: float, b: float) -> float:
 
 
 def metrics_from_counts(matched: float, model_only: float, benchmark_only: float) -> dict[str, float]:
-    """Compute HT (hit rate), FAR, CSI and bias; each NaN if its denominator is zero."""
+    """Compute HR (hit rate), FAR, CSI and bias; each NaN if its denominator is zero."""
     tp, fp, fn = matched, model_only, benchmark_only
     return {
-        "HT": _safe_div(tp, tp + fn),
+        "HR": _safe_div(tp, tp + fn),
         "FAR": _safe_div(fp, tp + fp),
         "CSI": _safe_div(tp, tp + fp + fn),
         "bias": _safe_div(tp + fp, tp + fn),
@@ -105,13 +105,13 @@ def metrics_from_counts(matched: float, model_only: float, benchmark_only: float
 
 # Exact depth differences (model - SFINCS) as weighted 1 cm histograms, poolable by summing.
 DIFF_EDGES = np.round(np.arange(-3.0, 3.001, 0.01), 2)  # m; catch-all bins beyond -3 / +3 m
-SFINCS_CLASS_EDGES = (0.3, 0.5, 1.0, 1.5, 2.0, 3.0)  # m, from WET_THRESHOLD_M; the last class > 3 m
-SFINCS_CLASS_LABELS = ("0.1-0.3", "0.3-0.5", "0.5-1", "1-1.5", "1.5-2", "2-3", ">3")
+SFINCS_CLASS_EDGES = (0.1, 0.3, 0.5, 1.0, 1.5, 2.0, 3.0)  # m, from WET_THRESHOLD_M; the last class > 3 m
+SFINCS_CLASS_LABELS = ("0.01-0.1", "0.1-0.3", "0.3-0.5", "0.5-1", "1-1.5", "1.5-2", "2-3", ">3")
 CELL_KINDS = ("both_wet", "sfincs_only", "model_only")
 TOLERANCES_M = (0.1, 0.2, 0.3, 0.5)
-# SFINCS depth behind a model depth: classes of model depth (10 cm from WET_THRESHOLD_M, the
+# SFINCS depth behind a model depth: classes of model depth (WET_THRESHOLD_M-0.1 m, then 10 cm, the
 # last > 3 m) and SFINCS depth in 1 cm bins with a catch-all above 5 m.
-MODEL_DEPTH_EDGES = np.round(np.arange(0.2, 3.001, 0.1), 2)
+MODEL_DEPTH_EDGES = np.round(np.arange(0.1, 3.001, 0.1), 2)
 SFINCS_DEPTH_EDGES = np.round(np.arange(0.0, 5.001, 0.01), 2)
 
 

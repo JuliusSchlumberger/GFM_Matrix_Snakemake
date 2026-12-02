@@ -4,9 +4,9 @@ Steps (subprocesses): 1 compute_variant_metrics.py (run tables, variant_selectio
 plot_depth_accuracy.py (depth accuracy per run), for the raw results
 collect_solver_diagnostics.py (sweep rounds, outer iterations and solve time per run),
 plot_solver_convergence.py (the same of the selected runs as a figure),
-plot_runtime_vs_csi.py (runtime against CSI of the selected runs and SFINCS); 2 the best variant's run by pooled population-weighted CSI (--select-by); 3 plot_worst_tiles_panel.py; 4
+plot_runtime_vs_csi.py (runtime against CSI of the selected runs and SFINCS); 2 the best variant's run by pooled area CSI (--select-by); 3 plot_worst_tiles_panel.py; 4
 plot_validation_results.py; 5 compute_tile_drivers.py and plot_tile_plausibility.py (metric
-distributions, drivers of disagreement); 6 plot_sfincs_tile_diagnostics.py forcing figures for
+distributions, sweeps, attenuation requirement against tile characteristics); 6 plot_sfincs_tile_diagnostics.py forcing figures for
 the worst tiles (or all, --forcing-checks-all) into figures/forcing_checks/.
 
 Usage:
@@ -14,9 +14,6 @@ Usage:
     python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS --forcing-checks-only
     # forcing figures for every scored tile instead of only the worst ones:
     python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS --forcing-checks-all
-    # the overlap-corrected (dedup) results - maps and inputs read from the original study:
-    python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS_dedup \\
-        --raster-base-dir-name calibration_roughness_SFINCS
     # a tile subset instead of every tile with a result:
     python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS --tile-ids-file <ids.txt>
     # the same tile set as another base dir's run, for a fair comparison (worst-tiles panel excepted):
@@ -30,7 +27,6 @@ import argparse
 import contextlib
 import io
 import json
-import shutil
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -43,7 +39,6 @@ _REPO_ROOT = _THIS_DIR.parent
 
 sys.path.insert(0, str(_THIS_DIR))
 from calibration_paths import SELECTION_NAME  # noqa: E402
-from compute_tile_drivers import DRIVERS_OWNED_NAME  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 
 
@@ -63,11 +58,10 @@ def main() -> None:
     parser.add_argument("--common-tile-ids-file", default=None,
                         help="restrict the depth-accuracy, runtime-vs-CSI, validation and plausibility steps "
                              "(everything except the worst-tiles panel, which stays on the full tile set) to "
-                             "these tiles, e.g. the same set across --base-dir-name and its dedup twin for a "
-                             "fair comparison")
+                             "these tiles, e.g. the same set across two base dirs for a fair comparison")
     parser.add_argument(
-        "--select-by", choices=["CSI_pop", "CSI", "bias"], default="CSI_pop",
-        help="'CSI_pop': highest pooled population-weighted CSI (default). 'CSI': highest pooled area CSI. "
+        "--select-by", choices=["CSI", "CSI_pop", "bias"], default="CSI",
+        help="'CSI': highest pooled area CSI (default). 'CSI_pop': highest pooled population-weighted CSI. "
              "'bias': |bias-1| closest to 0 (least over/under-prediction overall).",
     )
     parser.add_argument("--forcing-checks-workers", type=int, default=4,
@@ -77,10 +71,6 @@ def main() -> None:
                              "worst_tiles_selection_fsf<X>.csv from step 3)")
     parser.add_argument("--forcing-checks-only", action="store_true",
                         help="only step 6 (forcing figures), from the existing pooled + per-tile metrics")
-    parser.add_argument("--raster-base-dir-name", default=None,
-                        help="base dir holding the per-tile rasters/inputs when --base-dir-name only holds result "
-                             "JSONs (calibration_roughness_SFINCS_dedup -> calibration_roughness_SFINCS): steps 3 "
-                             "and 6 read the maps from there, figures still go to --base-dir-name")
     args = parser.parse_args()
 
     python = sys.executable
@@ -88,12 +78,6 @@ def main() -> None:
     common = ["--config", args.config, "--base-dir-name", args.base_dir_name]
     subset = ["--tile-ids-file", args.tile_ids_file] if args.tile_ids_file else []
     common_subset = ["--tile-ids-file", args.common_tile_ids_file] if args.common_tile_ids_file else []
-    raster = ["--raster-base-dir-name", args.raster_base_dir_name] if args.raster_base_dir_name else []
-    if args.raster_base_dir_name:  # step 4 needs the tiles' lon/lat from the selection metadata
-        meta = root / args.base_dir_name / "tile_selection_metadata.csv"
-        if not meta.exists():
-            shutil.copyfile(root / args.raster_base_dir_name / "tile_selection_metadata.csv", meta)
-            print(f"copied tile_selection_metadata.csv from {args.raster_base_dir_name}")
     if args.forcing_checks_only:
         _forcing_checks(args, root, _best_run(root, args))
         return
@@ -101,19 +85,16 @@ def main() -> None:
     _run([python, str(_THIS_DIR / "compute_variant_metrics.py"), *common, *subset, "--select-by", args.select_by])
     if (root / args.base_dir_name / "variant_runs_depth_accuracy.csv").exists():
         _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common, *common_subset])
-    if not args.raster_base_dir_name:  # the dedup base dir holds no model_runs.json
-        _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
-    _run([python, str(_THIS_DIR / "plot_solver_convergence.py"), *common, *raster])
-    _run([python, str(_THIS_DIR / "plot_runtime_vs_csi.py"), *common, *raster, *common_subset])
+    _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
+    _run([python, str(_THIS_DIR / "plot_solver_convergence.py"), *common])
+    _run([python, str(_THIS_DIR / "plot_runtime_vs_csi.py"), *common, *common_subset])
     best = _best_run(root, args)
-    _run([python, str(_THIS_DIR / "plot_worst_tiles_panel.py"), *common, *raster,
+    _run([python, str(_THIS_DIR / "plot_worst_tiles_panel.py"), *common,
           "--run-key", best, "--n-panel-tiles", str(args.n_panel_tiles),
           "--min-union-km2", str(args.min_union_km2)])
     _run([python, str(_THIS_DIR / "plot_validation_results.py"), *common, *(subset or common_subset), "--run-key", best])
-    if not args.raster_base_dir_name:  # the dedup analysis reads the drivers of its raster base dir
-        _run([python, str(_THIS_DIR / "compute_tile_drivers.py"), *common])
-    owned = ["--drivers-name", DRIVERS_OWNED_NAME] if args.raster_base_dir_name else []  # dedup scores owned land
-    _run([python, str(_THIS_DIR / "plot_tile_plausibility.py"), *common, *raster, *owned, *common_subset])
+    _run([python, str(_THIS_DIR / "compute_tile_drivers.py"), *common])
+    _run([python, str(_THIS_DIR / "plot_tile_plausibility.py"), *common, *common_subset])
     _forcing_checks(args, root, best)
 
 
@@ -121,8 +102,8 @@ def _best_run(root: Path, args) -> str:
     selection = json.loads((root / args.base_dir_name / SELECTION_NAME).read_text())
     variant = selection["best_variant"]
     e = selection["variants"][variant]
-    g = e[selection["select_group"]]
-    print(f"\nBest variant by {selection['select_by']} on {selection['select_group']} tiles: {variant}, "
+    g = e["scores"]
+    print(f"\nBest variant by {selection['select_by']} over all tiles: {variant}, "
           f"run {e['run_key']}, CSI={g['CSI']:.4f}, CSI_pop={g['CSI_pop']:.4f}")
     return e["run_key"]
 
@@ -168,7 +149,7 @@ def _forcing_checks(args, root: Path, key: str) -> None:
     for row in rows:
         prefix = f"{_model_prediction(row)}_{int(row.tile_id)}"
         jobs.append((prefix, ["--config", args.config, "--tile-id", str(int(row.tile_id)),
-                              "--base-dir-name", args.raster_base_dir_name or args.base_dir_name,
+                              "--base-dir-name", args.base_dir_name,
                               "--figures", *figures, "--fig-dir", str(out_dir), "--out-prefix", prefix,
                               "--run-key", key]))
 

@@ -62,7 +62,8 @@ CATEGORY_STYLE = {  # funnel stage -> (colour, label)
 def stratified_sample_exact(df: pd.DataFrame, n_target: int, grid_deg: float, seed: int) -> pd.DataFrame:
     """Sample n_target tiles round-robin over shuffled lon/lat bins, so sparse bins are not starved.
 
-    Selected tiles may overlap; compute_calibration_result_dedup.py scores each place once.
+    Selected tiles may overlap; compute_calibration_result.py weights each cell by its coverage share,
+    so pooled sums count each place once.
     """
     rng = np.random.default_rng(seed)
     df = df.copy()

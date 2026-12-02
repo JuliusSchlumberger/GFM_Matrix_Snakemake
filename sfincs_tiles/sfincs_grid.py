@@ -74,39 +74,36 @@ def active_on_subgrid(sfincs_dir: Path, sg_shape: tuple, sg_transform) -> np.nda
     return np.kron(msk > 0, np.ones((f, f), dtype=bool))
 
 
-_AREA_CRS = "EPSG:6933"  # equal-area, so tile sizes compare fairly at any latitude
 _SEGMENT_DEG = 0.01  # densify lon/lat edges before projecting, so they stay true on the model grid
 
 
 def load_footprints(tile_selection_gpkg: Path) -> gpd.GeoDataFrame:
-    """Return the selected tiles' polygons (EPSG:4326) by tile id, with their size rank (0 = largest).
+    """Return the selected tiles' polygons (EPSG:4326) by tile id (str).
 
-    Ties in area go to the lower tile id. Uses ALL selected tiles, so a tile without a usable
-    result still claims its overlaps instead of ceding them to a smaller neighbour.
+    Uses ALL selected tiles, so a tile without a usable result still shares its overlaps.
     """
     gdf = gpd.read_file(tile_selection_gpkg)
     sel = gdf[gdf["category"] == "selected"].to_crs("EPSG:4326")
-    sel = sel.assign(tile_id=sel["tile_id"].astype(int), area=sel.to_crs(_AREA_CRS).area)
-    sel = sel.sort_values(["area", "tile_id"], ascending=[False, True])
-    sel["rank"] = np.arange(len(sel))
-    sel["tile_id"] = sel["tile_id"].astype(str)
-    return sel.set_index("tile_id")[["rank", "geometry"]]
+    sel = sel.assign(tile_id=sel["tile_id"].astype(int).astype(str))
+    return sel.set_index("tile_id")[["geometry"]]
 
 
-def core_mask(shape: tuple, transform, crs, this_tile_id: str, footprints: gpd.GeoDataFrame) -> np.ndarray:
-    """Mark the cells of `shape` inside tile `this_tile_id` and inside no larger selected tile.
+def coverage_weight(shape: tuple, transform, crs, this_tile_id: str, footprints: gpd.GeoDataFrame) -> np.ndarray:
+    """Return each cell's weight for tile `this_tile_id`: 1 / (selected tiles covering it), 0 outside it.
 
-    A place covered by several selected tiles belongs to the largest of them, so pooled sums
-    count it once and no covered place is dropped. Cell centres decide (rasterio geometry_mask).
+    Selected tiles overlap (a median 26 % of their area); summed over every tile that covers it,
+    a place weighs 1, so pooled sums count it once while each tile keeps its own comparison.
+    Cell centres decide (rasterio geometry_mask).
     """
-    own = footprints.loc[this_tile_id]
-    others = footprints[(footprints["rank"] < own["rank"]) & footprints.intersects(own.geometry)]
+    own = footprints.loc[this_tile_id, "geometry"]
+    others = footprints[(footprints.index != this_tile_id) & footprints.intersects(own)]
 
-    def _inside(geoms: gpd.GeoSeries) -> np.ndarray:
-        projected = geoms.segmentize(_SEGMENT_DEG).to_crs(crs)
+    def _inside(geom) -> np.ndarray:
+        projected = gpd.GeoSeries([geom], crs=footprints.crs).segmentize(_SEGMENT_DEG).to_crs(crs)
         return geometry_mask(list(projected), out_shape=shape, transform=transform, invert=True)
 
-    core = _inside(gpd.GeoSeries([own.geometry], crs=footprints.crs))
-    if len(others):
-        core &= ~_inside(others.geometry)
-    return core
+    inside = _inside(own)
+    count = inside.astype(np.float32)
+    for geom in others.geometry:
+        count += _inside(geom)
+    return np.where(inside, 1.0 / np.maximum(count, 1.0), 0.0).astype(np.float32)

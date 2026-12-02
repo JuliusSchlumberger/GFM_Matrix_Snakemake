@@ -11,10 +11,8 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 from calibration_paths import shard, threaded_map  # noqa: E402
 from compute_tile_drivers import DRIVER_COLUMNS, read_drivers, tile_drivers  # noqa: E402
 from plot_tile_plausibility import (  # noqa: E402
-    BATHTUB_DRIVERS, EIKONAL_DRIVERS, contrast_driver_rhos, contrast_table, driver_correlations, driver_message,
-    optimum_summary, per_tile_optimum, plot_driver_scatter,
-    plot_metric_distributions, plot_optimum_drivers, plot_optimum_gain, plot_sweep_metric, plot_variant_contrasts,
-    sweep_table,
+    FEATURES, attenuation_analysis, attenuation_groups, gap_statistic, holm, plot_metric_distributions,
+    plot_sweep_metric, similarity, sweep_table,
 )
 
 
@@ -77,20 +75,6 @@ def test_a_surge_plateau_holds_the_peak_longer_than_repeated_high_tides() -> Non
     assert tile_drivers(**tile)["peak_hold_h"] > 3 * tidal > 0
 
 
-def test_owned_area_counts_only_owned_cells_but_keeps_connectivity() -> None:
-    tile = _ramp_tile(0.05)
-    tile["mask"][:, 60:62] = 3  # a river across the north and south halves
-    whole = tile_drivers(**tile)
-    owned = np.zeros(tile["mask"].shape, dtype=bool)
-    owned[:25] = True  # the tile owns the northern half only
-    half = tile_drivers(**tile, owned=owned)
-    assert np.isclose(half["coast_km"], whole["coast_km"] / 2)
-    assert np.isclose(half["bathtub_zone_km2"], whole["bathtub_zone_km2"] / 2)
-    assert np.isclose(half["river_pct"], whole["river_pct"]) and whole["river_pct"] > 0
-    assert half["surge_range_m"] == whole["surge_range_m"]
-    tile["dem_m"][25:, 10:] = 0.5
-    tile["dem_m"][25:, 15] = 1.5  # a sill in the unowned half does not change the owned half
-    assert tile_drivers(**tile, owned=owned)["enclosed_pct"] == half["enclosed_pct"] == 0.0
 
 
 def test_lake_share_counts_lake_cells() -> None:
@@ -115,58 +99,15 @@ def _synthetic_runs(n: int = 60) -> tuple[pd.DataFrame, pd.DataFrame]:
                                   "model_only_km2": model - matched, "sfincs_only_km2": sfincs - matched}))
     per_tile = pd.concat(rows)
     per_tile["CSI"] = per_tile.matched_km2 / (per_tile.matched_km2 + per_tile.model_only_km2 + per_tile.sfincs_only_km2)
-    per_tile["HT"] = per_tile.matched_km2 / (per_tile.matched_km2 + per_tile.sfincs_only_km2)
+    per_tile["HR"] = per_tile.matched_km2 / (per_tile.matched_km2 + per_tile.sfincs_only_km2)
     per_tile["FAR"] = per_tile.model_only_km2 / (per_tile.matched_km2 + per_tile.model_only_km2)
     return per_tile, drivers
 
 
-def test_plausibility_figures_render_and_rank_the_planted_driver_first(tmp_path: Path) -> None:
-    per_tile, drivers = _synthetic_runs()
-    runs = {"bathtub_connected": "bathtub_connected", "eikonal_landcover": "eikonal_landcover_fsf0.3"}
-    labels = {"bathtub_connected": "Connected bathtub", "eikonal_landcover": "Eikonal (fsf 0.3)"}
-    plot_metric_distributions(per_tile, runs, labels, 1.0, tmp_path / "dist.png")
-    data, table = driver_correlations(per_tile, drivers, runs, 1.0, BATHTUB_DRIVERS)
-    plot_driver_scatter(data, table, labels, tmp_path / "drivers.png", BATHTUB_DRIVERS, "Message.")
-    one = {"eikonal_landcover": runs["eikonal_landcover"]}
-    data, eik = driver_correlations(per_tile, drivers, one, 1.0, EIKONAL_DRIVERS)
-    plot_driver_scatter(data, eik, labels, tmp_path / "drivers_eikonal.png", EIKONAL_DRIVERS, "Message.")
-    assert (tmp_path / "dist.png").exists() and (tmp_path / "drivers.txt").exists()
-    assert (tmp_path / "drivers_eikonal.png").exists()
-    assert len(table) == len(runs) * len(BATHTUB_DRIVERS) and len(eik) == len(EIKONAL_DRIVERS)
-    for t in (table, eik):
-        top = t.loc[t.groupby("variant").partial_spearman_rho.idxmax(), "driver"]
-        assert set(top) == {"river_pct"}
 
 
-def _sweep(n: int = 40) -> pd.DataFrame:
-    # Tile i is best at grid value i % 3 (0.05, 0.1, 0.2); the global value 0.1 is best overall.
-    rows = []
-    for i in range(n):
-        best = [0.05, 0.1, 0.2][i % 3]
-        for p in (0.05, 0.1, 0.2):
-            csi = 0.8 - 0.3 * abs(np.log2(p / best))
-            matched = 100 * csi
-            rows.append({"tile_id": i, "group": "calibration" if i % 2 else "validation",
-                         "variant": "eikonal_uniform_cap", "parameter": p, "matched_km2": matched,
-                         "model_only_km2": (100 - matched) / 2, "sfincs_only_km2": (100 - matched) / 2, "CSI": csi})
-    return pd.DataFrame(rows)
 
 
-def test_per_tile_optimum_finds_each_tiles_best_value_and_its_gain(tmp_path: Path) -> None:
-    sweep = _sweep()
-    opt = per_tile_optimum(sweep, "eikonal_uniform_cap", 0.1, 1.0)
-    expect = np.array([[0.05, 0.1, 0.2][i % 3] for i in opt["tile_id"]])
-    assert np.array_equal(opt["best_value"].to_numpy(), expect)
-    assert (opt.loc[opt["best_value"] == 0.1, "cls"] == "same").all()
-    assert set(opt.loc[opt["best_value"] == 0.05, "cls"]) == {"lower"}
-    assert np.allclose(opt.loc[opt["best_value"] != 0.1, "gain"], 0.3)
-    summary = optimum_summary(sweep, opt)
-    assert (summary["CSI_per_tile_best"] > summary["CSI_global"]).all()
-    plot_optimum_gain(opt, summary, sweep, tmp_path / "gain.png")
-    drivers = pd.DataFrame({"tile_id": opt["tile_id"], **{d[0]: np.linspace(0.1, 10, len(opt)) for d in EIKONAL_DRIVERS}})
-    rho = plot_optimum_drivers(opt, drivers, tmp_path / "opt_drivers.png")
-    assert (tmp_path / "gain.png").exists() and (tmp_path / "opt_drivers.txt").exists()
-    assert len(rho) == len(EIKONAL_DRIVERS)
 
 
 def test_shards_split_the_tiles_without_overlap_or_gap() -> None:
@@ -176,18 +117,6 @@ def test_shards_split_the_tiles_without_overlap_or_gap() -> None:
     assert shard(tiles, None) == tiles
 
 
-def test_driver_message_names_only_drivers_whose_interval_excludes_zero() -> None:
-    table = pd.DataFrame({"variant": "eikonal_uniform_cap",
-                          "driver": ["lake_pct", "peak_hold_h", "surge_range_m"],
-                          "partial_spearman_rho": [0.2, -0.3, 0.02],
-                          "partial_spearman_rho_p5": [0.1, -0.4, -0.05],
-                          "partial_spearman_rho_p95": [0.3, -0.2, 0.09]})
-    labels = {"eikonal_uniform_cap": "Eikonal"}
-    text = driver_message(table, labels)
-    assert "more on tiles with a larger lake share (+0.20)" in text
-    assert "less on tiles with a larger unbroken time near the storm-tide peak (-0.30)" in text
-    assert "forcing range" not in text
-    assert "no more or less" in driver_message(table[table.driver == "surge_range_m"], labels)
 
 
 def test_read_drivers_joins_shard_parts_and_ignores_outdated_files(tmp_path: Path) -> None:
@@ -206,30 +135,6 @@ def test_threaded_map_keeps_input_order_with_a_small_window() -> None:
     assert out == [i * i for i in items]
 
 
-def test_contrast_classes_follow_the_csi_change(tmp_path: Path) -> None:
-    rows = []
-    for i in range(30):
-        base = 0.6
-        gain = (0.1, 0.0, -0.1)[i % 3]  # compared better, as good, worse
-        for variant, key, parameter, csi in (
-                ("eikonal_uniform", "u", 0.1, base), ("eikonal_uniform_cap", "uc", 0.1, base + gain),
-                ("eikonal_landcover", "l", 0.3, base), ("eikonal_landcover_cap", "lc", 0.3, base + gain),
-                ("eikonal_landcover", "l_other", 0.35, base - 0.3)):
-            rows.append({"tile_id": i, "variant": variant, "run_key": key, "parameter": parameter, "CSI": csi,
-                         "matched_km2": 10.0, "model_only_km2": 1.0, "sfincs_only_km2": 1.0})
-    per_tile = pd.DataFrame(rows)
-    runs = {"eikonal_uniform": "u", "eikonal_uniform_cap": "uc", "eikonal_landcover": "l_other", "eikonal_landcover_cap": "lc"}
-    c = contrast_table(per_tile, runs, 1.0)
-    cap = c[c["contrast"] == "Volume cap vs none, uniform rate"].sort_values("tile_id")
-    assert list(cap["cls"][:3]) == ["better", "same", "worse"]
-    land = c[c["contrast"] == "Volume cap vs none, land-cover rate"]
-    assert set(land["baseline"]) == {"l"}  # the capped run's parameter, not the uncapped variant's selected run
-    assert (c.loc[c["contrast"] == "Land-cover vs uniform rate, both capped", "cls"] == "same").all()
-    drivers = pd.DataFrame({"tile_id": range(30), **{d[0]: np.linspace(1, 10, 30) for d in EIKONAL_DRIVERS}})
-    rho = contrast_driver_rhos(c, drivers, n_boot=20)
-    assert len(rho) == 3 * len(EIKONAL_DRIVERS)
-    plot_variant_contrasts(c, per_tile, rho, tmp_path / "contrast.png")
-    assert (tmp_path / "contrast.txt").exists()
 
 
 def test_sweep_pooled_csi_peaks_at_the_planted_rate_inside_its_interval(tmp_path: Path) -> None:
@@ -247,11 +152,99 @@ def test_sweep_pooled_csi_peaks_at_the_planted_rate_inside_its_interval(tmp_path
                     "matched_km2": matched, "model_only_km2": model - matched, "sfincs_only_km2": sfincs - matched,
                     "matched_pop": 10 * matched, "model_only_pop": 10 * (model - matched),
                     "sfincs_only_pop": 10 * (sfincs - matched)}))
-    table = sweep_table(pd.concat(rows), 1.0, n_boot=50)
+    table = sweep_table(pd.concat(rows), 1.0)
     csi = table[(table.metric == "CSI") & (table.variant == "eikonal_uniform_cap") & (table.weight == "area")]
     assert csi.loc[csi.pooled.idxmax(), "parameter"] == best
-    assert ((csi.pooled_p5 <= csi.pooled) & (csi.pooled <= csi.pooled_p95)).all()
+    assert ((csi.tile_p5 <= csi.pooled) & (csi.pooled <= csi.tile_p95)).all()
     assert (csi.tile_p5 <= csi.tile_p50).all() and (csi.tile_p50 <= csi.tile_p95).all()
     for metric in ("CSI", "bias"):
         plot_sweep_metric(table, metric, {"eikonal_uniform": best}, 1.0, tmp_path / f"sweep_{metric}.png")
         assert (tmp_path / f"sweep_{metric}.png").exists()
+
+
+def test_ramp_tile_land_zone_and_forcing_characteristics() -> None:
+    d = tile_drivers(**_ramp_tile(0.05))  # land rises 0.05 m per cell from the coast; median peak 2.0 m
+    assert np.isclose(d["land_pct"], 90.0)
+    assert np.isclose(d["land_km2"], 50 * 90 * 900 / 1e6)
+    assert np.isclose(d["coast_density_km_per_km2"], d["coast_km"] / d["land_km2"])
+    assert np.isclose(d["zone_land_pct"], 100 * 39 / 90)  # columns 10-48 lie below 2.0 m
+    assert np.isclose(d["zone_depth_m"], 1.0, atol=0.03)
+    assert np.isclose(d["peak_level_m"], 2.0) and np.isclose(d["surge_range_iqr_m"], 0.0)
+
+
+def test_metric_distributions_render(tmp_path: Path) -> None:
+    per_tile, _ = _synthetic_runs()
+    runs = {"bathtub_connected": "bathtub_connected", "eikonal_landcover": "eikonal_landcover_fsf0.3"}
+    labels = {"bathtub_connected": "Connected bathtub", "eikonal_landcover": "Eikonal (fsf 0.3)"}
+    plot_metric_distributions(per_tile, runs, labels, 1.0, tmp_path / "dist.png")
+    assert (tmp_path / "dist.png").exists() and (tmp_path / "dist.txt").exists()
+
+
+GRID = (0.05, 0.075, 0.1, 0.125, 0.15, 0.2, 0.3, 0.45)
+
+
+def _attenuation_sweep(n: int = 120, seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    # A tile's best rate follows its planted bathtub depth; every other characteristic is noise.
+    rng = np.random.default_rng(seed)
+    depth = rng.uniform(0, 1, n)
+    best = np.array(GRID)[np.minimum((depth * len(GRID)).astype(int), len(GRID) - 1)]
+    rows = []
+    for variant in ("eikonal_uniform_cap", "eikonal_landcover_cap"):
+        for i in range(n):
+            for p in GRID:
+                csi = 0.8 - 0.15 * abs(np.log2(p / best[i]))
+                rows.append({"tile_id": i, "group": "calibration", "variant": variant, "parameter": p,
+                             "run_key": f"{variant}_{p}", "matched_km2": 100 * csi,
+                             "model_only_km2": 50 * (1 - csi), "sfincs_only_km2": 50 * (1 - csi), "CSI": csi})
+    features = pd.DataFrame({"tile_id": np.arange(n), **{f: rng.uniform(0, 1, n) for f, _ in FEATURES}})
+    features["zone_depth_m"] = depth
+    return pd.DataFrame(rows), features
+
+
+def test_attenuation_groups_find_each_tiles_best_value_and_direction() -> None:
+    per_tile, _ = _attenuation_sweep()
+    curves = per_tile[per_tile.variant == "eikonal_uniform_cap"].pivot(index="tile_id", columns="parameter",
+                                                                       values="CSI")
+    g = attenuation_groups(curves, 0.125)
+    assert np.allclose(g["best_value"], curves.idxmax(axis=1))
+    assert set(g.loc[g.best_value == 0.125, "response"]) == {"Global value"}
+    assert set(g.loc[g.best_value == 0.05, "response"]) == {"Strong lower"}
+    assert set(g.loc[g.best_value == 0.45, "response"]) == {"Strong higher"}
+    assert set(g.loc[g.best_value.isin([0.05, 0.075]), "best_group"]) == {"0.05-0.075"}
+    assert (g["gain"] >= 0).all() and g["shape"].str.startswith("Shape ").all()
+
+
+def test_gap_statistic_finds_planted_clusters_and_none_in_noise() -> None:
+    rng = np.random.default_rng(0)
+    blobs = np.concatenate([rng.normal(c, 0.05, (60, 4)) for c in (0.0, 1.0, 2.0)])
+    assert gap_statistic(blobs)[0] == 3
+    assert gap_statistic(rng.uniform(0, 1, (180, 4)))[0] == 1
+
+
+def test_holm_adjusts_in_rank_order_and_keeps_nan() -> None:
+    p = pd.Series({"a": 0.01, "b": 0.04, "c": 0.03, "d": np.nan})
+    adj = holm(p)
+    assert np.allclose(adj[["a", "c", "b"]], [0.03, 0.06, 0.06]) and np.isnan(adj["d"])
+
+
+def test_similarity_names_the_planted_characteristic_and_beats_chance() -> None:
+    per_tile, features = _attenuation_sweep(n=200)
+    curves = per_tile[per_tile.variant == "eikonal_uniform_cap"].pivot(index="tile_id", columns="parameter",
+                                                                       values="CSI")
+    labels = attenuation_groups(curves, 0.125).set_index("tile_id")["best_group"]
+    profiles, scores, rules = similarity(labels, features.set_index("tile_id"), n_permutations=20)
+    top = profiles.drop_duplicates("feature").sort_values("epsilon2", ascending=False)["feature"].iloc[0]
+    assert top == "zone_depth_m"
+    assert scores["tree_balanced_accuracy"] > max(0.7, scores["tree_permutation_p95"])
+    assert scores["cluster_ami"] >= 0 and len(rules) >= 2 and rules["rule"].str.contains("zone_depth_m").all()
+
+
+def test_attenuation_analysis_writes_its_figures_and_tables(tmp_path: Path) -> None:
+    per_tile, features = _attenuation_sweep()
+    entries = {"eikonal_uniform_cap": {"parameter": 0.125}, "eikonal_landcover_cap": {"parameter": 0.125}}
+    attenuation_analysis(per_tile, entries, features, 1.0, tmp_path, n_permutations=20)
+    for name in ("attenuation_curves", "attenuation_profiles_best_group", "attenuation_profiles_response",
+                 "attenuation_profiles_shape", "attenuation_predictability"):
+        assert (tmp_path / f"{name}.png").exists() and (tmp_path / f"{name}.txt").exists()
+    scores = pd.read_csv(tmp_path / "attenuation_similarity.csv")
+    assert len(scores) == 6

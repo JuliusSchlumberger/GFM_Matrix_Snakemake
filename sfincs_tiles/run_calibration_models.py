@@ -1,8 +1,9 @@
 """Run the flood-model variants for one calibration tile on SFINCS's 30 m subgrid.
 
-Every tile runs the bathtubs, straight_line and eikonal_uniform over UNIFORM_RATES_M_PER_KM and
-eikonal_landcover over FRICTION_SCALE_FACTORS (src/flood_variants.py), each capped too.
-A tile's group is calibration_split.split_group. Seeds, coastline and solver settings are
+Every tile runs the bathtubs, straight_line and eikonal_uniform over the uniform rates and
+eikonal_landcover over the friction scale factors of the calibration's sweep grid
+(calibration_paths.sweep_grid of --config; src/flood_variants.py), each capped too.
+Seeds, coastline and solver settings are
 production's (flood_model, config simulation.flooding), water cells at production's local MSL;
 the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
@@ -44,10 +45,9 @@ from rasters import WATERDEPTH_NODATA_INT16, decode_waterlevel_cm, encode_waterd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    FRICTION_SCALE_FACTORS, INPUT_BYTES_PER_CELL, RETURN_PERIOD, RUNS_NAME, SOLVE_BYTES_PER_CELL,
-    UNIFORM_RATES_M_PER_KM, WATERLEVEL_NAME, run_path,
+    INPUT_BYTES_PER_CELL, RETURN_PERIOD, RUNS_NAME, SOLVE_BYTES_PER_CELL, WATERLEVEL_NAME, SweepGrid,
+    run_path, sweep_grid,
 )
-from calibration_split import split_group  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 from subgrid_coast import (  # noqa: E402
@@ -144,16 +144,15 @@ def _jsonable(o):
 BATHTUBS = ("bathtub", "bathtub_connected", "bathtub_connected_cap")
 
 
-def calibration_runs() -> list[tuple[str, float | None]]:
-    """Return the (variant, parameter) runs, the same on every tile.
+def calibration_runs(grid: SweepGrid) -> list[tuple[str, float | None]]:
+    """Return the (variant, parameter) runs of `grid`, the same on every tile.
 
-    Both groups run every run, so each group gets the same per-run table; the runs are
-    picked by calibration_results.select_runs.
+    The run of each variant is picked by calibration_results.select_runs.
     """
     runs = [(name, None) for name in BATHTUBS]
     runs += [(v, r) for v in ("straight_line", "straight_line_cap", "eikonal_uniform", "eikonal_uniform_cap")
-             for r in UNIFORM_RATES_M_PER_KM]
-    runs += [(v, f) for v in ("eikonal_landcover", "eikonal_landcover_cap") for f in FRICTION_SCALE_FACTORS]
+             for r in grid.uniform_rates_m_per_km]
+    runs += [(v, f) for v in ("eikonal_landcover", "eikonal_landcover_cap") for f in grid.friction_scale_factors]
     return runs
 
 
@@ -219,12 +218,11 @@ def main() -> None:
     tile_dir = base_dir / args.tile_id
     out_dir = args.out_dir or tile_dir / "outputs"
     sfincs_dir = tile_dir / "sfincs_model"
-    group = split_group(args.tile_id)
 
-    runs = [parse_run(spec) for spec in args.run] if args.run else calibration_runs()
+    runs = [parse_run(spec) for spec in args.run] if args.run else calibration_runs(sweep_grid(config))
     todo = [r for r in runs if args.overwrite or not run_path(out_dir, run_key(*r)).exists()]
     if not todo:
-        print(f"tile {args.tile_id} ({group}): {len(runs)} run(s) already done")
+        print(f"tile {args.tile_id}: {len(runs)} run(s) already done")
         return
 
     boundaries = retry_transient_io(gpd.read_file, tile_dir / "inputs" / f"boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg")
@@ -241,7 +239,7 @@ def main() -> None:
     seed_rows, seed_cols, seed_values = seeds
     water_surface_m = local_msl_grid(dem.shape, transform, *msl_stations(static_level_inputs(config)),
                                      k=int(flooding["knn"]), idw_power=float(flooding["idw_power"]), crs=crs)
-    print(f"tile {args.tile_id} ({group}): {len(todo)} run(s), {len(seed_rows)} coastline seed cell(s), levels "
+    print(f"tile {args.tile_id}: {len(todo)} run(s), {len(seed_rows)} coastline seed cell(s), levels "
           f"{seed_values.min():.2f}-{seed_values.max():.2f} m", flush=True)
 
     solver_dem, solver_mask = solver_inputs(dem, mask)

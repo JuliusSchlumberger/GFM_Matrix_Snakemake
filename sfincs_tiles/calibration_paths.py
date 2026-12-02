@@ -5,20 +5,24 @@ Imports only numpy/rasterio (lazily) so gfm and hydromt-sfincs-dev can share it.
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 RETURN_PERIOD = "RP100"
 WATERLEVEL_NAME = "SLR_0"
 # A calibration tile's inputs/, copied from model_outputs (run_final_tile.sh).
 TILE_INPUT_FILES = ("tile_geometry.gpkg", "model_bbox.json", "dem.tif", "mask.tif", "friction.tif",
                     f"boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg")
-# Sweep grids of the calibration group: land-cover friction_scale_factor (per metre, x the
-# subgrid cell size) and uniform attenuation (m/km).
-FRICTION_SCALE_FACTORS = (0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.8)
-UNIFORM_RATES_M_PER_KM = (0.05, 0.075, 0.1, 0.125, 0.15, 0.2, 0.3, 0.45)
+# Full sweep grids of the calibration, 0.05-1.0 in steps of 0.05: land-cover friction_scale_factor
+# (per metre, x the subgrid cell size) and uniform attenuation (m/km), the latter up to the published
+# maxima (Vafeidis et al. 2019: up to 1.0 m/km, urban; Kasmalkar et al. 2023: 0.05-1.0 m/km).
+FRICTION_SCALE_FACTORS = tuple(round(0.05 * i, 2) for i in range(1, 21))
+UNIFORM_RATES_M_PER_KM = tuple(round(0.05 * i, 2) for i in range(1, 21))
+SWEEP_CONFIG_KEY = "calibration_sweep"  # resolved_config.yml: the part of the grids a calibration runs and scores
 RUNS_NAME = "model_runs.json"  # per tile: run key -> variant, parameter, solver diagnostics
 SELECTION_NAME = "variant_selection.json"  # per base dir: the calibrated run of each variant
 PER_TILE_NAME = "variant_runs_per_tile.csv"  # per base dir: every run's scores on every tile
@@ -48,11 +52,6 @@ def shard(items: list, spec: str | None) -> list:
         raise ValueError(f"shard {spec!r}: need 0 <= K < N")
     return list(items)[k::n]
 
-
-def shard_marker(out_dir: Path, spec: str) -> Path:
-    """Return the file a finished dedup shard "K/N" leaves in `out_dir`."""
-    k, n = spec.split("/")
-    return out_dir / f"dedup_shard_{k}of{n}.ok"
 
 
 def threaded_map(fn: Callable, items: Iterable, workers: int = 8, window: int = 32) -> Iterator:
@@ -98,3 +97,43 @@ def decode_waterdepth_cm(path: Path):
     depth_m = raw.astype(np.float32) / WATERDEPTH_SCALE
     depth_m[raw == nodata] = np.nan
     return depth_m, transform, crs, shape
+
+
+class SweepGrid(NamedTuple):
+    """Parameters a calibration runs and scores: uniform rates (m/km) and friction scale factors."""
+
+    uniform_rates_m_per_km: tuple[float, ...] = UNIFORM_RATES_M_PER_KM
+    friction_scale_factors: tuple[float, ...] = FRICTION_SCALE_FACTORS
+
+    def parameters(self, variant: str) -> tuple[float, ...]:
+        return self.friction_scale_factors if "landcover" in variant else self.uniform_rates_m_per_km
+
+    def contains(self, variant: str, parameter: float | None) -> bool:
+        """Return whether a run is on this grid (a bathtub, without parameter, always is)."""
+        if parameter is None or math.isnan(parameter):
+            return True
+        return any(math.isclose(p, parameter, abs_tol=1e-6) for p in self.parameters(variant))
+
+    def describe(self) -> str:
+        return (f"uniform rates {' '.join(f'{r:g}' for r in self.uniform_rates_m_per_km)} m/km; "
+                f"friction scale factors {' '.join(f'{f:g}' for f in self.friction_scale_factors)}")
+
+    def as_config(self) -> dict[str, list[float]]:
+        return {name: list(values) for name, values in self._asdict().items()}
+
+
+def sweep_grid(config: dict) -> SweepGrid:
+    """Return the calibration's sweep grid: config[SWEEP_CONFIG_KEY], else the full grids.
+
+    generate_calibration_jobs.py writes the key into a calibration's resolved_config.yml. A list
+    left out is the full grid; values are sorted and deduplicated, and must be positive.
+    """
+    sweep = config.get(SWEEP_CONFIG_KEY) or {}
+    values = {}
+    for name, full in SweepGrid()._asdict().items():
+        given = sweep.get(name)
+        grid = full if given is None else tuple(sorted({round(float(v), 6) for v in given}))
+        if not grid or grid[0] <= 0:
+            raise ValueError(f"{SWEEP_CONFIG_KEY}.{name}: need positive values, got {given!r}")
+        values[name] = grid
+    return SweepGrid(**values)

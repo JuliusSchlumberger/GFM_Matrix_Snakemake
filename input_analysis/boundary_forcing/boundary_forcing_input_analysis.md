@@ -301,7 +301,7 @@ model between it (default) and COAST-RP / COAST-HG.
   RP1000 tail.
 - **Against the gauges** (fig14; 618 gauges, r left one out): RP100 MAE 0.16 m against
   COAST-RP's 0.24 m at ETC gauges, median bias near zero; at TC gauges the median moves from
-  -0.25 to -0.00 m, with a wide spread (10-90%: -0.66 to +0.38 m).
+  -0.25 to +0.01 m, with a wide spread (10-90%: -0.66 to +0.37 m).
 - **Hydrographs** (fig15, fig18): every maximum equals the RP level. The peaks are 2-4x wider
   than COAST-HG's (median T(0.25) 12 h against 6 h at RP100) and narrow with the RP, as at the
   gauges.
@@ -336,12 +336,12 @@ below (`boundary_test/open_guesses.py`, stage names in brackets).
   undergoes when 1950-1978 is added to half or less (median 0.05-0.06 alone, 0.02-0.03 at 300 km). The cap and the radius do
   not move the gauge scores. Masked and not raised, the TC-dominated gauges are 0.13 m low at RP100: COAST-RP's
   TC part alone is too low.
-- **Gauge tide correction** (`tide_correction`, fig27): FES against short harmonic fits of 2,373
-  coastal GESLA sites. FES at the gauge has a tide-amplitude MAE of 0.185 m and the current forcing
-  (IDW of the stations) 0.157 m; errors reach a factor of 2-5 in the St Lawrence, Bangladesh, the
-  Alaskan fjords, Ungava and the Fundy tidal rivers. Scaling FES by the median gauge/FES ratio of
-  the other gauges within 25 km gives 0.133 m (10 / 50 / 100 km: 0.146 / 0.146 / 0.157 m). This
-  is the gauge override of §7.
+- **Gauge tide correction** (`tide_correction`, fig27): FES against short harmonic fits of 2,504
+  coastal GESLA sites. FES at the gauge has a tide-amplitude MAE of 0.179 m and the current forcing
+  (IDW of the stations) 0.153 m; errors reach a factor of 2-5 in the St Lawrence, Bangladesh, the
+  Alaskan fjords, Ungava and the Fundy tidal rivers. Scaling FES by the gauge/FES ratio kriged from
+  the other gauges within 25 km gives 0.123 m (10 / 50 / 100 km: 0.139 / 0.119 / 0.119 m; the
+  kriging weights fade with distance, so larger radii add little). This is the gauge override of §7.
 - **Test 4, tile interpolation** (`tile_interpolation`, fig28): at the 618 ratio gauges the
   decomposition (IDW of the stations' skew-surge distributions on the local FES tide) scores as
   the current IDW of station levels (RP100 MAE 0.198 m for both). The gain comes from the

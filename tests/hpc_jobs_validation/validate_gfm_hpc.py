@@ -148,7 +148,7 @@ def test_rerun_models_keeps_runs_and_clears_stale_job_files(tmp_path, submitted)
     assert submitted == [submit]
     names = list(fx.jobs(jobs / "submit_all.sh"))
     assert names == ["cal_final_000", "cal_final_001", *(f"cal_post_sweep_shard{k}" for k in range(sfincs.POST_SHARDS)),
-                     "cal_post_sweep", "cal_post_sweep_dedup"]
+                     "cal_post_sweep"]
 
 
 def test_rerun_models_reset_runs(tmp_path, submitted) -> None:
@@ -236,6 +236,21 @@ def test_rerun_with_lanes_runs_small_tiles_side_by_side(tmp_path, submitted, mon
     # tile 9 has no subgrid yet: alone, after the others
     assert lanes == ["tiles_000_x1_0.txt", "tiles_000_x2_0.txt", "tiles_000_x4_0.txt", "tiles_000_x4_1.txt"]
     assert (jobs / "tiles_000_x2_0.txt").read_text().split() == ["2"]
+
+
+def test_rerun_records_the_sweep_grid_and_sweep_changes_only_it(tmp_path, submitted) -> None:
+    cfg, base = _rerun_site(tmp_path)
+    sfincs.run("rerun", _rerun_args(cfg, base, part="models", no_post=True, friction_scale_factors="0.3"))
+    resolved = yaml.safe_load((base / "resolved_config.yml").read_text())
+    assert resolved["calibration_sweep"]["friction_scale_factors"] == [0.3]
+    assert len(resolved["calibration_sweep"]["uniform_rates_m_per_km"]) == 20
+    argv = ["sfincs", "sweep", "--config", str(cfg), "--base-dir-name", base.name,
+            "--uniform-rates-m-per-km", "0.1", "0.05"]
+    assert sfincs.run("sweep", gfm_hpc.build_parser().parse_args(argv)) is None
+    after = yaml.safe_load((base / "resolved_config.yml").read_text())
+    assert after.pop("calibration_sweep") == {"uniform_rates_m_per_km": [0.05, 0.1], "friction_scale_factors": [0.3]}
+    resolved.pop("calibration_sweep")
+    assert after == resolved
 
 
 def test_rerun_takes_the_current_solver_settings(tmp_path, submitted) -> None:

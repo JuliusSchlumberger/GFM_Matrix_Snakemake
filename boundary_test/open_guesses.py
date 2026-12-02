@@ -444,7 +444,7 @@ def tide_correction(check: GaugeCheck, dest: Path, workers: int) -> None:
             keep = np.setdiff1d(near[k], same_site[j])
             keep = keep[np.isfinite(lr[keep])]
             if len(keep):
-                factor[j, m] = np.exp(np.median(lr[keep]))
+                factor[j, m] = np.exp(tdc.kriged_log_ratio(st_lonlat[k], g_lonlat[keep], lr[keep]))
     gt["amp_station_idw_corrected_m"] = (amp_station[i] * factor * w).sum(axis=1)
     gt.to_parquet(root / "gauges.parquet")
     cols = {"FES at the gauge": "amp_fes_m", "station IDW (current forcing)": "amp_station_idw_m",

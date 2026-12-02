@@ -73,10 +73,10 @@ cells (§4.4) and the rate needs no grid correction.
 `simulation.flooding.friction_scale_factor` multiplies the land-cover rate at
 runtime (`src/eikonal_runner.py`), so it can be calibrated without
 recomputing the land-cover raster. It is fitted against SFINCS (RP100) on 1500
-tiles (443 calibration, 1057 validation; overlaps counted once), with the
+tiles (overlaps counted once by coverage weighting), with the
 eikonal solved on SFINCS's 30 m UTM subgrid; the
 optima are the same with and without the volume cap
-(`<data_root>/calibration_roughness_SFINCS_dedup/variant_runs_pooled.csv`).
+(`<data_root>/calibration_roughness_SFINCS/variant_runs_pooled.csv`).
 The value maximises population-weighted CSI pooled over all tiles, since the
 maps feed exposure: **`friction_scale_factor = 0.35`** (population CSI 0.70).
 Area CSI peaks one step lower, at 0.3; flooding that

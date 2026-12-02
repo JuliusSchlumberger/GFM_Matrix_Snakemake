@@ -1,65 +1,97 @@
 gauges,rp,level,n,median,mae,p10,p90
 all,2,COAST-RP,618,-0.014,0.168,-0.259,0.229
-all,2,"new, r left out",618,0.03,0.1,-0.085,0.192
-all,2,"new, r = 1, no TC",618,-0.054,0.1,-0.2,0.048
-all,2,"new, r in sample",618,0.026,0.086,-0.064,0.168
+all,2,"new, r left out",618,0.032,0.096,-0.08,0.192
+all,2,"new, r = 1, no TC",618,-0.052,0.095,-0.182,0.047
+all,2,"new, r in sample",618,0.025,0.083,-0.061,0.166
+all,5,COAST-RP,618,-0.045,0.181,-0.324,0.205
+all,5,"new, r left out",618,0.019,0.102,-0.113,0.179
+all,5,"new, r = 1, no TC",618,-0.075,0.121,-0.254,0.032
+all,5,"new, r in sample",618,0.015,0.084,-0.089,0.154
 all,10,COAST-RP,618,-0.058,0.196,-0.365,0.193
-all,10,"new, r left out",618,0.012,0.114,-0.145,0.181
-all,10,"new, r = 1, no TC",618,-0.094,0.151,-0.327,0.026
-all,10,"new, r in sample",618,0.01,0.095,-0.116,0.149
+all,10,"new, r left out",618,0.014,0.111,-0.142,0.171
+all,10,"new, r = 1, no TC",618,-0.092,0.147,-0.322,0.03
+all,10,"new, r in sample",618,0.009,0.092,-0.116,0.148
+all,25,COAST-RP,618,-0.079,0.22,-0.439,0.183
+all,25,"new, r left out",618,0.005,0.132,-0.189,0.2
+all,25,"new, r = 1, no TC",618,-0.118,0.192,-0.425,0.023
+all,25,"new, r in sample",618,0.006,0.112,-0.15,0.161
 all,50,COAST-RP,618,-0.093,0.25,-0.527,0.189
-all,50,"new, r left out",618,-0.003,0.163,-0.248,0.231
-all,50,"new, r = 1, no TC",618,-0.141,0.245,-0.558,0.014
-all,50,"new, r in sample",618,-0.002,0.141,-0.21,0.182
+all,50,"new, r left out",618,0.001,0.16,-0.244,0.227
+all,50,"new, r = 1, no TC",618,-0.137,0.241,-0.534,0.014
+all,50,"new, r in sample",618,-0.001,0.139,-0.209,0.177
 all,100,COAST-RP,618,-0.102,0.298,-0.628,0.203
-all,100,"new, r left out",618,-0.001,0.215,-0.346,0.253
-all,100,"new, r = 1, no TC",618,-0.162,0.316,-0.744,0.016
-all,100,"new, r in sample",618,-0.007,0.192,-0.285,0.211
+all,100,"new, r left out",618,0,0.212,-0.338,0.254
+all,100,"new, r = 1, no TC",618,-0.156,0.312,-0.723,0.014
+all,100,"new, r in sample",618,-0.005,0.189,-0.281,0.213
 non-TC-dominated gauges,2,COAST-RP,451,0.03,0.167,-0.165,0.282
-non-TC-dominated gauges,2,"new, r left out",451,0.03,0.105,-0.084,0.202
-non-TC-dominated gauges,2,"new, r = 1, no TC",451,-0.042,0.093,-0.192,0.057
-non-TC-dominated gauges,2,"new, r in sample",451,0.026,0.087,-0.061,0.174
+non-TC-dominated gauges,2,"new, r left out",451,0.032,0.101,-0.08,0.2
+non-TC-dominated gauges,2,"new, r = 1, no TC",451,-0.04,0.088,-0.172,0.059
+non-TC-dominated gauges,2,"new, r in sample",451,0.025,0.084,-0.06,0.174
+non-TC-dominated gauges,5,COAST-RP,451,-0.002,0.172,-0.236,0.261
+non-TC-dominated gauges,5,"new, r left out",451,0.022,0.104,-0.106,0.185
+non-TC-dominated gauges,5,"new, r = 1, no TC",451,-0.053,0.105,-0.212,0.059
+non-TC-dominated gauges,5,"new, r in sample",451,0.015,0.081,-0.071,0.157
 non-TC-dominated gauges,10,COAST-RP,451,-0.017,0.179,-0.281,0.235
-non-TC-dominated gauges,10,"new, r left out",451,0.013,0.111,-0.135,0.2
-non-TC-dominated gauges,10,"new, r = 1, no TC",451,-0.066,0.123,-0.266,0.063
-non-TC-dominated gauges,10,"new, r in sample",451,0.01,0.086,-0.084,0.155
+non-TC-dominated gauges,10,"new, r left out",451,0.014,0.108,-0.117,0.184
+non-TC-dominated gauges,10,"new, r = 1, no TC",451,-0.06,0.119,-0.233,0.063
+non-TC-dominated gauges,10,"new, r in sample",451,0.01,0.083,-0.083,0.15
+non-TC-dominated gauges,25,COAST-RP,451,-0.037,0.194,-0.332,0.244
+non-TC-dominated gauges,25,"new, r left out",451,0.008,0.119,-0.149,0.192
+non-TC-dominated gauges,25,"new, r = 1, no TC",451,-0.081,0.141,-0.279,0.054
+non-TC-dominated gauges,25,"new, r in sample",451,0.006,0.091,-0.107,0.142
 non-TC-dominated gauges,50,COAST-RP,451,-0.051,0.212,-0.375,0.23
-non-TC-dominated gauges,50,"new, r left out",451,-0.001,0.135,-0.195,0.217
-non-TC-dominated gauges,50,"new, r = 1, no TC",451,-0.095,0.167,-0.336,0.059
-non-TC-dominated gauges,50,"new, r in sample",451,-0.001,0.105,-0.133,0.148
+non-TC-dominated gauges,50,"new, r left out",451,0.002,0.132,-0.198,0.207
+non-TC-dominated gauges,50,"new, r = 1, no TC",451,-0.091,0.163,-0.336,0.056
+non-TC-dominated gauges,50,"new, r in sample",451,-0.001,0.103,-0.136,0.135
 non-TC-dominated gauges,100,COAST-RP,451,-0.068,0.244,-0.447,0.21
-non-TC-dominated gauges,100,"new, r left out",451,-0.001,0.163,-0.234,0.228
-non-TC-dominated gauges,100,"new, r = 1, no TC",451,-0.11,0.202,-0.401,0.052
-non-TC-dominated gauges,100,"new, r in sample",451,-0.007,0.131,-0.189,0.172
+non-TC-dominated gauges,100,"new, r left out",451,-0,0.16,-0.241,0.213
+non-TC-dominated gauges,100,"new, r = 1, no TC",451,-0.107,0.197,-0.4,0.052
+non-TC-dominated gauges,100,"new, r in sample",451,-0.005,0.128,-0.176,0.168
 TC-dominated gauges,2,COAST-RP,167,-0.096,0.168,-0.386,0.096
-TC-dominated gauges,2,"new, r left out",167,0.03,0.089,-0.091,0.161
-TC-dominated gauges,2,"new, r = 1, no TC",167,-0.101,0.119,-0.205,0.002
-TC-dominated gauges,2,"new, r in sample",167,0.033,0.083,-0.083,0.148
+TC-dominated gauges,2,"new, r left out",167,0.03,0.084,-0.079,0.153
+TC-dominated gauges,2,"new, r = 1, no TC",167,-0.105,0.115,-0.19,-0.002
+TC-dominated gauges,2,"new, r in sample",167,0.028,0.078,-0.063,0.144
+TC-dominated gauges,5,COAST-RP,167,-0.15,0.206,-0.413,0.034
+TC-dominated gauges,5,"new, r left out",167,0.014,0.097,-0.125,0.135
+TC-dominated gauges,5,"new, r = 1, no TC",167,-0.146,0.166,-0.286,-0.03
+TC-dominated gauges,5,"new, r in sample",167,0.01,0.092,-0.119,0.135
 TC-dominated gauges,10,COAST-RP,167,-0.192,0.239,-0.453,-0.002
-TC-dominated gauges,10,"new, r left out",167,-0.005,0.122,-0.182,0.147
-TC-dominated gauges,10,"new, r = 1, no TC",167,-0.205,0.225,-0.397,-0.055
-TC-dominated gauges,10,"new, r in sample",167,0.006,0.118,-0.164,0.143
+TC-dominated gauges,10,"new, r left out",167,-0.006,0.119,-0.18,0.144
+TC-dominated gauges,10,"new, r = 1, no TC",167,-0.193,0.221,-0.387,-0.056
+TC-dominated gauges,10,"new, r in sample",167,-0.007,0.115,-0.165,0.143
+TC-dominated gauges,25,COAST-RP,167,-0.237,0.291,-0.556,0.002
+TC-dominated gauges,25,"new, r left out",167,-0.007,0.168,-0.316,0.201
+TC-dominated gauges,25,"new, r = 1, no TC",167,-0.282,0.33,-0.596,-0.118
+TC-dominated gauges,25,"new, r in sample",167,-0.016,0.167,-0.315,0.202
 TC-dominated gauges,50,COAST-RP,167,-0.268,0.351,-0.687,0.082
-TC-dominated gauges,50,"new, r left out",167,-0.01,0.237,-0.42,0.31
-TC-dominated gauges,50,"new, r = 1, no TC",167,-0.377,0.455,-0.847,-0.138
-TC-dominated gauges,50,"new, r in sample",167,-0.004,0.237,-0.42,0.309
+TC-dominated gauges,50,"new, r left out",167,-0.008,0.236,-0.418,0.308
+TC-dominated gauges,50,"new, r = 1, no TC",167,-0.364,0.451,-0.848,-0.14
+TC-dominated gauges,50,"new, r in sample",167,-0.006,0.236,-0.418,0.308
 TC-dominated gauges,100,COAST-RP,167,-0.247,0.443,-0.878,0.151
-TC-dominated gauges,100,"new, r left out",167,-0.001,0.354,-0.658,0.375
-TC-dominated gauges,100,"new, r = 1, no TC",167,-0.461,0.626,-1.218,-0.168
-TC-dominated gauges,100,"new, r in sample",167,-0.006,0.355,-0.657,0.375
+TC-dominated gauges,100,"new, r left out",167,0.007,0.353,-0.661,0.374
+TC-dominated gauges,100,"new, r = 1, no TC",167,-0.457,0.621,-1.218,-0.166
+TC-dominated gauges,100,"new, r in sample",167,-0.003,0.354,-0.66,0.377
 stations with a TC part,2,COAST-RP,323,-0.069,0.172,-0.345,0.147
-stations with a TC part,2,"new, r left out",323,0.048,0.111,-0.07,0.205
-stations with a TC part,2,"new, r = 1, no TC",323,-0.064,0.097,-0.19,0.037
-stations with a TC part,2,"new, r in sample",323,0.051,0.102,-0.06,0.202
+stations with a TC part,2,"new, r left out",323,0.048,0.106,-0.068,0.202
+stations with a TC part,2,"new, r = 1, no TC",323,-0.062,0.093,-0.178,0.032
+stations with a TC part,2,"new, r in sample",323,0.048,0.098,-0.06,0.199
+stations with a TC part,5,COAST-RP,323,-0.106,0.196,-0.396,0.114
+stations with a TC part,5,"new, r left out",323,0.038,0.109,-0.112,0.18
+stations with a TC part,5,"new, r = 1, no TC",323,-0.092,0.126,-0.259,0.016
+stations with a TC part,5,"new, r in sample",323,0.04,0.099,-0.095,0.165
 stations with a TC part,10,COAST-RP,323,-0.128,0.216,-0.418,0.105
-stations with a TC part,10,"new, r left out",323,0.032,0.122,-0.152,0.17
-stations with a TC part,10,"new, r = 1, no TC",323,-0.12,0.163,-0.346,0.001
-stations with a TC part,10,"new, r in sample",323,0.038,0.111,-0.137,0.154
+stations with a TC part,10,"new, r left out",323,0.031,0.119,-0.144,0.165
+stations with a TC part,10,"new, r = 1, no TC",323,-0.119,0.16,-0.341,0.007
+stations with a TC part,10,"new, r in sample",323,0.032,0.109,-0.131,0.151
+stations with a TC part,25,COAST-RP,323,-0.149,0.247,-0.487,0.102
+stations with a TC part,25,"new, r left out",323,0.025,0.144,-0.19,0.201
+stations with a TC part,25,"new, r = 1, no TC",323,-0.158,0.224,-0.485,-0.014
+stations with a TC part,25,"new, r in sample",323,0.022,0.134,-0.184,0.186
 stations with a TC part,50,COAST-RP,323,-0.164,0.283,-0.595,0.12
-stations with a TC part,50,"new, r left out",323,0.023,0.182,-0.306,0.249
-stations with a TC part,50,"new, r = 1, no TC",323,-0.205,0.297,-0.658,-0.02
-stations with a TC part,50,"new, r in sample",323,0.022,0.171,-0.263,0.24
+stations with a TC part,50,"new, r left out",323,0.023,0.18,-0.3,0.249
+stations with a TC part,50,"new, r = 1, no TC",323,-0.203,0.294,-0.647,-0.018
+stations with a TC part,50,"new, r in sample",323,0.02,0.17,-0.27,0.241
 stations with a TC part,100,COAST-RP,323,-0.181,0.342,-0.726,0.128
-stations with a TC part,100,"new, r left out",323,0.022,0.25,-0.411,0.304
-stations with a TC part,100,"new, r = 1, no TC",323,-0.266,0.397,-0.875,-0.026
-stations with a TC part,100,"new, r in sample",323,0.021,0.24,-0.391,0.299
+stations with a TC part,100,"new, r left out",323,0.021,0.249,-0.415,0.301
+stations with a TC part,100,"new, r = 1, no TC",323,-0.254,0.394,-0.876,-0.027
+stations with a TC part,100,"new, r in sample",323,0.019,0.239,-0.394,0.296

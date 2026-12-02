@@ -18,7 +18,7 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "src"))
-from calibration_paths import TILE_INPUT_FILES  # noqa: E402
+from calibration_paths import TILE_INPUT_FILES, SweepGrid  # noqa: E402
 from generate_calibration_jobs import (  # noqa: E402
     DEFAULT_CONFIG, _chain, _hpc_view, _slurm_hours, _submit, _write_resolved_config,
 )
@@ -38,7 +38,7 @@ def generate(args: argparse.Namespace) -> str:
     if missing:
         raise SystemExit(f"missing in {source}: {', '.join(missing)}")
     base.mkdir(parents=True, exist_ok=True)
-    linux_config = _write_resolved_config(Path(args.config), base, args.profile_set)
+    linux_config = _write_resolved_config(Path(args.config), base, args.profile_set, SweepGrid())
     hpc = linux_config["hpc"]
     if not (hpc["container"]["cmd"] and hpc["container"]["sfincs_image"]):
         raise ValueError("hpc.container.cmd and hpc.container.sfincs_image must be set (config_hpc.yml)")

@@ -118,7 +118,10 @@ def run_sfincs(sfincs_dir: Path, command_for, threads: int, timeout_s: float, st
         work = stage_dir / f"sfincs_{sfincs_dir.parent.parent.name}_{sfincs_dir.parent.name}_{os.getpid()}"
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(sfincs_dir, work, ignore=shutil.ignore_patterns(*PREP_RASTERS))
-    env = {**os.environ, "OMP_NUM_THREADS": str(threads), "APPTAINERENV_OMP_NUM_THREADS": str(threads)}
+    # Unbuffered Fortran stdout (gfortran / Intel), so sfincs_run.log shows "% complete" as it runs.
+    env = {**os.environ, "OMP_NUM_THREADS": str(threads), "APPTAINERENV_OMP_NUM_THREADS": str(threads),
+           "GFORTRAN_UNBUFFERED_PRECONNECTED": "y", "APPTAINERENV_GFORTRAN_UNBUFFERED_PRECONNECTED": "y",
+           "FORT_BUFFERED": "false", "APPTAINERENV_FORT_BUFFERED": "false"}
     t0 = time.monotonic()
     try:
         with open(sfincs_dir / "sfincs_run.log", "w", encoding="utf-8") as log:

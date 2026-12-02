@@ -1,11 +1,11 @@
 """Plot one flood-model run against the selected connected bathtub, both vs SFINCS.
 
-Writes {base}/figures/*_<run key>[_<group>] and {base}/metrics_overview_table_<run key>[_<group>].csv
-(every selected run in the table). --group restricts to the calibration or validation tiles.
+Writes {base}/figures/*_<run key> and {base}/metrics_overview_table_<run key>.csv
+(every selected run in the table).
 
 Usage:
     python plot_validation_results.py --base-dir-name calibration_roughness_SFINCS \
-        --run-key eikonal_landcover_fsf0.25 --group validation
+        --run-key eikonal_landcover_fsf0.25
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import SELECTION_NAME  # noqa: E402
-from calibration_results import GROUPS, load_results, metrics_overview, run_label, tile_table  # noqa: E402
+from calibration_results import load_results, metrics_overview, run_label, tile_table  # noqa: E402
 from flood_agreement import metrics_from_counts  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 
@@ -137,7 +137,6 @@ def main() -> None:
     parser.add_argument("--run-key", required=True, help="the run to plot (variant_runs_per_tile.csv)")
     parser.add_argument("--reference-run-key", default=None,
                         help="default: the connected bathtub's run in variant_selection.json")
-    parser.add_argument("--group", choices=GROUPS, default=None, help="only these tiles (default: all)")
     parser.add_argument("--tile-ids-file", default=None, help="restrict to these tiles (default: every tile with a result)")
     args = parser.parse_args()
     apply_style()
@@ -148,12 +147,10 @@ def main() -> None:
     selection = json.loads((base_dir / SELECTION_NAME).read_text())
     key = args.run_key
     ref_key = args.reference_run_key or selection["variants"]["bathtub_connected"]["run_key"]
-    sfx = f"_{key}" + (f"_{args.group}" if args.group else "")
+    sfx = f"_{key}"
 
     ids = Path(args.tile_ids_file).read_text().split() if args.tile_ids_file else None
     results = load_results(base_dir, ids)
-    if args.group:
-        results = {t: r for t, r in results.items() if r.get("group") == args.group}
     LABEL.update(ref=run_label(ref_key, results), model=run_label(key, results))
     meta = pd.read_csv(base_dir / "tile_selection_metadata.csv")
     df = tile_table(results, {"ref": ref_key, "model": key}, meta)

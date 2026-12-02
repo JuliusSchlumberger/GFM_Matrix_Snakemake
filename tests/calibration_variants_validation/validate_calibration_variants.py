@@ -1,4 +1,4 @@
-"""The SFINCS calibration's split, runs, run tables and variant selection."""
+"""The SFINCS calibration's runs, run tables, variant selection and blocked cross-validation."""
 
 import sys
 from pathlib import Path
@@ -11,67 +11,67 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
-from calibration_paths import FRICTION_SCALE_FACTORS, UNIFORM_RATES_M_PER_KM  # noqa: E402
-from calibration_results import run_tables, select_runs  # noqa: E402
-from calibration_split import CALIBRATION_SHARE, balance_table, split_group, tile_groups  # noqa: E402
+from calibration_paths import FRICTION_SCALE_FACTORS, UNIFORM_RATES_M_PER_KM, SweepGrid, sweep_grid  # noqa: E402
+from calibration_results import blocked_cv, cv_folds, run_tables, select_runs  # noqa: E402
 from run_calibration_models import calibration_runs, parse_run  # noqa: E402
 
 
-def test_split_is_stable_and_near_the_share() -> None:
-    ids = range(5000)
-    groups = tile_groups(ids)
-    share = (groups == "calibration").mean()
-    assert abs(share - CALIBRATION_SHARE) < 0.03
-    assert all(split_group(t) == g for t, g in groups.iloc[:50].items())
-    assert tile_groups(range(6000)).iloc[:5000].equals(groups)  # adding tiles moves none
-
-
-def test_balance_table_reports_both_groups() -> None:
-    rng = np.random.default_rng(0)
-    tiles = pd.DataFrame({"tile_id": range(400), "lat": rng.uniform(-60, 70, 400),
-                          "n_cells": rng.integers(1e6, 4e7, 400), "ocean_frac": rng.uniform(0, 1, 400),
-                          "river_frac": 0.0, "sfincs_flooded_km2": np.nan})
-    tiles["group"] = tile_groups(tiles.tile_id).to_numpy()
-    b = balance_table(tiles)
-    assert {"calibration", "validation"} <= set(b.columns)
-    assert b[b.what == "tiles"].iloc[0][["calibration", "validation"]].sum() == 400
-
-
 def test_calibration_runs_and_parse_run() -> None:
-    runs = calibration_runs()
+    runs = calibration_runs(SweepGrid())
     assert len(runs) == 3 + 4 * len(UNIFORM_RATES_M_PER_KM) + 2 * len(FRICTION_SCALE_FACTORS)
     assert parse_run("eikonal_landcover_cap:0.25") == ("eikonal_landcover_cap", 0.25)
     assert parse_run("bathtub") == ("bathtub", None)
 
 
-def _result(tid: int, group: str, runs: dict) -> dict:
-    return {"tile_id": str(tid), "group": group, "runs": {
+def _result(tid: int, runs: dict) -> dict:
+    return {"tile_id": str(tid), "runs": {
         k: {"variant": v, "parameter": p,
-            "vs_sfincs": {"matched_km2": m, "model_only_km2": o, "sfincs_only_km2": s, "HT": 0, "FAR": 0,
+            "vs_sfincs": {"matched_km2": m, "model_only_km2": o, "sfincs_only_km2": s, "HR": 0, "FAR": 0,
                           "CSI": m / (m + o + s), "bias": (m + o) / (m + s)}}
         for k, (v, p, m, o, s) in runs.items()}}
 
 
-def test_run_tables_pool_per_group_and_select_the_best_run() -> None:
+def test_run_tables_pool_all_tiles_and_select_the_best_run() -> None:
     results = {}
-    for tid, group in ((1, "calibration"), (2, "calibration"), (3, "validation")):
-        results[tid] = _result(tid, group, {
+    for tid in (1, 2, 3):
+        results[tid] = _result(tid, {
             "eikonal_landcover_fsf0.2": ("eikonal_landcover", 0.2, 8, 4, 1),
             "eikonal_landcover_fsf0.3": ("eikonal_landcover", 0.3, 8, 1, 2),
             "bathtub_connected": ("bathtub_connected", None, 6, 6, 1),
         })
-    per_tile, pooled = run_tables(results)
+    per_tile, pooled = run_tables(results, SweepGrid())
     assert len(per_tile) == 9
-    cal = pooled[(pooled.group == "calibration") & (pooled.run_key == "eikonal_landcover_fsf0.3")].iloc[0]
-    assert cal.n_tiles_scored == 2 and np.isclose(cal.CSI, 16 / 22)
-    sel = select_runs(pooled, "CSI")
+    row = pooled[pooled.run_key == "eikonal_landcover_fsf0.3"].iloc[0]
+    assert row.n_tiles_scored == 3 and np.isclose(row.CSI, 24 / 33)
+    sel = select_runs(pooled)
     lc = sel["variants"]["eikonal_landcover"]
+    assert sel["select_by"] == "CSI"
     assert lc["run_key"] == "eikonal_landcover_fsf0.3" and lc["parameter"] == 0.3
-    assert lc["validation"]["n_tiles_scored"] == 1
+    assert lc["scores"]["n_tiles_scored"] == 3
     assert sel["best_variant"] == "eikonal_landcover"
     assert select_runs(pooled, "bias")["variants"]["eikonal_landcover"]["run_key"] == "eikonal_landcover_fsf0.3"
     pooled["CSI_pop"] = np.where(pooled.run_key == "eikonal_landcover_fsf0.2", 0.9, 0.5)
-    assert select_runs(pooled)["variants"]["eikonal_landcover"]["run_key"] == "eikonal_landcover_fsf0.2"
+    assert select_runs(pooled, "CSI_pop")["variants"]["eikonal_landcover"]["run_key"] == "eikonal_landcover_fsf0.2"
+
+
+def test_blocked_cv_holds_out_whole_blocks_and_finds_a_regional_optimum() -> None:
+    # West of 0 deg the best value is 0.2, east of it 0.3; west holds more flooded area, so all tiles pick 0.2.
+    meta = pd.DataFrame({"tile_id": range(40), "lon": np.r_[np.full(30, -100.0), np.full(10, 100.0)]
+                         + np.tile(np.arange(10) * 2.0, 4), "lat": 10.0})
+    folds = cv_folds(meta, n_folds=2)
+    assert folds.groupby((meta.lon // 15).to_numpy()).nunique().max() == 1  # a block never straddles folds
+    rows = []
+    for t in range(40):
+        west = t < 30
+        for p in (0.2, 0.3):
+            good = (p == 0.2) == west
+            rows.append({"tile_id": t, "variant": "eikonal_uniform", "run_key": f"u{p}", "parameter": p,
+                         "matched_km2": 9.0 if good else 5.0, "model_only_km2": 1.0, "sfincs_only_km2": 1.0})
+    cv_rows, summary = blocked_cv(pd.DataFrame(rows), folds)
+    s = summary.iloc[0]
+    assert s.parameter_all_tiles == 0.2 and s.n_tiles == 40
+    assert s.CSI_out_of_sample <= s.CSI_in_sample + 1e-12
+    assert len(cv_rows) == folds.nunique()
 
 
 def test_study_overrides() -> None:
@@ -97,17 +97,16 @@ def test_depth_accuracy_pools_exact_differences(tmp_path) -> None:
         out = tmp_path / str(tid) / "outputs"
         out.mkdir(parents=True)
         np.savez_compressed(out / DEPTH_ACCURACY_NAME, **{"r__area": h})
-        results[tid] = {"group": "calibration",
-                        "runs": {"r": {"variant": "eikonal_landcover", "parameter": 0.25}}}
+        results[tid] = {"runs": {"r": {"variant": "eikonal_landcover", "parameter": 0.3}}}
         truth.append(np.abs(model - np.nan_to_num(sfincs))[s_wet])
-    table = depth_accuracy_table(tmp_path, results)
-    row = table[(table.group == "all") & (table.cells == "reference_wet") & (table.sfincs_class_m == "all")].iloc[0]
+    table = depth_accuracy_table(tmp_path, results, SweepGrid())
+    row = table[(table.cells == "reference_wet") & (table.sfincs_class_m == "all")].iloc[0]
     err = np.concatenate(truth)
     assert row.n == len(err) and row.n_tiles == 2
     for tau in (0.1, 0.2, 0.5):
         # 1 cm bins: a cell within tau of a bin edge may land either side
         assert abs(row[f"within_{tau:g}m"] - (err <= tau).mean()) < 0.01
-    either = table[(table.group == "all") & (table.cells == "either_wet")].iloc[0]
+    either = table[table.cells == "either_wet"].iloc[0]
     assert either.n >= row.n
 
 
@@ -139,3 +138,32 @@ def test_corrections_need_hydrographs_spanning_the_simulated_time(tmp_path) -> N
     (tmp_path / "sfincs.inp").write_text(inp.format("20260103 220000"))  # the 70 h of another build
     with pytest.raises(ValueError, match="span 144 h, SFINCS simulates 70 h"):
         rcm.sfincs_hydrographs(tmp_path)
+
+
+def test_run_tables_leave_out_runs_off_the_current_grid() -> None:
+    results = {1: _result(1, {"eikonal_uniform_rate0.1": ("eikonal_uniform", 0.1, 8, 1, 1),
+                              "eikonal_uniform_rate0.125": ("eikonal_uniform", 0.125, 8, 1, 1),
+                              "bathtub": ("bathtub", None, 8, 4, 1)})}
+    per_tile, _ = run_tables(results, SweepGrid())
+    assert sorted(per_tile.run_key) == ["bathtub", "eikonal_uniform_rate0.1"]
+    assert UNIFORM_RATES_M_PER_KM[0] == 0.05 and UNIFORM_RATES_M_PER_KM[-1] == 1.0 and len(UNIFORM_RATES_M_PER_KM) == 20
+    assert FRICTION_SCALE_FACTORS == UNIFORM_RATES_M_PER_KM
+
+
+def test_sweep_grid_of_the_config_limits_the_runs_made_and_scored() -> None:
+    assert sweep_grid({}) == SweepGrid()
+    grid = sweep_grid({"calibration_sweep": {"uniform_rates_m_per_km": [0.125, 0.075, 0.075],
+                                             "friction_scale_factors": [0.3]}})
+    assert grid.uniform_rates_m_per_km == (0.075, 0.125) and grid.friction_scale_factors == (0.3,)
+    assert len(calibration_runs(grid)) == 3 + 4 * 2 + 2 * 1
+    results = {1: _result(1, {"eikonal_uniform_rate0.125": ("eikonal_uniform", 0.125, 8, 1, 1),
+                              "eikonal_uniform_rate0.1": ("eikonal_uniform", 0.1, 8, 1, 1),
+                              "eikonal_landcover_fsf0.3": ("eikonal_landcover", 0.3, 8, 1, 1),
+                              "eikonal_landcover_fsf0.2": ("eikonal_landcover", 0.2, 8, 1, 1),
+                              "bathtub": ("bathtub", None, 8, 4, 1)})}
+    per_tile, _ = run_tables(results, grid)
+    assert sorted(per_tile.run_key) == ["bathtub", "eikonal_landcover_fsf0.3", "eikonal_uniform_rate0.125"]
+    assert sweep_grid({"calibration_sweep": {"friction_scale_factors": [0.3]}}).uniform_rates_m_per_km \
+        == UNIFORM_RATES_M_PER_KM
+    with pytest.raises(ValueError, match="positive"):
+        sweep_grid({"calibration_sweep": {"friction_scale_factors": []}})

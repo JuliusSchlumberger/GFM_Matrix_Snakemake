@@ -1,10 +1,11 @@
-"""Plot the plausibility of the SFINCS calibration per tile: metrics, drivers, per-tile optimum.
+"""Plot the plausibility of the SFINCS calibration per tile: metrics, sweeps, attenuation requirement.
 
-Writes metric_distributions, sweep_{CSI,HT,FAR,bias}, disagreement_drivers (bathtub set), disagreement_drivers_eikonal,
-variant_contrasts, per_tile_optimum_gain and per_tile_optimum_drivers (.png + caption)
-and their tables. Needs
-variant_runs_per_tile.csv and variant_selection.json (compute_variant_metrics.py) and
-tile_drivers[_owned].csv (compute_tile_drivers.py, in --raster-base-dir-name when given).
+Writes metric_distributions, sweep_{CSI,HR,FAR,bias}, attenuation_curves, attenuation_profiles_<grouping>
+and attenuation_predictability (.png + caption) and their tables. The attenuation analysis groups the
+tiles of the capped eikonal variants by how their area CSI responds to the attenuation parameter and
+compares the tile characteristics across the groups. Needs variant_runs_per_tile.csv and
+variant_selection.json (compute_variant_metrics.py), tile_drivers.csv (compute_tile_drivers.py)
+and tile_selection_metadata.csv.
 
 Usage:
     python plot_tile_plausibility.py --base-dir-name calibration_roughness_SFINCS
@@ -25,12 +26,16 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
+from scipy.stats import kruskal
+from sklearn.cluster import KMeans
+from sklearn.metrics import adjusted_mutual_info_score
+from sklearn.model_selection import StratifiedKFold, permutation_test_score
+from sklearn.tree import DecisionTreeClassifier
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import SELECTION_NAME  # noqa: E402
 from calibration_results import DISPLAY_LABEL  # noqa: E402
-from compute_tile_drivers import DRIVERS_NAME, DRIVERS_OWNED_NAME, read_drivers  # noqa: E402
+from compute_tile_drivers import read_drivers  # noqa: E402
 from flood_agreement import metrics_from_counts  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 
@@ -42,94 +47,67 @@ from _figure_style import (  # noqa: E402
 
 FIG_WIDTH_IN = DOUBLE_COLUMN_MM / MM_PER_INCH
 BASE_VARIANTS = ("bathtub", "bathtub_connected", "straight_line", "eikonal_uniform", "eikonal_landcover")
-REFERENCE_VARIANT = "bathtub_connected"
-AREA_OFFSET_KM2 = 0.1  # keeps log2(model / SFINCS area) finite for a tile one side leaves dry
-# (column, axis label, log x axis, lower clip for the log axis)
-BATHTUB_DRIVERS = (
-    ("river_pct", "River and channel share of tile (%)", True, 0.01),
-    ("reach_km", "Connected-bathtub reach (km of land per km coast)", True, 0.001),
-    ("friction_m_per_km", "Land-cover attenuation in bathtub zone (m/km)", False, None),
-    ("surge_range_m", "Forcing range (m)", False, None),
-    ("peak_level_spread_m", "Peak-level spread along tile (m)", False, None),
-)
-EIKONAL_DRIVERS = (
-    ("overtop_coast_pct", "Coastline below peak level (%)", False, None),
-    ("river_pct", "River and channel share of tile (%)", True, 0.01),
-    ("lake_pct", "Lake share of tile (%)", True, 0.01),
-    ("friction_m_per_km", "Land-cover attenuation in bathtub zone (m/km)", False, None),
-    ("surge_range_m", "Forcing range (m)", False, None),
-    ("enclosed_pct", "Bathtub zone behind a sill (%)", False, None),
-    ("peak_hold_h", "Unbroken time in top 20 % of storm-tide range (h)", True, 1.0),
-)
-_DRIVER_DEFINITIONS = {
-    "river_pct": "river and channel share = tile cells masked as river",
-    "reach_km": "reach = land below the tile's median boundary peak level connected to the open sea (bathtub "
-                "zone), per km of coastline",
-    "friction_m_per_km": "attenuation = median unscaled land-cover friction over the bathtub zone",
-    "surge_range_m": "forcing range = median over boundary points of the SFINCS forcing hydrograph's max - min "
-                     "(tide plus surge)",
-    "peak_level_spread_m": "peak-level spread = max - min boundary peak level along the tile",
-    "overtop_coast_pct": "coastline below peak level = share of coastline cells lower than the median boundary "
-                         "peak level",
-    "lake_pct": "lake share = tile cells masked as lake",
-    "enclosed_pct": "behind a sill = share of the bathtub zone whose spill level (lowest level connecting it to "
-                    "the open sea, priority flood) is at least 0.2 m above its ground: land behind a dike, sea "
-                    "bank or ridge",
-    "peak_hold_h": "unbroken time in top 20 % of storm-tide range = median over boundary points of the longest "
-                   "stretch the SFINCS forcing hydrograph stays above min + 0.8 (max - min) (separate high tides "
-                   "do not add up)",
-}
-# noun phrases of the caption sentence (driver_message)
-_DRIVER_NOUNS = {
-    "river_pct": "river and channel share", "reach_km": "connected-bathtub reach",
-    "friction_m_per_km": "land-cover attenuation", "surge_range_m": "forcing range",
-    "peak_level_spread_m": "peak-level spread", "overtop_coast_pct": "share of coastline below the peak level",
-    "lake_pct": "lake share", "enclosed_pct": "share of the bathtub zone behind a sill",
-    "peak_hold_h": "unbroken time near the storm-tide peak",
-}
-METRICS = (("CSI", "CSI"), ("HT", "Hit rate"), ("FAR", "False alarm ratio"))
-N_BOOTSTRAP = 1000
-BOOTSTRAP_SEED = 0
+METRICS = (("CSI", "CSI"), ("HR", "Hit rate"), ("FAR", "False alarm ratio"))
 # (variant without cap, panel header, x label); the "_cap" twin shares the panel
 SWEEP_COLUMNS = (
     ("straight_line", "Straight line", "Attenuation rate (m/km)"),
     ("eikonal_uniform", "Eikonal, uniform rate", "Attenuation rate (m/km)"),
     ("eikonal_landcover", "Eikonal, land-cover rate", "Friction scale factor"),
 )
-SWEEP_METRICS = ("CSI", "HT", "FAR", "bias")
-SWEEP_METRIC_LABELS = {"CSI": "CSI", "HT": "Hit rate", "FAR": "False alarm ratio", "bias": "Bias (log2 axis)"}
+SWEEP_METRICS = ("CSI", "HR", "FAR", "bias")
+SWEEP_METRIC_LABELS = {"CSI": "CSI", "HR": "Hit rate", "FAR": "False alarm ratio", "bias": "Bias (log2 axis)"}
 SWEEP_METRIC_DEFINITIONS = {
     "CSI": "CSI = matched / (matched + model only + SFINCS only).",
-    "HT": "Hit rate = matched / SFINCS flooded.",
+    "HR": "Hit rate = matched / SFINCS flooded.",
     "FAR": "False alarm ratio = model only / model flooded.",
     "bias": "Bias = model flooded / SFINCS flooded; dotted line: no bias.",
 }
 SWEEP_STYLE = {False: ("#E69F00", False), True: ("#0072B2", True)}  # cap -> (colour, filled box)
 MIN_UNION_PEOPLE = 100.0  # per-tile exposure metrics swing between 0 and 1 on a handful of people
-OPTIMUM_VARIANTS = ("eikonal_uniform_cap", "eikonal_landcover_cap")
-OPTIMUM_COLORS = {"eikonal_uniform_cap": "#0072B2", "eikonal_landcover_cap": "#CC79A7"}
-OPTIMUM_LINESTYLES = {"eikonal_uniform_cap": "-", "eikonal_landcover_cap": "--"}
+
+ATTENUATION_VARIANTS = ("eikonal_uniform_cap", "eikonal_landcover_cap")
+PARAMETER_LABELS = {"eikonal_uniform_cap": "Attenuation rate (m/km)", "eikonal_landcover_cap": "Friction scale factor"}
 TIE_CSI = 0.005  # parameters within this of a tile's best CSI count as equally good
 SAME_CSI = 0.01  # a tile prefers another value only if it gains at least this much CSI
-CLASS_COLORS = {"lower": "#56B4E9", "same": MUTED, "higher": "#D55E00"}
-CLASS_LABELS = {"lower": "Lower value better", "same": "Global value as good", "higher": "Higher value better"}
-# (label, variant compared, baseline variant); contrast_table picks the runs
-CONTRASTS = (
-    ("Land-cover vs uniform rate, both capped", "eikonal_landcover_cap", "eikonal_uniform_cap"),
-    ("Volume cap vs none, uniform rate", "eikonal_uniform_cap", "eikonal_uniform"),
-    ("Volume cap vs none, land-cover rate", "eikonal_landcover_cap", "eikonal_landcover"),
-)
-CONTRASTS_SHOWN = ("Land-cover vs uniform rate, both capped", "Volume cap vs none, uniform rate")  # the cap behaves the same at the land-cover rate
-CONTRAST_ORDER = ("worse", "same", "better")
-COUNT_COLUMNS = ("matched_km2", "model_only_km2", "sfincs_only_km2")
-CONTRAST_COLORS = {"better": "#0072B2", "same": MUTED, "worse": "#D55E00"}
-CONTRAST_LABELS = {"better": "Gains at least 0.01 CSI", "same": "Within 0.01 CSI", "worse": "Loses at least 0.01 CSI"}
-# three columns leave no room for the long driver labels
-SHORT_DRIVER_LABELS = {
-    "overtop_coast_pct": "Coast below peak (%)", "river_pct": "River share (%)", "lake_pct": "Lake share (%)",
-    "friction_m_per_km": "Land-cover attenuation (m/km)", "surge_range_m": "Forcing range (m)",
-    "enclosed_pct": "Zone behind a sill (%)", "peak_hold_h": "Peak hold (h)",
+STRONG_CSI = 0.05  # gain of a strong preference
+RESPONSE_CLASSES = ("Strong lower", "Moderate lower", "Global value", "Moderate higher", "Strong higher")
+RESPONSE_COLORS = dict(zip(RESPONSE_CLASSES, ("#0072B2", "#56B4E9", MUTED, "#E69F00", "#D55E00")))
+GROUPINGS = {
+    "best_group": "Best value, in groups of neighbouring grid values",
+    "response": "Direction and size of the gain over the global value",
+    "shape": "Shape of the CSI response (k-means)",
 }
+BEST_VALUE_GROUPS = 5  # the best-value grouping deals each grid into this many runs of neighbouring values
+SHAPE_K_MAX = 6  # largest cluster count the gap statistic considers; k = 1 means no shape groups
+GAP_REFERENCES = 20  # reference data sets of the gap statistic
+HOLM_ALPHA = 0.05  # family-wise level of the Holm-corrected Kruskal-Wallis tests
+MIN_GROUP_TILES = 10  # groups with fewer tiles are left out of the similarity assessment
+TREE_DEPTH = 3
+N_FOLDS = 5
+N_PERMUTATIONS = 200
+CLUSTER_SEED = 0
+LINESTYLES = ("-", "--", "-.", ":", (0, (5, 1)), (0, (1, 1)))
+# (column, label) of the tile characteristics compared across the groups
+FEATURES = (
+    ("river_pct", "River share (%)"),
+    ("lake_pct", "Lake share (%)"),
+    ("land_km2", "Land area (km2)"),
+    ("land_pct", "Land share of tile (%)"),
+    ("coast_density_km_per_km2", "Coastline per land area (km/km2)"),
+    ("overtop_coast_pct", "Coastline below peak level (%)"),
+    ("zone_land_pct", "Land in bathtub zone (%)"),
+    ("zone_depth_m", "Bathtub depth in zone (m)"),
+    ("reach_km", "Bathtub reach (km2 per km coast)"),
+    ("enclosed_pct", "Bathtub zone behind a sill (%)"),
+    ("friction_m_per_km", "Land-cover attenuation (m/km)"),
+    ("peak_level_m", "Peak level (m)"),
+    ("peak_level_spread_m", "Peak-level spread (m)"),
+    ("surge_range_m", "Forcing range (m)"),
+    ("surge_range_iqr_m", "Forcing-range variation, IQR (m)"),
+    ("peak_hold_h", "Peak hold (h)"),
+    ("abs_lat_deg", "Absolute latitude (deg)"),
+)
+FEATURE_LABELS = dict(FEATURES)
 
 
 def _run_label(entry: dict, variant: str) -> str:
@@ -138,10 +116,6 @@ def _run_label(entry: dict, variant: str) -> str:
         extra.append(f"{'fsf' if 'landcover' in variant else 'rate'} {entry['parameter']:g}")
     return DISPLAY_LABEL[variant] + (f" ({', '.join(extra)})" if extra else "")
 
-
-def _short_label(variant: str) -> str:
-    return (DISPLAY_LABEL[variant].replace(", uniform rate", " uniform").replace(", land-cover rate", " land-cover")
-            .replace(" + volume cap", " + cap").replace("Straight-line attenuation", "Straight line"))
 
 
 def _scored(per_tile: pd.DataFrame, key: str, min_union_km2: float) -> pd.DataFrame:
@@ -165,7 +139,7 @@ def plot_metric_distributions(per_tile: pd.DataFrame, runs: dict[str, str], labe
                            whiskerprops={"linewidth": 0.6}, capprops={"linewidth": 0.6})
             pooled = metrics_from_counts(g["matched_km2"].sum(), g["model_only_km2"].sum(), g["sfincs_only_km2"].sum())
             ax.plot(pooled[metric], y, marker="D", color=MUTED, markersize=4, linestyle="none")
-        if metric == "HT":  # hit rates sit near 1; the 5 % whiskers stay above 0.5
+        if metric == "HR":  # hit rates sit near 1; the 5 % whiskers stay above 0.5
             ax.set_xlim(0.5, 1)
             ax.set_xticks([0.5, 0.6, 0.7, 0.8, 0.9, 1])
         else:
@@ -194,21 +168,18 @@ def plot_metric_distributions(per_tile: pd.DataFrame, runs: dict[str, str], labe
 
 def _metrics_from_sums(tp: np.ndarray, fp: np.ndarray, fn: np.ndarray) -> dict[str, np.ndarray]:
     with np.errstate(invalid="ignore", divide="ignore"):
-        return {"CSI": tp / (tp + fp + fn), "HT": tp / (tp + fn), "FAR": fp / (tp + fp), "bias": (tp + fp) / (tp + fn)}
+        return {"CSI": tp / (tp + fp + fn), "HR": tp / (tp + fn), "FAR": fp / (tp + fp), "bias": (tp + fp) / (tp + fn)}
 
 
-def sweep_table(per_tile: pd.DataFrame, min_union_km2: float, n_boot: int = N_BOOTSTRAP) -> pd.DataFrame:
-    """Return per swept run, weight and metric: per-tile quantiles and the pooled value with a 90 % interval.
+def sweep_table(per_tile: pd.DataFrame, min_union_km2: float) -> pd.DataFrame:
+    """Return per swept run, weight and metric: per-tile quantiles and the pooled value.
 
     Per-tile quantiles over tiles where the run or SFINCS floods at least `min_union_km2`
     (area) or MIN_UNION_PEOPLE people; per-tile bias only where SFINCS floods. Pooled over all
-    tiles, as the run selection; p5/p95 over `n_boot` tile bootstrap resamples, the same
-    resamples for every run.
+    tiles, as the run selection.
     """
     swept = per_tile[per_tile["variant"].isin([v for col in SWEEP_COLUMNS for v in (col[0], f"{col[0]}_cap")])]
     tiles = np.sort(per_tile["tile_id"].unique())
-    rng = np.random.default_rng(BOOTSTRAP_SEED)
-    freq = rng.multinomial(len(tiles), np.full(len(tiles), 1 / len(tiles)), size=n_boot).astype(float)
     rows = []
     for (variant, parameter, key), g in swept.groupby(["variant", "parameter", "run_key"]):
         g = g.set_index("tile_id").reindex(tiles, fill_value=0.0)
@@ -216,7 +187,6 @@ def sweep_table(per_tile: pd.DataFrame, min_union_km2: float, n_boot: int = N_BO
             counts = g[[f"matched_{unit}", f"model_only_{unit}", f"sfincs_only_{unit}"]].to_numpy(dtype=float)
             per = _metrics_from_sums(*counts.T)
             pooled = _metrics_from_sums(*counts.sum(axis=0))
-            boot = _metrics_from_sums(*(freq @ counts).T)
             keep = counts.sum(axis=1) >= threshold
             for metric in SWEEP_METRICS:
                 vals = per[metric][keep]
@@ -225,8 +195,7 @@ def sweep_table(per_tile: pd.DataFrame, min_union_km2: float, n_boot: int = N_BO
                 rows.append({"variant": variant, "parameter": parameter, "run_key": key, "weight": weight,
                              "metric": metric, "n_tiles": len(vals),
                              **{f"tile_p{p}": v for p, v in zip((5, 25, 50, 75, 95), q)},
-                             "pooled": float(pooled[metric]), "pooled_p5": np.nanpercentile(boot[metric], 5),
-                             "pooled_p95": np.nanpercentile(boot[metric], 95)})
+                             "pooled": float(pooled[metric])})
     return pd.DataFrame(rows)
 
 
@@ -254,8 +223,7 @@ def plot_sweep_metric(table: pd.DataFrame, metric: str, selected: dict[str, floa
                                      "alpha": 0.9},
                            medianprops={"color": "black" if filled else color, "linewidth": 0.9},
                            whiskerprops={"color": color, "linewidth": 0.6}, capprops={"color": color, "linewidth": 0.6})
-                    ax.errorbar(x, r.pooled, yerr=[[r.pooled - r.pooled_p5], [r.pooled_p95 - r.pooled]], fmt="D",
-                                color=INK, markersize=2.6, elinewidth=0.8, capsize=0, zorder=4)
+                    ax.plot(x, r.pooled, "D", color=INK, markersize=2.6, zorder=4)
             ax.set_xticks(range(len(params)))
             ax.set_xticklabels([f"{p:g}" if k % 2 == 0 else "" for k, p in enumerate(params)])
             ax.set_xlim(-0.6, len(params) - 0.4)
@@ -276,8 +244,8 @@ def plot_sweep_metric(table: pd.DataFrame, metric: str, selected: dict[str, floa
     handles = [matplotlib.patches.Patch(facecolor=SWEEP_STYLE[cap][0] if SWEEP_STYLE[cap][1] else "white",
                                         edgecolor=SWEEP_STYLE[cap][0], label=label)
                for cap, label in ((False, "No volume cap"), (True, "Volume cap"))]
-    handles.append(plt.Line2D([], [], color=INK, marker="D", markersize=2.6, linewidth=0.8,
-                              label="Pooled over all tiles, 90 % interval"))
+    handles.append(plt.Line2D([], [], color=INK, marker="D", markersize=2.6, linestyle="none",
+                              label="Pooled over all tiles"))
     fig.legend(handles=handles, loc="outside lower center", ncol=3, frameon=False, fontsize=7)
     save_figure(fig, out_path)
     plt.close(fig)
@@ -293,174 +261,11 @@ def plot_sweep_metric(table: pd.DataFrame, metric: str, selected: dict[str, floa
         f"km2 (n = {n['area'][0]}-{n['area'][1]} per run); people row: at least {MIN_UNION_PEOPLE:g} people "
         f"(n = {n['pop'][0]}-{n['pop'][1]})" + ("; bias only where SFINCS floods" if metric == "bias" else "") + ".",
         "Black diamond: value pooled over all tiles (counts summed before scoring, as for the run selection); "
-        f"bar: 90 % interval over {N_BOOTSTRAP} tile bootstrap resamples. Grey band: the selected value "
-        f"({sel}), chosen by population-weighted CSI over all tiles.",
+        "the boxes show its variability between tiles. Grey band: the selected value "
+        f"({sel}), chosen by area CSI over all tiles.",
         SWEEP_METRIC_DEFINITIONS[metric] + " People: WorldPop counts in the cells.",
     ])
     print(f"Wrote {out_path}")
-
-
-def _log_bias(g: pd.DataFrame) -> pd.Series:
-    model = g["matched_km2"] + g["model_only_km2"]
-    sfincs = g["matched_km2"] + g["sfincs_only_km2"]
-    return np.log2((model + AREA_OFFSET_KM2) / (sfincs + AREA_OFFSET_KM2))
-
-
-def _rank_rhos(ranks: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    # ranks: (n, k + 1), the k drivers then the response. Returns (Spearman, partial Spearman) per driver.
-    k = ranks.shape[1] - 1
-    y = ranks[:, -1]
-    rho, partial = np.empty(k), np.empty(k)
-    for i in range(k):
-        x = ranks[:, i]
-        rho[i] = np.corrcoef(x, y)[0, 1]
-        z = np.column_stack([np.ones(len(ranks)), np.delete(ranks[:, :k], i, axis=1)])
-        rx = x - z @ np.linalg.lstsq(z, x, rcond=None)[0]
-        ry = y - z @ np.linalg.lstsq(z, y, rcond=None)[0]
-        partial[i] = np.corrcoef(rx, ry)[0, 1]
-    return rho, partial
-
-
-def driver_correlations(per_tile: pd.DataFrame, drivers: pd.DataFrame, runs: dict[str, str],
-                        min_union_km2: float, driver_set: tuple = BATHTUB_DRIVERS,
-                        n_boot: int = N_BOOTSTRAP) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
-    """Return (per run: tiles with drivers and log2 area bias, Spearman and partial Spearman table).
-
-    The partial rho of a driver controls for the other drivers of `driver_set` (rank
-    regression). p5/p95: 90 % interval over `n_boot` tile bootstrap resamples (fixed seed).
-    """
-    cols = [d[0] for d in driver_set]
-    data, rows = {}, []
-    rng = np.random.default_rng(BOOTSTRAP_SEED)
-    for variant, key in runs.items():
-        g = _scored(per_tile, key, min_union_km2)
-        df = g.assign(log2_bias=_log_bias(g)).merge(drivers, on="tile_id").dropna(subset=[*cols, "log2_bias"])
-        data[variant] = df
-        values = df[[*cols, "log2_bias"]].to_numpy(dtype=float)
-        rho, partial = _rank_rhos(pd.DataFrame(values).rank().to_numpy())
-        boot = [_rank_rhos(pd.DataFrame(values[rng.integers(0, len(values), len(values))]).rank().to_numpy())
-                for _ in range(n_boot)]
-        boot_rho = np.array([b[0] for b in boot])
-        boot_partial = np.array([b[1] for b in boot])
-        for i, c in enumerate(cols):
-            rows.append({"variant": variant, "run_key": key, "driver": c, "n_tiles": len(df),
-                         "spearman_rho": rho[i], "spearman_rho_p5": np.percentile(boot_rho[:, i], 5),
-                         "spearman_rho_p95": np.percentile(boot_rho[:, i], 95),
-                         "partial_spearman_rho": partial[i],
-                         "partial_spearman_rho_p5": np.percentile(boot_partial[:, i], 5),
-                         "partial_spearman_rho_p95": np.percentile(boot_partial[:, i], 95)})
-    return data, pd.DataFrame(rows)
-
-
-def driver_message(table: pd.DataFrame, labels: dict[str, str]) -> str:
-    """Return the caption sentence: per run, the drivers whose partial-rho interval excludes 0.
-
-    `table`: driver_correlations. Strongest driver first.
-    """
-    parts = []
-    for variant, g in table.groupby("variant", sort=False):
-        g = g.sort_values("partial_spearman_rho", key=np.abs, ascending=False)
-        more = g[g["partial_spearman_rho_p5"] > 0]
-        less = g[g["partial_spearman_rho_p95"] < 0]
-        clauses = []
-        for word, d in (("more", more), ("less", less)):
-            if len(d):
-                named = ", ".join(f"{_DRIVER_NOUNS[r.driver]} ({r.partial_spearman_rho:+.2f})" for r in d.itertuples())
-                clauses.append(f"{word} on tiles with a larger {named}")
-        parts.append(f"{labels[variant]} floods "
-                     + (" and ".join(clauses) or "no more or less with any of the drivers"))
-    return ("Flooded area relative to SFINCS (partial Spearman rho, only drivers whose 90 % interval excludes 0): "
-            + "; ".join(parts) + ".")
-
-
-def plot_driver_scatter(data: dict[str, pd.DataFrame], table: pd.DataFrame, labels: dict[str, str],
-                        out_path: Path, driver_set: tuple = BATHTUB_DRIVERS, message: str = "") -> None:
-    """Plot log2(model / SFINCS flooded area) against each driver.
-
-    Several runs: one row per driver, one column per run. One run: the drivers in two columns.
-    """
-    variants = list(data)
-    single = len(variants) == 1
-    if single:
-        panels = [(d, variants[0]) for d in driver_set]
-        n_rows, n_cols = -(-len(panels) // 2), 2
-    else:
-        panels = [(d, v) for d in driver_set for v in variants]
-        n_rows, n_cols = len(driver_set), len(variants)
-    fig, axes = plt.subplots(n_rows, n_cols, figsize=(FIG_WIDTH_IN, 1.6 * n_rows + 0.3),
-                             sharey=True, squeeze=False, layout="constrained")
-    all_y = pd.concat([d["log2_bias"] for d in data.values()])
-    ylim = (min(-1.0, all_y.quantile(0.01)), all_y.quantile(0.99))
-    for k, ((col, xlabel, logx, clip), variant) in enumerate(panels):
-        i, j = divmod(k, n_cols)
-        df = data[variant]
-        ax = axes[i, j]
-        x = df[col].clip(lower=clip) if logx else df[col]
-        x_all = pd.concat([d[col] for d in data.values()])
-        ax.scatter(x, df["log2_bias"], s=3, alpha=0.25, color="black", edgecolors="none", rasterized=True)
-        edges = np.unique(np.quantile(x, np.linspace(0, 1, 11)))
-        if len(edges) > 2:
-            b = pd.cut(x, edges, include_lowest=True)
-            q = df.groupby(b, observed=True)["log2_bias"].quantile([0.25, 0.5, 0.75]).unstack()
-            mid = x.groupby(b, observed=True).median()
-            ax.fill_between(mid, q[0.25], q[0.75], color="#2a78d6", alpha=0.25, linewidth=0)
-            ax.plot(mid, q[0.5], color="#2a78d6", linewidth=1.2)
-        ax.axhline(0, color=MUTED, linewidth=0.6, linestyle=":")
-        if logx:
-            ax.set_xscale("log")
-            ax.set_xlim(clip, x_all.max() * 1.2)
-            ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
-        else:
-            ax.set_xlim(x_all.min(), x_all.quantile(0.99))
-        ax.set_ylim(ylim)
-        ax.set_xlabel(xlabel, fontsize=7)
-        ax.tick_params(labelsize=7)
-        rho = table[(table.variant == variant) & (table.driver == col)].iloc[0]
-        stats = f"ρ {rho.spearman_rho:+.2f}, partial {rho.partial_spearman_rho:+.2f}"
-        header = f"{_short_label(variant)}: {stats}" if (i == 0 and not single) else stats
-        panel_letters(ax, "abcdefghijklmnopqrstuvwxyz"[k], fontsize=7, label=header)
-        if j == 0:
-            ax.set_ylabel("log2(model / SFINCS area)", fontsize=7)
-    for ax in axes.flat[len(panels):]:
-        ax.set_visible(False)
-    save_figure(fig, out_path)
-    plt.close(fig)
-    n = {v: len(d) for v, d in data.items()}
-    runs_text = "; ".join(f"{labels[v]} (n = {n[v]})" for v in data)
-    write_caption(out_path, [
-        message,
-        "Each dot is one tile: log2 of the model's flooded area over SFINCS's (0 = equal area, +1 = twice SFINCS; "
-        f"{AREA_OFFSET_KM2:g} km2 added to both); line and band: median and interquartile range in ten "
-        "equal-count bins of the driver. " + (f"Run: {runs_text}." if single else f"Columns: {runs_text}."),
-        "Panel header: Spearman rho with the log2 area ratio, and the partial rho controlling for the other "
-        f"{len(driver_set) - 1} drivers (rank regression); 90 % tile-bootstrap intervals in "
-        "disagreement_drivers.csv. Linear x axes end at the 99th percentile; log axes clip zeros to their lower "
-        "limit.",
-        "Drivers: " + "; ".join(_DRIVER_DEFINITIONS[d[0]] for d in driver_set) + ".",
-    ])
-    print(f"Wrote {out_path}")
-
-
-def per_tile_optimum(per_tile: pd.DataFrame, variant: str, global_value: float, min_union_km2: float) -> pd.DataFrame:
-    """Return each tile's best parameter of `variant` against `global_value`, with its CSI gain.
-
-    Best: highest per-tile CSI; values within TIE_CSI of it are ties, settled towards the global
-    value. cls: "lower"/"higher" when the best value gains at least SAME_CSI, else "same".
-    """
-    t = _scored_all_runs(per_tile, variant, min_union_km2)
-    grid = np.sort(t["parameter"].unique())
-    wide = t.pivot(index="tile_id", columns="parameter", values="CSI")
-    best_csi = wide.max(axis=1)
-    near = wide.ge(best_csi - TIE_CSI, axis=0).to_numpy()
-    dist = np.abs(np.log(grid / global_value))
-    best = grid[np.argmin(np.where(near, dist[None, :], np.inf), axis=1)]
-    gain = (best_csi - wide[global_value]).to_numpy()
-    cls = np.where(gain < SAME_CSI, "same", np.where(best < global_value, "lower", "higher"))
-    groups = t.drop_duplicates("tile_id").set_index("tile_id")["group"]
-    return pd.DataFrame({"tile_id": wide.index, "group": groups.reindex(wide.index).to_numpy(), "variant": variant,
-                         "global_value": global_value, "best_value": best, "csi_global": wide[global_value].to_numpy(),
-                         "csi_best": best_csi.to_numpy(), "gain": gain, "cls": cls,
-                         "at_grid_edge": np.isin(best, [grid[0], grid[-1]])})
 
 
 def _scored_all_runs(per_tile: pd.DataFrame, variant: str, min_union_km2: float) -> pd.DataFrame:
@@ -470,273 +275,438 @@ def _scored_all_runs(per_tile: pd.DataFrame, variant: str, min_union_km2: float)
     return t[union >= min_union_km2]
 
 
-def optimum_summary(per_tile: pd.DataFrame, optimum: pd.DataFrame) -> pd.DataFrame:
-    """Return pooled CSI per variant and group at the global value and at every tile's own best value."""
-    rows = []
-    for variant, o in optimum.groupby("variant", sort=False):
-        t = per_tile[per_tile["variant"] == variant]
-        for group, og in o.groupby("group"):
-            at_global = t.merge(og[["tile_id", "global_value"]], left_on=["tile_id", "parameter"],
-                                right_on=["tile_id", "global_value"])
-            at_best = t.merge(og[["tile_id", "best_value"]], left_on=["tile_id", "parameter"],
-                              right_on=["tile_id", "best_value"])
-            m_g = metrics_from_counts(*at_global[["matched_km2", "model_only_km2", "sfincs_only_km2"]].sum())
-            m_b = metrics_from_counts(*at_best[["matched_km2", "model_only_km2", "sfincs_only_km2"]].sum())
-            rows.append({"variant": variant, "group": group, "global_value": og["global_value"].iloc[0],
-                         "n_tiles": len(og), "CSI_global": m_g["CSI"], "CSI_per_tile_best": m_b["CSI"],
-                         "bias_global": m_g["bias"], "bias_per_tile_best": m_b["bias"]})
-    return pd.DataFrame(rows)
+def csi_curves(per_tile: pd.DataFrame, variant: str, min_union_km2: float) -> pd.DataFrame:
+    """Return area CSI per tile (rows) and parameter value (columns) of `variant`.
 
-
-def plot_optimum_gain(optimum: pd.DataFrame, summary: pd.DataFrame, per_tile: pd.DataFrame, out_path: Path) -> None:
-    """Plot how much CSI each tile gains at its own best value, and where those values lie."""
-    variants = list(dict.fromkeys(optimum["variant"]))
-    fig = plt.figure(figsize=(FIG_WIDTH_IN, 4.6), layout="constrained")
-    gs = fig.add_gridspec(2, 2)
-    ax = fig.add_subplot(gs[0, 0])
-    for v in variants:
-        gain = np.sort(optimum.loc[optimum["variant"] == v, "gain"].to_numpy())
-        ax.plot(gain, np.arange(1, gain.size + 1) / gain.size, color=OPTIMUM_COLORS[v], linestyle=OPTIMUM_LINESTYLES[v],
-                linewidth=1.2, label=_short_label(v))
-    ax.axvline(SAME_CSI, color=MUTED, linewidth=0.6, linestyle=":")
-    ax.set(xlim=(0, 0.3), ylim=(0, 1), xlabel="CSI gain of the tile's own best value", ylabel="Share of tiles")
-    ax.legend(frameon=False, fontsize=7, loc="lower right")
-    panel_letters(ax, "a", fontsize=8)
-    for k, v in enumerate(variants[:2]):
-        o = optimum[optimum["variant"] == v]
-        g = o["global_value"].iloc[0]
-        grid = np.sort(per_tile.loc[per_tile["variant"] == v, "parameter"].unique())
-        share = o["best_value"].value_counts(normalize=True).reindex(grid, fill_value=0.0)
-        ax = fig.add_subplot(gs[0, 1] if k == 0 else gs[1, 0])
-        x = np.arange(grid.size)
-        ax.bar(x, share.to_numpy(), width=0.7, color=[OPTIMUM_COLORS[v] if p == g else MUTED for p in grid])
-        ax.set_xticks(x, [f"{p:g}" for p in grid], fontsize=7)
-        ax.set(xlabel=f"Tile's best {'fsf' if 'landcover' in v else 'rate (m/km)'}", ylabel="Share of tiles")
-        panel_letters(ax, "bc"[k], fontsize=8, label=_short_label(v))
-    ax = fig.add_subplot(gs[1, 1])
-    labels, y = [], 0
-    for v in variants:
-        for group in ("calibration", "validation"):
-            s = summary[(summary["variant"] == v) & (summary["group"] == group)]
-            if s.empty:
-                continue
-            s = s.iloc[0]
-            ax.plot([s.CSI_global, s.CSI_per_tile_best], [y, y], color=OPTIMUM_COLORS[v], linewidth=1.0)
-            ax.plot(s.CSI_global, y, marker="o", color=OPTIMUM_COLORS[v], markersize=4, linestyle="none")
-            ax.plot(s.CSI_per_tile_best, y, marker="D", color=OPTIMUM_COLORS[v], markerfacecolor="white",
-                    markersize=4, linestyle="none")
-            labels.append(f"{_short_label(v)}, {group}")
-            y += 1
-    ax.set_yticks(range(len(labels)), labels, fontsize=7)
-    ax.set_ylim(-0.6, len(labels) - 0.4)
-    ax.invert_yaxis()
-    ax.set_xlabel("Pooled CSI")
-    panel_letters(ax, "d", fontsize=8)
-    save_figure(fig, out_path)
-    plt.close(fig)
-    globals_text = ", ".join(f"{_short_label(v)} {optimum.loc[optimum['variant'] == v, 'global_value'].iloc[0]:g}"
-                             for v in variants)
-    write_caption(out_path, [
-        "How much a per-tile attenuation value could gain over one global value: the upper bound for any "
-        "rule that sets the value from tile characteristics.",
-        f"Global value: the selected run of each variant ({globals_text}; variant_selection.json, chosen by "
-        f"population-weighted CSI over all tiles). A tile's best value: its highest CSI; values within {TIE_CSI} CSI of that maximum count as ties "
-        "and the one closest to the global value is taken. Tiles where any run or SFINCS floods at least 1 km2.",
-        f"(a) Cumulative share of tiles by the CSI gain of their own best value (dotted line: {SAME_CSI}). "
-        "(b, c) Share of tiles by their best value; coloured bar: the global value; the end bars include tiles "
-        "whose optimum lies beyond the tested range. (d) Pooled CSI at the global value (filled circle) and with "
-        "every tile at its own best value (open diamond), per tile group.",
-    ])
-    print(f"Wrote {out_path}")
-
-
-def plot_optimum_drivers(optimum: pd.DataFrame, drivers: pd.DataFrame, out_path: Path,
-                         driver_set: tuple = EIKONAL_DRIVERS) -> pd.DataFrame:
-    """Plot the drivers of tiles whose best value is lower, the same or higher; return the rho table."""
-    variants = list(dict.fromkeys(optimum["variant"]))
-    fig, axes = plt.subplots(len(driver_set), len(variants), figsize=(FIG_WIDTH_IN, 1.05 * len(driver_set) + 0.5),
-                             sharey=True, squeeze=False, layout="constrained")
-    order = ("higher", "same", "lower")
-    rows = []
-    for j, v in enumerate(variants):
-        dd = optimum[optimum["variant"] == v].merge(drivers, on="tile_id")
-        dd = dd.assign(log2_ratio=np.log2(dd["best_value"] / dd["global_value"]))
-        for i, (col, xlabel, logx, clip) in enumerate(driver_set):
-            ax = axes[i, j]
-            for y, c in enumerate(order):
-                vals = dd.loc[dd["cls"] == c, col].replace([np.inf, -np.inf], np.nan).dropna()
-                if logx:
-                    vals = vals.clip(lower=clip)
-                if len(vals):
-                    ax.boxplot(vals, positions=[y], vert=False, widths=0.6, whis=(5, 95), showfliers=False,
-                               patch_artist=True, medianprops={"color": "black", "linewidth": 0.8},
-                               boxprops={"facecolor": CLASS_COLORS[c], "linewidth": 0.5},
-                               whiskerprops={"linewidth": 0.5}, capprops={"linewidth": 0.5})
-            if logx:
-                ax.set_xscale("log")
-                ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
-                ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-            ok = dd[[col, "log2_ratio"]].replace([np.inf, -np.inf], np.nan).dropna()
-            rho = spearmanr(ok[col], ok["log2_ratio"])[0] if len(ok) > 2 else np.nan
-            rows.append({"variant": v, "driver": col, "n_tiles": len(ok), "spearman_rho_vs_log2_best_over_global": rho})
-            ax.set_xlabel(xlabel, fontsize=7)
-            ax.tick_params(labelsize=7)
-            panel_letters(ax, "abcdefghijklmnopqrstuvwxyz"[i * len(variants) + j], fontsize=7,
-                          label=f"{_short_label(v)}: ρ {rho:+.2f}" if i == 0 else f"ρ {rho:+.2f}")
-        axes[0, j].set_yticks(range(len(order)), [CLASS_LABELS[c] for c in order], fontsize=7)
-    save_figure(fig, out_path)
-    plt.close(fig)
-    write_caption(out_path, [
-        "Which tiles want a different attenuation value than the global one, and in which direction.",
-        f"Tiles grouped by their own best value relative to the global one: lower or higher when that value gains "
-        f"at least {SAME_CSI} CSI, otherwise 'global value as good'. Box: interquartile range, line: median, "
-        "whiskers: 5-95 %. Panel header: Spearman rho between the driver and log2(best value / global value) "
-        "over all tiles of the column (negative: a lower value is better as the driver grows).",
-        "Drivers: " + "; ".join(_DRIVER_DEFINITIONS[d[0]] for d in driver_set) + ". Log axes clip zeros to "
-        "their lower limit.",
-    ])
-    print(f"Wrote {out_path}")
-    return pd.DataFrame(rows)
-
-
-def _uncapped_twin(per_tile: pd.DataFrame, capped_key: str, variant: str) -> str:
-    parameter = per_tile.loc[per_tile["run_key"] == capped_key, "parameter"].iloc[0]
-    keys = per_tile.loc[(per_tile["variant"] == variant) & (per_tile["parameter"] == parameter), "run_key"].unique()
-    if len(keys) != 1:
-        raise ValueError(f"{capped_key}: expected one {variant} run at parameter {parameter}, found {list(keys)}")
-    return keys[0]
-
-
-def contrast_table(per_tile: pd.DataFrame, runs: dict[str, str], min_union_km2: float) -> pd.DataFrame:
-    """Per tile, the CSI change of each CONTRASTS pair (compared minus baseline) and its class.
-
-    Each variant runs at its selected parameter, except that a volume-cap contrast compares the
-    capped run with the uncapped run of the same parameter, to show the cap alone.
-    Only tiles where both runs flood at least `min_union_km2` together with SFINCS; a change
-    smaller than SAME_CSI counts as "same". Adds the SFINCS flooded area.
+    Tiles where no run of the variant nor SFINCS floods `min_union_km2`, or a run lacks a CSI, are left out.
     """
-    parts = []
-    for label, compared, baseline in CONTRASTS:
-        if compared not in runs or baseline not in runs:
-            continue
-        baseline_key = runs[baseline]
-        if compared == f"{baseline}_cap":
-            baseline_key = _uncapped_twin(per_tile, runs[compared], baseline)
-        a = _scored(per_tile, runs[compared], min_union_km2)
-        b = _scored(per_tile, baseline_key, min_union_km2)
-        b = b.assign(sfincs_km2=b["matched_km2"] + b["sfincs_only_km2"])
-        m = a[["tile_id", "CSI"]].merge(b[["tile_id", "CSI", "sfincs_km2"]], on="tile_id",
-                                        suffixes=("_compared", "_baseline")).dropna()
-        d = m["CSI_compared"] - m["CSI_baseline"]
-        cls = np.where(d >= SAME_CSI, "better", np.where(d <= -SAME_CSI, "worse", "same"))
-        parts.append(m.assign(contrast=label, compared=runs[compared], baseline=baseline_key, d_csi=d, cls=cls))
-    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+    t = _scored_all_runs(per_tile, variant, min_union_km2)
+    return t.pivot(index="tile_id", columns="parameter", values="CSI").sort_index(axis=1).dropna()
 
 
-def contrast_driver_rhos(contrasts: pd.DataFrame, drivers: pd.DataFrame, driver_set: tuple = EIKONAL_DRIVERS,
-                         n_boot: int = N_BOOTSTRAP) -> pd.DataFrame:
-    """Spearman rho of each driver with each contrast's CSI change; p5/p95 over tile bootstrap resamples."""
-    cols = [d[0] for d in driver_set]
-    rng = np.random.default_rng(BOOTSTRAP_SEED)
+def _value_groups(grid: np.ndarray, n_groups: int = BEST_VALUE_GROUPS) -> list[np.ndarray]:
+    return [g for g in np.array_split(np.asarray(grid, dtype=float), min(n_groups, len(grid))) if len(g)]
+
+
+def _group_label(values: np.ndarray) -> str:
+    return f"{values[0]:g}-{values[-1]:g}" if len(values) > 1 else f"{values[0]:g}"
+
+
+def _response(gain: np.ndarray, best: np.ndarray, global_value: float) -> np.ndarray:
+    side = np.where(best < global_value, "lower", "higher")
+    size = np.where(gain >= STRONG_CSI, "Strong", "Moderate")
+    return np.where(gain < SAME_CSI, "Global value", np.char.add(np.char.add(size, " "), side))
+
+
+def gap_statistic(x: np.ndarray, k_max: int = SHAPE_K_MAX, n_ref: int = GAP_REFERENCES,
+                  seed: int = CLUSTER_SEED) -> tuple[int, pd.DataFrame]:
+    """Return the number of k-means clusters by the gap statistic, and the gap per k.
+
+    Tibshirani, Walther & Hastie (2001), JRSS B 63, 411-423: Gap(k) = mean over reference sets of
+    log W*(k) minus log W(k), W the within-cluster sum of squares; reference sets uniform over the
+    box of the data's principal components; s = sd of the reference log W* x sqrt(1 + 1/n_ref).
+    k by "firstSEmax" (the default of R's cluster::clusGap): the smallest k whose gap is within s of
+    the first local maximum of the gap. k = 1 means the data show no clusters.
+    """
+    rng = np.random.default_rng(seed)
+    centred = x - x.mean(axis=0)
+    _, _, vt = np.linalg.svd(centred, full_matrices=False)
+    rotated = centred @ vt.T
+    lo, hi = rotated.min(axis=0), rotated.max(axis=0)
+    refs = [rng.uniform(lo, hi, size=rotated.shape) @ vt for _ in range(n_ref)]
+    k_values = range(1, min(k_max, len(x) - 1) + 1)
+
+    def log_w(data: np.ndarray, k: int) -> float:
+        return float(np.log(KMeans(k, n_init=10, random_state=seed).fit(data).inertia_))
+
     rows = []
-    for label, g in contrasts.groupby("contrast", sort=False):
-        df = g.merge(drivers, on="tile_id").dropna(subset=[*cols, "d_csi"])
-        values = df[[*cols, "d_csi"]].to_numpy(dtype=float)
-        ranks = pd.DataFrame(values).rank().to_numpy()
-        rho = np.array([np.corrcoef(ranks[:, i], ranks[:, -1])[0, 1] for i in range(len(cols))])
-        boot = []
-        for _ in range(n_boot):
-            r = pd.DataFrame(values[rng.integers(0, len(values), len(values))]).rank().to_numpy()
-            boot.append([np.corrcoef(r[:, i], r[:, -1])[0, 1] for i in range(len(cols))])
-        boot = np.array(boot)
-        for i, c in enumerate(cols):
-            rows.append({"contrast": label, "driver": c, "n_tiles": len(df), "spearman_rho_vs_d_csi": rho[i],
-                         "p5": np.nanpercentile(boot[:, i], 5), "p95": np.nanpercentile(boot[:, i], 95)})
-    return pd.DataFrame(rows)
+    for k in k_values:
+        ref = np.array([log_w(r, k) for r in refs])
+        rows.append({"k": k, "gap": ref.mean() - log_w(x, k), "s": ref.std() * np.sqrt(1 + 1 / n_ref)})
+    table = pd.DataFrame(rows)
+    gap, s = table["gap"].to_numpy(), table["s"].to_numpy()
+    first_max = next((i for i in range(len(gap) - 1) if gap[i] >= gap[i + 1]), len(gap) - 1)
+    k = int(table["k"][int(np.argmax(gap >= gap[first_max] - s[first_max]))])
+    return k, table
 
 
-def _pooled_csi(per_tile: pd.DataFrame, key: str, tiles) -> float:
-    s = per_tile[(per_tile["run_key"] == key) & per_tile["tile_id"].isin(tiles)][list(COUNT_COLUMNS)].sum()
-    return float(s["matched_km2"] / s.sum()) if s.sum() > 0 else np.nan
+def shape_clusters(curves: pd.DataFrame, global_value: float, k_max: int = SHAPE_K_MAX,
+                   seed: int = CLUSTER_SEED) -> tuple[np.ndarray, int]:
+    """Cluster the tiles by CSI(value) - CSI(global_value); return labels and k.
+
+    k: gap_statistic, so k = 1 (every tile in one group) when the curves have no cluster
+    structure. Clusters are numbered by the value at which their mean curve peaks, then by that
+    peak, so cluster 1 asks for the lowest attenuation.
+    """
+    x = (curves.to_numpy() - curves[global_value].to_numpy()[:, None])
+    k, _ = gap_statistic(x, k_max, seed=seed)
+    fit = KMeans(k, n_init=10, random_state=seed).fit(x)
+    centres = fit.cluster_centers_
+    order = sorted(range(k), key=lambda c: (int(np.argmax(centres[c])), -float(centres[c].max())))
+    rank = {c: i + 1 for i, c in enumerate(order)}
+    return np.array([rank[c] for c in fit.labels_]), k
 
 
-def plot_variant_contrasts(contrasts: pd.DataFrame, per_tile: pd.DataFrame, rhos: pd.DataFrame, out_path: Path,
-                           shown: tuple[str, ...] = CONTRASTS_SHOWN) -> None:
-    """Plot where land cover beats a uniform rate and where the volume cap helps or hurts."""
-    labels = [c for c in shown if c in set(contrasts["contrast"])]
-    fig, axes = plt.subplots(2, len(labels), figsize=(FIG_WIDTH_IN, 5.0), squeeze=False, layout="constrained",
-                             gridspec_kw={"height_ratios": [1.2, 0.9]})
-    size_edges = (0, 5, 20, 100, 500, np.inf)
-    size_labels = ("< 5", "5-20", "20-100", "100-500", "> 500")
-    lines, message = [], []
-    for j, label in enumerate(labels):
-        g = contrasts[contrasts["contrast"] == label]
-        compared, baseline = g["compared"].iloc[0], g["baseline"].iloc[0]
+def attenuation_groups(curves: pd.DataFrame, global_value: float) -> pd.DataFrame:
+    """Return per tile its best parameter value, CSI gain and three groupings (GROUPINGS).
 
-        ax = axes[1, j]  # where: share of tiles by SFINCS flooded area, pooled change per class
-        size = pd.cut(g["sfincs_km2"], size_edges, labels=size_labels, right=False)
-        for y, sl in enumerate(size_labels):
-            h = g[size == sl]
-            if h.empty:
-                continue
-            left = 0.0
-            for c in CONTRAST_ORDER:
-                w = float(np.mean(h["cls"] == c)) * 100
-                ax.barh(y, w, left=left, color=CONTRAST_COLORS[c], height=0.7)
-                left += w
-            pooled = _pooled_csi(per_tile, compared, h["tile_id"]) - _pooled_csi(per_tile, baseline, h["tile_id"])
-            ax.text(102, y, f"{pooled:+.3f}", va="center", fontsize=6.5)
-        ax.text(102, len(size_labels) - 0.45, "Pooled", fontsize=6.5, va="bottom")
-        ax.set_yticks(range(len(size_labels)), size_labels)
-        ax.set_xlim(0, 100)
-        ax.set_xlabel("Share of tiles (%)")
-        ax.set_ylabel("SFINCS flooded area (km2)" if j == 0 else "")
+    best_value: highest CSI; values within TIE_CSI of it are ties, settled towards `global_value`.
+    gain: CSI at best_value minus CSI at global_value. best_group: best_value in BEST_VALUE_GROUPS groups of neighbouring
+    grid values. response: direction of best_value from global_value, strong (gain >= STRONG_CSI) or
+    moderate (>= SAME_CSI), else "Global value". shape: shape_clusters.
+    """
+    grid = curves.columns.to_numpy(dtype=float)
+    csi = curves.to_numpy()
+    best_csi = csi.max(axis=1)
+    near = csi >= best_csi[:, None] - TIE_CSI
+    best = grid[np.argmin(np.where(near, np.abs(np.log(grid / global_value))[None, :], np.inf), axis=1)]
+    gain = best_csi - curves[global_value].to_numpy()
+    groups = _value_groups(grid)
+    label_of = {float(v): _group_label(g) for g in groups for v in g}
+    shape, k = shape_clusters(curves, global_value)
+    return pd.DataFrame({
+        "tile_id": curves.index, "best_value": best, "csi_global": curves[global_value].to_numpy(),
+        "csi_best": best_csi, "gain": gain, "at_grid_edge": np.isin(best, [grid[0], grid[-1]]),
+        "best_group": [label_of[float(b)] for b in best],
+        "response": _response(gain, best, global_value),
+        "shape": [f"Shape {s} of {k}" for s in shape],
+    })
 
-        ax = axes[0, j]  # which tile properties go with a gain
-        r = rhos[rhos["contrast"] == label].reset_index(drop=True)
-        ys = np.arange(len(r))[::-1]
-        est = r["spearman_rho_vs_d_csi"]
-        ax.errorbar(est, ys, xerr=[est - r["p5"], r["p95"] - est], fmt="o", color="black", markersize=3,
-                    elinewidth=0.8, capsize=0)
-        ax.axvline(0, color=MUTED, linewidth=0.6)
-        ax.set_xlim(-0.5, 0.5)
-        ax.set_yticks(ys, [SHORT_DRIVER_LABELS.get(d, d) for d in r["driver"]] if j == 0 else [])
-        ax.set_xlabel("Spearman rho with CSI change")
 
-        share = g["cls"].value_counts(normalize=True).reindex(CONTRAST_ORDER, fill_value=0.0) * 100
-        area = g.groupby("cls")["sfincs_km2"].sum().reindex(CONTRAST_ORDER, fill_value=0.0) / g["sfincs_km2"].sum() * 100
-        pooled_all = _pooled_csi(per_tile, compared, g["tile_id"]) - _pooled_csi(per_tile, baseline, g["tile_id"])
-        lines.append(f"{label} ({compared} vs {baseline}, n = {len(g)} tiles): better on {share['better']:.0f} % of "
-                     f"tiles ({area['better']:.0f} % of SFINCS flooded area), worse on {share['worse']:.0f} % "
-                     f"({area['worse']:.0f} %); pooled CSI change {pooled_all:+.3f}")
-        message.append(f"{label}: CSI changes by at least {SAME_CSI} on {100 - share['same']:.0f} % of the tiles "
-                       f"({share['better']:.0f} % better, {share['worse']:.0f} % worse), pooled {pooled_all:+.3f}")
-        for i in range(2):
-            panel_letters(axes[i, j], "abcd"[i * len(labels) + j], fontsize=8, label=label if i == 0 else None)
-    handles = [matplotlib.patches.Patch(color=CONTRAST_COLORS[c], label=CONTRAST_LABELS[c])
-               for c in reversed(CONTRAST_ORDER)]
-    fig.legend(handles=handles, loc="outside lower center", ncol=3, frameon=False, fontsize=7)
+def group_order(groups: pd.DataFrame, grouping: str, curves: pd.DataFrame) -> list[str]:
+    """Return the groups of `grouping` from low to high attenuation."""
+    present = set(groups[grouping])
+    if grouping == "best_group":
+        return [lbl for lbl in map(_group_label, _value_groups(curves.columns.to_numpy(dtype=float))) if lbl in present]
+    if grouping == "response":
+        return [r for r in RESPONSE_CLASSES if r in present]
+    return sorted(present, key=lambda s: int(s.split()[1]))
+
+
+def group_colors(order: list[str], grouping: str) -> dict[str, str]:
+    if grouping == "response":
+        return {g: RESPONSE_COLORS[g] for g in order}
+    cmap = plt.get_cmap("viridis")
+    return {g: cmap(i / max(1, len(order) - 1) * 0.9) for i, g in enumerate(order)}
+
+
+def _rule_text(bounds: dict[str, list[float]]) -> str:
+    parts = []
+    for name, (lo, hi) in bounds.items():
+        if np.isfinite(lo) and np.isfinite(hi):
+            parts.append(f"{lo:.3g} < {name} <= {hi:.3g}")
+        elif np.isfinite(lo):
+            parts.append(f"{name} > {lo:.3g}")
+        else:
+            parts.append(f"{name} <= {hi:.3g}")
+    return " and ".join(parts) or "all tiles"
+
+
+def _leaf_rules(tree: DecisionTreeClassifier, names: list[str], x: np.ndarray, y: np.ndarray) -> list[dict]:
+    # One row per leaf: its path as one interval per characteristic, tile count and (unweighted) group counts.
+    t, classes = tree.tree_, tree.classes_
+    leaves = tree.apply(x)
+    rows = []
+
+    def walk(node: int, bounds: dict[str, list[float]]) -> None:
+        if t.children_left[node] == t.children_right[node]:
+            counts = np.array([np.sum((leaves == node) & (y == c)) for c in classes])
+            rows.append({"rule": _rule_text(bounds), "n_tiles": int(counts.sum()),
+                         "dominant_group": str(classes[int(np.argmax(counts))]),
+                         "dominant_share": float(counts.max() / counts.sum()),
+                         "group_counts": "; ".join(f"{c}: {int(n)}" for c, n in zip(classes, counts) if n)})
+            return
+        name, thr = names[t.feature[node]], float(t.threshold[node])
+        lo, hi = bounds.get(name, [-np.inf, np.inf])
+        walk(t.children_left[node], {**bounds, name: [lo, min(hi, thr)]})
+        walk(t.children_right[node], {**bounds, name: [max(lo, thr), hi]})
+
+    walk(0, {})
+    return sorted(rows, key=lambda r: -r["n_tiles"])
+
+
+def holm(p: pd.Series) -> pd.Series:
+    """Return Holm-adjusted p-values (Holm, 1979), NaN kept as NaN."""
+    valid = p.dropna().sort_values()
+    m = len(valid)
+    adjusted = np.minimum(1.0, np.maximum.accumulate((m - np.arange(m)) * valid.to_numpy()))
+    return pd.Series(adjusted, index=valid.index).reindex(p.index)
+
+
+def similarity(labels: pd.Series, features: pd.DataFrame, n_permutations: int = N_PERMUTATIONS,
+               seed: int = CLUSTER_SEED) -> tuple[pd.DataFrame, dict, pd.DataFrame]:
+    """Compare the tile characteristics across the groups of one grouping.
+
+    `labels` and `features` share the tile index; groups under MIN_GROUP_TILES tiles are dropped, a
+    missing characteristic takes its median. Returns:
+    profiles: per characteristic and group the median percentile rank among all tiles kept, plus
+    Kruskal-Wallis H, p, Holm-corrected p over the characteristics and effect size
+    epsilon2 = (H - k + 1) / (n - k) per characteristic.
+    scores: balanced accuracy of a depth-TREE_DEPTH classification tree predicting the group
+    (N_FOLDS-fold stratified cross-validation), its no-skill level 1 / k and the 95th percentile over
+    label permutations; adjusted mutual information (AMI) between the groups and a k-means clustering
+    of the percentile ranks into k clusters, with its permutation 95th percentile.
+    rules: the leaves of the tree fitted on all tiles, largest first.
+    """
+    counts = labels.value_counts()
+    keep = labels.isin(counts[counts >= MIN_GROUP_TILES].index)
+    y, x = labels[keep], features.loc[labels.index[keep]]
+    x = x.loc[:, x.notna().any()]
+    x = x.fillna(x.median())
+    ranks = x.rank(pct=True)
+    groups = sorted(y.unique())
+    k, n = len(groups), len(y)
+    rows = []
+    for col in x.columns:
+        samples = [x.loc[y == g, col].to_numpy() for g in groups]
+        h, p = kruskal(*samples) if k > 1 and np.ptp(x[col]) > 0 else (np.nan, np.nan)
+        eps2 = (h - k + 1) / (n - k) if n > k else np.nan
+        for g in groups:
+            rows.append({"feature": col, "group": g, "n_tiles": int((y == g).sum()),
+                         "median": float(x.loc[y == g, col].median()),
+                         "median_rank": float(ranks.loc[y == g, col].median()),
+                         "kruskal_h": h, "kruskal_p": p, "epsilon2": eps2})
+    profiles = pd.DataFrame(rows)
+    if len(profiles):
+        p_holm = holm(profiles.drop_duplicates("feature").set_index("feature")["kruskal_p"])
+        profiles["kruskal_p_holm"] = profiles["feature"].map(p_holm)
+    scores = {"n_tiles": n, "n_groups": k, "groups": "; ".join(f"{g} ({int((y == g).sum())})" for g in groups),
+              **dict.fromkeys(("tree_balanced_accuracy", "tree_no_skill", "tree_permutation_p95", "cluster_ami",
+                               "cluster_ami_permutation_p95"), np.nan)}
+    if k < 2:
+        return profiles, scores, pd.DataFrame()
+    rng = np.random.default_rng(seed)
+    tree = DecisionTreeClassifier(max_depth=TREE_DEPTH, min_samples_leaf=max(5, n // 20), class_weight="balanced",
+                                  random_state=seed)
+    folds = min(N_FOLDS, int(y.value_counts().min()))
+    acc, perm, _ = permutation_test_score(tree, x.to_numpy(), y.to_numpy(),
+                                          cv=StratifiedKFold(folds, shuffle=True, random_state=seed),
+                                          scoring="balanced_accuracy", n_permutations=n_permutations,
+                                          random_state=seed)
+    z = ranks.to_numpy()
+    clusters = KMeans(k, n_init=10, random_state=seed).fit_predict((z - z.mean(axis=0)) / z.std(axis=0).clip(1e-12))
+    ami = adjusted_mutual_info_score(y, clusters)
+    ami_null = [adjusted_mutual_info_score(rng.permutation(y.to_numpy()), clusters) for _ in range(n_permutations)]
+    scores.update({"tree_balanced_accuracy": float(acc), "tree_no_skill": 1.0 / k,
+                   "tree_permutation_p95": float(np.percentile(perm, 95)),
+                   "cluster_ami": float(ami), "cluster_ami_permutation_p95": float(np.percentile(ami_null, 95))})
+    tree.fit(x.to_numpy(), y.to_numpy())
+    rules = pd.DataFrame(_leaf_rules(tree, list(x.columns), x.to_numpy(), y.to_numpy()))
+    return profiles, scores, rules
+
+
+def plot_attenuation_curves(curves: dict[str, pd.DataFrame], groups: dict[str, pd.DataFrame],
+                            global_values: dict[str, float], out_path: Path) -> None:
+    """Plot the median CSI response of each group, one row per grouping, one column per variant."""
+    variants = list(curves)
+    fig, axes = plt.subplots(len(GROUPINGS), len(variants), figsize=(FIG_WIDTH_IN, 2.7 * len(GROUPINGS)),
+                             squeeze=False, sharey=True, layout="constrained")
+    for j, v in enumerate(variants):
+        grid = curves[v].columns.to_numpy(dtype=float)
+        delta = curves[v].sub(curves[v][global_values[v]], axis=0)
+        for i, grouping in enumerate(GROUPINGS):
+            ax = axes[i, j]
+            order = group_order(groups[v], grouping, curves[v])
+            colors = group_colors(order, grouping)
+            for n, g in enumerate(order):
+                d = delta.loc[groups[v].set_index("tile_id")[grouping].eq(g).reindex(delta.index)]
+                q = d.quantile([0.25, 0.5, 0.75]).to_numpy()
+                ax.fill_between(grid, q[0], q[2], color=colors[g], alpha=0.15, linewidth=0)
+                ax.plot(grid, q[1], color=colors[g], linestyle=LINESTYLES[n % len(LINESTYLES)], linewidth=1.1,
+                        marker="o", markersize=2.2, label=f"{g} (n = {len(d)})")
+            ax.axvline(global_values[v], color=MUTED, linewidth=0.6, linestyle=":")
+            ax.axhline(0, color=GRID, linewidth=0.6, zorder=0)
+            ax.set_xscale("log")
+            ax.set_xticks(grid[::2])
+            ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda val, _: f"{val:g}"))
+            ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+            ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(5))
+            if j == 0:
+                ax.set_ylabel("CSI minus CSI at\nglobal value")
+            ax.set_xlabel(PARAMETER_LABELS.get(v, "Parameter"))
+            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.3), frameon=False, fontsize=5.5, ncol=2,
+                      handlelength=2.2, columnspacing=1.0)
+            label = DISPLAY_LABEL[v].replace(" + volume cap", "") if i == 0 else None
+            panel_letters(ax, "abcdefgh"[i * len(variants) + j], fontsize=8, label=label)
     save_figure(fig, out_path)
     plt.close(fig)
-    extra = []
-    for label in [c for c in dict.fromkeys(contrasts["contrast"]) if c not in labels]:
-        share = (contrasts.loc[contrasts["contrast"] == label, "cls"].value_counts(normalize=True)
-                 .reindex(CONTRAST_ORDER, fill_value=0.0) * 100)
-        extra.append(f"{label} (not drawn): better on {share['better']:.0f} %, worse on {share['worse']:.0f} % of tiles")
+    shares, shapes = [], []
+    for v in variants:
+        g = groups[v]
+        shares.append(f"{DISPLAY_LABEL[v]}: {100 * np.mean(g['gain'] < SAME_CSI):.0f} % of {len(g)} tiles gain less "
+                      f"than {SAME_CSI} CSI away from the global value {global_values[v]:g}, "
+                      f"{100 * np.mean(g['gain'] >= STRONG_CSI):.0f} % gain at least {STRONG_CSI}")
+        k = int(g["shape"].iloc[0].rsplit(" ", 1)[-1])
+        shapes.append(f"{DISPLAY_LABEL[v]} k = {k}" + (
+            " (no cluster structure)" if k == 1 else
+            " (gap still rising at the largest k tried: gradual variation rather than separate groups)"
+            if k == SHAPE_K_MAX else ""))
     write_caption(out_path, [
-        "; ".join(message) + ".",
-        f"Per tile, CSI of the first run in the panel header minus CSI of the second (the baseline), each at its "
-        "selected run; volume cap: both at the capped variant's selected parameter. "
-        f"Colour: the first run gains or loses at least {SAME_CSI} CSI (counted 'better' / 'worse' "
-        "below), or stays within it. Tiles where both runs score.",
-        "(a, b) Spearman rho between each tile property and the CSI change; bar: 90 % interval over "
-        f"{N_BOOTSTRAP} tile bootstrap resamples. The properties are correlated with each other, so a rho marks "
-        "which tiles gain, not why. (c, d) Share of tiles per class by SFINCS flooded area; number: CSI change "
-        "pooled over the tiles of the size class (area counts summed before scoring).",
-        "; ".join(lines + extra) + ".",
-        "Tile properties: " + "; ".join(_DRIVER_DEFINITIONS[d[0]] for d in EIKONAL_DRIVERS) + ".",
+        "; ".join(shares) + ".",
+        "Each line: median over the tiles of a group of the area CSI at each parameter value minus the CSI at the "
+        "variant's global (selected) value (dotted vertical line); band: interquartile range. Colour and line "
+        "style mark the group; n: tiles in the group.",
+        "Rows group the same tiles three ways. (a, b) "
+        + GROUPINGS["best_group"] + f" ({BEST_VALUE_GROUPS} groups of equal size): the value of highest CSI (values within {TIE_CSI} CSI of it count as "
+        "ties, settled towards the global value). (c, d) " + GROUPINGS["response"]
+        + f": strong = gain of at least {STRONG_CSI} CSI at the tile's best value, moderate = at least {SAME_CSI}, "
+        "'Global value' = less. (e, f) " + GROUPINGS["shape"] + ": k-means on the curves (CSI minus CSI at the "
+        f"global value), k from 1-{SHAPE_K_MAX} by the gap statistic (Tibshirani et al., 2001; k = 1: no "
+        "cluster structure, one group); shapes numbered from the lowest to the highest value at which the "
+        "cluster's mean curve peaks. Gap statistic: " + "; ".join(shapes) + " (attenuation_shape_gap.csv).",
+        "Tiles: where any run of the variant or SFINCS floods at least the minimum union area. Both variants "
+        "with the storm-volume cap.",
     ])
     print(f"Wrote {out_path}")
+
+
+def plot_attenuation_profiles(profiles: dict[str, pd.DataFrame], orders: dict[str, list[str]],
+                              grouping: str, out_path: Path) -> None:
+    """Plot the median percentile rank of every tile characteristic per group, one panel per variant."""
+    variants = list(profiles)
+    fig, axes = plt.subplots(1, len(variants), figsize=(FIG_WIDTH_IN, 0.2 * len(FEATURES) + 1.3), squeeze=False,
+                             layout="constrained")
+    image = None
+    tops = []
+    for j, v in enumerate(variants):
+        ax = axes[0, j]
+        p = profiles[v]
+        order = [g for g in orders[v] if g in set(p["group"])]
+        feats = [f for f, _ in FEATURES if f in set(p["feature"])]
+        m = p.pivot(index="feature", columns="group", values="median_rank").reindex(index=feats, columns=order)
+        first = p.drop_duplicates("feature").set_index("feature")
+        eps = first["epsilon2"].reindex(feats)
+        sig = first["kruskal_p_holm"].reindex(feats) < HOLM_ALPHA
+        image = ax.imshow(m.to_numpy(), cmap="cividis", vmin=0, vmax=1, aspect="auto")
+        for (r, c), val in np.ndenumerate(m.to_numpy()):
+            if np.isfinite(val):
+                ax.text(c, r, f"{val:.2f}", ha="center", va="center", fontsize=5.5,
+                        color="white" if val < 0.55 else INK)
+        ax.set_xticks(range(len(order)), [g.replace(" of ", "/").replace("Shape ", "S") for g in order], fontsize=6)
+        ax.set_yticks(range(len(feats)), [(f"{FEATURE_LABELS[f]}  " if j == 0 else "")
+                                          + f"({e:.2f}{'*' if ok else ''})" for f, e, ok in zip(feats, eps, sig)],
+                      fontsize=6)
+        ax.tick_params(length=0)
+        for s in ax.spines.values():
+            s.set_visible(False)
+        ax.set_xlabel("Group, low to high attenuation")
+        panel_letters(ax, "ab"[j], fontsize=8, label=DISPLAY_LABEL[v].replace(" + volume cap", ""))
+        top = eps.sort_values(ascending=False).head(3)
+        tops.append(f"{DISPLAY_LABEL[v]}: " + ", ".join(f"{FEATURE_LABELS[f].split(' (')[0].lower()} ({e:.2f})"
+                                                        for f, e in top.items()))
+    fig.colorbar(image, ax=axes[0, :], shrink=0.6, label="Median percentile rank in group")
+    save_figure(fig, out_path)
+    plt.close(fig)
+    write_caption(out_path, [
+        "The tile characteristics that separate the groups most (Kruskal-Wallis effect size epsilon2 in brackets): "
+        + "; ".join(tops) + ".",
+        f"Groups: {GROUPINGS[grouping].lower()} (attenuation_curves). Cell: median, over the tiles of the group, "
+        "of the characteristic's percentile rank among all tiles analysed (0.5 = typical tile, near 0 or 1 = the "
+        f"group sits at one end); groups of fewer than {MIN_GROUP_TILES} tiles left out.",
+        "Bracket after each characteristic: epsilon2 = (H - k + 1) / (n - k) of a Kruskal-Wallis test across the "
+        "k groups (0 = no difference; about 0.01 small, 0.06 medium, 0.14 large); * = the difference holds "
+        f"at a family-wise {HOLM_ALPHA:g} level after Holm's correction over the characteristics. Exploratory: "
+        "the characteristics are correlated and three groupings are tested.",
+        "Characteristics over the land the tile scores: river and lake share; land area and land share of the "
+        "tile; coastline length per land area; coastline cells below the median boundary peak level; bathtub "
+        "zone (land below that level connected to the open sea) as share of the land, its median depth below "
+        "the peak level, its area per km of coastline and its share behind a sill of at least 0.2 m; median "
+        "unscaled land-cover attenuation in the zone. Forcing: median peak level and its along-coast range; "
+        "median over boundary points of the hydrograph range and its interquartile range; median longest time "
+        "in the top 20 % of the range; absolute latitude of the tile centre.",
+    ])
+    print(f"Wrote {out_path}")
+
+
+def plot_attenuation_predictability(scores: pd.DataFrame, out_path: Path) -> None:
+    """Plot how well the tile characteristics predict each grouping, against chance."""
+    fig, axes = plt.subplots(1, 2, figsize=(FIG_WIDTH_IN, 2.4), layout="constrained")
+    variants = list(dict.fromkeys(scores["variant"]))
+    colors = dict(zip(variants, ("#0072B2", "#CC79A7")))
+    markers = dict(zip(variants, ("o", "s")))
+    x = {g: i for i, g in enumerate(GROUPINGS)}
+    for ax, (col, null, label) in zip(axes, (
+            ("tree_balanced_accuracy", "tree_permutation_p95", "Tree balanced accuracy (cross-validated)"),
+            ("cluster_ami", "cluster_ami_permutation_p95", "Adjusted mutual information"))):
+        for k, v in enumerate(variants):
+            s = scores[scores["variant"] == v]
+            pos = np.array([x[g] for g in s["grouping"]]) + (k - 0.5) * 0.25
+            ax.plot(pos, s[col], linestyle="none", marker=markers[v], color=colors[v], markersize=4,
+                    label=DISPLAY_LABEL[v].replace(" + volume cap", ""))
+            ax.plot(pos, s[null], linestyle="none", marker="_", color=colors[v], markersize=9, markeredgewidth=1.2)
+            if col == "tree_balanced_accuracy":
+                ax.plot(pos, s["tree_no_skill"], linestyle="none", marker="_", color=MUTED, markersize=9,
+                        markeredgewidth=1.2)
+        ax.set_xticks(range(len(GROUPINGS)), ["Best value", "Response", "Shape"])
+        ax.set_xlim(-0.6, len(GROUPINGS) - 0.4)
+        ax.set_ylim(0, 1 if col == "tree_balanced_accuracy" else max(0.2, float(scores[col].max()) * 1.3))
+        ax.set_ylabel(label)
+        ax.set_xlabel("Grouping")
+    for ax, letter in zip(axes, "ab"):
+        panel_letters(ax, letter, fontsize=8)
+    axes[0].legend(loc="upper right", frameon=False, fontsize=6)
+    save_figure(fig, out_path)
+    plt.close(fig)
+    lines = [f"{DISPLAY_LABEL[r.variant]}, {r.grouping}: accuracy {r.tree_balanced_accuracy:.2f} (no skill "
+             f"{r.tree_no_skill:.2f}, permutation 95 % {r.tree_permutation_p95:.2f}), AMI {r.cluster_ami:.3f} "
+             f"(permutation 95 % {r.cluster_ami_permutation_p95:.3f}), {r.n_tiles} tiles in {r.n_groups} groups"
+             for r in scores.itertuples()]
+    best = scores.loc[(scores["tree_balanced_accuracy"] - scores["tree_permutation_p95"]).idxmax()]
+    write_caption(out_path, [
+        f"The tile characteristics predict the attenuation group best for {DISPLAY_LABEL[best.variant].lower()} "
+        f"grouped by {best.grouping}: balanced accuracy {best.tree_balanced_accuracy:.2f} against "
+        f"{best.tree_no_skill:.2f} without skill.",
+        f"(a) Marker: balanced accuracy of a classification tree (depth {TREE_DEPTH}, leaves of at least 5 % of "
+        f"the tiles, classes weighted equally) predicting each tile's group from its characteristics, "
+        f"{N_FOLDS}-fold stratified cross-validation. Grey dash: no skill (1 / number of groups); coloured dash: "
+        f"95th percentile over {N_PERMUTATIONS} permutations of the groups. (b) Marker: adjusted mutual "
+        "information between the groups and a k-means clustering of the characteristics' percentile ranks into "
+        "as many clusters (0 = unrelated, 1 = identical); dash: permutation 95th percentile.",
+        "A marker above its coloured dash: tiles with similar characteristics share an attenuation requirement "
+        "more than chance; the tree rules (attenuation_rules.csv) name the combinations.",
+        "; ".join(lines) + ".",
+    ])
+    print(f"Wrote {out_path}")
+
+
+def attenuation_analysis(per_tile: pd.DataFrame, entries: dict, features: pd.DataFrame, min_union_km2: float,
+                         fig_dir: Path, variants: tuple[str, ...] = ATTENUATION_VARIANTS,
+                         n_permutations: int = N_PERMUTATIONS) -> None:
+    """Group the tiles by their CSI response to the attenuation parameter and compare their characteristics."""
+    variants = tuple(v for v in variants if v in entries
+                     and per_tile.loc[per_tile["variant"] == v, "parameter"].nunique() > 2)
+    if not variants:
+        print("no swept capped eikonal variant: no attenuation figures")
+        return
+    features = features.set_index("tile_id")[[f for f, _ in FEATURES if f in features.columns]]
+    curves, groups, global_values = {}, {}, {}
+    for v in variants:
+        global_values[v] = float(entries[v]["parameter"])
+        c = csi_curves(per_tile, v, min_union_km2)
+        curves[v] = c[c.index.isin(features.index)]
+        groups[v] = attenuation_groups(curves[v], global_values[v])
+    pd.concat([g.assign(variant=v) for v, g in groups.items()]).to_csv(fig_dir / "attenuation_groups.csv", index=False)
+    pd.concat([gap_statistic(c.to_numpy() - c[global_values[v]].to_numpy()[:, None])[1].assign(variant=v)
+               for v, c in curves.items()]).to_csv(fig_dir / "attenuation_shape_gap.csv", index=False)
+    plot_attenuation_curves(curves, groups, global_values, fig_dir / "attenuation_curves.png")
+    all_scores, all_profiles, all_rules = [], [], []
+    for grouping in GROUPINGS:
+        profiles, orders = {}, {}
+        for v in variants:
+            labels = groups[v].set_index("tile_id")[grouping]
+            profiles[v], scores, rules = similarity(labels, features, n_permutations)
+            orders[v] = group_order(groups[v], grouping, curves[v])
+            all_scores.append({"variant": v, "grouping": grouping, **scores})
+            all_profiles.append(profiles[v].assign(variant=v, grouping=grouping))
+            all_rules.append(rules.assign(variant=v, grouping=grouping))
+        plot_attenuation_profiles(profiles, orders, grouping, fig_dir / f"attenuation_profiles_{grouping}.png")
+    scores = pd.DataFrame(all_scores)
+    scores.to_csv(fig_dir / "attenuation_similarity.csv", index=False)
+    pd.concat(all_profiles).to_csv(fig_dir / "attenuation_profiles.csv", index=False)
+    pd.concat(all_rules).to_csv(fig_dir / "attenuation_rules.csv", index=False)
+    plot_attenuation_predictability(scores, fig_dir / "attenuation_predictability.png")
+    with pd.option_context("display.width", 200, "display.max_columns", 20):
+        print(scores.round(3).to_string(index=False))
 
 
 def main() -> None:
@@ -744,9 +714,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
-    parser.add_argument("--raster-base-dir-name", default=None, help="base dir holding the driver files")
-    parser.add_argument("--drivers-name", default=DRIVERS_NAME, choices=[DRIVERS_NAME, DRIVERS_OWNED_NAME],
-                        help=f"{DRIVERS_OWNED_NAME} for results scored on the owned area (dedup)")
     parser.add_argument("--min-union-km2", type=float, default=1.0,
                         help="score only tiles where the run or SFINCS floods at least this area")
     parser.add_argument("--tile-ids-file", default=None,
@@ -780,51 +747,11 @@ def main() -> None:
         for metric in SWEEP_METRICS:
             plot_sweep_metric(sweep, metric, selected, args.min_union_km2, fig_dir / f"sweep_{metric}.png")
 
-    drivers = read_drivers(root / (args.raster_base_dir_name or args.base_dir_name), args.drivers_name)
-    best = selection["best_variant"]
-    pair = {v: runs[v] for v in (REFERENCE_VARIANT, best) if v in runs}
-    data, table = driver_correlations(per_tile, drivers, pair, args.min_union_km2, BATHTUB_DRIVERS)
-    plot_driver_scatter(data, table, labels, fig_dir / "disagreement_drivers.png", BATHTUB_DRIVERS,
-                        driver_message(table, labels))
-    best_data, best_table = driver_correlations(per_tile, drivers, {best: runs[best]}, args.min_union_km2,
-                                                EIKONAL_DRIVERS)
-    plot_driver_scatter(best_data, best_table, labels, fig_dir / "disagreement_drivers_eikonal.png",
-                        EIKONAL_DRIVERS,
-                        driver_message(best_table, labels))
-    table = pd.concat([table.assign(driver_set="bathtub"), best_table.assign(driver_set="eikonal")],
-                      ignore_index=True)
-    table_path = fig_dir / "disagreement_drivers.csv"
-    table.to_csv(table_path, index=False)
-    print(f"Wrote {table_path}")
-    with pd.option_context("display.float_format", "{:+.2f}".format, "display.width", 160):
-        print(table.to_string(index=False))
-    cols = [d[0] for d in EIKONAL_DRIVERS]
-    matrix = best_data[best].reindex(columns=cols).corr(method="spearman")
-    matrix.to_csv(fig_dir / "driver_correlation_matrix.csv")
-    print(f"Wrote {fig_dir / 'driver_correlation_matrix.csv'}")
 
-    contrasts = contrast_table(per_tile, {v: e["run_key"] for v, e in entries.items()}, args.min_union_km2)
-    if not contrasts.empty:
-        contrasts.to_csv(fig_dir / "variant_contrasts.csv", index=False)
-        rho = contrast_driver_rhos(contrasts, drivers)
-        rho.to_csv(fig_dir / "variant_contrast_drivers.csv", index=False)
-        plot_variant_contrasts(contrasts, per_tile, rho, fig_dir / "variant_contrasts.png")
-        print(contrasts.groupby("contrast")["cls"].value_counts(normalize=True).unstack().round(3).to_string())
-
-    optimum = pd.concat([per_tile_optimum(per_tile, v, float(entries[v]["parameter"]), args.min_union_km2)
-                         for v in OPTIMUM_VARIANTS
-                         if v in entries and per_tile.loc[per_tile["variant"] == v, "parameter"].nunique() > 1],
-                        ignore_index=True)
-    if optimum.empty:
-        print("no swept capped eikonal variant: no per-tile optimum figures")
-        return
-    summary = optimum_summary(per_tile, optimum)
-    optimum.to_csv(fig_dir / "per_tile_optimum.csv", index=False)
-    summary.to_csv(fig_dir / "per_tile_optimum_summary.csv", index=False)
-    plot_optimum_gain(optimum, summary, per_tile, fig_dir / "per_tile_optimum_gain.png")
-    rho = plot_optimum_drivers(optimum, drivers, fig_dir / "per_tile_optimum_drivers.png")
-    rho.to_csv(fig_dir / "per_tile_optimum_drivers.csv", index=False)
-    print(summary.round(3).to_string(index=False))
+    meta = pd.read_csv(base / "tile_selection_metadata.csv", usecols=["tile_id", "lat"])
+    features = read_drivers(base).merge(
+        meta.assign(abs_lat_deg=meta["lat"].abs())[["tile_id", "abs_lat_deg"]], on="tile_id", how="left")
+    attenuation_analysis(per_tile, entries, features, args.min_union_km2, fig_dir)
 
 
 if __name__ == "__main__":

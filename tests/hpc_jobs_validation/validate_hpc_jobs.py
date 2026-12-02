@@ -226,53 +226,47 @@ def test_exposure_standalone(tmp_path) -> None:
 def test_sfincs_stage2_lpt_and_post(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_stage2(tmp_path)
-    args = Namespace(config=str(cfg), base_dir_name=base.name, dedup_dir_name=f"{base.name}_dedup", n_jobs=2, boundary_mode="coast",
+    args = Namespace(config=str(cfg), base_dir_name=base.name, n_jobs=2, boundary_mode="coast",
                      overhead_min=35.0, sfincs_min_per_mcell=12.5, eikonal_min_per_mcell=10.0,
                      time_margin=1.5, post=True, submit=False, profile_set=["sfincs_post.mem=120G"], post_shards=4)
     jobs = _chain(tmp_path, sfincs.cmd_stage2(args))
     shards = [f"cal_post_sweep_shard{k}" for k in range(4)]
-    assert list(jobs) == ["cal_final_000", "cal_final_001", *shards, "cal_post_sweep", "cal_post_sweep_dedup"]
+    assert list(jobs) == ["cal_final_000", "cal_final_001", *shards, "cal_post_sweep"]
     out = base / "hpc_jobs_stage2"
     assert [(out / f"tiles_00{j}.txt").read_text().split() for j in (0, 1)] == [["3"], ["1", "2"]]
     assert all(jobs[s]["after"] == ["cal_final_000", "cal_final_001"] for s in shards)
     assert jobs["cal_post_sweep"]["after"] == shards
-    # the dedup analysis reads tables the raw analysis writes
-    assert jobs["cal_post_sweep_dedup"]["after"] == [*shards, "cal_post_sweep"]
     assert jobs["cal_post_sweep"]["mem"] == "120G"
     shard2 = (out / "post_sweep_shard2.sbatch").read_text()
-    assert "compute_tile_drivers.py" in shard2 and "--shard 2/4" in shard2 and "compute_calibration_result_dedup.py" in shard2
-    dedup = (out / "post_models_sweep_dedup.sbatch").read_text()
-    assert "dedup_shard_*of4.ok" in dedup and dedup.index("dedup_shard_") < dedup.index("run_calibration_sweep_analysis")
+    assert "compute_tile_drivers.py" in shard2 and "--shard 2/4" in shard2 and "dedup" not in shard2
     final = (out / "final_000.sbatch").read_text()
     assert "SFINCS_THREADS" not in final and THREAD_ENV in final  # run_final_tile.sh: the job's cores
     for var in ("GFM_DATA_ROOT", "GFM_CODE_ROOT", "CONTAINER_CMD", "SFINCS_IMAGE", "SFINCS_TIMEOUT_S"):
         assert f"export {var}=" in final
 
 
-def test_sfincs_post_without_dedup_reruns_both_analyses_only(tmp_path) -> None:
+def test_sfincs_post_reruns_the_drivers_and_the_analysis_only(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_stage2(tmp_path)
-    args = Namespace(config=str(cfg), base_dir_name=base.name, dedup_dir_name=f"{base.name}_dedup",
-                     submit=False, profile_set=[], dedup=False, post_shards=2, rescore=False)
+    args = Namespace(config=str(cfg), base_dir_name=base.name, submit=False, profile_set=[], post_shards=2,
+                     rescore=False)
     jobs = _chain(tmp_path, sfincs.cmd_post(args))
     out = base / "hpc_jobs_stage2"
     scripts = "".join(f.read_text() for f in out.glob("post_*.sbatch"))
-    assert list(jobs) == ["cal_post_sweep_shard0", "cal_post_sweep_shard1", "cal_post_sweep", "cal_post_sweep_dedup"]
-    assert "compute_calibration_result_dedup.py" not in scripts and "dedup_shard_" not in scripts
-    assert f"--raster-base-dir-name {base.name}" in (out / "post_models_sweep_dedup.sbatch").read_text()
-    assert "compute_calibration_result.py" not in scripts
+    assert list(jobs) == ["cal_post_sweep_shard0", "cal_post_sweep_shard1", "cal_post_sweep"]
+    assert "compute_calibration_result.py" not in scripts and "dedup" not in scripts
 
 
-def test_sfincs_post_rescore_scores_each_shard_before_its_drivers_and_dedup(tmp_path) -> None:
+def test_sfincs_post_rescore_scores_each_shard_before_its_drivers(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_stage2(tmp_path)
-    args = Namespace(config=str(cfg), base_dir_name=base.name, dedup_dir_name=f"{base.name}_dedup",
-                     submit=False, profile_set=[], dedup=True, post_shards=2, rescore=True)
+    args = Namespace(config=str(cfg), base_dir_name=base.name, submit=False, profile_set=[], post_shards=2,
+                     rescore=True)
     _chain(tmp_path, sfincs.cmd_post(args))
     shard1 = (base / "hpc_jobs_stage2" / "post_sweep_shard1.sbatch").read_text()
     rescore = shard1.index("compute_calibration_result.py")
     assert "--shard 1/2 || exit 1" in shard1[rescore:].splitlines()[0]
-    assert rescore < shard1.index("compute_tile_drivers.py") < shard1.index("compute_calibration_result_dedup.py")
+    assert rescore < shard1.index("compute_tile_drivers.py")
 
 
 def test_sfincs_round_cap_resolves_only_stopped_tiles_with_the_higher_cap(tmp_path) -> None:
@@ -288,7 +282,6 @@ def test_sfincs_round_cap_resolves_only_stopped_tiles_with_the_higher_cap(tmp_pa
             for k, _ in entries.values() for t, ok in ((1, True), (2, False), (3, k.endswith("0.3")))]
     pd.DataFrame(rows).to_csv(base / "variant_runs_solver.csv", index=False)
     args = Namespace(config=str(cfg), base_dir_name=base.name, effect_dir_name="calibration_round_cap",
-                     dedup_dir_name=f"{base.name}_dedup",
                      max_rounds=1000, n_jobs=2, hours=24, submit=False, profile_set=[])
     jobs = _chain(tmp_path, round_cap.generate(args))
     effect = base.parent / "calibration_round_cap"
@@ -304,7 +297,7 @@ def test_sfincs_round_cap_resolves_only_stopped_tiles_with_the_higher_cap(tmp_pa
     tile3 = (effect / "hpc_jobs" / "round_cap_001.sbatch").read_text()
     assert "--run eikonal_uniform_cap:0.1" in tile3 and "landcover" not in tile3
     compare = (effect / "hpc_jobs" / "round_cap_compare.sbatch").read_text()
-    assert f"--base-dir-name {base.name}_dedup --raster-base-dir-name {base.name}" in compare
+    assert f"--base-dir-name {base.name} " in compare and "dedup" not in compare
     with pytest.raises(SystemExit, match="must exceed"):
         round_cap.generate(Namespace(**{**vars(args), "max_rounds": 80}))
 

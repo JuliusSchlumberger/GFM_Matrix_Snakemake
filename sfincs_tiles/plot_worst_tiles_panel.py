@@ -208,14 +208,10 @@ def main() -> None:
     parser.add_argument("--min-union-km2", type=float, default=10.0,
                          help="minimum matched+EA-bathtub-only+SFINCS-only area (CSI's own denominator) "
                               "for a tile to be eligible")
-    parser.add_argument("--raster-base-dir-name", default=None,
-                        help="read the per-tile rasters from this base dir instead (e.g. the original study for "
-                             "calibration_roughness_SFINCS_dedup, which holds only the re-derived result JSONs); "
-                             "the maps then show the whole tile, not only its de-duplicated core")
     args = parser.parse_args()
 
     base_dir = read_root(Path(args.config)) / args.base_dir_name
-    raster_dir = read_root(Path(args.config)) / (args.raster_base_dir_name or args.base_dir_name)
+    raster_dir = base_dir
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
     key = args.run_key

@@ -1,7 +1,7 @@
 """Stage-1 raster pass of the exposure/depth assessment: population-weighted agreement per tile.
 
-For each tile, on SFINCS's 30 m subgrid over SFINCS-active land the tile owns (as the
-dedup scoring): area- and population-weighted matched / model-only / SFINCS-only counts per
+For each tile, on SFINCS's 30 m subgrid over SFINCS-active land, each cell weighted
+by its coverage share as in the calibration scoring: area- and population-weighted matched / model-only / SFINCS-only counts per
 population-density class, exact depth-difference histograms per SFINCS depth class on both-wet
 cells, and the depths in each model's own-only cells. Population: WorldPop counts, each subgrid
 pixel weighted count x pixel area / cell area (production's equal share, average_pool_to_grid).
@@ -31,7 +31,7 @@ from calibration_paths import decode_waterdepth_cm, run_path  # noqa: E402
 from flood_agreement import DIFF_EDGES, SFINCS_CLASS_EDGES, WET_THRESHOLD_M  # noqa: E402
 from gfm_config import read_root, resolve_catalog_path  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
-from sfincs_grid import active_on_subgrid, core_mask, load_footprints  # noqa: E402
+from sfincs_grid import active_on_subgrid, coverage_weight, load_footprints  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from population_grid import population_per_pixel  # noqa: E402
@@ -72,9 +72,10 @@ def tile_pass(tile_dir: Path, fsf: float, pop_path: Path, footprints, run_key: s
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
         reproject(source=rasterio.band(src, 1), destination=mog, src_transform=src.transform, src_crs=src.crs,
                   dst_transform=transform, dst_crs=crs, resampling=Resampling.nearest)
-    score = ((mog == LAND_CODE) & active_on_subgrid(sfincs_dir, shape, transform)
-             & core_mask(shape, transform, crs, tile_dir.name, footprints))
+    share = coverage_weight(shape, transform, crs, tile_dir.name, footprints).astype(np.float64)
+    score = (mog == LAND_CODE) & active_on_subgrid(sfincs_dir, shape, transform) & (share > 0)
     people, density = population_per_pixel(pop_path, shape, transform, crs)
+    people = people * share
     pixel_km2 = abs(transform.a * transform.e - transform.b * transform.d) / 1e6
     dclass = np.digitize(density, DENSITY_EDGES)
 
@@ -82,8 +83,8 @@ def tile_pass(tile_dir: Path, fsf: float, pop_path: Path, footprints, run_key: s
     m_wet = score & np.isfinite(model) & (model > WET_THRESHOLD_M)
     both, m_only, s_only = m_wet & sf_wet, m_wet & ~sf_wet, ~m_wet & sf_wet
     out = {"tile_id": tile_dir.name, "pixel_km2": pixel_km2,
-           "pop_total": float(people[score].sum()), "area_km2": float(score.sum() * pixel_km2)}
-    weights = {"area": np.full(shape, pixel_km2), "pop": people}
+           "pop_total": float(people[score].sum()), "area_km2": float((pixel_km2 * share)[score].sum())}
+    weights = {"area": pixel_km2 * share, "pop": people}
     for wname, w in weights.items():
         out[f"counts_{wname}"] = np.array([[w[sel & (dclass == c)].sum() for sel in (both, m_only, s_only)]
                                            for c in range(len(DENSITY_LABELS))])  # (density class, 3)

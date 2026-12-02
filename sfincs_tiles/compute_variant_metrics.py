@@ -1,13 +1,15 @@
-"""Score every flood-model run vs SFINCS, pooled per group, and pick each variant's run.
+"""Score every flood-model run vs SFINCS over all tiles, pick each variant's run, cross-validate it.
 
-Writes {base}/variant_runs_{per_tile,pooled}.csv and {base}/variant_selection.json: per
-variant the run with the best population-weighted CSI pooled over all tiles (--select-by), its score
-in every group, and the best variant. {base}/variant_runs_depth_accuracy.csv reports each run's depth
-agreement (within 10-50 cm, bias, MAE per SFINCS depth class, area and population); it does not
-enter the selection.
+Scores the runs of the calibration's sweep grid (calibration_paths.sweep_grid of --config).
+Writes {base}/variant_runs_{per_tile,pooled}.csv, {base}/variant_selection.json (per variant the run
+with the best pooled area CSI over all tiles, --select-by, and the best variant: in-sample fits),
+{base}/variant_blocked_cv{,_folds}.csv (the same selection repeated without each spatial fold of
+tiles, scored on the fold held out) and {base}/variant_runs_depth_accuracy.csv (each run's depth
+agreement: within 10-50 cm, bias, MAE per SFINCS depth class, area and population; it does not
+enter the selection).
 
 Usage:
-    python compute_variant_metrics.py --base-dir-name calibration_roughness_SFINCS [--select-by CSI_pop]
+    python compute_variant_metrics.py --base-dir-name calibration_roughness_SFINCS [--select-by CSI]
 """
 
 from __future__ import annotations
@@ -17,14 +19,20 @@ import json
 import sys
 from pathlib import Path
 
+import pandas as pd
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import PER_TILE_NAME, SELECTION_NAME  # noqa: E402
-from calibration_results import SELECT_BY, depth_accuracy_table, load_results, run_tables, select_runs  # noqa: E402
-from gfm_config import read_root  # noqa: E402
+from calibration_paths import PER_TILE_NAME, SELECTION_NAME, sweep_grid  # noqa: E402
+from calibration_results import (  # noqa: E402
+    SELECT_BY, blocked_cv, cv_folds, depth_accuracy_table, load_results, run_tables, select_runs,
+)
+from gfm_config import load_config, read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from process_pool import available_cpus  # noqa: E402
+
+METADATA_NAME = "tile_selection_metadata.csv"
 
 
 def main() -> None:
@@ -39,27 +47,27 @@ def main() -> None:
     args = parser.parse_args()
 
     base_dir = read_root(Path(args.config)) / args.base_dir_name
+    grid = sweep_grid(load_config(Path(args.config)))
+    print(f"sweep grid: {grid.describe()}", flush=True)
     ids = Path(args.tile_ids_file).read_text().split() if args.tile_ids_file else None
     results = load_results(base_dir, ids)
     print(f"{len(results)} tile(s) with a calibration_result.json", flush=True)
     if not results:
         raise SystemExit("nothing to score yet")
 
-    per_tile, pooled = run_tables(results)
+    per_tile, pooled = run_tables(results, grid)
     retry_transient_io(per_tile.to_csv, base_dir / PER_TILE_NAME, index=False)
     retry_transient_io(pooled.to_csv, base_dir / "variant_runs_pooled.csv", index=False)
-    cal = pooled[pooled.group == "calibration"].sort_values(["variant", "parameter"])
-    for r in cal.itertuples():
-        print(f"{r.run_key}: n={r.n_tiles_scored}, CSI={r.CSI:.4f}, bias={r.bias:.4f}, HT={r.HT:.4f}, FAR={r.FAR:.4f}, "
+    for r in pooled.sort_values(["variant", "parameter"]).itertuples():
+        print(f"{r.run_key}: n={r.n_tiles_scored}, CSI={r.CSI:.4f}, bias={r.bias:.4f}, HR={r.HR:.4f}, FAR={r.FAR:.4f}, "
               f"CSI_pop={r.CSI_pop:.4f}, bias_pop={r.bias_pop:.4f}")
 
-    depth = depth_accuracy_table(base_dir, results, args.workers or available_cpus())
+    depth = depth_accuracy_table(base_dir, results, grid, args.workers or available_cpus())
     if len(depth):
         retry_transient_io(depth.to_csv, base_dir / "variant_runs_depth_accuracy.csv", index=False)
-        ref = depth[(depth.group == "calibration") & (depth.cells == "reference_wet") & (depth.sfincs_class_m == "all")]
-        ref = ref.sort_values(["variant", "parameter"])
+        ref = depth[(depth.cells == "reference_wet") & (depth.sfincs_class_m == "all")].sort_values(["variant", "parameter"])
         if len(ref):
-            print("\nDepth vs SFINCS on every SFINCS-wet cell, calibration group (area / population; report only):")
+            print("\nDepth vs SFINCS on every SFINCS-wet cell (area / population; report only):")
         for key, g in ref.groupby("run_key", sort=False):
             g = g.set_index("weight")
             shares = "  ".join(f"{t:g} m " + "/".join(f"{g.at[w, f'within_{t:g}m']:.2f}" for w in g.index)
@@ -68,14 +76,27 @@ def main() -> None:
 
     selection = select_runs(pooled, args.select_by)
     retry_transient_io((base_dir / SELECTION_NAME).write_text, json.dumps(selection, indent=1), encoding="utf-8")
-    print(f"\nSelected by {args.select_by} on {selection['select_group']} tiles (calibration / validation):")
+    print(f"\nSelected by {args.select_by} over all tiles (in-sample):")
     for variant, e in selection["variants"].items():
-        cells = [f"CSI {g['CSI']:.4f}, CSI_pop {g.get('CSI_pop', float('nan')):.4f}, n {g['n_tiles_scored']}"
-                 if g else "not run" for g in (e["calibration"], e["validation"])]
-        print(f"  {variant}: {e['run_key']} - {' / '.join(cells)}")
+        s = e["scores"]
+        print(f"  {variant}: {e['run_key']} - CSI {s['CSI']:.4f}, CSI_pop {s.get('CSI_pop', float('nan')):.4f}, "
+              f"n {s['n_tiles_scored']}")
     if "best_variant" in selection:
         print(f"best variant: {selection['best_variant']}")
-    print(f"\nWrote variant_runs_per_tile.csv, variant_runs_pooled.csv and {SELECTION_NAME} in {base_dir}")
+
+    meta_path = base_dir / METADATA_NAME
+    if meta_path.exists():
+        folds, summary = blocked_cv(per_tile, cv_folds(pd.read_csv(meta_path)), args.select_by)
+        retry_transient_io(folds.to_csv, base_dir / "variant_blocked_cv_folds.csv", index=False)
+        retry_transient_io(summary.to_csv, base_dir / "variant_blocked_cv.csv", index=False)
+        print("\nSpatially blocked cross-validation (out-of-sample vs in-sample CSI):")
+        for r in summary.itertuples():
+            print(f"  {r.variant}: {r.CSI_out_of_sample:.4f} vs {r.CSI_in_sample:.4f}, "
+                  f"{r.share_folds_same_run:.0%} of {r.n_folds} folds pick the all-tile run")
+    else:
+        print(f"no {meta_path}: no blocked cross-validation")
+    print(f"\nWrote variant_runs_per_tile.csv, variant_runs_pooled.csv, {SELECTION_NAME} and the "
+          f"cross-validation tables in {base_dir}")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,11 @@
-"""Compute per-tile candidate drivers of model-vs-SFINCS disagreement, per whole tile and owned area.
+"""Compute per-tile characteristics (candidate drivers of model-vs-SFINCS disagreement) over the whole tile.
 
 Run under the gfm env:
     python compute_tile_drivers.py --base-dir-name calibration_roughness_SFINCS [--workers 4]
-Writes tile_drivers.csv (whole tile, for the raw analysis) and tile_drivers_owned.csv (the land
-each tile owns among overlapping selected tiles, sfincs_grid.core_mask, as the dedup scores).
-Tiles already in both files are kept (their inputs do not change between runs) unless a file
-lacks a driver column, then all are recomputed. With --shard K/N only that share of the missing
-tiles is computed, into part files (tile_drivers.partKofN.csv); a run without --shard merges the
-parts into the main files. read_drivers reads main file and parts together.
+Writes tile_drivers.csv. Tiles already in it are kept (their inputs do not change between runs)
+unless the file lacks a driver column, then all are recomputed. With --shard K/N only that share
+of the missing tiles is computed, into part files (tile_drivers.partKofN.csv); a run without
+--shard merges the parts into the main file. read_drivers reads main file and parts together.
 """
 
 from __future__ import annotations
@@ -15,7 +13,6 @@ from __future__ import annotations
 import argparse
 import sys
 from concurrent.futures import ProcessPoolExecutor
-from functools import partial
 from pathlib import Path
 
 import geopandas as gpd
@@ -29,7 +26,6 @@ from calibration_paths import shard  # noqa: E402
 from calibration_results import RESULT_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
-from sfincs_grid import core_mask, load_footprints  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from event_volume import spill_level  # noqa: E402
@@ -39,7 +35,6 @@ from process_pool import available_cpus  # noqa: E402
 from rasters import decode_friction_int16  # noqa: E402
 
 DRIVERS_NAME = "tile_drivers.csv"
-DRIVERS_OWNED_NAME = "tile_drivers_owned.csv"
 OCEAN_CODE = 1
 LAKE_CODE = 2
 RIVER_CODE = 3
@@ -48,7 +43,9 @@ BOUNDARY_LEVEL_COLUMN = "SLR_0"  # boundaries_RP100_SLR_0.gpkg, cm
 ENCLOSED_DEPTH_M = 0.2  # a cell is behind a sill when its spill level is this far above its ground
 PEAK_HOLD_FRACTION = 0.8  # of the hydrograph's own range, from its minimum
 DRIVER_COLUMNS = ["coast_km", "bathtub_zone_km2", "reach_km", "friction_m_per_km", "river_pct", "lake_pct",
-                  "overtop_coast_pct", "enclosed_pct", "surge_range_m", "peak_level_spread_m", "peak_hold_h"]
+                  "overtop_coast_pct", "enclosed_pct", "land_km2", "land_pct", "coast_density_km_per_km2",
+                  "zone_land_pct", "zone_depth_m", "surge_range_m", "surge_range_iqr_m", "peak_level_m",
+                  "peak_level_spread_m", "peak_hold_h"]
 NO_GROUND_M = 99.0  # DEM nodata: high ground that never floods
 _S8 = np.ones((3, 3), dtype=bool)
 
@@ -60,6 +57,7 @@ def tile_fields(dem_m: np.ndarray, mask: np.ndarray, peak_levels_m: np.ndarray) 
     bathtub). enclosed: zone cells whose spill level (lowest level connecting them to the open
     sea, priority flood) is at least ENCLOSED_DEPTH_M above their ground, i.e. behind a sill,
     dike or ridge. coast: land touching the open sea; front: coast below the peak level.
+    headroom_m: median peak level minus ground, the still-water depth a bathtub would give.
     """
     land = mask == LAND_CODE
     sea = open_sea_mask(mask.astype(np.int8), OCEAN_CODE)
@@ -74,22 +72,26 @@ def tile_fields(dem_m: np.ndarray, mask: np.ndarray, peak_levels_m: np.ndarray) 
         ground = np.where(np.isfinite(dem_m), dem_m, NO_GROUND_M).astype(np.float64)
         enclosed = zone & (spill_level(ground, sea) > ground + ENCLOSED_DEPTH_M)
     return {"coast": coast, "front": coast & (dem_m < peak_m), "zone": zone, "enclosed": enclosed,
-            "valid": np.isfinite(dem_m) | (mask != LAND_CODE), "lake": mask == LAKE_CODE, "river": mask == RIVER_CODE}
+            "valid": np.isfinite(dem_m) | (mask != LAND_CODE), "land": land & np.isfinite(dem_m),
+            "lake": mask == LAKE_CODE, "river": mask == RIVER_CODE, "headroom_m": peak_m - dem_m}
 
 
-def area_drivers(fields: dict[str, np.ndarray], friction_per_m: np.ndarray, cell_dx_m: float, cell_dy_m: float,
-                 counted: np.ndarray | None = None) -> dict[str, float]:
-    """Return the area drivers over the `counted` cells (default: the whole tile).
+def area_drivers(fields: dict[str, np.ndarray], friction_per_m: np.ndarray, cell_dx_m: float,
+                 cell_dy_m: float) -> dict[str, float]:
+    """Return the area drivers of the tile.
 
     reach_km: connected-bathtub area per km of coastline. friction_m_per_km: median unscaled
     land-cover attenuation over the bathtub zone. river_pct / lake_pct: river / lake cells per
     valid cell. overtop_coast_pct: coastline below the peak level. enclosed_pct: share of the
-    bathtub zone behind a sill.
+    bathtub zone behind a sill. land_pct: land per valid cell. coast_density_km_per_km2:
+    coastline per km2 of land. zone_land_pct: share of the land in the bathtub zone.
+    zone_depth_m: median bathtub depth (peak level minus ground) over the zone.
     """
-    f = fields if counted is None else {k: v & counted for k, v in fields.items()}
+    f = fields
     coast_km = f["coast"].sum() * np.sqrt(cell_dx_m * cell_dy_m) / 1000.0
-    zone, n_zone, n_valid = f["zone"], int(f["zone"].sum()), int(f["valid"].sum())
+    zone, n_zone, n_valid, n_land = f["zone"], int(f["zone"].sum()), int(f["valid"].sum()), int(f["land"].sum())
     zone_km2 = n_zone * cell_dx_m * cell_dy_m / 1e6
+    land_km2 = n_land * cell_dx_m * cell_dy_m / 1e6
     return {
         "coast_km": float(coast_km),
         "bathtub_zone_km2": float(zone_km2),
@@ -99,30 +101,38 @@ def area_drivers(fields: dict[str, np.ndarray], friction_per_m: np.ndarray, cell
         "lake_pct": float(100.0 * f["lake"].sum() / n_valid) if n_valid else np.nan,
         "overtop_coast_pct": float(100.0 * f["front"].sum() / f["coast"].sum()) if f["coast"].any() else np.nan,
         "enclosed_pct": float(100.0 * f["enclosed"].sum() / n_zone) if n_zone else np.nan,
+        "land_km2": float(land_km2),
+        "land_pct": float(100.0 * n_land / n_valid) if n_valid else np.nan,
+        "coast_density_km_per_km2": float(coast_km / land_km2) if n_land else np.nan,
+        "zone_land_pct": float(100.0 * n_zone / n_land) if n_land else np.nan,
+        "zone_depth_m": float(np.median(f["headroom_m"][zone])) if n_zone else np.nan,
     }
 
 
 def forcing_drivers(peak_levels_m: np.ndarray, hydrographs_m: np.ndarray, hydrograph_dt_s: float) -> dict[str, float]:
     """Return the drivers of the tile's SFINCS forcing (its boundary points, owned area or not).
 
-    surge_range_m: median over boundary points of the hydrograph's max - min (tide plus surge).
-    peak_level_spread_m: max - min of the boundary peak levels. peak_hold_h: median over
+    surge_range_m: median over boundary points of the hydrograph's max - min (tide plus surge);
+    surge_range_iqr_m: its interquartile range over the points. peak_level_m: median boundary
+    peak level. peak_level_spread_m: max - min of the boundary peak levels. peak_hold_h: median over
     boundary points of the longest unbroken time the hydrograph stays above
     min + PEAK_HOLD_FRACTION x (max - min) (separate high tides do not add up; relative, so a
     microtidal sea is not near its peak all record long).
     """
     hold = [_longest_run(h >= np.nanmin(h) + PEAK_HOLD_FRACTION * np.ptp(h[np.isfinite(h)])) for h in hydrographs_m.T]
-    return {"surge_range_m": float(np.median(np.nanmax(hydrographs_m, axis=0) - np.nanmin(hydrographs_m, axis=0))),
+    ranges = np.nanmax(hydrographs_m, axis=0) - np.nanmin(hydrographs_m, axis=0)
+    q25, q75 = np.percentile(ranges, [25, 75])
+    return {"surge_range_m": float(np.median(ranges)), "surge_range_iqr_m": float(q75 - q25),
+            "peak_level_m": float(np.median(peak_levels_m)),
             "peak_level_spread_m": float(np.ptp(peak_levels_m)),
             "peak_hold_h": float(np.median(hold) * hydrograph_dt_s / 3600.0)}
 
 
 def tile_drivers(dem_m: np.ndarray, mask: np.ndarray, friction_per_m: np.ndarray, peak_levels_m: np.ndarray,
-                 hydrographs_m: np.ndarray, hydrograph_dt_s: float, cell_dx_m: float, cell_dy_m: float,
-                 owned: np.ndarray | None = None) -> dict[str, float]:
-    """Return one tile's drivers over the `owned` cells (default: the whole tile)."""
+                 hydrographs_m: np.ndarray, hydrograph_dt_s: float, cell_dx_m: float, cell_dy_m: float) -> dict[str, float]:
+    """Return one tile's drivers."""
     fields = tile_fields(dem_m, mask, peak_levels_m)
-    return {**area_drivers(fields, friction_per_m, cell_dx_m, cell_dy_m, owned),
+    return {**area_drivers(fields, friction_per_m, cell_dx_m, cell_dy_m),
             **forcing_drivers(peak_levels_m, hydrographs_m, hydrograph_dt_s)}
 
 
@@ -132,7 +142,7 @@ def _longest_run(flags: np.ndarray) -> int:
     return int((edges[1::2] - edges[::2]).max()) if edges.size else 0
 
 
-def _read_tile(tile_dir: Path) -> tuple[dict, object, object]:
+def _read_tile(tile_dir: Path) -> dict:
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "dem.tif") as src:
         dem = src.read(1).astype(np.float32)
         dem[dem == src.nodata] = np.nan
@@ -140,7 +150,6 @@ def _read_tile(tile_dir: Path) -> tuple[dict, object, object]:
         lat = (src.bounds.top + src.bounds.bottom) / 2.0
         dx = abs(src.res[0]) * 111320.0 * np.cos(np.radians(lat))
         dy = abs(src.res[1]) * 110540.0
-        transform, crs = src.transform, src.crs
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
         mask = src.read(1)
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "friction.tif") as src:
@@ -152,21 +161,16 @@ def _read_tile(tile_dir: Path) -> tuple[dict, object, object]:
               "hydrographs_m": hydro.to_numpy(dtype=float),
               "hydrograph_dt_s": float(np.diff(hydro.index.to_numpy(dtype=float)).mean() * 3600.0),
               "cell_dx_m": dx, "cell_dy_m": dy}
-    return inputs, transform, crs
+    return inputs
 
 
-def _one(tile_dir: Path, footprints: gpd.GeoDataFrame) -> tuple[dict, dict]:
+def _one(tile_dir: Path) -> dict:
     tid = {"tile_id": int(tile_dir.name)}
     try:
-        inputs, transform, crs = _read_tile(tile_dir)
-        owned = core_mask(inputs["dem_m"].shape, transform, crs, tile_dir.name, footprints)
-        fields = tile_fields(inputs["dem_m"], inputs["mask"], inputs["peak_levels_m"])
-        forcing = forcing_drivers(inputs["peak_levels_m"], inputs["hydrographs_m"], inputs["hydrograph_dt_s"])
-        area = partial(area_drivers, fields, inputs["friction_per_m"], inputs["cell_dx_m"], inputs["cell_dy_m"])
-        return {**tid, **area(), **forcing}, {**tid, "owned_share": float(owned.mean()), **area(owned), **forcing}
+        return {**tid, **tile_drivers(**_read_tile(tile_dir))}
     except (OSError, ValueError, KeyError) as e:
         print(f"tile {tile_dir.name}: drivers failed ({e!r})", flush=True)
-        return tid, tid
+        return tid
 
 
 def _part_paths(base: Path, name: str) -> list[Path]:
@@ -203,28 +207,23 @@ def main() -> None:
     args.workers = args.workers or available_cpus()
 
     base = read_root(Path(args.config)) / args.base_dir_name
-    names = (DRIVERS_NAME, DRIVERS_OWNED_NAME)
-    done = [read_drivers(base, n) for n in names]
-    kept = set(done[0]["tile_id"].astype(int)) & set(done[1]["tile_id"].astype(int))
-    done = [d[d["tile_id"].astype(int).isin(kept)] for d in done]
+    done = read_drivers(base)
+    kept = set(done["tile_id"].astype(int))
     scored = sorted({int(p.parent.parent.name) for p in base.glob(f"*/outputs/{RESULT_NAME}")} - kept)
     todo = [base / str(t) for t in shard(scored, args.shard)]
     print(f"{len(kept)} tile(s) already computed, {len(todo)} to compute"
           + (f" (shard {args.shard} of {len(scored)} missing)" if args.shard else ""), flush=True)
-    footprints = load_footprints(base / "tile_selection.gpkg")
     with ProcessPoolExecutor(args.workers) as ex:
-        rows = list(ex.map(partial(_one, footprints=footprints), todo, chunksize=4))
-    n_failed = 0
-    for k, (name, old) in enumerate(zip(names, done)):
-        new = pd.DataFrame([r[k] for r in rows]) if rows else old.iloc[:0]
-        if args.shard:
-            kk, nn = args.shard.split("/")
-            path, out = base / f"{Path(name).stem}.part{kk}of{nn}.csv", new
-        else:
-            path, out = base / name, pd.concat([old, new], ignore_index=True).sort_values("tile_id")
-        _write_csv(out, path)
-        n_failed = max(n_failed, int(new.reindex(columns=DRIVER_COLUMNS).isna().all(axis=1).sum()) if len(new) else 0)
-        print(f"Wrote {path} ({len(out)} tile(s))")
+        rows = list(ex.map(_one, todo, chunksize=4))
+    new = pd.DataFrame(rows) if rows else done.iloc[:0]
+    if args.shard:
+        kk, nn = args.shard.split("/")
+        path, out = base / f"{Path(DRIVERS_NAME).stem}.part{kk}of{nn}.csv", new
+    else:
+        path, out = base / DRIVERS_NAME, pd.concat([done, new], ignore_index=True).sort_values("tile_id")
+    _write_csv(out, path)
+    print(f"Wrote {path} ({len(out)} tile(s))")
+    n_failed = int(new.reindex(columns=DRIVER_COLUMNS).isna().all(axis=1).sum()) if len(new) else 0
     if n_failed:
         print(f"{n_failed} tile(s) failed")
         sys.exit(1)

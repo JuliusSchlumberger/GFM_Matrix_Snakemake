@@ -9,7 +9,9 @@ import numpy as np
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO_ROOT / "src"))
 
-from validation import confusion_counts, confusion_counts_tolerant, metrics_from_counts  # noqa: E402
+from validation import (  # noqa: E402
+    confusion_counts, confusion_counts_tolerant, majority_columns, majority_counts, metrics_from_counts,
+)
 
 def _check(name: str, condition: bool, detail: str = "") -> None:
     """Print a PASS/FAIL line and assert, so pytest fails on a wrong value."""
@@ -165,3 +167,13 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def test_majority_cover_counts_a_cell_wet_only_above_half_cover() -> None:
+    fraction = np.array([[0.2, 0.5, 0.6, 1.0]])
+    model_wet = np.array([[True, True, False, True]])
+    domain = np.ones_like(model_wet)
+    c = majority_counts(model_wet, fraction, domain, 2.0)
+    assert (c["tp_majority_km2"], c["fp_majority_km2"], c["fn_majority_km2"], c["tn_majority_km2"]) == (2, 4, 2, 0)
+    cols = majority_columns(c)
+    assert np.isclose(cols["CSI_majority"], 2 / 8) and np.isclose(cols["bias_majority"], 6 / 4)

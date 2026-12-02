@@ -44,7 +44,7 @@ def pooled_scores(runs: pd.DataFrame) -> pd.DataFrame:
     out = runs.groupby(keys, dropna=False, sort=False)[COUNTS].sum().reset_index()
     for unit, suffix in (("km2", ""), ("pop", "_pop")):
         scores = [metrics_from_counts(*c) for c in out[[f"{k}_{unit}" for k in ("matched", "model_only", "sfincs_only")]].to_numpy()]
-        out = out.join(pd.DataFrame(scores, index=out.index)[["HT", "FAR", "CSI", "bias"]].add_suffix(suffix))
+        out = out.join(pd.DataFrame(scores, index=out.index)[["HR", "FAR", "CSI", "bias"]].add_suffix(suffix))
     return out
 
 

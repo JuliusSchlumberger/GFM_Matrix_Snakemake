@@ -1228,7 +1228,7 @@ of them. Its effect is bounded by the cross-validation below, which leaves out e
 TC-dominated gauge within 300 km. The reference is the gauge's own skew-surge convolution (test
 9): the gauge's skew surges convolved with its own tide, so the score measures the product's
 surge model, r and tide together. Scores are station - gauge in m: median (bias), mean absolute
-error (MAE) and the 10-90% range, at RP2, RP10 and RP100, overall, by gauge class, by IPCC AR6
+error (MAE) and the 10-90% range, at RP2, 5, 10, 25, 50 and 100, overall, by gauge class, by IPCC AR6
 region (regions with fewer than 15 gauges pooled as "other") and by the gauge's spring tidal
 range (2 x MHWS: 0-1, 1-2, 2-4, > 4 m).
 
@@ -1239,26 +1239,26 @@ in a `.txt` file); tables: `input_analysis_data/gauge_validation/` (§11).
 
 | gauges | RP2 COAST-RP | RP2 product | RP100 COAST-RP | RP100 product |
 |---|---|---|---|---|
-| all (618) | -0.014 / 0.168 | +0.030 / 0.100 | -0.102 / 0.298 | -0.001 / 0.215 (-0.35..+0.25) |
-| non-TC-dominated (451) | +0.030 / 0.167 | +0.030 / 0.105 | -0.068 / 0.244 | -0.001 / 0.163 (-0.23..+0.23) |
-| TC-dominated (167) | -0.096 / 0.168 | +0.030 / 0.089 | -0.247 / 0.443 | -0.001 / 0.354 (-0.66..+0.38) |
-| stations with a TC part (323) | -0.069 / 0.172 | +0.048 / 0.111 | -0.181 / 0.342 | +0.022 / 0.250 (-0.41..+0.30) |
+| all (618) | -0.014 / 0.168 | +0.032 / 0.096 | -0.102 / 0.298 | +0.000 / 0.212 (-0.34..+0.25) |
+| non-TC-dominated (451) | +0.030 / 0.167 | +0.032 / 0.101 | -0.068 / 0.244 | -0.000 / 0.160 (-0.24..+0.21) |
+| TC-dominated (167) | -0.096 / 0.168 | +0.030 / 0.084 | -0.247 / 0.443 | +0.007 / 0.353 (-0.66..+0.37) |
+| stations with a TC part (323) | -0.069 / 0.172 | +0.048 / 0.106 | -0.181 / 0.342 | +0.021 / 0.249 (-0.42..+0.30) |
 
-- The product's RP100 MAE is 28% below COAST-RP's over all gauges and 33% below at the
+- The product's RP100 MAE is 29% below COAST-RP's over all gauges and 34% below at the
   non-TC-dominated gauges; its RP100 bias is within 3 cm of zero in every class.
-- With r computed from the gauge itself (in sample) the RP100 MAE is 0.192 m: r's
-  leave-one-out cost is 2.3 cm. Without r and without the TC part it is 0.316 m (bias -0.16 m),
+- With r computed from the gauge itself (in sample) the RP100 MAE is 0.189 m: r's
+  leave-one-out cost is 2.3 cm. Without r and without the TC part it is 0.312 m (bias -0.16 m),
   which is GTSM-ERA5's surge deficit (test 9).
-- By tidal range the RP100 bias stays within ±2 cm in every class (MAE 0.19-0.26 m), so the
+- By tidal range the RP100 bias stays within ±4 cm in every class (MAE 0.19-0.24 m), so the
   convolution of an independent skew surge with the tide holds across tidal regimes.
 - The TC-dominated gauges keep a wide spread at RP100: the ERA5 record holds the cyclones that
   struck in 75 years and misses the rest. STORM-forced GTSM (test 10) is the route to narrow it.
 
-By region (RP100 MAE, m; COAST-RP in brackets): Mediterranean 0.064 (0.113), New Zealand 0.078
-(0.167), Equatorial Pacific 0.081 (0.144), West & Central Europe 0.139 (0.225), W. North America
-0.161 (0.231), E. Australia 0.170 (0.208), S. Australia 0.173 (0.236), N. Europe 0.181 (0.263),
-E. Asia 0.195 (0.300), S.E. Asia 0.226 (0.253), N. Pacific 0.270 (0.390), N.W. North America
-0.278 (0.375), E. North America 0.353 (0.538), S. Pacific 0.364 (0.425). The product is better
+By region (RP100 MAE, m; COAST-RP in brackets): Mediterranean 0.061 (0.113), Equatorial Pacific
+0.078 (0.144), New Zealand 0.083 (0.167), West & Central Europe 0.117 (0.225), E. Australia 0.164
+(0.208), W. North America 0.171 (0.231), S. Australia 0.171 (0.236), N. Europe 0.180 (0.263),
+E. Asia 0.195 (0.300), S.E. Asia 0.226 (0.253), N.W. North America 0.250 (0.375), N. Pacific
+0.270 (0.390), E. North America 0.347 (0.538), S. Pacific 0.363 (0.425). The product is better
 than COAST-RP in every region. Two regional biases remain: S.E. Asia +0.12 m at RP100 and +0.16
 m at RP2 (without r and the TC part: -0.11 and -0.01 m, so r and the shift together overshoot
 there), and N. Europe -0.04 m.
@@ -1281,53 +1281,53 @@ where they have a physical reason and score at least as well; none is tuned to t
 | seasonal cycle | none added to the GTSM residual | gauge - GTSM monthly cycle at the annual-maximum months | not added |
 
 - *COAST-RP_TC raise.* Without a raise, the TC-dominated gauges are 0.13 m low at RP100 (MAE
-  0.362 m), since both cyclone sources are too low (§8.1, §8.6). Fitted at RP100 on the
+  0.361 m), since both cyclone sources are too low (§8.1, §8.6). Fitted at RP100 on the
   TC-dominated gauges, scored with the 300 km neighbourhood left out (bias / MAE, m; the 164
   TC-dominated gauges whose station has a TC part; figure `gauge_validation_tc_raise`):
 
   | raise | fit | TC-dominated RP100 | TC-dominated RP2 MAE | E. Asia RP100 bias |
   |---|---|---|---|---|
-  | none | - | -0.131 / 0.362 | 0.072 | -0.131 |
-  | shift | each basin from the other basins | -0.040 / 0.355 | 0.082 | -0.073 |
-  | shift | each basin from its own gauges | +0.018 / 0.352 | 0.101 | +0.003 |
-  | shift | all basins (production) | -0.009 / 0.355 | 0.088 | -0.039 |
-  | factor above the RP2 floor | each basin from its own gauges | +0.016 / 0.392 | 0.072 | -0.015 |
-  | factor above the RP2 floor | all basins | -0.011 / 0.437 | 0.072 | -0.057 |
+  | none | - | -0.129 / 0.361 | 0.067 | -0.131 |
+  | shift | each basin from the other basins | -0.044 / 0.356 | 0.077 | -0.080 |
+  | shift | each basin from its own gauges | +0.016 / 0.351 | 0.097 | +0.003 |
+  | shift | all basins (production) | -0.014 / 0.355 | 0.082 | -0.044 |
+  | factor above the RP2 floor | each basin from its own gauges | +0.016 / 0.389 | 0.068 | -0.021 |
+  | factor above the RP2 floor | all basins | -0.011 / 0.437 | 0.067 | -0.058 |
 
   - Fitted on its own gauges, each basin needs a different shift (production's shift-fit
-    gauges: W. Pacific 0.26 m, S. Pacific 0.25, S. Indian 0.13, N. Atlantic 0.05, N. Indian
-    0.03; bootstrap 90% for the N. Atlantic 0-0.37 m, for the W. Pacific 0.20-0.29 m). Scored in sample, these per-basin fits reach an
-    RP100 MAE of 0.336 m. Out of sample they reach 0.352 m against 0.355 m for one value: five basin
+    gauges: W. Pacific 0.26 m, S. Pacific 0.24, S. Indian 0.13, N. Atlantic 0.08, N. Indian
+    0.03; bootstrap 90% for the N. Atlantic 0-0.35 m, for the W. Pacific 0.20-0.29 m). Scored in sample, these per-basin fits reach an
+    RP100 MAE of 0.334 m. Out of sample they reach 0.351 m against 0.355 m for one value: five basin
     parameters hardly predict better than one.
-  - Fitted on the other basins, the two large basins trade values: the W. Pacific takes 0.13 m
-    from the N. Atlantic gauges and the N. Atlantic 0.25 m from the W. Pacific gauges. That
-    leaves E. Asia low (-0.07 m) and the N. Atlantic high.
+  - Fitted on the other basins, the two large basins trade values: the W. Pacific takes 0.12 m
+    from the N. Atlantic gauges and the N. Atlantic 0.24 m from the W. Pacific gauges. That
+    leaves E. Asia low (-0.08 m) and the N. Atlantic high.
   - A factor on COAST-RP_TC above its own RP2 level leaves RP2-RP10 at the tide floor, which
-    removes the shift's RP2 cost (TC-dominated RP2 MAE 0.072 against 0.088 m), but spreads
+    removes the shift's RP2 cost (TC-dominated RP2 MAE 0.067 against 0.082 m), but spreads
     RP50-RP100 (MAE 0.39-0.44 against 0.35 m). Out of its basin it fails badly: the N. Atlantic
     would take a factor of 1.58 and E. North America's RP100 bias would be +0.23 m.
   - Production: one shift over all basins. The price is the RP2 cost: stations with a TC part
-    are 5 cm high at RP2 (MAE 0.111 against 0.082 m without the raise; S.E. Asia, E. Asia, the
+    are 5 cm high at RP2 (MAE 0.106 against 0.078 m without the raise; S.E. Asia, E. Asia, the
     Pacific).
 - *Tide-factor neighbours.* A tide gauge across a peninsula or in the next fjord measures a
   different tide. Production keeps only the gauges within 25 km that reach the point through
   water outside the OSM land polygons. Water is rasterised at 25 m and merged to 100 m cells,
   a cell being water where any of its sub-cells is, so channels down to 25 m stay open. The
-  path is the shortest 8-connected route within 25 km. At the 2,373 usable tide gauges (own
+  path is the shortest 8-connected route within 25 km. At the 2,504 usable tide gauges (own
   site left out):
 
   | neighbours | tide amplitude MAE | RP100 MAE all / N.W. North America / W. North America / W.&C. Europe (m) |
   |---|---|---|
-  | all within 25 km | 15.5% | 0.217 / 0.339 / 0.172 / 0.149 |
-  | through GEBCO 15" water (< 0 m) | 16.2% | 0.215 / 0.236 / 0.213 / 0.124 |
-  | through OSM water (production) | 15.5% | 0.214 / 0.277 / 0.158 / 0.139 |
-  | FES amplitude within x1.2 | 15.1% | 0.217 / 0.300 / 0.172 / 0.144 |
+  | all within 25 km | 14.5% | 0.218 / 0.339 / 0.188 / 0.149 |
+  | through GEBCO 15" water (< 0 m) | 15.0% | 0.214 / 0.236 / 0.213 / 0.124 |
+  | through OSM water (production) | 14.4% | 0.215 / 0.277 / 0.175 / 0.138 |
+  | FES amplitude within x1.2 | 14.0% | 0.217 / 0.300 / 0.189 / 0.143 |
 
   GEBCO's ~460 m cells close narrow inlets: Bamfield (Barkley Sound) loses its neighbours and
   goes +0.83 m. That is why W. North America gets worse on GEBCO. GEBCO's larger gain in the
   fjords comes from the same closures. FES-amplitude similarity helps a little overall but costs
-  S. Australia (0.173 -> 0.188 m). With the OSM rule the tide factor changes at 1,231 of 23,226
-  stations, by more than 10% at 251 (fjords of Alaska, British Columbia and Norway, the Gulf of
+  S. Australia (0.173 -> 0.188 m). With the OSM rule the tide factor changes at 1,333 of 23,226
+  stations, by more than 10% at 109 (fjords of Alaska, British Columbia and Norway, the Gulf of
   Bothnia, the Amazon mouth, Bangladesh; figure `gauge_validation_tide_neighbours`). The last
   two have no ratio gauge to check them.
 - *IBTrACS mask.* The mask removes 23% of E. Asia's annual maxima (the cyclone part returns
@@ -1376,7 +1376,7 @@ positive bias and the macrotidal coasts' RP2 spread (spring range > 4 m: RP2 MAE
 | Waves | none | 20% ERA5 Hs on exposed coasts (50 km fetch test) | none in the published description |
 | Time dimension | per-RP hydrograph per station → T → friction multiplier (eikonal); RP100 hydrograph (SFINCS) | none for return-period maps | none (static friction attenuation on DeltaDTM) |
 | Resolution | 23,226 COAST-RP stations + 455,337 coastline nodes (one per FES2022 cell of DeltaDTM coastline) | ~1 km coastline points (3.4 million) | 0.1° ESL points joined to FES vertices within 20 km |
-| Validation reported | §8.7: RP100 bias -0.001 m, MAE 0.215 m (COAST-RP -0.102 / 0.298 m) at 618 gauges, r and tide factor left out | +2 cm (RP2) to +21 cm (RP100) mean bias vs single-site gauge GPD; RP10 5-95% -8..+27 cm | not in the excerpt reviewed |
+| Validation reported | §8.7: RP100 bias +0.000 m, MAE 0.212 m (COAST-RP -0.102 / 0.298 m) at 618 gauges, r and tide factor left out | +2 cm (RP2) to +21 cm (RP100) mean bias vs single-site gauge GPD; RP10 5-95% -8..+27 cm | not in the excerpt reviewed |
 | Access | open inputs | output on request, academic non-commercial only | seed database and outputs proprietary (Geosapiens) |
 
 **What the Fathom RFA does better.** It uses gauges directly where they are dense, so it has no

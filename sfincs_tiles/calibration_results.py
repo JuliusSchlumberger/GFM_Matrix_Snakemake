@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from calibration_paths import DEPTH_ACCURACY_NAME, threaded_map
+from calibration_paths import DEPTH_ACCURACY_NAME, SweepGrid, threaded_map
 from flood_agreement import SFINCS_CLASS_LABELS, depth_error_metrics_from_pooled, diff_stats, metrics_from_counts
 from retry_io import retry_transient_io
 
@@ -32,7 +32,9 @@ DISPLAY_LABEL = {
 }
 COUNTS = ("matched_km2", "model_only_km2", "sfincs_only_km2")
 COUNTS_POP = ("matched_pop", "model_only_pop", "sfincs_only_pop")  # people; absent in results without population
-GROUPS = ("calibration", "validation")
+CV_BLOCK_DEG = 15.0  # lon/lat block of the blocked cross-validation: the bins of the stratified tile sample
+CV_FOLDS = 5  # blocks are dealt into this many folds, so a fold holds out about 1 / CV_FOLDS of the tiles
+CV_SEED = 0
 
 
 def _read_result(path: Path) -> tuple[Path, dict | None]:
@@ -87,44 +89,45 @@ def run_label(key: str, results: dict[int, dict]) -> str:
     return key
 
 
-def run_tables(results: dict[int, dict]) -> tuple[pd.DataFrame, pd.DataFrame]:
+def run_tables(results: dict[int, dict], grid: SweepGrid) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return (per_tile, pooled) run-vs-SFINCS extent tables.
 
-    Areas in km2. Pooled rows sum counts across tiles per (group, run_key); group "all"
-    pools both groups.
+    Areas in km2. Pooled rows sum counts across all tiles per run_key. Runs off `grid` (the
+    calibration's sweep grid; others may be on disk from an earlier or larger grid) are left out.
     """
     rows = []
     for tid, r in results.items():
         for key, e in (r.get("runs") or {}).items():
+            if not grid.contains(e["variant"], e["parameter"]):
+                continue
             v = e["vs_sfincs"]
-            rows.append({"tile_id": tid, "group": r["group"], "run_key": key, "variant": e["variant"],
+            rows.append({"tile_id": tid, "run_key": key, "variant": e["variant"],
                          "parameter": e["parameter"], **{c: v[c] for c in COUNTS},
                          **{c: v.get(c, np.nan) for c in COUNTS_POP},
-                         "HT": v["HT"], "FAR": v["FAR"], "CSI": v["CSI"], "bias": v["bias"]})
+                         **metrics_from_counts(*(v[c] for c in COUNTS))})
     per_tile = pd.DataFrame(rows)
     if per_tile.empty:
         return per_tile, per_tile
     per_tile = per_tile.sort_values(["variant", "run_key", "tile_id"]).reset_index(drop=True)
     pooled = []
-    for group, sub in [*per_tile.groupby("group"), ("all", per_tile)]:
-        for key, g in sub.groupby("run_key"):
-            s = g[list(COUNTS)].sum()
-            p = g[list(COUNTS_POP)].sum(min_count=1)
-            first = g.iloc[0]
-            pooled.append({"group": group, "run_key": key, "variant": first.variant, "parameter": first.parameter,
-                           "n_tiles_scored": len(g), **s.to_dict(),
-                           **metrics_from_counts(s["matched_km2"], s["model_only_km2"], s["sfincs_only_km2"]),
-                           "n_tiles_pop": int(g[COUNTS_POP[0]].notna().sum()), **p.to_dict(),
-                           **{f"{m}_pop": val for m, val in metrics_from_counts(*p.to_numpy()).items()}})
+    for key, g in per_tile.groupby("run_key"):
+        s = g[list(COUNTS)].sum()
+        p = g[list(COUNTS_POP)].sum(min_count=1)
+        first = g.iloc[0]
+        pooled.append({"run_key": key, "variant": first.variant, "parameter": first.parameter,
+                       "n_tiles_scored": len(g), **s.to_dict(),
+                       **metrics_from_counts(s["matched_km2"], s["model_only_km2"], s["sfincs_only_km2"]),
+                       "n_tiles_pop": int(g[COUNTS_POP[0]].notna().sum()), **p.to_dict(),
+                       **{f"{m}_pop": val for m, val in metrics_from_counts(*p.to_numpy()).items()}})
     return per_tile, pd.DataFrame(pooled)
 
 
-def _sum_depth_hists(job: tuple[Path, list[tuple[int, str, dict]]]) -> tuple[dict, dict, dict]:
+def _sum_depth_hists(job: tuple[Path, list[tuple[int, dict]]]) -> tuple[dict, dict, dict]:
     # Reading a histogram file is CPU-bound (one header parse per array), so blocks of tiles go to
     # separate processes; each sums its block in tile order.
     base_dir, tiles = job
     acc, n_tiles, meta = {}, {}, {}
-    for tid, group, runs in tiles:
+    for tid, runs in tiles:
         hists = read_hists(base_dir / str(tid) / "outputs" / DEPTH_ACCURACY_NAME,
                            lambda name: name.rsplit("__", 1)[0] in runs)
         if hists is None:
@@ -132,22 +135,23 @@ def _sum_depth_hists(job: tuple[Path, list[tuple[int, str, dict]]]) -> tuple[dic
         for name, h in hists.items():
             key, weight = name.rsplit("__", 1)
             meta[key] = runs[key]
-            for g in (group, "all"):
-                acc[g, key, weight] = acc.get((g, key, weight), 0) + h
-                if weight == "area":
-                    n_tiles[g, key] = n_tiles.get((g, key), 0) + 1
+            acc[key, weight] = acc.get((key, weight), 0) + h
+            if weight == "area":
+                n_tiles[key] = n_tiles.get(key, 0) + 1
     return acc, n_tiles, meta
 
 
-def depth_accuracy_table(base_dir: Path, results: dict[int, dict], workers: int = 1) -> pd.DataFrame:
-    """Pool every run's depth-difference histograms per group; one row per denominator and class.
+def depth_accuracy_table(base_dir: Path, results: dict[int, dict], grid: SweepGrid,
+                         workers: int = 1) -> pd.DataFrame:
+    """Pool every run's depth-difference histograms over the tiles; one row per denominator and class.
 
     Denominators: both_wet (cells both flood), reference_wet (every SFINCS-wet cell, a model-dry
     cell at its own sub-threshold depth), either_wet (every cell either floods; class "all"
-    only). Weights: area (km2) and pop (people). Tiles without the histogram file are skipped.
+    only). Weights: area (km2) and pop (people). Tiles without the histogram file and runs off
+    `grid` are skipped.
     `workers` > 1 sums contiguous blocks of tiles in parallel and adds the blocks in order.
     """
-    tiles = [(tid, r["group"], {k: (e["variant"], e["parameter"]) for k, e in r["runs"].items()})
+    tiles = [(tid, {k: (e["variant"], e["parameter"]) for k, e in r["runs"].items() if grid.contains(e["variant"], e["parameter"])})
              for tid, r in results.items()]
     n_blocks = max(1, min(workers, len(tiles)))
     jobs = [(base_dir, [tiles[i] for i in idx]) for idx in np.array_split(np.arange(len(tiles)), n_blocks)]
@@ -164,11 +168,11 @@ def depth_accuracy_table(base_dir: Path, results: dict[int, dict], workers: int 
         for k, n in part_n.items():
             n_tiles[k] = n_tiles.get(k, 0) + n
     rows = []
-    for (group, key, weight), h in sorted(acc.items()):
+    for (key, weight), h in sorted(acc.items()):
         both, sfincs_only, model_only = h
         variant, parameter = meta[key]
-        head = {"group": group, "run_key": key, "variant": variant, "parameter": parameter,
-                "n_tiles": n_tiles.get((group, key), 0), "weight": weight}
+        head = {"run_key": key, "variant": variant, "parameter": parameter,
+                "n_tiles": n_tiles.get(key, 0), "weight": weight}
         for cells, by_class in (("both_wet", both), ("reference_wet", both + sfincs_only)):
             for label, hc in zip(SFINCS_CLASS_LABELS, by_class):
                 rows.append({**head, "cells": cells, "sfincs_class_m": label, **diff_stats(hc)})
@@ -177,7 +181,8 @@ def depth_accuracy_table(base_dir: Path, results: dict[int, dict], workers: int 
     return pd.DataFrame(rows)
 
 
-SELECT_BY = ("CSI_pop", "CSI", "bias")
+SELECT_BY = ("CSI", "CSI_pop", "bias")
+SCORE_METRICS = ("n_tiles_scored", "CSI", "bias", "HR", "FAR", "CSI_pop", "bias_pop")
 
 
 def _selection_score(df: pd.DataFrame, select_by: str) -> pd.Series:
@@ -187,36 +192,100 @@ def _selection_score(df: pd.DataFrame, select_by: str) -> pd.Series:
     return df[select_by]
 
 
-def select_runs(pooled: pd.DataFrame, select_by: str = "CSI_pop", select_group: str = "all") -> dict:
-    """Pick each variant's run on `select_group`; score it on every group.
+def select_runs(pooled: pd.DataFrame, select_by: str = "CSI") -> dict:
+    """Pick each variant's run over all tiles, and the best variant, by `select_by`.
 
-    `select_by` "CSI_pop": highest pooled population-weighted CSI; "CSI": highest pooled
-    (area) CSI; "bias": |bias - 1| smallest. The same score on `select_group` ranks the
-    variants for "best_variant". Runs must cover the same tiles to compare (n_tiles_scored
-    is reported).
+    "CSI": highest pooled area CSI (propagation skill); "CSI_pop": highest pooled
+    population-weighted CSI; "bias": |bias - 1| smallest. The same tiles select and score, so
+    the scores are in-sample fits (blocked_cv gives the out-of-sample counterpart). Runs must
+    cover the same tiles to compare (n_tiles_scored is reported).
     """
     if select_by not in SELECT_BY:
         raise ValueError(f"select_by must be one of {SELECT_BY}, got {select_by!r}")
-    cal = pooled[pooled.group == select_group]
-    metrics = ("n_tiles_scored", "CSI", "bias", "HT", "FAR", "CSI_pop", "bias_pop")
-    metrics = tuple(m for m in metrics if m in pooled.columns)
-    out = {"select_by": select_by, "select_group": select_group, "variants": {}}
-    for variant, g in cal.groupby("variant"):
+    metrics = tuple(m for m in SCORE_METRICS if m in pooled.columns)
+    out = {"select_by": select_by, "variants": {}}
+    for variant, g in pooled.groupby("variant"):
         score = _selection_score(g, select_by)
         if score.isna().all():
             raise ValueError(f"no {select_by} for variant {variant}: cannot select its run")
         best = g.loc[score.idxmax()]
-        entry = {"run_key": best.run_key,
-                 "parameter": None if pd.isna(best.parameter) else float(best.parameter)}
-        for group in (*GROUPS, "all"):
-            row = pooled[(pooled.group == group) & (pooled.run_key == best.run_key)]
-            entry[group] = ({m: (int(row.iloc[0][m]) if m == "n_tiles_scored" else float(row.iloc[0][m]))
-                             for m in metrics} if len(row) else None)
-        out["variants"][variant] = entry
+        out["variants"][variant] = {
+            "run_key": best.run_key, "parameter": None if pd.isna(best.parameter) else float(best.parameter),
+            "scores": {m: int(best[m]) if m == "n_tiles_scored" else float(best[m]) for m in metrics}}
     if out["variants"]:
-        cal_rows = pd.DataFrame({v: e[select_group] for v, e in out["variants"].items()}).T
-        out["best_variant"] = _selection_score(cal_rows.astype(float), select_by).idxmax()
+        rows = pd.DataFrame({v: e["scores"] for v, e in out["variants"].items()}).T
+        out["best_variant"] = _selection_score(rows.astype(float), select_by).idxmax()
     return out
+
+
+def cv_folds(meta: pd.DataFrame, block_deg: float = CV_BLOCK_DEG, n_folds: int = CV_FOLDS,
+             seed: int = CV_SEED) -> pd.Series:
+    """Return each tile's cross-validation fold: its `block_deg` lon/lat block, blocks dealt into `n_folds`.
+
+    The blocks are shuffled (`seed`) and dealt round-robin, so every fold holds whole blocks
+    from all over the globe.
+    """
+    lon = np.floor(meta["lon"].to_numpy() / block_deg).astype(int)
+    lat = np.floor(meta["lat"].to_numpy() / block_deg).astype(int)
+    blocks = np.array([f"{a}_{b}" for a, b in zip(lon, lat)])
+    order = np.random.default_rng(seed).permutation(np.unique(blocks))
+    fold = {b: i % n_folds for i, b in enumerate(order)}
+    return pd.Series([fold[b] for b in blocks], index=meta["tile_id"].to_numpy(), name="fold")
+
+
+def _pooled_scores(sums: pd.DataFrame) -> pd.DataFrame:
+    # One row per run with summed COUNTS (and COUNTS_POP): add the metrics of run_tables' pooled rows.
+    rows = []
+    for r in sums.itertuples(index=False):
+        d = r._asdict()
+        m = metrics_from_counts(d["matched_km2"], d["model_only_km2"], d["sfincs_only_km2"])
+        if all(c in d for c in COUNTS_POP):
+            m.update({f"{k}_pop": v for k, v in metrics_from_counts(*(d[c] for c in COUNTS_POP)).items()})
+        rows.append(m)
+    return pd.concat([sums.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
+
+
+def blocked_cv(per_tile: pd.DataFrame, blocks: pd.Series, select_by: str = "CSI") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Spatially blocked cross-validation: select each variant's run without a fold, score it on that fold.
+
+    `blocks` maps tile_id to its fold (cv_folds). Whole spatial blocks keep overlapping and
+    neighbouring tiles on one side of the split (Roberts et al., 2017, Ecography 40, 913-929).
+    Returns (folds, summary). folds: per variant and fold, the run selected on the other folds and
+    the fold's counts at it. summary: per variant, the in-sample pooled CSI of the run selected on
+    all tiles, the out-of-sample CSI pooled over the folds' held-out counts, and how often a fold
+    selects the all-tile run. Tiles without a fold are left out.
+    """
+    t = per_tile.assign(block=per_tile["tile_id"].map(blocks)).dropna(subset=["block"])
+    counts = [c for c in (*COUNTS, *COUNTS_POP) if c in t.columns]
+    parameter = t.drop_duplicates("run_key").set_index("run_key")["parameter"]
+    by_block = t.groupby(["variant", "run_key", "block"])[counts].sum()
+    total = by_block.groupby(level=["variant", "run_key"]).sum()
+    n_tiles = t.groupby(["variant", "block"])["tile_id"].nunique()
+    in_sample = select_runs(_pooled_scores(total.reset_index().assign(
+        parameter=lambda d: d["run_key"].map(parameter))), select_by)["variants"]
+    folds = []
+    for variant in total.index.get_level_values("variant").unique():
+        runs = total.xs(variant, level="variant")
+        held_all = by_block.xs(variant, level="variant")
+        for block in held_all.index.get_level_values("block").unique():
+            held = held_all.xs(block, level="block").reindex(runs.index, fill_value=0.0)
+            train = _pooled_scores((runs - held).reset_index())
+            best_key = train.loc[_selection_score(train, select_by).idxmax(), "run_key"]
+            folds.append({"variant": variant, "fold": block, "run_key": best_key,
+                          "parameter": parameter[best_key], "n_tiles": int(n_tiles.get((variant, block), 0)),
+                          **held.loc[best_key].to_dict()})
+    folds = pd.DataFrame(folds)
+    rows = []
+    for variant, f in folds.groupby("variant"):
+        oos = _pooled_scores(f[counts].sum().to_frame().T).iloc[0]
+        chosen = in_sample[variant]
+        rows.append({"variant": variant, "n_folds": len(f), "n_tiles": int(f["n_tiles"].sum()),
+                     "parameter_all_tiles": chosen["parameter"],
+                     "share_folds_same_run": float(np.mean(f["run_key"] == chosen["run_key"])),
+                     "parameter_min": f["parameter"].min(), "parameter_max": f["parameter"].max(),
+                     **{f"{m}_in_sample": chosen["scores"].get(m, np.nan) for m in ("CSI", "CSI_pop")},
+                     **{f"{m}_out_of_sample": float(oos[m]) for m in ("CSI", "CSI_pop") if m in oos}})
+    return folds, pd.DataFrame(rows)
 
 
 def tile_table(results: dict[int, dict], runs: dict[str, str], meta: pd.DataFrame | None = None) -> pd.DataFrame:
@@ -226,7 +295,7 @@ def tile_table(results: dict[int, dict], runs: dict[str, str], meta: pd.DataFram
     """
     rows = []
     for tid, r in results.items():
-        row = {"tile_id": tid, "group": r.get("group"), "land_km2": r["domain"]["land_km2"],
+        row = {"tile_id": tid, "land_km2": r["domain"]["land_km2"],
                "sfincs_active_land_km2": r["domain"]["sfincs_active_land_km2"],
                "sfincs_inactive_land_km2": r["domain"]["sfincs_inactive_land_km2"],
                "sfincs_km2": r["sfincs"]["flooded_km2"], "sfincs_depth_median_m": r["sfincs"]["depth"]["median_m"]}

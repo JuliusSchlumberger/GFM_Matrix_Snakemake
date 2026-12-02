@@ -229,7 +229,7 @@ def stage0(args) -> None:
     root = read_root(Path(args.config))
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    results = load_results(root / args.dedup_dir_name)
+    results = load_results(root / args.base_dir_name)
     fsfs = sorted({f for r in results.values() for f in legacy_entries(r)})
     pooled_rows = []
     for fsf in fsfs:
@@ -241,10 +241,8 @@ def stage0(args) -> None:
     pooled = pd.DataFrame(pooled_rows)
     classes = class_table(pooled_joint(results, args.fsf)["hist_fine"])
     tiles = tile_table(results, args.fsf)
-    # The dedup files carry no boundary distance; it is a property of the whole tile.
-    raw = load_results(root / args.base_dir_name, [str(t) for t in tiles.tile_id])
     tiles["boundary_dist_median_km"] = tiles.tile_id.map(
-        {t: r["domain"].get("boundary_dist_median_km") for t, r in raw.items()}).astype(float)
+        {t: r["domain"].get("boundary_dist_median_km") for t, r in results.items()}).astype(float)
     pooled.to_csv(out / "T1_pooled_depth_agreement_by_fsf.csv", index=False)
     classes.to_csv(out / f"T2_depth_classes_fsf{args.fsf:g}.csv", index=False)
     tiles.to_csv(out / f"tiles_fsf{args.fsf:g}.csv", index=False)
@@ -483,7 +481,6 @@ def main() -> None:
     parser.add_argument("stage", choices=["stage0", "report", "cdf"])
     parser.add_argument("--config", required=True)
     parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
-    parser.add_argument("--dedup-dir-name", default="calibration_roughness_SFINCS_dedup")
     parser.add_argument("--fsf", type=float, default=12.0, help="friction factor of the result files (old layout: effective)")
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--all-tiles", action="store_true",

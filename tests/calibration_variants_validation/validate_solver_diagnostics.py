@@ -36,9 +36,11 @@ def test_last_round_change_reports_the_stopped_solve_with_most_changing_cells() 
 def test_sfincs_timing_reads_the_log_summary(tmp_path) -> None:
     log = tmp_path / "sfincs.log"
     log.write_text(" Total time             :    423.643\n Total simulation time  :    422.886\n"
-                   " Time in momentum       :    220.864 ( 52.2%)\n Average time step (s)  :      5.920\n")
-    assert sfincs_timing(log) == {"sfincs_s": 423.643, "sfincs_mean_dt_s": 5.92}
-    assert sfincs_timing(tmp_path / "missing.log") == {"sfincs_s": None, "sfincs_mean_dt_s": None}
+                   " Time in momentum       :    220.864 ( 52.2%)\n Average time step (s)  :      5.920\n"
+                   " ---- Using 4 of 8 available threads ----\n")
+    assert sfincs_timing(log) == {"sfincs_s": 423.643, "sfincs_mean_dt_s": 5.92, "sfincs_threads": 4}
+    assert sfincs_timing(tmp_path / "missing.log") == {"sfincs_s": None, "sfincs_mean_dt_s": None,
+                                                       "sfincs_threads": None}
 
 
 def test_summary_has_one_row_per_variant_and_counts_unconverged_solves() -> None:

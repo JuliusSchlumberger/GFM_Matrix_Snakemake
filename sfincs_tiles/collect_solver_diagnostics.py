@@ -5,7 +5,7 @@ summary, variant_runs_solver_summary.csv. Bathtub and straight-line runs have no
 round and outer columns stay empty. solve_s is the solve alone (a capped run shares its base
 run's solve); runtime_s adds writing and the volume cap. For context every row also carries
 its tile's SFINCS run time and mean time step, from the "Total time" and "Average time step"
-lines of sfincs_model/sfincs.log (run_final_tile.sh: SFINCS_THREADS threads); the summary
+lines of sfincs_model/sfincs.log, and its thread count ("Using N of M available threads"); the summary
 lists the SFINCS runs as variant "sfincs".
 
 Usage:
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -37,14 +38,19 @@ def _join(values) -> str | None:
 # run_calibration_models.LastRoundTrace
 LAST_ROUND_FIELDS = ("n_cells", "n_land_cells", "depth_change_sum_m", "depth_change_max_m")
 SFINCS_LOG_FIELDS = {"Total time": "sfincs_s", "Average time step (s)": "sfincs_mean_dt_s"}
+SFINCS_THREADS_LINE = re.compile(r"Using (\d+) of \d+ available threads")
 
 
 def sfincs_timing(log_path: Path) -> dict[str, float | None]:
-    """Return the SFINCS run time and mean time step (s) from its log; None where missing."""
-    out = dict.fromkeys(SFINCS_LOG_FIELDS.values())
+    """Return the SFINCS run time and mean time step (s) and its thread count from its log; None where missing."""
+    out = {**dict.fromkeys(SFINCS_LOG_FIELDS.values()), "sfincs_threads": None}
     if not log_path.exists():
         return out
     for line in log_path.read_text(errors="replace").splitlines():
+        threads = SFINCS_THREADS_LINE.search(line)
+        if threads:
+            out["sfincs_threads"] = int(threads.group(1))
+            continue
         label, sep, value = line.partition(":")
         column = SFINCS_LOG_FIELDS.get(label.strip())
         if sep and column:

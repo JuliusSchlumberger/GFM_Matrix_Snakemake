@@ -83,12 +83,13 @@ def _round_row(row: dict) -> dict:
         "benchmark_wet_km2", "model_wet_km2", "benchmark_wet_outside_model_domain_km2",
         "model_total_wet_km2",
         "tp_tol_km2", "fp_tol_km2", "fn_tol_km2", "tn_tol_km2",
-        "fp_forgiven_km2", "fn_forgiven_km2",
+        "fp_forgiven_km2", "fn_forgiven_km2", *v.MAJORITY_COUNTS,
     )
     ratio_cols = (
         "benchmark_wet_outside_model_domain_pct",
         "HR", "FAR", "CSI", "EB", "EB_ratio", "bias",
         "HR_tol", "FAR_tol", "CSI_tol", "pct_disagreement_forgiven",
+        "HR_majority", "FAR_majority", "CSI_majority", "bias_majority",
     )
     out = dict(row)
     for col in int_cols:
@@ -107,6 +108,7 @@ def _new_acc() -> dict[str, float]:
         "tp_cells": 0, "fp_cells": 0, "fn_cells": 0, "tn_cells": 0,
         "tp_tol_km2": 0.0, "fp_tol_km2": 0.0, "fn_tol_km2": 0.0, "tn_tol_km2": 0.0,
         "fp_forgiven_km2": 0.0, "fn_forgiven_km2": 0.0,
+        **dict.fromkeys(v.MAJORITY_COUNTS, 0.0),
         **{f"{c}_{w}": 0.0 for w in v.EXPOSURE_WEIGHTS for c in ("tp", "fp", "fn", "tn")},
     }
 
@@ -186,6 +188,7 @@ def _blend_regions(rows: list[dict], regions_spec: dict[str, list[float]] | None
         "fp_forgiven_km2": fp_forgiven, "fn_forgiven_km2": fn_forgiven,
         "HR_tol": tol_metrics["HR"], "FAR_tol": tol_metrics["FAR"], "CSI_tol": tol_metrics["CSI"],
         "pct_disagreement_forgiven": pct_forgiven,
+        **v.majority_columns({k: sum(r.get(k, 0.0) for r in rows) for k in v.MAJORITY_COUNTS}),
         **v.exposure_columns({k: sum(r.get(k, 0.0) for r in rows)
                               for w in v.EXPOSURE_WEIGHTS for k in (f"tp_{w}", f"fp_{w}", f"fn_{w}", f"tn_{w}")}),
     })
@@ -347,6 +350,9 @@ def validate_country_national_coverage(
                                                 area_km2, people).items():
                     a[k] += val
 
+                for k, val in v.majority_counts(model_wet, fraction, domain_mask, area_km2).items():
+                    a[k] += val
+
                 tol = v.confusion_counts_tolerant(model_wet, fraction, domain_mask, area_km2, tolerance_cells)
                 a["tp_tol_km2"] += tol["tp"]
                 a["fp_tol_km2"] += tol["fp"]
@@ -396,6 +402,7 @@ def validate_country_national_coverage(
                 "fp_forgiven_km2": a["fp_forgiven_km2"], "fn_forgiven_km2": a["fn_forgiven_km2"],
                 "HR_tol": tol_metrics["HR"], "FAR_tol": tol_metrics["FAR"], "CSI_tol": tol_metrics["CSI"],
                 "pct_disagreement_forgiven": pct_forgiven,
+                **v.majority_columns(a),
                 **v.exposure_columns(a),
             }))
 

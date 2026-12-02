@@ -88,8 +88,6 @@ def generate(args: argparse.Namespace) -> str:
         f'"$SFINCS_PY" compute_round_cap_effect.py {common} --effect-dir-name {args.effect_dir_name} || rc=1',
         f'"$GFM_PY" plot_solver_convergence.py --config {lbase_cfg} --base-dir-name {args.base_dir_name} '
         f"--effect-dir-name {args.effect_dir_name} --plot-effect || rc=1",
-        f'"$GFM_PY" plot_solver_convergence.py --config {lbase_cfg} --base-dir-name {args.dedup_dir_name} '
-        f"--raster-base-dir-name {args.base_dir_name} --effect-dir-name {args.effect_dir_name} || rc=1",
         "exit $rc",
     ], after=chain.names(), errexit=False)
     submit = chain.write_submit("submit_round_cap.sh")
@@ -105,8 +103,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
-    parser.add_argument("--dedup-dir-name", default="calibration_roughness_SFINCS_dedup",
-                        help="its figures get solver_convergence too")
     parser.add_argument("--effect-dir-name", default="calibration_round_cap")
     parser.add_argument("--max-rounds", type=int, default=1000)
     parser.add_argument("--n-jobs", type=int, default=4)

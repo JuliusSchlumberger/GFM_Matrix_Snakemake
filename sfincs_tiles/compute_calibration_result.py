@@ -1,6 +1,8 @@
 """Write a tile's calibration_result.json: every flood-model run vs SFINCS on the 30 m subgrid.
 
-Needs hydromt-sfincs-dev (reads sfincs.msk through SfincsModel). Writes the exact depth-difference
+Needs hydromt-sfincs-dev (reads sfincs.msk through SfincsModel). Every count and histogram is
+weighted by sfincs_grid.coverage_weight, so a place covered by several selected tiles counts once
+when tiles are pooled. Writes the exact depth-difference
 histograms of every run, area- and population-weighted, to calibration_depth_accuracy.npz beside it,
 and SFINCS depth by model depth to calibration_depth_given_model.npz. Without --tile-id it rescores
 every tile of tile_ids.txt that has a SFINCS result (--shard K/N: every N-th from the K-th).
@@ -31,13 +33,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
     DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, RUNS_NAME, decode_waterdepth_cm, run_path, shard,
 )
-from calibration_split import split_group  # noqa: E402
 from flood_agreement import (  # noqa: E402
     DEPTH_CATEGORY_EDGES, DEPTH_CORR_FINE_EDGES, WET_THRESHOLD_M, confusion_counts, depth_corr_sufficient_stats,
     depth_diff_hists, depth_given_model_hists, depth_joint_hist, metrics_from_counts,
 )
 from gfm_config import read_root, resolve_catalog_path  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
+from sfincs_grid import coverage_weight, load_footprints  # noqa: E402
 
 # Appended, not inserted: most of src/ needs the gfm env's hydromt; population_grid does not.
 sys.path.append(str(Path(__file__).resolve().parents[1] / "src"))
@@ -86,7 +88,7 @@ def _compare(depth: np.ndarray, wet: np.ndarray, ref: dict) -> dict:
     return out
 
 
-def compute_result(tile_dir: Path, flooding: dict, core_mask: np.ndarray | None = None,
+def compute_result(tile_dir: Path, flooding: dict, coverage: np.ndarray | None = None,
                    pop_path: Path | None = None, runs_dir: Path | None = None) -> tuple[dict, dict[str, np.ndarray], dict[str, np.ndarray]]:
     """Build one tile's calibration_result dict vs SFINCS's hmax_subgrid.tif, and its depth histograms.
 
@@ -98,11 +100,9 @@ def compute_result(tile_dir: Path, flooding: dict, core_mask: np.ndarray | None 
 
     Parameters
     ----------
-    core_mask : np.ndarray of bool, optional
-        On the hmax_subgrid.tif grid. When given, the scoring area is also
-        restricted to it (the area the tile owns, sfincs_grid.core_mask, so
-        overlapping tiles do not count shared land twice) and the result gains ``"dedup": True`` and
-        ``domain["core_fraction_of_active_land"]``.
+    coverage : np.ndarray of float, optional
+        On the hmax_subgrid.tif grid: each cell's share of the tile (sfincs_grid.coverage_weight).
+        Multiplies every area and population weight; cells of share 0 are not scored. None: 1.
     pop_path : Path, optional
         WorldPop counts. When given, each run also gets population-weighted extent counts
         (``matched_pop`` ...) and its histograms a population weight (people per subgrid pixel,
@@ -127,21 +127,21 @@ def compute_result(tile_dir: Path, flooding: dict, core_mask: np.ndarray | None 
                   dst_transform=transform, dst_crs=crs, resampling=Resampling.nearest)
     land = mog == LAND_CODE
     active, counts, msk, coarse_tr = _sfincs_active_on_subgrid(sfincs_dir, shape, transform)
-    score = land & active
-    if core_mask is not None:
-        score = score & core_mask
+    share = np.ones(shape, dtype=np.float64) if coverage is None else coverage.astype(np.float64)
+    score = land & active & (share > 0)
     cell_km2 = abs(transform.a * transform.e - transform.b * transform.d) / 1e6
     people = (population_per_pixel(pop_path, shape, transform, crs,
-                                   open_raster=partial(retry_transient_io, rasterio.open))[0]
+                                   open_raster=partial(retry_transient_io, rasterio.open))[0] * share
               if pop_path is not None else None)
-    ref = {"score": score, "weight": np.full(shape, cell_km2, dtype=np.float64), "people": people,
+    weight = cell_km2 * share
+    ref = {"score": score, "weight": weight, "people": people,
            "sfincs_depth": sfincs_depth,
            "sfincs_wet": score & np.isfinite(sfincs_depth) & (sfincs_depth > WET_THRESHOLD_M)}
 
-    domain = {"land_km2": float(land.sum() * cell_km2), "sfincs_active_land_km2": float(score.sum() * cell_km2),
-              "sfincs_inactive_land_km2": float((land & ~active).sum() * cell_km2)}
-    if core_mask is not None:
-        domain["core_fraction_of_active_land"] = float(score.sum() / max(1, (land & active).sum()))
+    domain = {"land_km2": float(land.sum() * cell_km2),
+              "sfincs_active_land_km2": float((land & active).sum() * cell_km2),
+              "sfincs_inactive_land_km2": float((land & ~active).sum() * cell_km2),
+              "scored_land_km2": float(weight[score].sum())}
     domain.update(counts)
     forcing = sfincs_dir / "matched_boundary_points.gpkg"
     domain["n_forcing_points"] = int(len(gpd.read_file(forcing))) if forcing.exists() else None
@@ -153,12 +153,11 @@ def compute_result(tile_dir: Path, flooding: dict, core_mask: np.ndarray | None 
                       boundary_dist_max_km=float(d.max()))
 
     result = {
-        "tile_id": tile_dir.name, "group": split_group(tile_dir.name), "built": time.strftime("%Y-%m-%d %H:%M:%S"),
-        **({"dedup": True} if core_mask is not None else {}),
+        "tile_id": tile_dir.name, "built": time.strftime("%Y-%m-%d %H:%M:%S"),
         "settings": {"wet_threshold_m": WET_THRESHOLD_M, "subgrid_res_m": float(abs(transform.a)),
                      "flooding": flooding},
         "domain": domain,
-        "sfincs": {"flooded_km2": float(ref["sfincs_wet"].sum() * cell_km2),
+        "sfincs": {"flooded_km2": float(weight[ref["sfincs_wet"]].sum()),
                    "depth": _depth_stats(sfincs_depth, ref["sfincs_wet"])},
         "runs": {},
     }
@@ -177,7 +176,7 @@ def compute_result(tile_dir: Path, flooding: dict, core_mask: np.ndarray | None 
             continue
         wet = score & np.isfinite(depth) & (depth > WET_THRESHOLD_M)
         result["runs"][key] = {"variant": meta["variant"], "parameter": meta["parameter"],
-                               "flooded_km2": float(wet.sum() * cell_km2), "depth": _depth_stats(depth, wet),
+                               "flooded_km2": float(weight[wet].sum()), "depth": _depth_stats(depth, wet),
                                "vs_sfincs": _compare(depth, wet, ref), "solver": meta.get("solver"),
                                "runtime_s": meta.get("runtime_s")}
         for name, w in (("area", ref["weight"]), ("pop", people)):
@@ -201,17 +200,19 @@ def population_path(config_path: Path, catalog_path: Path = DEFAULT_CATALOG) -> 
     return resolve_catalog_path(catalog_path, read_root(config_path), "population")
 
 
-def score_tile(tile_dir: Path, flooding: dict, pop_path: Path | None) -> dict:
-    """Score one tile and write its result files; return the result."""
-    result, hists, given_model = compute_result(tile_dir, flooding, pop_path=pop_path)
+def score_tile(tile_dir: Path, flooding: dict, pop_path: Path | None, footprints: gpd.GeoDataFrame) -> dict:
+    """Score one tile, weighting each cell by its coverage share, and write its result files; return the result."""
+    with retry_transient_io(rasterio.open, tile_dir / "sfincs_model" / "hmax_subgrid.tif") as src:
+        coverage = coverage_weight(src.shape, src.transform, src.crs, tile_dir.name, footprints)
+    result, hists, given_model = compute_result(tile_dir, flooding, coverage=coverage, pop_path=pop_path)
     write_result(tile_dir / "outputs", result, hists, given_model)
     return result
 
 
-def _score_or_error(tile_dir: Path, flooding: dict, pop_path: Path | None) -> str | None:
+def _score_or_error(tile_dir: Path, flooding: dict, pop_path: Path | None, footprints: gpd.GeoDataFrame) -> str | None:
     # One tile's failure must not stop the batch; failures are reported at the end (exit 1).
     try:
-        score_tile(tile_dir, flooding, pop_path)
+        score_tile(tile_dir, flooding, pop_path, footprints)
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"
     return None
@@ -235,10 +236,11 @@ def main() -> None:
     base = root / args.base_dir_name
     flooding = config["simulation"]["flooding"]
     pop_path = population_path(Path(args.config), Path(args.catalog))
+    footprints = load_footprints(base / "tile_selection.gpkg")
     if args.tile_id:
-        result = score_tile(base / args.tile_id, flooding, pop_path)
+        result = score_tile(base / args.tile_id, flooding, pop_path, footprints)
         csi = ", ".join(f"{k}:{v['vs_sfincs']['CSI']:.3f}" for k, v in result["runs"].items())
-        print(f"tile {args.tile_id} ({result['group']}): sfincs {result['sfincs']['flooded_km2']:.1f} km2 "
+        print(f"tile {args.tile_id}: sfincs {result['sfincs']['flooded_km2']:.1f} km2 "
               f"(inactive land {result['domain']['sfincs_inactive_land_km2']:.1f} km2 excluded); CSI {csi}")
         return
 
@@ -247,7 +249,7 @@ def main() -> None:
     print(f"{len(tiles)} of {len(ids)} tile(s) have a SFINCS result to score", flush=True)
     failed, t0 = [], time.time()
     with ProcessPoolExecutor(args.workers or available_cpus()) as pool:
-        futures = {pool.submit(_score_or_error, t, flooding, pop_path): t.name for t in tiles}
+        futures = {pool.submit(_score_or_error, t, flooding, pop_path, footprints): t.name for t in tiles}
         for i, fut in enumerate(as_completed(futures), 1):
             if (err := fut.result()) is not None:
                 failed.append(futures[fut])

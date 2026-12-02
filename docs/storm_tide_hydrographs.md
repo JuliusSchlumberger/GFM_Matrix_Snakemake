@@ -120,7 +120,7 @@ The hydrograph peak *is* the return level, so the level method is part of the hy
    exceedance rate λ_TC(z) (log-linear in the rate between COAST-RP's RPs, extrapolated beyond).
    The shift is fitted in the build at the TC-dominated gauges: each gauge's nearest station
    within 25 km is rebuilt (mask, pooled shape, r without the gauge) at trial shifts 0-0.4 m, and
-   the shift is the trial value that zeroes the median RP100 error over all of them (0.223 m at
+   the shift is the trial value that zeroes the median RP100 error over all of them (0.220 m at
    167 gauges; bootstrap 90 % 0.15-0.27 m). Per-basin shifts score no better when the gauges
    within 300 km of the scored gauge are left out of the fit (`review_diagnostics.py basin_fit_cv`);
    the leave-one-basin-out values are written to `tc_shifts.csv` as a check only.
@@ -323,8 +323,8 @@ convolution; r rebuilt without the gauge. Station − gauge, median / MAE (m):
 
 | | RP10 COAST-RP | RP10 product | RP100 COAST-RP | RP100 product |
 |---|---|---|---|---|
-| ETC-dominated (451) | −0.017 / 0.179 | +0.013 / 0.111 | −0.068 / 0.244 | −0.001 / 0.163 |
-| TC-dominated (167) | −0.192 / 0.239 | −0.005 / 0.122 | −0.247 / 0.443 | −0.001 / 0.354 |
+| ETC-dominated (451) | −0.017 / 0.179 | +0.014 / 0.108 | −0.068 / 0.244 | −0.000 / 0.160 |
+| TC-dominated (167) | −0.192 / 0.239 | −0.006 / 0.119 | −0.247 / 0.443 | +0.007 / 0.353 |
 
 Large regional departures from COAST-RP are on the gauges' side: southern North Sea 0.6-1.0 m
 lower (COAST-RP exceeds the gauge GEV by 0.9-1.1 m), western Baltic 0.3-0.9 m higher, macrotidal

@@ -1,7 +1,7 @@
 """Pin sfincs_tiles/ copies of src/ and preparation/ helpers to their originals (run in `gfm`).
 
 sfincs_tiles/ (hydromt 1.x) cannot import src/ (needs hydromt 0.9). Known
-differences: hit rate `HT` vs `HR`, no tn/EB; nodata NaN vs EIKONAL_NODATA;
+differences: hit rate `HR` vs `HR`, no tn/EB; nodata NaN vs EIKONAL_NODATA;
 retry catches plain OSError vs a tuple including it.
 """
 
@@ -39,12 +39,12 @@ def test_confusion_counts_and_metrics_match() -> None:
         tp, fp, fn, _tn = src_val.confusion_counts(model, bench, dom, w)
         assert sf_agree.confusion_counts(model, bench, dom, w) == (tp, fp, fn)
         s, f = src_val.metrics_from_counts(tp, fp, fn), sf_agree.metrics_from_counts(tp, fp, fn)
-        for src_key, sf_key in (("HR", "HT"), ("FAR", "FAR"), ("CSI", "CSI"), ("bias", "bias")):
+        for src_key, sf_key in (("HR", "HR"), ("FAR", "FAR"), ("CSI", "CSI"), ("bias", "bias")):
             assert _same(s[src_key], f[sf_key]), (src_key, s[src_key], f[sf_key])
     for counts in ((0.0, 0.0, 0.0), (0.0, 5.0, 0.0), (0.0, 0.0, 3.0)):
         s, f = src_val.metrics_from_counts(*counts), sf_agree.metrics_from_counts(*counts)
-        assert all(_same(s[a], f[b]) for a, b in (("HR", "HT"), ("FAR", "FAR"), ("CSI", "CSI"), ("bias", "bias")))
-    print("PASS: confusion counts and HR(HT)/FAR/CSI/bias identical, incl. zero-denominator NaNs")
+        assert all(_same(s[a], f[b]) for a, b in (("HR", "HR"), ("FAR", "FAR"), ("CSI", "CSI"), ("bias", "bias")))
+    print("PASS: confusion counts and HR/FAR/CSI/bias identical, incl. zero-denominator NaNs")
 
 
 def test_waterdepth_decoding_matches() -> None:

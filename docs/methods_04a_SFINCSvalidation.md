@@ -4,12 +4,12 @@
 
 The GFM production pipeline estimates coastal inundation with an eikonal-equation solver: a friction-cost attenuation model that propagates storm-tide water levels inland from the coast, trading physical completeness for global-scale runtime. This pipeline compares it against SFINCS, a hydrodynamic (shallow-water) model, on 1,500 tiles of the production tile grid. It does two things at once:
 
-- **calibrates** each flood-model variant's parameter (friction factor, uniform rate) picking the value with the best population-weighted agreement with SFINCS pooled over all tiles;
-- **validates** every variant at its selected value, scored per tile group and over all tiles. The selection uses all tiles, so no group's score is out of sample.
+- **calibrates** each flood-model variant's parameter (friction factor, uniform rate) picking the value with the best area CSI against SFINCS pooled over all tiles;
+- **scores** every variant at its selected value over the same tiles. These are in-sample fits; a spatially blocked cross-validation gives their out-of-sample counterpart, and the regional hazard maps (`methods_04b_MapsValidation.md`) are the independent test.
 
 The variants (bathtub, connected bathtub, straight-line attenuation, eikonal with a uniform or a land-cover rate; all but the plain bathtub with or without the storm-volume cap) are listed under [Flood-model variants](#flood-model-variants). All run directly on SFINCS's own subgrid DEM/roughness to isolate physics/numerics differences from any grid/projection/elevation-source difference; SFINCS itself is the reference.
 
-The run lives in `{root}/calibration_roughness_SFINCS` (overlap-corrected results in `{root}/calibration_roughness_SFINCS_dedup`, see Comparison); all scripts are in `sfincs_tiles/`.
+The run lives in `{root}/calibration_roughness_SFINCS`; all scripts are in `sfincs_tiles/`.
 
 ## SFINCS boundary: the coast boundary
 
@@ -85,10 +85,10 @@ SFINCS v2.4.0 then runs in its container on node-local scratch, and `run_sfincs_
 `compute_calibration_result.py` compares every model with SFINCS on the 30 m subgrid and writes one file per tile, `outputs/calibration_result.json`: domain areas, SFINCS flooded area and depth stats, and for the bathtub and every fsf the flooded area, depth stats, agreement with SFINCS and (eikonal) the solver diagnostics.
 
 - **Scoring area:** land in the native mask that is **active in SFINCS**. Land that is inactive there (no-data, or in a grid cell that is open sea beyond the boundary) is left out for every model; the model rasters themselves are not masked.
-- **Extent:** a cell is wet above `WET_THRESHOLD_M` = 0.10 m; per tile, three areas - matched (both wet), model-only, SFINCS-only. HT/FAR/CSI/bias are only ever computed from areas summed across tiles (`flood_agreement.metrics_from_counts`), never as per-tile ratios averaged afterwards, which would let a small, lightly flooded tile weigh as much as a large, heavily flooded one.
+- **Extent:** a cell is wet above `WET_THRESHOLD_M` = 0.01 m, the DEM's 1 cm resolution and SFINCS's default `twet_threshold` (the one-pass eikonal solver has no convergence tolerance to stay above); per tile, three areas - matched (both wet), model-only, SFINCS-only. HR/FAR/CSI/bias are only ever computed from areas summed across tiles (`flood_agreement.metrics_from_counts`), never as per-tile ratios averaged afterwards, which would let a small, lightly flooded tile weigh as much as a large, heavily flooded one.
 - **Depth:** at every mutually wet cell, pooled the same way: `r`, `bias_m`, `rmse_m` from summed sufficient statistics; `median_error_m` and `pct_within_0.2m` (share of cells with |error| ≤ 0.2 m; the key is built as `pct_within_{band}m` with the default band 0.2 m) from a pooled 2D histogram (`flood_agreement.depth_error_metrics_from_pooled`) - robust to the long tail of a few very deep cells that bias/RMSE are sensitive to.
 
-**Overlap correction.** Neighbouring production tiles overlap (the deliberate boundary-condition buffer), so pooling the per-tile areas counts any (mis)agreement in an overlap zone once per overlapping tile; `compute_calibration_result_dedup.py` re-derives every `calibration_result.json` with the scoring area restricted to the land the tile **owns**: a place covered by several selected tiles belongs to the **largest** of them (area in EPSG:6933, ties to the lower tile id; footprints from `tile_selection.gpkg`; all selected tiles take part, so a tile without a result still claims its overlaps). Every covered place thus counts exactly once, scored with the SFINCS and flood-model depths of the tile that owns it; tiles that share an overlap may belong to either group. The results go to a separate base directory, `calibration_roughness_SFINCS_dedup`, in the same `<tile>/outputs/calibration_result.json` layout (with `core_fraction_of_active_land` added to the domain stats); the raw directory is not touched.
+**Overlap weighting.** Neighbouring production tiles overlap (the deliberate boundary-condition buffer, a median 26 % of tile area), so plain pooled sums would count an overlap zone once per tile. Every count and histogram is weighted by the cell's coverage share (`sfincs_grid.coverage_weight`): 1 divided by the number of selected tiles whose footprint (`tile_selection.gpkg`, all selected tiles) covers the cell centre, 0 outside the tile's own footprint. Each tile keeps its own SFINCS and flood-model depths, and summed over the tiles every covered place weighs exactly 1. `domain.scored_land_km2` is the tile's weighted scoring area.
 
 ## Flood-model variants
 
@@ -104,31 +104,30 @@ and subgrid, and scored as written:
 | `eikonal_landcover` | eikonal with obstacle coupling, land-cover rate | friction_scale_factor (per m) |
 | `*_cap` | the connected bathtub, straight-line and eikonal variants above, limited by the storm-volume cap | the base variant's parameter |
 
-The tiles are split by a hash of the tile id into a **calibration** group (30 %) and a
-**validation** group (70 %), `calibration_split.py`; a tile never changes group when tiles are
-added, and `calibration_split_balance.csv` compares the groups by latitude band, size, ocean and
-river share and SFINCS flood area. `run_calibration_models.py` runs, on every tile of both
-groups, the bathtubs, `straight_line` and `eikonal_uniform` over the uniform rates and
+`run_calibration_models.py` runs, on every tile, the bathtubs, `straight_line` and `eikonal_uniform` over the uniform rates and
 `eikonal_landcover` over the friction factors (`calibration_paths`), each capped too.
 
 Afterwards a post job (`generate_calibration_jobs.py stage2`) runs `compute_variant_metrics.py`,
-which pools every run per group and writes `variant_selection.json`: per variant the run with the
-best population-weighted CSI pooled over all tiles (`--select-by` for area CSI or |bias - 1|), its
-score in each group, and the best variant. Both groups take part in the selection, so the
-validation-group score is not out of sample; the groups show how far the sweeps agree between two
-disjoint sets of tiles.
+which pools every run over all tiles and writes `variant_selection.json`: per variant the run with
+the best pooled area CSI (`--select-by CSI_pop` for population-weighted CSI, `bias` for
+|bias - 1|), its scores, and the best variant. The same tiles select and score, so these are
+in-sample fits. `variant_blocked_cv.csv` repeats the selection without each of five folds of
+tiles and scores it on the fold held out: the tiles' 15° lon/lat blocks (the bins of the stratified
+sample) are shuffled (seed 0) and dealt into the folds, so overlapping and neighbouring tiles stay
+on one side of the split (Roberts et al., 2017). It reports the out-of-sample CSI pooled over the
+folds and how often a fold picks the all-tile parameter.
 
 ## Analysis
 
 `run_calibration_sweep_analysis.py` is the single entry point; it reads only the per-tile result files (`calibration_results.py`), so it can be rerun at any time on whatever tiles have finished:
 
-1. `compute_variant_metrics.py` - every run vs SFINCS per tile and pooled per group (`variant_runs_per_tile.csv`, `variant_runs_pooled.csv`, extent area- and population-weighted) and `variant_selection.json`; `variant_runs_depth_accuracy.csv` reports each run's depth agreement, which does not enter the selection. It is pooled from exact 1 cm histograms of eikonal minus SFINCS depth (`calibration_depth_accuracy.npz` per tile, area and WorldPop population weights, per SFINCS depth class): the share within 10/20/30/50 cm, bias, MAE, RMSE and quantiles of the absolute error, on three sets of cells - both models wet, every SFINCS-wet cell (a model-dry cell at its own sub-threshold depth) and every cell either model floods. `plot_depth_accuracy.py` draws these, with CSI, against each swept variant's parameter (`{figures_root}/sfincs_runs/<base_dir_name>/depth_accuracy_by_run.png`).
-2. The best variant's selected run is plotted. Runs are selected by population-weighted CSI pooled over all tiles, calibration and validation together (`--select-by CSI_pop`, the default; the production values follow it); `CSI` uses area CSI, `bias` |bias - 1| closest to 0.
+1. `compute_variant_metrics.py` - every run vs SFINCS per tile and pooled over all tiles (`variant_runs_per_tile.csv`, `variant_runs_pooled.csv`, extent area- and population-weighted) `variant_selection.json` and the blocked cross-validation (`variant_blocked_cv{,_folds}.csv`); `variant_runs_depth_accuracy.csv` reports each run's depth agreement, which does not enter the selection. It is pooled from exact 1 cm histograms of eikonal minus SFINCS depth (`calibration_depth_accuracy.npz` per tile, area and WorldPop population weights, per SFINCS depth class): the share within 10/20/30/50 cm, bias, MAE, RMSE and quantiles of the absolute error, on three sets of cells - both models wet, every SFINCS-wet cell (a model-dry cell at its own sub-threshold depth) and every cell either model floods. `plot_depth_accuracy.py` draws these, with CSI, against each swept variant's parameter (`{figures_root}/sfincs_runs/<base_dir_name>/depth_accuracy_by_run.png`).
+2. The best variant's selected run is plotted. Runs are selected by area CSI pooled over all tiles (`--select-by CSI`, the default: propagation skill; the production values follow it); `CSI_pop` uses population-weighted CSI, `bias` |bias - 1| closest to 0. Population-weighted scores are reported alongside.
 3. `plot_worst_tiles_panel.py` - 3×3 panels of the lowest-CSI tiles of that run (union area ≥ 50 km²), split by which model over-predicts, mapped over SFINCS-active land.
-4. `plot_validation_results.py` - the run against the selected connected bathtub: CSI histogram (per-tile and pooled), global agreement map, and `metrics_overview_table_<run>.csv` (every selected run vs SFINCS, extent + depth); `--group calibration|validation` restricts to one group.
+4. `plot_validation_results.py` - the run against the selected connected bathtub: CSI histogram (per-tile and pooled), global agreement map, and `metrics_overview_table_<run>.csv` (every selected run vs SFINCS, extent + depth).
 5. **Forcing checks** for every tile (`plot_sfincs_tile_diagnostics.py`, into `{figures_root}/sfincs_runs/<base_dir_name>/forcing_checks/`, named `{overprediction,underprediction,agreement}_<tile>_...` from the run's point of view): the boundary cells, forcing points and hydrographs (`_boundary_forcing.png`), and the COAST-RP forcing comparison (`_forcing_comparison.png`). The latter maps the station levels and the eikonal coastline seeds, and plots - for each station inside the tile with ocean within 2 km - the station level, the eikonal seed at the coastline cell nearest the station (if within 10 km), and SFINCS's highest peak water level within 1.5 km of that cell. Boundary cells without an active face are left out: they keep their initial level. By default only the tiles of the worst-tile panels (`worst_tiles_selection_<run>.csv`) get these; `--forcing-checks-all` does every scored tile.
 
-The analysis is run twice, once per base directory, and each run writes its CSVs and tables into its own base directory, and its figures under `{figures_root}/sfincs_runs/<base_dir_name>/`. On `calibration_roughness_SFINCS` all metrics count the overlap zones once per tile; on `calibration_roughness_SFINCS_dedup` (with `--raster-base-dir-name calibration_roughness_SFINCS`) the per-tile and pooled metrics, the variant selection (which the duration phase and the local comparisons use), the validation figures and the overview table are overlap-merged, while the map-based figures (worst-tile panels, forcing checks) read their rasters and inputs from the raw directory, which is the only one that holds them.
+The analysis writes its CSVs and tables into the base directory and its figures under `{figures_root}/sfincs_runs/<base_dir_name>/`.
 
 ## HPC pipeline
 
@@ -140,7 +139,7 @@ Two stages, chained on Slurm (`gfm_hpc.py sfincs`, [hpc.md](hpc.md#sfincs-calibr
 
 Every step is skipped when its output exists, so a resubmitted tile resumes where it stopped. A tile records its current step in `outputs/calibration_run.step`, its success in `calibration_run.done` and failures in `calibration_run.failed`; `check_calibration_progress.py` reports both stages per job.
 
-`gfm_hpc.py sfincs rerun` redoes part of the run in place after a code change, relying on this skip logic: per selected tile it deletes the done/failed/step markers (which re-queues the tile) plus the artefacts to be redone, then write and submit the stage-2 jobs via `generate_calibration_jobs.py stage2`. `--part models` (model-side changes) redoes the flood-model runs; existing runs are kept unless `--reset-runs` deletes every `*_waterdepth_RP100_SLR_0*.tif`, `model_runs.json` and `calibration_result.json` first; a post job (after all stage-2 jobs) then runs `compute_calibration_result_dedup.py` and the analysis on both base directories. `--part sfincs` (forcing/mask changes) deletes `sfincs.inp`, so SFINCS model build (mask and forcing included) → SFINCS run → postprocessing → `calibration_result.json` are redone, followed by the sweep phase and its post job. Two conda environments are called by full interpreter path: `gfm` (flood models, selection) and `hydromt-sfincs-dev` (SFINCS build/postprocessing, comparison); their specs are `environment.yml` and `environment_sfincs.yml`.
+`gfm_hpc.py sfincs rerun` redoes part of the run in place after a code change, relying on this skip logic: per selected tile it deletes the done/failed/step markers (which re-queues the tile) plus the artefacts to be redone, then write and submit the stage-2 jobs via `generate_calibration_jobs.py stage2`. `--part models` (model-side changes) redoes the flood-model runs; existing runs are kept unless `--reset-runs` deletes every `*_waterdepth_RP100_SLR_0*.tif`, `model_runs.json` and `calibration_result.json` first; a post job (after all stage-2 jobs) then computes the tile characteristics and runs the analysis (`post --rescore` first rewrites every tile's `calibration_result.json` from the saved rasters). `--part sfincs` (forcing/mask changes) deletes `sfincs.inp`, so SFINCS model build (mask and forcing included) → SFINCS run → postprocessing → `calibration_result.json` are redone, followed by the sweep phase and its post job. Two conda environments are called by full interpreter path: `gfm` (flood models, selection) and `hydromt-sfincs-dev` (SFINCS build/postprocessing, comparison); their specs are `environment.yml` and `environment_sfincs.yml`.
 
 ## Structural limitations (not bugs)
 

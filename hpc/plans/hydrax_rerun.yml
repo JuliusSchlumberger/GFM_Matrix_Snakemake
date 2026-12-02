@@ -23,8 +23,8 @@ preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   R=$(gfm_hpc config production --hpc --key paths.root)
-  # SFINCS post jobs: 4 shards of the owned-area rescoring (~3 h each on 4-core nodes) and the
-  # two analyses, on the profile's default cores; 1-day limit.
+  # SFINCS post jobs: 4 shards of the tile characteristics (and rescoring) and the
+  # analysis, on the profile's default cores; 1-day limit.
   SFINCS_POST="--profile-set sfincs_post.time=1-00:00:00"
 
 steps:
@@ -96,7 +96,7 @@ steps:
     gate: >-
       set simulation.flooding in config.yml: max_rounds and obstacle_coupling.max_outer_iterations
       per friction source (figures_root/500_tiles/<source>) and the best flood-model variant
-      (calibration_roughness_SFINCS_dedup/variant_selection.json); commit, push and git pull here
+      (calibration_roughness_SFINCS/variant_selection.json); commit, push and git pull here
       (TODO.md, flood-model comparison steps 2 and 6).
 
   - id: rematerialize

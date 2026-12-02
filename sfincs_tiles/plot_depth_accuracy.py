@@ -1,12 +1,12 @@
 """Plot depth accuracy vs SFINCS: per swept run, and for the selected runs as tolerances by depth class.
 
-depth_accuracy_by_run[_<group>].png (variant_runs_depth_accuracy.csv, variant_runs_pooled.csv): per
+depth_accuracy_by_run.png (variant_runs_depth_accuracy.csv, variant_runs_pooled.csv): per
 variant with more than one run, against its parameter, the share of SFINCS-wet cells within 10/20/50 cm,
 the bias per SFINCS depth class and CSI. depth_tolerance.png (the tiles' depth-difference histograms):
 for the selected runs, which depth tolerance the model meets, by SFINCS depth class and per tile.
 
 Usage:
-    python plot_depth_accuracy.py --base-dir-name calibration_roughness_SFINCS [--group calibration]
+    python plot_depth_accuracy.py --base-dir-name calibration_roughness_SFINCS
 """
 
 from __future__ import annotations
@@ -25,14 +25,16 @@ import pandas as pd
 from scipy.stats import norm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, SELECTION_NAME, threaded_map  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, SELECTION_NAME, sweep_grid, threaded_map,
+)
 from calibration_results import (  # noqa: E402
-    DISPLAY_LABEL, GROUPS, RESULT_NAME, depth_accuracy_table, load_results, read_hists, run_tables,
+    DISPLAY_LABEL, RESULT_NAME, depth_accuracy_table, load_results, read_hists, run_tables,
 )
 from flood_agreement import (  # noqa: E402
     DIFF_EDGES, MODEL_DEPTH_EDGES, SFINCS_CLASS_LABELS, SFINCS_DEPTH_EDGES, WET_THRESHOLD_M, diff_stats,
 )
-from gfm_config import read_figures_root, read_root  # noqa: E402
+from gfm_config import load_config, read_figures_root, read_root  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from process_pool import available_cpus  # noqa: E402
@@ -41,7 +43,7 @@ from _figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, MM_PER_INCH, MUTED, apply_style, panel_letters, save_figure, write_caption,
 )
 
-CI_PCT = 95  # small-tiles report: percentile bootstrap CI of the median, matching plot_runtime_vs_csi.py
+SMALL_TILES_PERCENTILES = (5, 95)  # small-tiles report: spread over the tiles
 DELTADTM_RMSE_M = 0.74  # Pronk et al. 2024 (DeltaDTM), Table 6: independent local-DTM validation RMSE, all land covers
 SLR_INCREMENTS_M = (0.5, 1.0, 1.5, 2.0)  # config.yml boundary_conditions.waterlevel_names, 500 mm steps
 
@@ -62,7 +64,7 @@ ALIGNMENT_BANDS_M = (0.05, 0.1, 0.25, 0.5)  # half-widths of the bands around th
 TILE_QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
 DEPTH_QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
 MIN_MODEL_CLASS_KM2 = 1.0  # model depth classes with less flooded area are left out of the figure
-CLASS_X_M = (0.2, 0.4, 0.75, 1.25, 1.75, 2.5, 3.25)  # SFINCS_CLASS_LABELS on a depth axis; > 3 m at 3.25
+CLASS_X_M = (0.05, 0.2, 0.4, 0.75, 1.25, 1.75, 2.5, 3.25)  # SFINCS_CLASS_LABELS on a depth axis; > 3 m at 3.25
 MIN_CLASS_KM2 = 0.1  # a tile counts in a depth class's spread with at least this much SFINCS-flooded area there
 
 
@@ -72,7 +74,7 @@ def swept_axis(variant: str) -> tuple[str, str]:
     return "parameter", "Rate (m/km)"
 
 
-def plot(depth: pd.DataFrame, pooled: pd.DataFrame, selection: dict, group: str, out: Path) -> None:
+def plot(depth: pd.DataFrame, pooled: pd.DataFrame, selection: dict, out: Path) -> None:
     variants = [v for v in DISPLAY_LABEL if pooled[pooled.variant == v].run_key.nunique() > 1]
     if not variants:
         print("no variant with more than one run: nothing to plot")
@@ -117,7 +119,7 @@ def plot(depth: pd.DataFrame, pooled: pd.DataFrame, selection: dict, group: str,
     save_figure(fig, out)
     plt.close(fig)
     write_caption(out, [
-        f"Depth and extent agreement vs SFINCS per run, {group} group - each column is one swept "
+        "Depth and extent agreement vs SFINCS per run, all tiles - each column is one swept "
         "variant, run against its own friction parameter.",
         "Row 1: share of SFINCS-wet cells within 10/20/50 cm (colour), solid = area-weighted, "
         "dashed = population-weighted. Row 2: bias (eikonal - SFINCS, m) on both-wet cells, by "
@@ -258,7 +260,7 @@ def plot_depth_tolerance(pooled: dict, per_tile: pd.DataFrame, labels: dict[str,
     write_caption(out, [
         "Depth agreement with SFINCS sets the depth classes a depth-damage curve can use: read off the tolerance "
         "that 80 % of the flooded area (or people) meets.",
-        "All cells SFINCS floods (> 0.10 m) on SFINCS-active land, pooled over tiles; a cell the model leaves dry "
+        f"All cells SFINCS floods (> {WET_THRESHOLD_M:g} m) on SFINCS-active land, pooled over tiles; a cell the model leaves dry "
         "counts with its own sub-threshold depth, so missed flooding is an error of about minus the SFINCS depth. "
         "Runs: " + "; ".join(labels[v] for v in variants) + " (colour and line style as in the legend of b).",
         "(a) Depth error by SFINCS depth class, area-weighted: box = interquartile range, line = median, "
@@ -417,38 +419,32 @@ def plot_depth_given_model(table: pd.DataFrame, labels: dict[str, str], out: Pat
     write_caption(out, [
         "What a modelled flood depth says about the real one: the range of SFINCS depth behind each model depth, "
         "and how often SFINCS does not flood the cell at all.",
-        "All cells the model floods (> 0.10 m) on SFINCS-active land, pooled over tiles, by model depth in 10 cm "
+        f"All cells the model floods (> {WET_THRESHOLD_M:g} m) on SFINCS-active land, pooled over tiles, by model "
+        f"depth ({WET_THRESHOLD_M:g}-0.1 m, then 10 cm "
         f"classes (classes with less than {MIN_MODEL_CLASS_KM2:g} km2 left out; > 3 m not drawn). A cell SFINCS "
         "leaves dry counts at its own sub-threshold depth, so the lower quantiles drop towards 0 where false "
         "alarms are common.",
         "(a-c) SFINCS depth, area-weighted: line = median, dark band = 25-75 %, light band = 5-95 % of the cells "
         "of each model depth class; dotted = 1:1. (d-f) Share of the model's flooded area (solid) and of the "
-        "people living in it (dashed, WorldPop) that SFINCS leaves dry (< 0.10 m).",
+        f"people living in it (dashed, WorldPop) that SFINCS leaves dry (< {WET_THRESHOLD_M:g} m).",
         "Agreement is relative to SFINCS on the same DEM and forcing (RP100). Per-class numbers: "
         "depth_given_model.csv.",
     ])
     print(f"wrote {out}")
 
 
-SMALL_TILES_N_BOOT = 2000
-SMALL_TILES_SEED = 0
-
-
-def _median_ci(vals: np.ndarray, n_boot: int = SMALL_TILES_N_BOOT,
-               seed: int = SMALL_TILES_SEED) -> tuple[float, float, float, int]:
-    """Return (median, CI low, CI high, n) of a percentile bootstrap of the median over tiles."""
+def _median_spread(vals: np.ndarray) -> tuple[float, float, float, int]:
+    """Return (median, low, high percentile, n) of a metric over tiles (SMALL_TILES_PERCENTILES)."""
     vals = vals[np.isfinite(vals)]
     if len(vals) == 0:
         return float("nan"), float("nan"), float("nan"), 0
-    idx = np.random.default_rng(seed).integers(0, len(vals), size=(n_boot, len(vals)))
-    draws = np.median(vals[idx], axis=1)
-    lo, hi = np.percentile(draws, [(100 - CI_PCT) / 2, (100 + CI_PCT) / 2])
+    lo, hi = np.percentile(vals, SMALL_TILES_PERCENTILES)
     return float(np.median(vals)), float(lo), float(hi), len(vals)
 
 
 def small_tiles_summary(per_tile_runs: pd.DataFrame, depth_per_tile: pd.DataFrame, small_ids: set[str],
                         run_keys: dict[str, str], labels: dict[str, str], out_path: Path) -> pd.DataFrame:
-    """Report median + CI of extent/exposure CSI and depth bias/RMSE for the tiles the common tile
+    """Report median and tile spread of extent/exposure CSI and depth bias/RMSE for the tiles the common tile
     set (shared with the other comparative figures) leaves out, so dropping them is not silently
     hiding worse agreement there.
     """
@@ -465,9 +461,9 @@ def small_tiles_summary(per_tile_runs: pd.DataFrame, depth_per_tile: pd.DataFram
         values = {"CSI_extent": g["CSI"].to_numpy(float), "CSI_pop_exposure": csi_pop.to_numpy(float),
                   "depth_bias_m": d["bias_m"].to_numpy(float), "depth_rmse_m": d["rmse_m"].to_numpy(float)}
         for metric, _ in metrics:
-            median, lo, hi, n = _median_ci(values[metric])
+            median, lo, hi, n = _median_spread(values[metric])
             rows.append({"variant": variant, "run_key": key, "metric": metric, "n_tiles": n,
-                         "median": median, "ci_lo": lo, "ci_hi": hi})
+                         "median": median, "tile_p5": lo, "tile_p95": hi})
     table = pd.DataFrame(rows)
     table.to_csv(out_path.with_suffix(".csv"), index=False)
 
@@ -479,7 +475,7 @@ def small_tiles_summary(per_tile_runs: pd.DataFrame, depth_per_tile: pd.DataFram
             r = sub[sub["variant"] == variant]
             if r.empty or not np.isfinite(r["median"].iloc[0]):
                 continue
-            m, lo, hi = r["median"].iloc[0], r["ci_lo"].iloc[0], r["ci_hi"].iloc[0]
+            m, lo, hi = r["median"].iloc[0], r["tile_p5"].iloc[0], r["tile_p95"].iloc[0]
             ax.errorbar(m, y, xerr=[[m - lo], [hi - m]], fmt="o", color=MUTED, markersize=4, capsize=2)
         ax.set_xlabel(label)
         panel_letters(ax, letter, fontsize=8)
@@ -493,8 +489,8 @@ def small_tiles_summary(per_tile_runs: pd.DataFrame, depth_per_tile: pd.DataFram
         f"Agreement on the {n} small tiles the common tile set leaves out of the other comparative "
         "figures (model- and SFINCS-flooded area below the shared minimum extent threshold): dropping "
         "them there does not hide materially worse agreement.",
-        f"Marker: per-tile median; bar: {CI_PCT} % bootstrap CI of the median ({SMALL_TILES_N_BOOT} tile "
-        "resamples). CSI = matched / (matched + model only + SFINCS only), area- and population-weighted; "
+        f"Marker: median over the tiles; bar: their {SMALL_TILES_PERCENTILES[0]}th-{SMALL_TILES_PERCENTILES[1]}th "
+        "percentile. CSI = matched / (matched + model only + SFINCS only), area- and population-weighted; "
         "depth bias/RMSE: model - SFINCS depth over SFINCS-wet cells.",
     ])
     print(f"Wrote {out_path} and {out_path.with_suffix('.csv')}")
@@ -512,18 +508,18 @@ def _confidence(increment_m, sigma_m: float) -> np.ndarray:
 
 
 def slr_confidence_table(depth_pooled: pd.DataFrame, depth_per_tile: pd.DataFrame, run_keys: dict[str, str],
-                         group: str, deltadtm_rmse_m: float = DELTADTM_RMSE_M,
+                         deltadtm_rmse_m: float = DELTADTM_RMSE_M,
                          increments_m: tuple[float, ...] = SLR_INCREMENTS_M) -> pd.DataFrame:
     """Confidence of resolving each SLR increment, combining each run's RMSE against SFINCS with
     DeltaDTM's own published vertical RMSE in quadrature (independent-error assumption - both
     partly track land cover, e.g. tree cover, so this likely understates the combined uncertainty).
 
-    sigma_model is the pooled RMSE over SFINCS-wet cells (depth_pooled, `group`), reported together
+    sigma_model is the pooled RMSE over SFINCS-wet cells (depth_pooled), reported together
     with the TILE_QUANTILES spread of the tiles' own RMSE (depth_per_tile) rather than a bootstrap CI:
     the scored tiles are the full population being reported on, not a sample to resample.
     """
     rows = []
-    ref = depth_pooled[(depth_pooled["group"] == group) & (depth_pooled["cells"] == "reference_wet")
+    ref = depth_pooled[(depth_pooled["cells"] == "reference_wet")
                        & (depth_pooled["sfincs_class_m"] == "all") & (depth_pooled["weight"] == "area")]
     for variant, key in run_keys.items():
         pooled_row = ref[ref["run_key"] == key]
@@ -542,7 +538,7 @@ def slr_confidence_table(depth_pooled: pd.DataFrame, depth_per_tile: pd.DataFram
     return pd.DataFrame(rows)
 
 
-def plot_slr_confidence(table: pd.DataFrame, run_keys: dict[str, str], labels: dict[str, str], group: str,
+def plot_slr_confidence(table: pd.DataFrame, run_keys: dict[str, str], labels: dict[str, str],
                         out_path: Path) -> None:
     """Plot confidence of resolving an SLR increment vs. the increment, per run.
 
@@ -576,7 +572,7 @@ def plot_slr_confidence(table: pd.DataFrame, run_keys: dict[str, str], labels: d
         "Confidence of distinguishing a given SLR increment from zero, combining each model's RMSE "
         "against SFINCS with DeltaDTM's own published vertical RMSE.",
         f"Confidence = 2 x Phi(increment / (2 x sigma)) - 1 (Gesch, 2018), sigma = sqrt(model_rmse^2 + "
-        f"{DELTADTM_RMSE_M:g}^2) m; model RMSE is pooled over SFINCS-wet cells, area-weighted, {group} "
+        f"{DELTADTM_RMSE_M:g}^2) m; model RMSE is pooled over SFINCS-wet cells, area-weighted, all "
         "tiles. Shaded band: the same formula at the tiles' own 5th-95th percentile RMSE (the scored "
         "tile population, not a bootstrap resample); it does not include DeltaDTM's own spatial "
         "variation (Pronk et al. 2024, Table 9). Dotted vertical lines: this project's SLR levels "
@@ -590,7 +586,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
-    parser.add_argument("--group", choices=[*GROUPS, "all"], default="calibration")
     parser.add_argument("--tile-ids-file", default=None,
                         help="restrict the depth-accuracy and tolerance figures to these tiles, e.g. the "
                              "same set used across base dirs for comparability, and report the tiles left "
@@ -606,15 +601,14 @@ def main() -> None:
         pooled = pd.read_csv(base_dir / "variant_runs_pooled.csv")
     else:
         results = load_results(base_dir, ids)
-        _, pooled = run_tables(results)
-        depth = depth_accuracy_table(base_dir, results, available_cpus())
+        grid = sweep_grid(load_config(Path(args.config)))
+        _, pooled = run_tables(results, grid)
+        depth = depth_accuracy_table(base_dir, results, grid, available_cpus())
     selection_path = base_dir / SELECTION_NAME
     selection = json.loads(selection_path.read_text()) if selection_path.exists() else {}
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
-    sfx = "" if args.group == "calibration" else f"_{args.group}"
-    plot(depth[depth.group == args.group], pooled[pooled.group == args.group], selection, args.group,
-         fig_dir / f"depth_accuracy_by_run{sfx}.png")
+    plot(depth, pooled, selection, fig_dir / "depth_accuracy_by_run.png")
 
     entries = selection.get("variants") or {}
     run_keys = {v: entries[v]["run_key"] for v in TOLERANCE_VARIANTS if v in entries}
@@ -632,9 +626,9 @@ def main() -> None:
     alignment.to_csv(fig_dir / "depth_alignment.csv", index=False)
     plot_depth_alignment(alignment, labels, fig_dir / "depth_alignment.png")
 
-    slr_table = slr_confidence_table(depth, per_tile, run_keys, args.group)
+    slr_table = slr_confidence_table(depth, per_tile, run_keys)
     slr_table.to_csv(fig_dir / "slr_confidence.csv", index=False)
-    plot_slr_confidence(slr_table, run_keys, labels, args.group, fig_dir / "slr_confidence.png")
+    plot_slr_confidence(slr_table, run_keys, labels, fig_dir / "slr_confidence.png")
 
     if ids is not None:
         small_ids = set(per_tile_runs["tile_id"].astype(str)) - set(ids)

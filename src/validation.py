@@ -411,6 +411,29 @@ def metrics_from_counts(tp: float, fp: float, fn: float, tn: float = 0.0) -> dic
     }
 
 
+# Wing et al. (2017): a cell is benchmark-wet where the benchmark covers over half of its area.
+MAJORITY_COVER = 0.5
+MAJORITY_COUNTS = tuple(f"{c}_majority_km2" for c in ("tp", "fp", "fn", "tn"))
+
+
+def majority_counts(
+    model_wet: np.ndarray, fraction: np.ndarray, domain_mask: np.ndarray, area_km2: np.ndarray | float,
+) -> dict[str, float]:
+    """Hard tp/fp/fn/tn (km2) with a cell benchmark-wet where `fraction` > MAJORITY_COVER.
+
+    The comparison form of Wing et al. (2017) and Bates et al. (2021), reported next to the soft score.
+    """
+    weight = np.broadcast_to(area_km2, np.shape(fraction))
+    return dict(zip(MAJORITY_COUNTS, confusion_counts(model_wet, fraction > MAJORITY_COVER, domain_mask, weight)))
+
+
+def majority_columns(counts: dict[str, float]) -> dict[str, float]:
+    """The majority-cover counts plus HR, FAR, CSI and bias, all suffixed "_majority"."""
+    m = metrics_from_counts(*(counts.get(c, 0.0) for c in MAJORITY_COUNTS))
+    return {**{c: counts.get(c, 0.0) for c in MAJORITY_COUNTS},
+            **{f"{k}_majority": m[k] for k in ("HR", "FAR", "CSI", "bias")}}
+
+
 # Exposure weights next to the primary area score: area at exposure.exceedance_threshold_m
 # (exp_km2), population at the primary threshold (pop) and at the exposure threshold (exp_pop).
 EXPOSURE_WEIGHTS = ("exp_km2", "pop", "exp_pop")

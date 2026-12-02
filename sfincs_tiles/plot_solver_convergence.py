@@ -2,7 +2,7 @@
 
 solver_convergence: rounds and outer iterations of the selected runs, the tiles stopped at the round
 cap against the attenuation, and what still changes in the last round of a stopped solve
-(variant_runs_solver.csv of --raster-base-dir-name, if given, else of --base-dir-name; the last-round
+(variant_runs_solver.csv of --base-dir-name; the last-round
 change of --effect-dir-name's repeated solves where that table lacks it). With --plot-effect also
 round_cap_effect: what re-solving the stopped tiles with a higher cap changes
 (compute_round_cap_effect.py).
@@ -240,8 +240,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True, help="the calibration's resolved_config.yml (round caps)")
     parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
-    parser.add_argument("--raster-base-dir-name", default=None,
-                        help="base dir of variant_runs_solver.csv when --base-dir-name is the dedup twin")
     parser.add_argument("--effect-dir-name", default="calibration_round_cap",
                         help="re-solved runs (compute_round_cap_effect.py); ignored while missing")
     parser.add_argument("--plot-effect", action="store_true", help="also plot round_cap_effect")
@@ -255,7 +253,7 @@ def main() -> None:
     selection = json.loads((base / SELECTION_NAME).read_text())["variants"]
     runs = {v: selection[v]["run_key"] for v in VARIANTS}
     caps = {v: int(flooding["max_rounds"][SOURCE[v]]) for v in VARIANTS}
-    solver = pd.read_csv(root / (args.raster_base_dir_name or args.base_dir_name) / SOLVER_NAME)
+    solver = pd.read_csv(root / args.base_dir_name / SOLVER_NAME)
     if solver.loc[solver.run_key.isin(runs.values()), "max_inner_rounds"].isna().all():
         print("The selected runs have no sweep rounds (eikonal_solver one_pass): no solver_convergence.png")
         return

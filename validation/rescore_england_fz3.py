@@ -110,6 +110,9 @@ def _score_one_rp(rp, slr, cfg, gfm_catalog, bench_catalog, spec, full_gdf, full
                     fn += c_fn
                     tn += c_tn
 
+                    for k, val in v.majority_counts(model_wet, fraction, domain_mask, area_km2).items():
+                        exposure_acc[k] += val
+
                     exposure_wet = model_domain & (depth > exposure_threshold_m) & not_water
                     people = population_per_pixel(population_path, depth.shape, out_transform, "EPSG:4326",
                                                   open_raster=partial(retry_transient_io, rasterio.open))[0]
@@ -134,6 +137,7 @@ def _score_one_rp(rp, slr, cfg, gfm_catalog, bench_catalog, spec, full_gdf, full
         "waterlevel_name": slr, "region": region,
         "HR": metrics["HR"], "FAR": metrics["FAR"], "CSI": metrics["CSI"], "bias": metrics["bias"],
         "model_wet_km2": model_wet_km2, "benchmark_wet_km2": benchmark_wet_km2,
+        **v.majority_columns(exposure_acc),
         **v.exposure_columns(exposure_acc),
     }
 
