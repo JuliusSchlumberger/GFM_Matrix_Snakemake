@@ -16,6 +16,7 @@ from scipy.spatial import cKDTree
 from sklearn.neighbors import BallTree
 
 from eikonal import solve_eikonal_dense
+from eikonal_one_pass import solve_eikonal_one_pass
 from event_volume import VolumeCap
 
 
@@ -73,6 +74,10 @@ STATIC_SEED_CHUNK = 1_000_000
 # kept where connected to the sea (bathtub_connected), a uniform attenuation along straight lines
 # from the seeds (straight_line), and the attenuation along the cheapest path (eikonal).
 FLOOD_MODELS = ("bathtub", "bathtub_connected", "straight_line", "eikonal")
+
+# Solvers of the eikonal model: the cell-centred fast marching in which dry cells stop the water
+# (eikonal_one_pass), or Fast Sweeping with the obstacle-coupling outer loop (eikonal, sweeps).
+EIKONAL_SOLVERS = ("one_pass", "sweeps")
 
 
 def require_lonlat(lonlat: np.ndarray, what: str) -> np.ndarray:
@@ -391,6 +396,7 @@ def flood_depth_dense(
     static_level: np.ndarray | None = None,
     volume_cap: VolumeCap | None = None,
     model: str = "eikonal",
+    eikonal_solver: str = "one_pass",
     attenuation_m_per_m: float | None = None,
     trace: SolveTrace | None = None,
     crs=None,
@@ -407,8 +413,12 @@ def flood_depth_dense(
     Forcing: either `boundaries` (wave-0: stations IDW-seeded onto
     `coastline_mask` over the k nearest, weights distance^-idw_power) or seed_rows/seed_cols/seed_values (hop>=1: absolute
     water levels from a neighbour's wet cells, bypassing coastline/IDW).
-    `sweep_budget` (non-coupling only): fixed sweep count instead of converging.
+    `eikonal_solver` (EIKONAL_SOLVERS): "one_pass" (`eikonal_one_pass.solve_eikonal_one_pass`)
+    stops the water at the first dry cell within the solve; the sweep settings (`sweep_budget`,
+    `obstacle_coupling`, `max_outer_iterations`, `max_rounds`, `outer_convergence_pct`,
+    `waterlevel_epsilon_m`) and `trace` apply to "sweeps" only.
 
+    "sweeps": `sweep_budget` (non-coupling only): fixed sweep count instead of converging.
     `obstacle_coupling` addresses the Fast Sweeping/cost-distance leak through
     friction-cheap high terrain (Kasmalkar et al. 2024 "Flow-Tub"): statically
     block cells above the max boundary water level (not ocean), then repeatedly
@@ -454,7 +464,12 @@ def flood_depth_dense(
     # No defaults for the config's idw_power / max_outer_iterations: required where used.
     if idw_power is None and (boundaries is not None or model in ("bathtub", "bathtub_connected")):
         raise ValueError("flood_depth_dense: station IDW and the bathtub models need idw_power")
-    if max_outer_iterations is None and obstacle_coupling and model == "eikonal":
+    if eikonal_solver not in EIKONAL_SOLVERS:
+        raise ValueError(f"flood_depth_dense: eikonal_solver {eikonal_solver!r} not in {EIKONAL_SOLVERS}")
+    sweeps = eikonal_solver == "sweeps"
+    if not sweeps and model == "eikonal" and (sweep_budget is not None or trace is not None):
+        raise ValueError("flood_depth_dense: sweep_budget and trace need eikonal_solver 'sweeps'")
+    if max_outer_iterations is None and obstacle_coupling and model == "eikonal" and sweeps:
         raise ValueError("flood_depth_dense: obstacle_coupling needs max_outer_iterations")
 
     mask = mask.astype(np.int8)
@@ -535,6 +550,10 @@ def flood_depth_dense(
 
     def solve(friction: np.ndarray) -> tuple[np.ndarray, dict]:
         friction = keep_seeds_local(friction)
+        if not sweeps:
+            level, n_wet = solve_eikonal_one_pass(friction, dem, coastline_rows, coastline_cols, initial,
+                                                  cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m)
+            return level, {"eikonal_solver": "one_pass", "n_wet_cells": n_wet}
         if not obstacle_coupling:
             if trace is not None:
                 trace.solve_started(0, depth_from)

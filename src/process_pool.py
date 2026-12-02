@@ -11,14 +11,45 @@ _blas_limits = None
 def available_cpus() -> int:
     """Return the number of cores this process may run on (under SLURM: the job's cores).
 
-    SLURM_CPUS_PER_TASK comes first: without CPU binding the affinity mask is the whole node.
+    GFM_CPUS (a share of the job, e.g. one of several tile loops in it) comes first, then
+    SLURM_CPUS_PER_TASK: without CPU binding the affinity mask is the whole node.
     """
+    if os.environ.get("GFM_CPUS"):
+        return int(os.environ["GFM_CPUS"])
     if os.environ.get("SLURM_CPUS_PER_TASK"):
         return int(os.environ["SLURM_CPUS_PER_TASK"])
     try:
         return len(os.sched_getaffinity(0))
     except AttributeError:  # no affinity API outside Linux
         return os.cpu_count() or 1
+
+
+def available_memory_bytes() -> int | None:
+    """Return the memory this process may use (under SLURM: the job's), None when unknown.
+
+    GFM_MEM_MB (a share of the job) first, then SLURM_MEM_PER_NODE (MB); else the free physical
+    memory (Linux), None elsewhere.
+    """
+    if os.environ.get("GFM_MEM_MB"):
+        return int(os.environ["GFM_MEM_MB"]) * 1024 * 1024
+    if os.environ.get("SLURM_MEM_PER_NODE"):
+        return int(os.environ["SLURM_MEM_PER_NODE"]) * 1024 * 1024
+    try:
+        return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, ValueError, OSError):  # no sysconf outside POSIX
+        return None
+
+
+def workers_for_memory(n_tasks: int, worker_bytes: int, reserved_bytes: int = 0, fill: float = 0.85) -> int:
+    """Return how many of `n_tasks` can run at once on the cores and in `fill` of the memory.
+
+    `worker_bytes` is one task's peak, `reserved_bytes` what the parent holds; at least 1.
+    """
+    workers = min(available_cpus(), n_tasks)
+    memory = available_memory_bytes()
+    if memory is not None:
+        workers = min(workers, int((fill * memory - reserved_bytes) // worker_bytes))
+    return max(1, workers)
 
 
 def _single_blas_thread() -> None:

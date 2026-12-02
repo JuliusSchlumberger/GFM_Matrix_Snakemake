@@ -6,7 +6,8 @@ A tile's group is calibration_split.split_group. Seeds, coastline and solver set
 production's (flood_model, config simulation.flooding); the forcing is the SFINCS run's, the
 volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
-The solves run in parallel, one per core of the job. Existing outputs are skipped.
+The solves run in parallel, one per core of the job as far as its memory allows (SOLVE_BYTES_PER_CELL).
+Existing outputs are skipped.
 
 Usage:
     python run_calibration_models.py --config <resolved_config.yml> --tile-id 1122
@@ -35,13 +36,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from event_volume import VolumeCap  # noqa: E402
 from flood_model import SolveTrace, apply_volume_cap, flood_depth_dense, idw_seed_values_at  # noqa: E402
 from flood_variants import VARIANTS, base_variant, max_rounds, run_key, variant_flooding  # noqa: E402
-from process_pool import available_cpus, process_pool  # noqa: E402
+from process_pool import process_pool, workers_for_memory  # noqa: E402
 from rasters import WATERDEPTH_NODATA_INT16, decode_waterlevel_cm, encode_waterdepth_cm, grid_spacing_m  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    FRICTION_SCALE_FACTORS, RETURN_PERIOD, RUNS_NAME, UNIFORM_RATES_M_PER_KM,
-    WATERLEVEL_NAME, run_path,
+    FRICTION_SCALE_FACTORS, INPUT_BYTES_PER_CELL, RETURN_PERIOD, RUNS_NAME, SOLVE_BYTES_PER_CELL,
+    UNIFORM_RATES_M_PER_KM, WATERLEVEL_NAME, run_path,
 )
 from calibration_split import split_group  # noqa: E402
 from gfm_config import read_root  # noqa: E402
@@ -247,8 +248,12 @@ def main() -> None:
             "crs": crs, "seed_rows": seed_rows, "seed_cols": seed_cols, "seed_values": seed_values,
             "cell_dx_m": cell_dx_m, "cell_dy_m": cell_dy_m, "flooding": flooding, "river_code": river_code,
             "sfincs_dir": sfincs_dir, "out_dir": out_dir}
-    # The solves are independent: one per core of the job, each writing its own rasters.
-    with process_pool(min(available_cpus(), len(solves)), initializer=_set_tile, initargs=(tile,)) as pool:
+    # The solves are independent: one per core of the job, as many as fit in its memory.
+    n_workers = workers_for_memory(len(solves), SOLVE_BYTES_PER_CELL * solver_dem.size,
+                                   INPUT_BYTES_PER_CELL * solver_dem.size)
+    print(f"tile {args.tile_id}: {len(solves)} solve(s) on {n_workers} worker(s), {solver_dem.size / 1e6:.1f} Mcells",
+          flush=True)
+    with process_pool(n_workers, initializer=_set_tile, initargs=(tile,)) as pool:
         futures = [pool.submit(_solve, *run, outputs) for run, outputs in solves.items()]
         for future in as_completed(futures):
             for key, record, n_flooded in future.result():
@@ -310,7 +315,9 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
         friction = np.full(t["dem"].shape, rate_m_per_m, dtype=np.float32)
     else:
         friction = t["base_friction"] * np.float32(v_flooding["friction_scale_factor"])
-    trace = LastRoundTrace(t["mask"], max_rounds(v_flooding), float(flooding["waterlevel_epsilon_m"]))
+    solver = flooding["eikonal_solver"]
+    trace = (LastRoundTrace(t["mask"], max_rounds(v_flooding), float(flooding["waterlevel_epsilon_m"]))
+             if spec["model"] == "eikonal" and solver == "sweeps" else None)
     t0 = time.monotonic()
     waterdepth, diagnostics = flood_depth_dense(
         t["dem"], t["mask"], friction, t["transform"],
@@ -322,9 +329,9 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
         outer_convergence_pct=float(oc["outer_convergence_pct"]),
         max_rounds=max_rounds(v_flooding),
         waterlevel_epsilon_m=float(flooding["waterlevel_epsilon_m"]),
-        model=spec["model"], attenuation_m_per_m=rate_m_per_m, trace=trace,
+        model=spec["model"], eikonal_solver=solver, attenuation_m_per_m=rate_m_per_m, trace=trace,
     )
-    if trace.per_outer:
+    if trace is not None and trace.per_outer:
         diagnostics["last_round_per_outer"] = trace.per_outer
     solve_s = time.monotonic() - t0
     records = []

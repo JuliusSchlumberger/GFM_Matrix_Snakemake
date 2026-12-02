@@ -256,6 +256,9 @@ def main() -> None:
     runs = {v: selection[v]["run_key"] for v in VARIANTS}
     caps = {v: int(flooding["max_rounds"][SOURCE[v]]) for v in VARIANTS}
     solver = pd.read_csv(root / (args.raster_base_dir_name or args.base_dir_name) / SOLVER_NAME)
+    if solver.loc[solver.run_key.isin(runs.values()), "max_inner_rounds"].isna().all():
+        print("The selected runs have no sweep rounds (eikonal_solver one_pass): no solver_convergence.png")
+        return
     effect_dir = root / args.effect_dir_name
     at_cap_path = effect_dir / ROUND_CAP_AT_CAP_NAME
     last_round = last_round_changes(solver, pd.read_csv(at_cap_path) if at_cap_path.exists() else None, runs)

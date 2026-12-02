@@ -42,7 +42,7 @@ DATA_ROOT = read_root(Path(__file__).resolve().parents[1] / "snakemake_workflow"
 BASE = DATA_ROOT / "calibration_roughness_SFINCS"
 LU_FSF = [6.0, 9.0, 12.0, 15.0, 18.0]
 UNIFORM_M_PER_KM = [0.1, 0.15, 0.2, 0.3, 0.45, 0.6]
-SOLVER = dict(ocean_code=1, river_code=3, obstacle_coupling=True, max_outer_iterations=4,
+SOLVER = dict(ocean_code=1, river_code=3, eikonal_solver="sweeps", obstacle_coupling=True, max_outer_iterations=4,
               outer_convergence_pct=0.01, max_rounds=40, waterlevel_epsilon_m=0.03)
 MAP_TILES_DOWNSAMPLE = 3
 

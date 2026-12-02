@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 import rasterio
 from rasterio.transform import from_origin
 
@@ -52,7 +53,8 @@ def test_last_round_change_is_recorded_only_for_solves_stopped_at_the_cap(tmp_pa
             tile["dem"][1 if c % 8 == 2 else 18, c:c + 5] = 0.5
         tile["dem"][18, :3] = 0.5
         tile["base_friction"] = tile["base_friction"] * rng.uniform(0.5, 1.5, tile["dem"].shape).astype(np.float32)
-        tile["flooding"] = {**tile["flooding"], "max_rounds": {"landcover": cap, "uniform": cap}}
+        tile["flooding"] = {**tile["flooding"], "eikonal_solver": "sweeps",
+                            "max_rounds": {"landcover": cap, "uniform": cap}}
         rcm._set_tile(tile)
         (_, record, _), = rcm._solve("eikonal_landcover", 0.35, ["eikonal_landcover"])
         solver = record["solver"]
@@ -67,11 +69,15 @@ def test_last_round_change_is_recorded_only_for_solves_stopped_at_the_cap(tmp_pa
             assert max(c["n_cells"] for c in solver["last_round_per_outer"] if c) > 0
 
 
-def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path) -> None:
+@pytest.mark.parametrize("solver", ["one_pass", "sweeps"])
+def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path, solver) -> None:
     seq, par = tmp_path / "seq", tmp_path / "par"
-    rcm._set_tile(_tile(seq))
+    tile_seq, tile_par = _tile(seq), _tile(par)
+    for tile in (tile_seq, tile_par):
+        tile["flooding"] = {**tile["flooding"], "eikonal_solver": solver}
+    rcm._set_tile(tile_seq)
     seq_records = {key: rec for run in RUNS for key, rec, _ in rcm._solve(*run, [run[0]])}
-    with process_pool(2, initializer=rcm._set_tile, initargs=(_tile(par),)) as pool:
+    with process_pool(2, initializer=rcm._set_tile, initargs=(tile_par,)) as pool:
         par_records = {key: rec for f in [pool.submit(rcm._solve, *run, [run[0]]) for run in RUNS]
                        for key, rec, _ in f.result()}
     a, b = _depths(seq), _depths(par)
@@ -81,4 +87,7 @@ def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path) -> None:
     assert any((d > 0).any() for d in a.values())  # something floods
     eik = seq_records[rcm.run_key("eikonal_landcover", 0.35)]
     assert eik["solver"] == par_records[rcm.run_key("eikonal_landcover", 0.35)]["solver"]
-    assert len(eik["solver"]["inner_rounds_per_outer"]) == eik["solver"]["outer_iterations_used"]
+    if solver == "sweeps":
+        assert len(eik["solver"]["inner_rounds_per_outer"]) == eik["solver"]["outer_iterations_used"]
+    else:
+        assert eik["solver"]["eikonal_solver"] == "one_pass" and eik["solve_s"] >= 0

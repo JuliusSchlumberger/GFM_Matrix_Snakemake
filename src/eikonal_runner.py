@@ -59,7 +59,8 @@ def flooding_solve_settings(flooding_config: dict[str, Any]) -> dict[str, Any]:
         "waterlevel_epsilon_m": flooding_config["waterlevel_epsilon_m"],
         "friction_scale_factor": flooding_config["friction_scale_factor"],
         "volume_cap_config": flooding_config["volume_cap"],
-        "model": flooding_config["model"], "friction_source": flooding_config["friction_source"],
+        "model": flooding_config["model"], "eikonal_solver": flooding_config["eikonal_solver"],
+        "friction_source": flooding_config["friction_source"],
         "uniform_attenuation_m_per_km": flooding_config["uniform_attenuation_m_per_km"],
     }
 
@@ -119,6 +120,7 @@ def solve_tile(
     return_period: int | None = None,
     hydrograph_path: str | Path | None = None,
     model: str = "eikonal",
+    eikonal_solver: str = "one_pass",
     friction_source: str = "landcover",
     uniform_attenuation_m_per_km: float | None = None,
     trace: SolveTrace | None = None,
@@ -137,7 +139,7 @@ def solve_tile(
     with `enabled` switches on correction C (not "bathtub"), which needs `hydrograph_path`
     (`boundaries.storm_tide_hydrograph_path`); `return_period` (years) picks its hydrograph when
     the file holds one per RP.
-    `model` is a `flood_model.FLOOD_MODELS` entry. `friction_source` "uniform" replaces the
+    `model` is a `flood_model.FLOOD_MODELS` entry, `eikonal_solver` an `EIKONAL_SOLVERS` one. `friction_source` "uniform" replaces the
     land-cover rate by `uniform_attenuation_m_per_km` everywhere (also the straight_line rate).
     """
     if friction_source not in FRICTION_SOURCES:
@@ -189,6 +191,7 @@ def solve_tile(
         static_level=static_level,
         volume_cap=volume_cap,
         model=model,
+        eikonal_solver=eikonal_solver,
         attenuation_m_per_m=uniform_m_per_m,
         trace=trace,
         crs=crs,

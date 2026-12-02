@@ -241,6 +241,12 @@ simulation: # Used by: preprocessing rules
     # src/flood_variants.py names the compared combinations of model, friction source and
     # volume cap.
     model: "eikonal"
+    # Solver of the eikonal model (flood_model.EIKONAL_SOLVERS). one_pass: cell-centred fast
+    # marching in which water stops at the first dry cell (src/eikonal_one_pass.py); max_rounds,
+    # waterlevel_epsilon_m and obstacle_coupling are unused. sweeps: Fast Sweeping with the
+    # obstacle-coupling outer loop. 24 SFINCS calibration tiles at the selected parameters: pooled
+    # CSI within +-0.008 of sweeps (paired bootstrap 90 % intervals include zero), 0-3 % less area.
+    eikonal_solver: "one_pass"
     # Attenuation rate of the eikonal: landcover (friction.tif x friction_scale_factor) or uniform.
     friction_source: "landcover"
     # Uniform attenuation (m/km) for friction_source uniform and model straight_line. SFINCS-calibrated

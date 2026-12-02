@@ -25,6 +25,11 @@ POOLED_ROUND_CAP_EFFECT_NAME = "pooled_round_cap_effect.csv"
 ROUND_CAP_AT_CAP_NAME = "round_cap_at_cap.csv"  # solver table of the solves repeated at the calibration's cap
 AT_CAP_DIR_NAME = "outputs_at_cap"  # per tile: the runs repeated at the calibration's cap
 # per tile, beside calibration_result.json: "<run key>__<area|pop>" -> flood_agreement.depth_diff_hists
+# Peak bytes per subgrid cell of one eikonal solve + volume cap in a worker (inputs included), and
+# of the parent's inputs: one-pass solves measured 71-80 and ~15 B/cell (tiles of 20 and 66 Mcells);
+# scoring a tile (compute_calibration_result) peaks at ~55 B/cell.
+SOLVE_BYTES_PER_CELL = 100
+INPUT_BYTES_PER_CELL = 20
 DEPTH_ACCURACY_NAME = "calibration_depth_accuracy.npz"
 # per tile: "<run key>__<area|pop>" -> flood_agreement.depth_given_model_hists
 DEPTH_GIVEN_MODEL_NAME = "calibration_depth_given_model.npz"

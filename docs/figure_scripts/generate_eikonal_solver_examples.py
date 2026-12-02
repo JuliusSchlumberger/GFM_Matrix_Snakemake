@@ -297,7 +297,7 @@ def make_figure_3() -> None:
         wd, diag = flood_depth_dense(
             dem, mask, friction, transform,
             seed_rows=coastline_rows, seed_cols=coastline_cols, seed_values=seed_values,
-            cell_dx_m=1.0, cell_dy_m=1.0, obstacle_coupling=coupling, max_rounds=40, max_outer_iterations=3,
+            cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps", obstacle_coupling=coupling, max_rounds=40, max_outer_iterations=3,
             waterlevel_epsilon_m=0.03,
         )
         results[coupling] = (wd, diag)

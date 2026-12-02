@@ -104,7 +104,8 @@ def run_tile_sweep_trace(config: dict, tile_id: int, overrides: dict, epsilon: f
     trace = SweepTrace(tile_id)
     try:
         solve_wave0_tile(config, tile_id, RETURN_PERIOD, WATERLEVEL_NAME, _REPO_ROOT, trace=trace,
-                         obstacle_coupling=False, max_rounds=MAX_ROUNDS_CEILING, waterlevel_epsilon_m=epsilon,
+                         eikonal_solver="sweeps", obstacle_coupling=False, max_rounds=MAX_ROUNDS_CEILING,
+                         waterlevel_epsilon_m=epsilon,
                          **overrides)
     except DryTile:
         return trace.rows, False, False

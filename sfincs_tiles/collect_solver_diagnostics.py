@@ -68,6 +68,8 @@ def solver_rows(tile_id: str, runs: dict) -> list[dict]:
         rows.append({
             "tile_id": tile_id, "run_key": key, "variant": run["variant"],
             "parameter": run.get("parameter"),
+            "eikonal_solver": s.get("eikonal_solver", "sweeps" if rounds is not None else None),
+            "n_wet_cells": s.get("n_wet_cells"),
             "outer_iterations_used": s.get("outer_iterations_used"),
             "outer_converged": s.get("outer_converged"),
             "inner_rounds_per_outer": _join(rounds),

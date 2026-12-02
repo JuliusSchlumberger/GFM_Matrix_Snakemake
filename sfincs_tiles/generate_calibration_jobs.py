@@ -10,12 +10,18 @@ analysis (variant_selection.json, figures) as two jobs.
 post: the post jobs alone (--no-dedup: reuse the existing dedup results; --rescore:
 rewrite the raw calibration results from the rasters first).
 rerun: resets a finished calibration's tiles in place (`--part models`: the flood-model
-runs; `--part sfincs`: forcing, SFINCS model build and run, then the flood-model runs) and writes stage 2.
+runs; `--part eikonal`: only the eikonal runs, their rasters and the tile scores deleted;
+`--part sfincs`: forcing, SFINCS model build and run, then the flood-model runs) and writes stage 2.
+`--archive SUFFIX` first copies the result tables of the base and dedup dirs to <dir>_SUFFIX and
+moves their figure folders likewise. `--max-lanes N` (model-only reruns) runs up to N tiles of a job
+at once, each on an equal share of its cores and memory, as many as a tile's subgrid fits
+(calibration_paths.SOLVE_BYTES_PER_CELL); larger tiles run with fewer lanes after them.
 
 Usage (normally through hpc/gfm_hpc.py sfincs ...):
     python generate_calibration_jobs.py stage1 [--submit]
     python generate_calibration_jobs.py stage2 --submit   # what the bridge job runs
     python generate_calibration_jobs.py rerun --part models [--reset-runs] [--dry-run] [--submit]
+    python generate_calibration_jobs.py rerun --part eikonal --archive sweeps --n-jobs 4 --max-lanes 4 --submit
 
 Job resources: the sfincs_* profiles of config_hpc.yml (--profile-set to override).
 """
@@ -25,6 +31,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -32,7 +40,11 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "src"))
-from gfm_config import read_root  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, INPUT_BYTES_PER_CELL, RETURN_PERIOD, RUNS_NAME,
+    SOLVE_BYTES_PER_CELL, WATERLEVEL_NAME,
+)
+from gfm_config import read_figures_root, read_root  # noqa: E402
 
 # Eikonal solves per tile, in units of the 10 solves of eikonal_min_per_mcell
 # (run_calibration_models.calibration_runs; capped twins and bathtubs ~free).
@@ -42,6 +54,13 @@ TILE_MARKERS = ("calibration_run.done", "calibration_run.failed", "calibration_r
 FALLBACK_MCELLS = 2.0  # tile without a pre-flight record
 POST_SHARDS = 4  # post jobs sharing the tile drivers and the dedup (I/O-bound: one node each)
 DEFAULT_CONFIG = _HERE.parent / "snakemake_workflow" / "config" / "config.yml"
+TILE_RESULTS = ("calibration_result.json", DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME)
+ARCHIVED_SUFFIXES = (".csv", ".json", ".yml", ".txt")  # result tables and settings of a base dir
+MEMORY_FILL = 0.85  # share of a job's memory its tile loops may plan with
+# Model-only rerun with the one-pass solver, per tile on its share of the job: scoring every run
+# (~5 min, compute_calibration_result) + the eikonal runs (~0.1 min per Mcell of subgrid x RUN_LOAD).
+EIKONAL_RERUN_OVERHEAD_MIN = 5.0
+EIKONAL_RERUN_MIN_PER_MCELL = 0.1
 
 
 def _hpc_view(config: str | Path, profile_sets: list[str] | None) -> dict:
@@ -176,26 +195,75 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, dedup_dir_name:
     return [*shards, raw, deduped]
 
 
+def _memory_bytes(spec: str) -> int:
+    """Return the bytes of a SLURM --mem value ("30G", "30000M", "30000" = MB)."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]?)B?", str(spec).strip().upper())
+    if not m:
+        raise ValueError(f"cannot read the memory {spec!r} (expected e.g. 30G)")
+    return int(float(m.group(1)) * 1024 ** "KMGT".index(m.group(2) or "M") * 1024)
+
+
+def subgrid_cells(tile_dir: Path) -> int | None:
+    """Return the cells of a tile's SFINCS subgrid (the eikonal runs' grid), None before the build."""
+    import rasterio
+
+    path = tile_dir / "sfincs_model" / "subgrid" / "dep_subgrid.tif"
+    if not path.exists():
+        return None
+    with rasterio.open(path) as src:
+        return src.width * src.height
+
+
+def lane_count(n_cells: int | None, cpus: int, memory_bytes: int, max_lanes: int) -> int:
+    """Return how many tiles of `n_cells` a job of `cpus` and `memory_bytes` runs at once (1..max_lanes).
+
+    Each of L lanes gets cpus/L cores and memory/L; a lane must hold one solve and the inputs.
+    """
+    if n_cells is None:
+        return 1
+    need = (SOLVE_BYTES_PER_CELL + INPUT_BYTES_PER_CELL) * n_cells
+    fitting = [n for n in range(min(max_lanes, cpus), 1, -1)
+               if cpus % n == 0 and need <= MEMORY_FILL * memory_bytes / n]
+    return fitting[0] if fitting else 1
+
+
+def _tile_loop(tiles_file: str, run: str, share: str = "") -> list[str]:
+    return ["while read -r TILE; do", '  [ -n "$TILE" ] || continue', f'  {share}{run} "$TILE" </dev/null',
+            f"done < {tiles_file}"]
+
+
 def cmd_stage2(args) -> str | None:
     """Write the stage-2 jobs for unfinished tiles (+ post job); return the submit script's Linux path.
 
     Per-tile minutes = overhead_min + active Mcells (pre-flight) x
     (sfincs_min_per_mcell + eikonal_min_per_mcell x RUN_LOAD). None when every tile is done.
+    With max_lanes > 1 the Mcells are the subgrid's, and a tile run in L lanes costs its job 1/L of
+    its minutes; each job runs its tiles grouped by lane count, the most lanes first.
     """
     from hpc_common import lpt_pack
 
     linux_config = _hpc_view(args.config, args.profile_set)
     base = read_root(Path(args.config)) / args.base_dir_name
     ids = [t.strip() for t in (base / "tile_ids.txt").read_text().split() if t.strip()]
-    est, n_done = {}, 0
+    from hpc_common import resolve_profile
+
+    profile = resolve_profile(linux_config["hpc"], "sfincs_tile")
+    cpus, memory = int(profile["cpus_per_task"]), _memory_bytes(profile["mem"])
+    max_lanes = getattr(args, "max_lanes", 1)
+    est, lanes, n_done = {}, {}, 0
     for tid in ids:
         if (base / tid / "outputs" / DONE_MARKER).exists():
             n_done += 1
             continue
+        cells = subgrid_cells(base / tid) if max_lanes > 1 else None
         pf = base / "boundary_lines" / "preflight" / f"{tid}.json"
-        mcells = json.loads(pf.read_text()).get("n_active", 0) / 1e6 if pf.exists() else FALLBACK_MCELLS
+        if cells is not None:
+            mcells = cells / 1e6
+        else:
+            mcells = json.loads(pf.read_text()).get("n_active", 0) / 1e6 if pf.exists() else FALLBACK_MCELLS
         est[tid] = args.overhead_min + mcells * (args.sfincs_min_per_mcell
                                                  + args.eikonal_min_per_mcell * RUN_LOAD)
+        lanes[tid] = lane_count(cells, cpus, memory, max_lanes)
     if not est:
         print(f"Nothing to do: {n_done} tile(s) already done.")
         return None
@@ -209,29 +277,46 @@ def cmd_stage2(args) -> str | None:
     exports = {"GFM_DATA_ROOT": linux_config["paths"]["root"], "GFM_CODE_ROOT": linux_config["paths"]["code_root"],
                "CONTAINER_CMD": hpc["container"]["cmd"], "SFINCS_IMAGE": hpc["container"]["sfincs_image"],
                "SFINCS_TIMEOUT_S": hpc["sfincs_timeout_s"]}
+    run = (f"BASE_DIR_NAME={args.base_dir_name} SFINCS_BOUNDARY_MODE={args.boundary_mode} "
+           f'bash {linux_config["paths"]["code_root"]}/sfincs_tiles/run_final_tile.sh')
+    cost = {t: est[t] / lanes[t] for t in est}
     loads = []
-    for j, tids in enumerate(lpt_pack(est, min(args.n_jobs, len(est)))):
-        load = sum(est[t] for t in tids)
+    for j, tids in enumerate(lpt_pack(cost, min(args.n_jobs, len(est)))):
+        load = sum(cost[t] for t in tids)
         loads.append(load)
-        (chain.local_dir / f"tiles_{j:03d}.txt").write_text("\n".join(tids) + "\n", newline="\n")
         hours = max(1, math.ceil(load * args.time_margin / 60.0))
+        body = [f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1',
+                f"# {len(tids)} tile(s), estimated {load / 60:.1f} h (generate_calibration_jobs.py stage2)"]
         # No -e: a failing tile must not end the loop (run_final_tile.sh records it and exits 0).
-        chain.add(f"cal_final_{j:03d}", "sfincs_tile", [
-            f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1',
-            f"# {len(tids)} tile(s), estimated {load / 60:.1f} h (generate_calibration_jobs.py stage2)",
-            "while read -r TILE; do",
-            '  [ -n "$TILE" ] || continue',
-            f"  BASE_DIR_NAME={args.base_dir_name} SFINCS_BOUNDARY_MODE={args.boundary_mode} "
-            f'bash {linux_config["paths"]["code_root"]}/sfincs_tiles/run_final_tile.sh "$TILE" </dev/null',
-            f"done < {lout}/tiles_{j:03d}.txt",
-        ], filename=f"final_{j:03d}.sbatch", resources={"time": _slurm_hours(hours)}, errexit=False,
-            env="sfincs", exports=exports)
+        if max_lanes == 1:
+            (chain.local_dir / f"tiles_{j:03d}.txt").write_text("\n".join(tids) + "\n", newline="\n")
+            body += _tile_loop(f"{lout}/tiles_{j:03d}.txt", run)
+        for n in sorted({lanes[t] for t in tids}, reverse=True) if max_lanes > 1 else []:
+            group = {t: est[t] for t in tids if lanes[t] == n}
+            share = f"GFM_CPUS={cpus // n} GFM_MEM_MB={memory // n // 2 ** 20} SFINCS_THREADS={cpus // n} "
+            body.append(f"# {len(group)} tile(s), {n} at once on {cpus // n} core(s) and "
+                        f"{memory / n / 2 ** 30:.1f} GB each")
+            for k, lane in enumerate(lpt_pack(group, min(n, len(group)))):
+                name = f"tiles_{j:03d}_x{n}_{k}.txt"
+                (chain.local_dir / name).write_text("\n".join(lane) + "\n", newline="\n")
+                if n == 1:
+                    body += _tile_loop(f"{lout}/{name}", run)
+                    continue
+                body += ["(", *("  " + line for line in _tile_loop(f"{lout}/{name}", run, share)),
+                         f") > {lout}/logs/final_{j:03d}_x{n}_{k}_${{SLURM_JOB_ID}}.out 2>&1 &"]
+            if n > 1:
+                body.append("wait")
+        chain.add(f"cal_final_{j:03d}", "sfincs_tile", body, filename=f"final_{j:03d}.sbatch",
+                  resources={"time": _slurm_hours(hours)}, errexit=False, env="sfincs", exports=exports)
     if args.post:
         _add_post_job(chain, linux_config, args.base_dir_name, args.dedup_dir_name, chain.names(),
                       n_shards=args.post_shards)
     submit = chain.write_submit("submit_all.sh")
     loads.sort()
     print(f"{len(est)} tile(s) to run ({n_done} already done) over {len(loads)} job(s)")
+    if max_lanes > 1:
+        print("tiles per lane count: " + ", ".join(f"{n} at once: {sum(v == n for v in lanes.values())}"
+                                                    for n in sorted(set(lanes.values()), reverse=True)))
     print(f"estimated hours per job: {loads[0] / 60:.1f}-{loads[-1] / 60:.1f} (x{args.time_margin:g} margin for "
           f"--time; total {sum(loads) / 60:.0f} h)")
     if args.submit:
@@ -256,8 +341,10 @@ def cmd_post(args) -> str:
 def reset_tiles(base: Path, part: str, reset_runs: bool, dry_run: bool) -> dict[str, int]:
     """Delete the per-tile markers that make run_final_tile.sh skip a tile; return counts.
 
-    `part` models: the tile markers. `part` sfincs: the tile markers and sfincs_model/sfincs.inp
-    (forcing and model are rebuilt). With `reset_runs` also every flood-model raster and result.
+    `part` models: the tile markers. `part` eikonal: the tile markers, the eikonal rasters, their
+    model_runs.json entries and the tile's scores (a tile failing its rerun then has no result).
+    `part` sfincs: the tile markers and sfincs_model/sfincs.inp (forcing and model are rebuilt).
+    With `reset_runs` also every flood-model raster and result.
     Listed tiles without a directory are counted, not created.
     """
     counts = {"tiles": 0, "missing": 0, "rasters": 0}
@@ -267,10 +354,18 @@ def reset_tiles(base: Path, part: str, reset_runs: bool, dry_run: bool) -> dict[
             continue
         out = base / t / "outputs"
         counts["tiles"] += 1
-        doomed = []
         doomed = [out / m for m in TILE_MARKERS]
         if part == "sfincs":
             doomed.append(base / t / "sfincs_model" / "sfincs.inp")
+        if part == "eikonal" and out.is_dir():
+            rasters = sorted(out.glob(f"eikonal_*_waterdepth_{RETURN_PERIOD}_{WATERLEVEL_NAME}.tif"))
+            counts["rasters"] += len(rasters)
+            doomed += rasters + [out / f for f in TILE_RESULTS]
+            runs_path = out / RUNS_NAME
+            if runs_path.exists() and not dry_run:
+                runs = json.loads(runs_path.read_text())
+                runs_path.write_text(json.dumps({k: r for k, r in runs.items()
+                                                 if not r["variant"].startswith("eikonal")}, indent=1))
         if reset_runs and out.is_dir():
             rasters = sorted(out.glob("*_waterdepth_RP100_SLR_0*.tif"))
             counts["rasters"] += len(rasters)
@@ -282,19 +377,48 @@ def reset_tiles(base: Path, part: str, reset_runs: bool, dry_run: bool) -> dict[
     return counts
 
 
+def archive_results(config_path: Path, names: list[str], suffix: str, dry_run: bool) -> list[str]:
+    """Copy each base dir's result tables to <name>_<suffix>, move its figures likewise; return what.
+
+    Refuses, before touching anything, when a target exists.
+    """
+    root, figures = read_root(config_path), read_figures_root(config_path) / "sfincs_runs"
+    moves = [(root / n, root / f"{n}_{suffix}", figures / n, figures / f"{n}_{suffix}") for n in names]
+    taken = [str(p) for _, dst, _, fig_dst in moves for p in (dst, fig_dst) if p.exists()]
+    if taken:
+        raise SystemExit(f"archive target(s) exist: {', '.join(taken)} - pick another --archive suffix")
+    done = []
+    for src, dst, fig_src, fig_dst in moves:
+        files = sorted(p for p in src.iterdir() if p.is_file() and p.suffix in ARCHIVED_SUFFIXES) if src.is_dir() else []
+        done.append(f"{len(files)} file(s) of {src} -> {dst}")
+        if fig_src.is_dir():
+            done.append(f"{fig_src} -> {fig_dst}")
+        if dry_run:
+            continue
+        dst.mkdir(parents=True)
+        for f in files:
+            shutil.copy2(f, dst / f.name)
+        if fig_src.is_dir():
+            shutil.move(str(fig_src), str(fig_dst))
+    return done
+
+
 def cmd_rerun(args) -> str | None:
     """Rerun part of a finished calibration in place: reset tiles, then write (and submit) stage 2.
 
     The rerun takes its settings (solver caps, rates) from `--config` as it stands now: it rewrites
     the calibration's resolved_config.yml. Guards: tile_ids.txt exists; the checkout has the code
-    the part needs. `--dry-run` only
-    reports what would be reset.
+    the part needs.
+    `--archive` keeps the base and dedup dirs' results first; `--dry-run` only reports what
+    would be archived and reset.
     """
     root = read_root(Path(args.config))
     base = root / args.base_dir_name
     if not (base / "tile_ids.txt").exists():
         raise SystemExit(f"no {base / 'tile_ids.txt'}")
-    if args.part == "models":
+    if args.part == "eikonal" and not (_HERE.parent / "src" / "eikonal_one_pass.py").exists():
+        raise SystemExit("src/eikonal_one_pass.py missing - sync the code first")
+    if args.part in ("models", "eikonal"):
         if "def calibration_runs" not in (_HERE / "run_calibration_models.py").read_text(encoding="utf-8"):
             raise SystemExit(f"{_HERE / 'run_calibration_models.py'} has no calibration_runs - sync the code first")
     else:
@@ -303,11 +427,15 @@ def cmd_rerun(args) -> str | None:
         if "--coast-offset-cells" not in (_HERE / "run_final_tile.sh").read_text(encoding="utf-8"):
             raise SystemExit(f"{_HERE / 'run_final_tile.sh'} has no coast boundary - sync the code first")
 
+    if args.archive:
+        for line in archive_results(Path(args.config), [args.base_dir_name, args.dedup_dir_name], args.archive,
+                                    args.dry_run):
+            print(("dry run: would archive " if args.dry_run else "archived ") + line)
     counts = reset_tiles(base, args.part, args.reset_runs, args.dry_run)
     if not args.dry_run:
         _write_resolved_config(Path(args.config), base, args.profile_set)
     what = f"{counts['tiles']} tile(s)"
-    if args.reset_runs:
+    if args.reset_runs or args.part == "eikonal":
         what += f", {counts['rasters']} model raster(s)"
     if args.dry_run:
         print(f"dry run: would reset {what} ({counts['missing']} listed without a tile directory)")
@@ -323,6 +451,9 @@ def cmd_rerun(args) -> str | None:
     if args.part == "models":
         # SFINCS outputs exist, so run_final_tile.sh skips SFINCS: estimate only the model runs.
         stage2.sfincs_min_per_mcell, stage2.overhead_min = 0.0, 5.0
+    elif args.part == "eikonal":
+        stage2.sfincs_min_per_mcell = 0.0
+        stage2.overhead_min, stage2.eikonal_min_per_mcell = EIKONAL_RERUN_OVERHEAD_MIN, EIKONAL_RERUN_MIN_PER_MCELL
     elif not args.reset_runs:
         # Eikonal rasters exist, so the sweep is skipped: its time estimate is ~0.
         stage2.eikonal_min_per_mcell = 1.0
@@ -366,13 +497,19 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
     parser.add_argument("--eikonal-min-per-mcell", type=float, default=10.0,
                         help="10 eikonal solves, per million active SFINCS cells (rough); scaled by RUN_LOAD")
     parser.add_argument("--time-margin", type=float, default=1.5)
+    parser.add_argument("--max-lanes", type=int, default=1,
+                        help="tiles a job runs at once, each on cores/N and memory/N, as far as the tile's subgrid "
+                             "fits (model-only reruns: SFINCS would get cores/N too)")
     parser.add_argument("--no-post", dest="post", action="store_false",
                         help="no post job (variant selection, dedup, analyses) after the jobs")
     if command == "rerun":
-        parser.add_argument("--part", choices=["models", "sfincs"], required=True)
+        parser.add_argument("--part", choices=["models", "eikonal", "sfincs"], required=True)
         parser.add_argument("--reset-runs", action="store_true",
                             help="also delete every flood-model raster and result")
-        parser.add_argument("--dry-run", action="store_true", help="only report what would be reset")
+        parser.add_argument("--archive", default=None, metavar="SUFFIX",
+                            help="first copy the base and dedup dirs' result tables to <dir>_SUFFIX and move "
+                                 "their figure folders likewise")
+        parser.add_argument("--dry-run", action="store_true", help="only report what would be archived and reset")
 
 
 def run(command: str, args: argparse.Namespace) -> str | None:

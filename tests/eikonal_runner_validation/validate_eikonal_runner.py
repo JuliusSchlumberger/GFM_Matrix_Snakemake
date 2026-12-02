@@ -66,7 +66,7 @@ def test_run_eikonal_python_end_to_end_on_synthetic_tile() -> None:
         )
 
         assert output_path.exists(), "run_eikonal_python did not write an output raster"
-        assert diagnostics["obstacle_coupling"] is False
+        assert diagnostics["eikonal_solver"] == "one_pass"
 
         with rasterio.open(output_path) as src:
             encoded = src.read(1)

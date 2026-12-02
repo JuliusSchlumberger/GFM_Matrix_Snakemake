@@ -160,6 +160,84 @@ def test_rerun_models_reset_runs(tmp_path, submitted) -> None:
     assert list(fx.jobs(base / "hpc_jobs_stage2" / "submit_all.sh")) == ["cal_final_000", "cal_final_001"]
 
 
+def _sweep_results(cfg: Path, base: Path) -> Path:
+    """Give the site's tiles eikonal and bathtub runs, and the base dir tables and figures."""
+    import json
+
+    for t in ("1", "2", "3"):
+        out = base / t / "outputs"
+        for f in ("eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif", "calibration_depth_accuracy.npz"):
+            (out / f).write_text("x")
+        (out / "model_runs.json").write_text(json.dumps({
+            "bathtub": {"variant": "bathtub"}, "eikonal_landcover_fsf0.25": {"variant": "eikonal_landcover"}}))
+    (base / "variant_runs_per_tile.csv").write_text("sweeps")
+    figures = sfincs.read_figures_root(cfg) / "sfincs_runs" / base.name
+    figures.mkdir(parents=True)
+    (figures / "solver_convergence.png").write_text("x")
+    return figures
+
+
+def test_rerun_eikonal_archives_the_results_then_resets_only_the_eikonal_runs(tmp_path, submitted) -> None:
+    import json
+
+    cfg, base = _rerun_site(tmp_path)
+    figures = _sweep_results(cfg, base)
+    sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="sweeps", no_post=True))
+    kept = base.parent / f"{base.name}_sweeps"
+    assert (kept / "variant_runs_per_tile.csv").read_text() == "sweeps"
+    assert (kept / "tile_ids.txt").exists() and (base / "variant_runs_per_tile.csv").exists()
+    assert not figures.exists()
+    assert (figures.parent / f"{base.name}_sweeps" / "solver_convergence.png").exists()
+    out = base / "1" / "outputs"
+    assert (out / "bathtub_waterdepth_RP100_SLR_0.tif").exists()
+    assert not (out / "eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif").exists()
+    assert not (out / "calibration_result.json").exists() and not (out / "calibration_depth_accuracy.npz").exists()
+    assert json.loads((out / "model_runs.json").read_text()) == {"bathtub": {"variant": "bathtub"}}
+    with pytest.raises(SystemExit, match="archive target"):
+        sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="sweeps", no_post=True))
+
+
+def test_rerun_eikonal_dry_run_touches_nothing(tmp_path, submitted, capsys) -> None:
+    cfg, base = _rerun_site(tmp_path)
+    figures = _sweep_results(cfg, base)
+    sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="sweeps", dry_run=True))
+    assert "would reset 3 tile(s), 3 model raster(s)" in capsys.readouterr().out
+    assert figures.exists() and not (base.parent / f"{base.name}_sweeps").exists()
+    assert (base / "1" / "outputs" / "eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif").exists()
+
+
+def test_lane_count_gives_each_tile_the_most_lanes_its_memory_allows() -> None:
+    assert sfincs._memory_bytes("30G") == 30 * 2 ** 30
+    assert sfincs._memory_bytes("30000M") == sfincs._memory_bytes("30000") == 30000 * 2 ** 20
+    gib30 = 30 * 2 ** 30
+    assert sfincs.lane_count(40_000_000, 4, gib30, 4) == 4
+    assert sfincs.lane_count(66_000_000, 4, gib30, 4) == 2
+    assert sfincs.lane_count(150_000_000, 4, gib30, 4) == 1
+    assert sfincs.lane_count(40_000_000, 4, gib30, 2) == 2
+    assert sfincs.lane_count(None, 4, gib30, 4) == 1
+
+
+def test_rerun_with_lanes_runs_small_tiles_side_by_side(tmp_path, submitted, monkeypatch) -> None:
+    cfg, base = _rerun_site(tmp_path)
+    _sweep_results(cfg, base)
+    cells = {"1": 40_000_000, "2": 66_000_000, "3": 20_000_000}
+    monkeypatch.setattr(sfincs, "subgrid_cells", lambda tile_dir: cells.get(tile_dir.name))
+    import hpc_common as hc
+
+    profile = hc.resolve_profile
+    monkeypatch.setattr(hc, "resolve_profile",
+                        lambda hpc, name, *a: {**profile(hpc, name, *a), "cpus_per_task": 4, "mem": "30G"})
+    sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", no_post=True, n_jobs=1, max_lanes=4))
+    jobs = base / "hpc_jobs_stage2"
+    body = (jobs / "final_000.sbatch").read_text()
+    assert "GFM_CPUS=1 GFM_MEM_MB=7680 SFINCS_THREADS=1" in body and "GFM_CPUS=2 GFM_MEM_MB=15360" in body
+    assert body.count("wait") == 2 and body.index("GFM_CPUS=1") < body.index("GFM_CPUS=2")
+    lanes = sorted(p.name for p in jobs.glob("tiles_000_x*.txt"))
+    # tile 9 has no subgrid yet: alone, after the others
+    assert lanes == ["tiles_000_x1_0.txt", "tiles_000_x2_0.txt", "tiles_000_x4_0.txt", "tiles_000_x4_1.txt"]
+    assert (jobs / "tiles_000_x2_0.txt").read_text().split() == ["2"]
+
+
 def test_rerun_takes_the_current_solver_settings(tmp_path, submitted) -> None:
     cfg, base = _rerun_site(tmp_path)
     stale = yaml.safe_load((base / "resolved_config.yml").read_text())

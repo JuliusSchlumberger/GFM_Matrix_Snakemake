@@ -158,7 +158,7 @@ def test_solve_trace_sees_every_sweep_and_outer_iteration_without_changing_the_r
 
     dem, mask, rows, cols = _strip_tile()
     kw = dict(seed_rows=rows, seed_cols=cols, seed_values=np.full(len(rows), 2.0), **CELLS,
-              obstacle_coupling=True, max_outer_iterations=3, max_rounds=40)
+              eikonal_solver="sweeps", obstacle_coupling=True, max_outer_iterations=3, max_rounds=40)
     plain, _ = flood_depth_dense(dem, mask, np.full_like(dem, 0.01 / 30.0), TRANSFORM, **kw)
     rec = Recorder()
     traced, _ = flood_depth_dense(dem, mask, np.full_like(dem, 0.01 / 30.0), TRANSFORM, trace=rec, **kw)

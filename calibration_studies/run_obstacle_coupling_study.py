@@ -118,7 +118,8 @@ class BaselineTrace(SolveTrace):
 def run_tile_trace(config: dict, tile_id: int, overrides: dict, max_outer: int, inner_max_rounds: int,
                    epsilon: float, outer_convergence_pct: float) -> list[dict]:
     """Trace the uncoupled baseline and each outer iteration; one row per solve."""
-    settings = {"max_rounds": inner_max_rounds, "waterlevel_epsilon_m": epsilon, **overrides}
+    settings = {"eikonal_solver": "sweeps", "max_rounds": inner_max_rounds, "waterlevel_epsilon_m": epsilon,
+                **overrides}
     base = BaselineTrace()
     t0 = time.perf_counter()
     depth0, _ = solve_wave0_tile(config, tile_id, RETURN_PERIOD, WATERLEVEL_NAME, _REPO_ROOT, trace=base,
