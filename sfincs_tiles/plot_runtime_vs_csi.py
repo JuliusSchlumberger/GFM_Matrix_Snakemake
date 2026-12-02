@@ -1,4 +1,4 @@
-"""Plot each variant's selected run and SFINCS as mean core-seconds per tile against pooled CSI.
+"""Plot each variant's selected run and SFINCS: per-tile CSI and per-tile core-seconds as box plots.
 
 Reads variant_selection.json, variant_runs_per_tile.csv and variant_runs_solver.csv
 (collect_solver_diagnostics.py) of --base-dir-name. Writes runtime_vs_csi.png/.pdf/.txt and runtime_vs_csi.csv.
@@ -30,12 +30,12 @@ from gfm_config import read_figures_root, read_root  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
 from _figure_style import (  # noqa: E402
-    DOUBLE_COLUMN_MM, MM_PER_INCH, SFINCS_COLOR, apply_style, panel_letters, save_figure, write_caption,
+    DOUBLE_COLUMN_MM, INK, MM_PER_INCH, SFINCS_COLOR, apply_style, panel_letters, save_figure, write_caption,
 )
 
 FIGURE_NAME = "runtime_vs_csi"
 SFINCS = "sfincs"
-TILE_PERCENTILES = (5, 95)  # error bars: spread over all tiles
+TILE_PERCENTILES = (5, 95)  # whiskers: spread over all tiles; boxes: the quartiles
 FAMILY_COLORS = {"bathtub": "#E69F00", "straight_line": "#009E73", "eikonal_uniform": "#0072B2",
                  "eikonal_landcover": "#CC79A7", SFINCS: SFINCS_COLOR}  # Okabe-Ito, SFINCS from the style
 
@@ -48,29 +48,18 @@ def _family(variant: str) -> str:
     return variant.removesuffix("_cap")
 
 
-def _marker(variant: str) -> str:
-    return {SFINCS: "*", "bathtub": "v"}.get(variant, "o")
-
-
 def _pooled_csi(counts: np.ndarray) -> np.ndarray:
     return counts[..., 0] / counts.sum(axis=-1)
 
 
-def _spread(values: np.ndarray) -> tuple[float, float]:
-    lo, hi = np.nanpercentile(values, TILE_PERCENTILES)
-    return float(lo), float(hi)
-
-
-def runtime_csi_table(per_tile: pd.DataFrame, solver: pd.DataFrame, selection: dict) -> pd.DataFrame:
-    """Return one row per variant's selected run plus SFINCS: mean core-seconds and pooled CSI, with tile spreads.
+def tile_values(per_tile: pd.DataFrame, solver: pd.DataFrame, selection: dict
+                ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, str], dict[str, float]]:
+    """Return per-tile CSI and core-seconds (tiles x variant, SFINCS included), run keys and pooled CSI.
 
     Core-seconds: a flood-model solve runs on one core, so its wall-clock time; SFINCS's wall-clock
     time times its thread count. Pooled CSI sums matched, model-only and SFINCS-only area over the
-    tiles, so tiles weigh by flooded area. Every row uses the same tiles (scored and timed for every
-    selected run, SFINCS run time and threads logged); the spreads are the TILE_PERCENTILES of the
-    per-tile values over those tiles. SFINCS is the
-    reference: its CSI is 1 by definition. csi_tile_median weighs the tiles equally and leaves out
-    tiles without a CSI (neither map wet).
+    tiles, so tiles weigh by flooded area. Every variant uses the same tiles (scored and timed for
+    every selected run, SFINCS run time and threads logged). SFINCS is the reference: CSI 1.
     """
     runs = {v: e["run_key"] for v, e in selection["variants"].items()}
     scores = per_tile[per_tile.run_key.isin(runs.values())]
@@ -86,21 +75,32 @@ def runtime_csi_table(per_tile: pd.DataFrame, solver: pd.DataFrame, selection: d
         tiles = tiles.intersection(c.dropna().index)
     if tiles.empty:
         raise SystemExit("no tile has scores and a runtime for every selected run")
+    keys = {**runs, SFINCS: SFINCS}
+    pooled = {v: float(_pooled_csi(np.column_stack([counts[c].loc[tiles, k].to_numpy(float) for c in COUNTS])
+                                   .sum(axis=0))) for v, k in runs.items()}
+    pooled[SFINCS] = 1.0
+    csi_tiles = pd.DataFrame({v: csi.loc[tiles, k] for v, k in runs.items()}).assign(**{SFINCS: 1.0})
+    core_tiles = pd.DataFrame({v: times.loc[tiles, k] for v, k in keys.items()})
+    return csi_tiles, core_tiles, keys, pooled
+
+
+def runtime_csi_table(per_tile: pd.DataFrame, solver: pd.DataFrame, selection: dict) -> pd.DataFrame:
+    """Return one row per variant's selected run plus SFINCS: core-seconds and CSI, pooled and over tiles.
+
+    The tile statistics are the median, quartiles and TILE_PERCENTILES of the per-tile values
+    (tile_values); csi_tile_* weigh the tiles equally and leave out tiles without a CSI.
+    """
+    csi, core, keys, pooled = tile_values(per_tile, solver, selection)
     rows = []
-    for variant, key in [*runs.items(), (SFINCS, SFINCS)]:
-        t = times.loc[tiles, key].to_numpy(float)
-        t_lo, t_hi = _spread(t)
-        if key == SFINCS:
-            csi_pooled, csi_lo, csi_hi, csi_median = 1.0, 1.0, 1.0, 1.0
-        else:
-            n = np.column_stack([counts[c].loc[tiles, key].to_numpy(float) for c in COUNTS])
-            csi_pooled = float(_pooled_csi(n.sum(axis=0)))
-            csi_lo, csi_hi = _spread(csi.loc[tiles, key].to_numpy(float))
-            csi_median = float(csi.loc[tiles, key].median())
-        rows.append({"variant": variant, "run_key": key, "n_tiles": len(tiles),
-                     "core_s_mean": t.mean(), "core_s_tile_p5": t_lo, "core_s_tile_p95": t_hi,
-                     "csi_pooled": csi_pooled, "csi_tile_p5": csi_lo, "csi_tile_p95": csi_hi,
-                     "csi_tile_median": csi_median})
+    for variant, key in keys.items():
+        t, c = core[variant].to_numpy(float), csi[variant].to_numpy(float)
+        tq = np.nanpercentile(t, [TILE_PERCENTILES[0], 25, 50, 75, TILE_PERCENTILES[1]])
+        cq = np.nanpercentile(c, [TILE_PERCENTILES[0], 25, 50, 75, TILE_PERCENTILES[1]])
+        rows.append({"variant": variant, "run_key": key, "n_tiles": len(core),
+                     "core_s_mean": float(np.nanmean(t)), "core_s_median": tq[2],
+                     "core_s_tile_p5": tq[0], "core_s_tile_p25": tq[1], "core_s_tile_p75": tq[3],
+                     "core_s_tile_p95": tq[4], "csi_pooled": pooled[variant], "csi_tile_median": cq[2],
+                     "csi_tile_p5": cq[0], "csi_tile_p25": cq[1], "csi_tile_p75": cq[3], "csi_tile_p95": cq[4]})
     return pd.DataFrame(rows)
 
 
@@ -115,29 +115,42 @@ def _label(row) -> str:
         else f"{DISPLAY_LABEL[row.variant]} ({value} m/km)"
 
 
+def _box(ax, row, y: float, prefix: str, centre: float, color: str, filled: bool) -> None:
+    ax.bxp([{"med": getattr(row, f"{prefix}_median" if prefix == "core_s" else f"{prefix}_tile_median"),
+             "q1": getattr(row, f"{prefix}_tile_p25"), "q3": getattr(row, f"{prefix}_tile_p75"),
+             "whislo": getattr(row, f"{prefix}_tile_p5"), "whishi": getattr(row, f"{prefix}_tile_p95"),
+             "fliers": []}], positions=[y], vert=False, widths=0.55, patch_artist=True,
+           boxprops={"facecolor": color if filled else "white", "edgecolor": color, "linewidth": 0.7},
+           medianprops={"color": "black" if filled else color, "linewidth": 1.0},
+           whiskerprops={"color": color, "linewidth": 0.7}, capprops={"color": color, "linewidth": 0.7})
+    ax.plot(centre, y, "D", color=INK, markersize=3.2, zorder=4)
+
+
 def plot(table: pd.DataFrame, path: Path) -> None:
+    """Draw per-tile CSI (a) and per-tile core-seconds (b), one row per run, fastest on top."""
     apply_style()
-    fig, ax = plt.subplots(figsize=(DOUBLE_COLUMN_MM / MM_PER_INCH, 95 / MM_PER_INCH))
-    for row in table.sort_values("core_s_mean").itertuples():
+    rows = table.sort_values("core_s_median", ascending=False).reset_index(drop=True)
+    fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COLUMN_MM / MM_PER_INCH, 0.3 * len(rows) + 1.0), sharey=True,
+                             layout="constrained")
+    for y, row in rows.iterrows():
         color = FAMILY_COLORS[_family(row.variant)]
-        capped = row.variant.endswith("_cap")
-        # The tile ranges are drawn as lines, not error bars: a pooled CSI can lie outside the per-tile range.
-        ax.hlines(row.csi_pooled, row.core_s_tile_p5, row.core_s_tile_p95, color=color, linewidth=0.8)
-        ax.vlines(row.core_s_mean, row.csi_tile_p5, row.csi_tile_p95, color=color, linewidth=0.8)
-        ax.plot(row.core_s_mean, row.csi_pooled, _marker(row.variant), ms=9 if row.variant == SFINCS else 6,
-                color=color, mfc="white" if capped else color, mew=1.0, label=_label(row))
-    ax.set_xscale("log")
-    ax.set_xlabel("Mean core-seconds per tile (log scale)")
-    ax.set_ylabel("Pooled CSI against SFINCS")
-    y_min = np.floor((table.csi_tile_p5.min() - 0.02) * 20) / 20
-    ax.set_ylim(y_min, 1.02)
-    ax.set_yticks(np.arange(1.0, y_min - 1e-9, -0.1))
-    ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{x:g}"))
-    ax.xaxis.set_minor_formatter(plt.NullFormatter())
-    ax.set_xticks([t for t in (0.1, 1, 10, 100, 1000, 10000)
-                   if table.core_s_tile_p5.min() / 1.5 <= t <= table.core_s_tile_p95.max() * 1.5])
-    ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=7)
-    panel_letters(ax, "a", fontsize=9)
+        filled = not row.variant.endswith("_cap")
+        if row.variant == SFINCS:
+            axes[0].plot(1.0, y, "*", color=color, markersize=8, clip_on=False, zorder=5)
+        else:
+            _box(axes[0], row, y, "csi", row.csi_pooled, color, filled)
+        _box(axes[1], row, y, "core_s", row.core_s_mean, color, filled)
+    axes[0].set_xlim(0, 1)
+    axes[0].set_xticks([0, 0.25, 0.5, 0.75, 1])
+    axes[0].set_xlabel("CSI against SFINCS")
+    axes[1].set_xscale("log")
+    axes[1].xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{x:g}"))
+    axes[1].xaxis.set_minor_formatter(plt.NullFormatter())
+    axes[1].set_xlabel("Core-seconds per tile (log scale)")
+    axes[0].set_yticks(range(len(rows)), [_label(r) for r in rows.itertuples()], fontsize=7)
+    axes[0].set_ylim(-0.6, len(rows) - 0.4)
+    for ax, letter in zip(axes, "ab"):
+        panel_letters(ax, letter, fontsize=8)
     save_figure(fig, path)
     plt.close(fig)
 
@@ -146,23 +159,22 @@ def caption(table: pd.DataFrame) -> list[str]:
     best = table[table.variant != SFINCS].sort_values("csi_pooled").iloc[-1]
     sfincs = table[table.variant == SFINCS].iloc[0]
     return [
-        f"{DISPLAY_LABEL[best.variant]} has the highest pooled CSI, {best.csi_pooled:.2f} against SFINCS, in "
-        f"{best.core_s_mean:.0f} core-seconds per tile, {sfincs.core_s_mean / best.core_s_mean:.0f} times "
-        f"less computing than SFINCS ({sfincs.core_s_mean:.0f} core-seconds).",
+        f"{DISPLAY_LABEL[best.variant]} has the highest pooled CSI, {best.csi_pooled:.2f} against SFINCS, at a "
+        f"median {best.core_s_median:.0f} core-seconds per tile against {sfincs.core_s_median:.0f} for SFINCS "
+        f"(means {best.core_s_mean:.0f} and {sfincs.core_s_mean:.0f}).",
         f"Each variant at its calibrated run (variant_selection.json) and SFINCS, on the same "
-        f"{int(best.n_tiles)} tiles where every run has scores and a runtime.",
-        "x: mean core-seconds per tile (wall-clock time x cores, log scale). Flood models: one solve on "
-        "one core, including the volume cap and writing the depth raster. SFINCS: 'Total time' of "
-        "sfincs.log times the threads it used (model build excluded).",
-        "y: area CSI against SFINCS pooled over the tiles (summed matched area over summed matched, "
-        f"model-only and SFINCS-only area; wet threshold {WET_THRESHOLD_M:g} m), so tiles weigh by flooded area. SFINCS "
-        "is the reference, CSI = 1 by definition. The y axis does not start at zero.",
-        f"Lines: {TILE_PERCENTILES[0]}th-{TILE_PERCENTILES[1]}th percentile of the per-tile core-seconds "
-        "(horizontal) and per-tile CSI (vertical) over the same tiles: the variability between tiles, not the "
-        "precision of the mean or the pooled value, which weighs tiles by flooded area and can lie outside it.",
+        f"{int(best.n_tiles)} tiles where every run has scores and a runtime; rows sorted by median core-seconds.",
+        "Box: interquartile range over the tiles, line: median, whiskers: "
+        f"{TILE_PERCENTILES[0]}th-{TILE_PERCENTILES[1]}th percentile: the variability between tiles. Diamond: "
+        "(a) CSI pooled over the tiles (summed matched area over summed matched, model-only and SFINCS-only "
+        "area), so tiles weigh by flooded area and it can lie outside the box; (b) mean core-seconds, which "
+        "sets the total computing of a global run.",
+        f"(a) Area CSI per tile, wet threshold {WET_THRESHOLD_M:g} m; SFINCS (star) is the reference, CSI = 1 by "
+        "definition. (b) Core-seconds = wall-clock time x cores. Flood models: one solve on one core, including "
+        "the volume cap and writing the depth raster. SFINCS: 'Total time' of sfincs.log times the threads it "
+        "used (model build excluded).",
         "Colour: model family (orange bathtub, green straight-line attenuation, blue eikonal uniform rate, "
-        "pink eikonal land-cover rate, dark blue star SFINCS). Open markers: with volume cap; triangle: "
-        "bathtub without connectivity.",
+        "pink eikonal land-cover rate, dark blue SFINCS). Filled boxes: without, open boxes: with volume cap.",
     ]
 
 
