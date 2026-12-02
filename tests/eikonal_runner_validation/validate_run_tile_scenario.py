@@ -14,6 +14,7 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import rasterio
+import xarray as xr
 from affine import Affine
 from shapely.geometry import Point, box
 
@@ -73,6 +74,12 @@ def _run(root: Path, tid: int, **kw) -> tuple[dict, np.ndarray]:
     d = root / "inputs" / str(tid) / "inputs"
     out = root / "mo" / str(tid) / "results" / f"waterdepth_{SCN}.tif"
     out.parent.mkdir(parents=True, exist_ok=True)
+    mdt_path = root / "mdt_stations.nc"
+    if not mdt_path.exists():  # local MSL at the DEM datum zero, as these synthetic tiles assume
+        xr.Dataset({"MDT": ("stations", [0.0]), "SLR_baseline_offset": ("stations", [0.0])},
+                   coords={"station_x_coordinate": ("stations", [0.0]),
+                           "station_y_coordinate": ("stations", [0.0])}).to_netcdf(mdt_path)
+    kw.setdefault("static_level_inputs", {"mdt_path": str(mdt_path), "convert_mdt": False})
     res = run_tile_scenario(
         str(tid), "RP100", SLR,
         dem_path=str(d / "dem.tif"), mask_path=str(d / "mask.tif"), friction_path=str(d / "friction.tif"),

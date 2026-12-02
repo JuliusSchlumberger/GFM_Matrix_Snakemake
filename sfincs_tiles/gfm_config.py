@@ -6,9 +6,12 @@ src/config_utils.py fails to import under hydromt-sfincs-dev's hydromt 1.4.1
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 PRODUCT_HYDROGRAPHS_FILENAME = "GFM_storm_tide_hydrographs.nc"  # = boundaries.PRODUCT_HYDROGRAPHS_FILENAME
 PRODUCT_LEVELS_FILENAME = "GFM_storm_tide_levels.nc"  # = boundaries.PRODUCT_LEVELS_FILENAME
@@ -42,7 +45,8 @@ def read_figures_root(config_path: Path) -> Path:
     return Path(figures_root.replace("{root}", str(root)))
 
 
-def _load_config(config_path: Path) -> dict:
+def load_config(config_path: Path) -> dict:
+    """Return `config_path` merged one level deep with a sibling config_local.yml; placeholders unexpanded."""
     with open(config_path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     local_path = config_path.parent / "config_local.yml"
@@ -56,7 +60,7 @@ def _load_config(config_path: Path) -> dict:
 
 def mdt_converted(config_path: Path) -> bool:
     """Return `boundary_conditions.mdt_correction.convert_conventions` (src/boundaries.mdt_converted)."""
-    return bool(_load_config(config_path)["boundary_conditions"]["mdt_correction"]["convert_conventions"])
+    return bool(load_config(config_path)["boundary_conditions"]["mdt_correction"]["convert_conventions"])
 
 
 def _expand(path: str, root: Path, processed_inputs_dir: str) -> Path:
@@ -69,7 +73,7 @@ def storm_tide_hydrograph_path(config_path: Path) -> Path:
     YAML-only copy of src/boundaries.storm_tide_hydrograph_path (same file names), for the
     hydromt-sfincs-dev env.
     """
-    cfg = _load_config(config_path)
+    cfg = load_config(config_path)
     root = read_root(config_path)
     proc = str(cfg["paths"]["processed_inputs_dir"]).replace("{root}", str(root))
     source = cfg["boundary_conditions"]["storm_tide_source"]
@@ -80,9 +84,24 @@ def storm_tide_hydrograph_path(config_path: Path) -> Path:
     return _expand(cfg["boundary_conditions"]["storm_tide_product_dir"], root, proc) / PRODUCT_HYDROGRAPHS_FILENAME
 
 
+def msl_inputs(config_path: Path) -> tuple[Path, bool, float | None]:
+    """Return (MDT station file, convert_mdt, static_level_m) for local_msl.msl_station_levels.
+
+    YAML-only twin of src/boundaries.static_level_inputs' MSL part, for hydromt-sfincs-dev.
+    """
+    from local_msl import MDT_STATIONS_FILENAME
+
+    cfg = load_config(config_path)
+    root = read_root(config_path)
+    proc = Path(str(cfg["paths"]["processed_inputs_dir"]).replace("{root}", str(root)))
+    static_level_m = cfg["boundary_conditions"].get("static_level_m")
+    return (proc / MDT_STATIONS_FILENAME, mdt_converted(config_path),
+            None if static_level_m is None else float(static_level_m))
+
+
 def storm_tide_product_levels_path(config_path: Path) -> Path | None:
     """Return the product's level NetCDF, or None when ``storm_tide_source`` is coast_rp."""
-    cfg = _load_config(config_path)
+    cfg = load_config(config_path)
     if cfg["boundary_conditions"]["storm_tide_source"] != "gfm_product":
         return None
     root = read_root(config_path)

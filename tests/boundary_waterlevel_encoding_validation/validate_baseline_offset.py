@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "preparation"))
 
 import boundaries as bnd  # noqa: E402
+from local_msl import MDT_SHIFT_VARIABLE  # noqa: E402
 import prepare_boundary_conditions as pbc  # noqa: E402
 
 FILE_T = "wl_{return_period}_{waterlevel_name}.nc"
@@ -51,7 +52,7 @@ def test_static_level_adds_the_conversion_only_on_request(tmp_path: Path) -> Non
         bnd.static_station_levels(*args, convert_mdt=True)
     with xr.open_dataset(mdt_path) as ds:
         new = ds.load()
-    new[bnd.MDT_SHIFT_VARIABLE] = ("stations", [-0.3, -0.3, -0.3])
+    new[MDT_SHIFT_VARIABLE] = ("stations", [-0.3, -0.3, -0.3])
     mdt_path = tmp_path / "mdt_new.nc"
     new.to_netcdf(mdt_path)
     args = (*args[:3], mdt_path, *args[4:])

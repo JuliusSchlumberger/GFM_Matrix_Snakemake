@@ -65,6 +65,10 @@ def _write_waterdepth(
         dst.write(encoded, indexes=1)
 
 
+def _flat_msl(level_m: float) -> tuple[np.ndarray, np.ndarray]:
+    return np.array([[0.0, 0.0]]), np.array([level_m])
+
+
 def test_max_conflict_dry_nodata_and_disjoint_source(tmp_dir: Path) -> None:
     print("=== multi-source aggregation: max-wins both directions, dry/nodata/no-wet-cells/disjoint sources excluded ===")
     target_dem = tmp_dir / "target_dem.tif"
@@ -110,6 +114,7 @@ def test_max_conflict_dry_nodata_and_disjoint_source(tmp_dir: Path) -> None:
             (source3_dem, source3_mask, source3_wd),
             (source4_dem, source4_mask, source4_wd),
         ],
+        _flat_msl(0.0), 1, 3.0,
     )
     seeds = {(int(r), int(c)): float(v) for r, c, v in zip(seed_rows, seed_cols, seed_values)}
     expected = {(0, 0): 2.5, (3, 3): 2.8}
@@ -127,16 +132,16 @@ def test_empty_source_paths() -> None:
         tmp_dir = Path(td)
         target_dem = tmp_dir / "target_dem.tif"
         _write_dem(target_dem, np.full(SHAPE, 5.0))
-        seed_rows, seed_cols, seed_values = bnd.collect_neighbor_wave_seeds(target_dem, [])
+        seed_rows, seed_cols, seed_values = bnd.collect_neighbor_wave_seeds(target_dem, [], _flat_msl(0.0), 1, 3.0)
     assert len(seed_rows) == 0 and len(seed_cols) == 0 and len(seed_values) == 0
     print("PASS: empty source_paths produces empty seed arrays")
     print()
 
 
 def test_non_land_source_cell_uses_effective_dem(tmp_dir: Path) -> None:
-    print("=== non-land source cell: seed value uses effective_dem (0), not raw dem ===")
-    # depth = waterlevel - effective_dem, and effective_dem is 0 for ocean/lake/river,
-    # so adding the raw dem double-counts terrain (river cell: 35.63 m, not 5.74 m).
+    print("=== non-land source cell: seed value uses effective_dem (local MSL), not raw dem ===")
+    # depth = waterlevel - effective_dem, and effective_dem is the local MSL for ocean/lake/river,
+    # so adding the raw dem double-counts terrain (river cell: 35.63 m, not 0.4 + 5.74 m).
     target_dem = tmp_dir / "target_dem.tif"
     _write_dem(target_dem, np.full(SHAPE, 5.0))
 
@@ -149,19 +154,19 @@ def test_non_land_source_cell_uses_effective_dem(tmp_dir: Path) -> None:
     _write_mask(source_mask, mask_vals)
     depth_vals = np.zeros(SHAPE)
     depth_vals[0, 0] = 1.0  # level 2.0 + 1.0
-    depth_vals[1, 1] = 5.74  # level 0 + 5.74
+    depth_vals[1, 1] = 5.74  # level MSL 0.4 + 5.74
     _write_waterdepth(source_wd, depth_vals)
 
     seed_rows, seed_cols, seed_values = bnd.collect_neighbor_wave_seeds(
-        target_dem, [(source_dem, source_mask, source_wd)],
+        target_dem, [(source_dem, source_mask, source_wd)], _flat_msl(0.4), 1, 3.0,
     )
     seeds = {(int(r), int(c)): float(v) for r, c, v in zip(seed_rows, seed_cols, seed_values)}
     assert abs(seeds[(0, 0)] - 3.0) < 0.01, seeds
-    assert abs(seeds[(1, 1)] - 5.74) < 0.01, (
-        f"expected river cell's seed value to use effective_dem=0, got {seeds[(1, 1)]} "
+    assert abs(seeds[(1, 1)] - 6.14) < 0.01, (
+        f"expected river cell's seed value to use effective_dem=MSL 0.4, got {seeds[(1, 1)]} "
         f"(would be 35.63 if wrongly using raw dem=29.89)"
     )
-    print("PASS: river-cell seed value correctly uses effective_dem (0), not raw dem")
+    print("PASS: river-cell seed value correctly uses effective_dem (local MSL), not raw dem")
     print()
 
 

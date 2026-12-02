@@ -57,22 +57,15 @@ def test_elevation_mdt_is_added_not_subtracted() -> None:
         gebco_path = tmpdir / "gebco.tif"
         _write_raster(gebco_path, gebco_arr, "float32", np.nan, transform)
 
-        known_mdt_m = 0.4336  # magnitude seen on tile 691
-        mdt_arr = np.full((10, 10), known_mdt_m, dtype=np.float64)
-        mdt_path = tmpdir / "mdt.nc"
-        mdt_da = xr.DataArray(
-            mdt_arr, dims=("lat", "lon"),
-            coords={"lat": 90.0 - 0.5 - np.arange(10), "lon": np.arange(10) + 0.5},
-        )
-        mdt_da.name = "mdt"
-        mdt_da.to_dataset().to_netcdf(mdt_path)
+        known_mdt_m = 0.4336  # magnitude seen on tile 691; local MSL = MDT here (no offset)
+        msl_stations = (np.array([[9.9, 49.9], [10.1, 50.1]]), np.full(2, known_mdt_m))
 
         combined, info = build_combined_elevation(
-            dem_path, mask_path, gebco_path, mdt_path,
+            dem_path, mask_path, gebco_path, msl_stations, knn=2, idw_power=3.0,
             min_bathymetry_m=-50.0,
         )
 
-        assert np.isclose(info["mdt_m"], known_mdt_m, atol=1e-6), info["mdt_m"]
+        assert np.isclose(info["msl_m_min"], known_mdt_m, atol=1e-6), info["msl_m_min"]
         ocean_value = combined[0, 0]
         expected_added = gebco_bathy_m + known_mdt_m
         expected_subtracted = gebco_bathy_m - known_mdt_m

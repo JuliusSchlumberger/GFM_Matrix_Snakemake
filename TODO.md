@@ -2076,7 +2076,7 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
 - [ ] Postprocess snakemake batches staged the tile grid with a fresh mtime and could run every rule, so each merge job re-preprocessed and re-solved all its tiles (`--rerun-triggers=mtime`), racing parallel batches over the same inputs. Fixed for new jobs (`src/hpc_common.py` `stage_tile_grid_lines`, `generate_hpc_postprocess_job.py` `--allowed-rules`); production merged chunks written by hydrax_rerun before the fix may hold tiles solved inside merge jobs.
 - [ ] England local packing: wave-0 jobs of 216 solves took ~3 h on 4 cores (~3.3 core-min per solve vs `solve_minutes: 2.0`); refit with the run timings (see the `solve_minutes` item above).
 - [ ] `boundary_test/review_diagnostics.py` and `docs/figure_scripts/plot_gauge_validation.py` still label the "all gauges within 25 km" tide rule "25 km (production)"; production uses the through-water (OSM) rule.
-- [ ] The SFINCS calibration on `<data_root>` (1,500 tiles) and the selected `friction_scale_factor` 0.35 / `uniform_attenuation_m_per_km` 0.125 rest on a 70 h window around the peak; the builder simulates the whole hydrographs. Rerun SFINCS and the sweep, then re-select (10-tile window test: area +20 %, uniform optimum 0.125 -> 0.1). The `_cap` runs and duration runs on the old SFINCS models raise (`sfincs_tiles/run_calibration_models.py` `sfincs_hydrographs`).
+- [ ] The selected `friction_scale_factor` 0.35 / `uniform_attenuation_m_per_km` 0.125 rest on a 70 h window around the peak. SFINCS is rerun on the whole hydrographs for all 1,500 tiles (144 h; 240 h on 105 tiles; built 2026-11-30/12-01); as of 2026-12-02, 588 tiles have their variant runs and calibration_result.json, the rest are in the running batch. Then rerun the sweep and re-select (10-tile window test: area +20 %, uniform optimum 0.125 -> 0.1). The `_cap` runs and duration runs on the old SFINCS models raise (`sfincs_tiles/run_calibration_models.py` `sfincs_hydrographs`).
 - [ ] 150 of the 1,500 calibration tiles blend ±72 h and ±120 h stations and simulate only ±72 h (`sfincs_tiles/build_line_forcing.py` `common_window`); a seam-free ±120 h needs the product to build ±120 h series for the neighbours of long-surge stations.
 - [ ] Product hydrographs of 445 stations (RP100, north of 60 S) exceed the level at time 0 by > 1 cm elsewhere in their window (max 0.86 m over all RPs): the peak is off-centre, so `time_within_peak` and the common shape reference use that peak. Check the generator's high-water selection (`src/storm_tide_product.py:623`).
 - [ ] After the tile-grid rebuild (`hpc/plans/sfincs_rerun.yml` `tiles_swap`): the global-input tile subsets under `processed_inputs/mask/{validation,calibration}` hold old tile ids; rebuild before any run of `*_global_input` (`local_validation.yml` `global_tiles`). Delete `model_outputs*.before_rebuild` by hand.
@@ -2201,6 +2201,224 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
   was in-domain and scored back then too - not newly-scored territory. No Menai Strait local (2m)
   score or map exists at all this run (`--region wales` only, `wales_local_input.yml:66`) - needs
   its own rerun with `--region menai_strait` for a comparable number there.
+  8. **Is 0.35 even locally optimal here? Checked against the SFINCS calibration sweep - no.**
+     `domain_tiles_global.gpkg` tiles overlapping severn_estuary are 1852/1853/1854/1866, and Menai
+     Strait 1848/1849/1865 (found by geometry intersection, not ID matching - an earlier ID-based
+     match to `wales_global_input_tiles.gpkg`'s own scenario-local numbering was a false positive,
+     same integers as unrelated tiles elsewhere; corrected). Of these, 1852/1853/1854 (Severn) and
+     1865 (Menai) are in the ~1500-tile SFINCS calibration sample (`calibration_roughness_SFINCS/
+     tile_ids.txt`, full per-tile dirs). The `eikonal_landcover_cap` variant sweep in
+     `calibration_roughness_SFINCS/variant_runs_per_tile.csv` (the land-cover-friction x
+     `friction_scale_factor` variant, matching production's friction source) covers parameter in
+     {0.1,...,0.8} with per-tile CSI:
+     | tile | 0.25 | 0.3 | 0.35 | 0.4 | 0.5 | 0.6 | 0.8 | CSI-peak |
+     |---|---|---|---|---|---|---|---|---|
+     | 1852 (Severn) | 0.760 | 0.775 | 0.783 | 0.795 | 0.813 | 0.836 | 0.852 | still rising at 0.8 |
+     | 1853 (Severn) | 0.800 | 0.823 | 0.839 | 0.848 | 0.869 | 0.857 | 0.811 | peak ~0.5 |
+     | 1854 (Severn) | 0.745 | 0.755 | 0.762 | 0.778 | 0.799 | 0.850 | 0.842 | peak ~0.6 |
+     | 1865 (Menai)  | 0.903 | 0.911 | 0.915 | 0.918 | 0.912 | 0.897 | 0.854 | peak ~0.4 |
+     For all four tiles, 0.35 is below the CSI peak - the better-fitting value locally is 0.4-0.8,
+     i.e. MORE friction, not less. Bias also moves toward 1 (less under-prediction) as the factor
+     rises on 1852-1854 - the opposite of the naive "more friction -> more attenuation -> more
+     under-prediction" expectation, a real counter-intuitive finding worth investigating on its own,
+     not yet explained. Caveat: this is tile-level SFINCS-vs-eikonal calibration data (point
+     solves, not the production pipeline's merged/validated output), so it answers "is 0.35 locally
+     optimal" (no) but does not by itself resolve the local-vs-global or DEM-resolution questions
+     above.
+  9. **Uniform-attenuation variant (`eikonal_uniform`/`eikonal_uniform_cap`) behaves intuitively -
+     the counter-intuitive bias direction in point 8 is specific to the land-cover-friction
+     variant.** `eikonal_uniform` applies a spatially constant rate (`src/flood_variants.py`,
+     `sfincs_tiles/run_calibration_models.py:151`): `friction = full(dem.shape, rate_m_per_m)`,
+     swept over `UNIFORM_RATES_M_PER_KM = (0.05,0.075,0.1,0.125,0.15,0.2,0.3,0.45)`
+     (`sfincs_tiles/calibration_paths.py:18`) - a different axis than `friction_scale_factor`, not
+     directly 1:1 comparable, but the analogous "how much attenuation" control. CSI/bias vs rate:
+     | tile | 0.05 | 0.075 | 0.1 | 0.125 | 0.15 | 0.2 | 0.3 | 0.45 | CSI peak |
+     |---|---|---|---|---|---|---|---|---|---|
+     | 1852 | .741/1.33 | .755/1.27 | .789/1.20 | .805/1.15 | .841/1.08 | .867/1.02 | .846/.91 | .699/.72 | 0.2 |
+     | 1853 | .765/1.30 | .766/1.13 | .841/.99 | .852/.94 | .849/.92 | .841/.90 | .804/.84 | .700/.71 | 0.125 |
+     | 1854 | .610/1.63 | .616/1.52 | .648/1.42 | .680/1.33 | .720/1.24 | .805/1.07 | .835/.91 | .683/.70 | 0.3 |
+     | 1865 | .874/1.12 | .890/1.09 | .902/1.07 | .909/1.05 | .913/1.03 | .914/.99 | .865/.92 | .804/.85 | 0.2 |
+     (`eikonal_uniform_cap` tracks within ~0.01-0.03 CSI of these at every rate, same shape.) Here
+     CSI rises then falls (interior peak at a moderate rate) and bias falls monotonically through
+     1.0 as rate increases - more attenuation -> less flooding -> bias moves from over-prediction
+     toward/through under-prediction, exactly as naively expected. This is the OPPOSITE bias
+     direction from the land-cover variant in point 8, where bias moved toward 1 (less under-
+     prediction) as the factor rose, with CSI still improving at the top of the sweep. So the
+     counter-intuitive behaviour is a property of the land-cover-friction formulation specifically
+     (e.g. how `friction_scale_factor` interacts with per-class rates or a cap), not of attenuation
+     sweeps in general - narrows what needs explaining, still unexplained.
+  10. **Mechanism found: it's `VolumeCap`, not a friction clamp, driven by the tiles' dominant
+      land-use classes via volume generated vs. the storm's physical inflow budget.** `"cap"` in
+      `eikonal_landcover_cap` toggles `volume_cap.enabled` -> `event_volume.VolumeCap`
+      (`src/event_volume.py`): an independent POST-HOC correction, unrelated to friction encoding,
+      that caps each coast-connected flood patch at the max volume that could physically enter
+      through its boundary ring during the storm hydrograph at a fixed velocity, trimming the
+      lowest-priority (most-attenuated) cells first when modelled volume exceeds that budget.
+      Confirmed by pulling the UNCAPPED `eikonal_landcover` variant (not checked before): it is
+      intuitive - bias falls monotonically through 1.0 as `friction_scale_factor` rises (tile 1852:
+      1.28->1.24->1.16->1.12->1.04->0.99->0.91 at fsf 0.25->0.8). The CAPPED variant on the same
+      tile instead rises then plateaus (0.87->0.89->0.92->0.94->0.93->0.93->0.91) - non-monotonic,
+      inverted at low fsf. Same shape in 1853/1854; tile 1865 (Menai) shows almost no divergence
+      between capped/uncapped (stays monotonic either way).
+      **Land-cover link**: dominant classes (Copernicus LC100 via `lu_to_roughness_lookup.csv`) are
+      overwhelmingly LOW-Manning's-n: 1852 Grassland 38.9% (n=0.034) + Cropland 9.9% (n=0.037);
+      1853 Cropland 49.6% + Grassland 19%; 1854 Cropland 39.1% + Grassland 13.5%; 1865 is 76.6%
+      open sea (n=0.02) + 15.4% grassland. At LOW `friction_scale_factor` these already-low base
+      rates scale down further, letting the plume spread far across the flat Severn lowlands and
+      generate volume that overshoots VolumeCap's storm-inflow budget for those coast-connected
+      patches - so the cap trims real flooded area back, WORSENING under-prediction at low friction.
+      As the factor rises, land-cover-scaled friction alone already limits spread/volume, so
+      VolumeCap engages less and trims less - bias recovers toward 1. Menai barely shows this
+      because its patches rarely exceed budget. **So yes - the counter-intuitive bias direction in
+      point 8 is linked to the dominant (low-friction, flat, wide-open) land-use classes, but via
+      volume generated against the storm's physical inflow budget, not via any friction ceiling.**
+      Not yet verified against the production pipeline's actual merged Severn/Menai output (point
+      7's stale-data caveat still applies there) - this is calibration-sample tile data only; also
+      unconfirmed whether `volume_cap.enabled` is even on in the current production config.yml.
+  11. **Population-level sweep (1483/1500 calibration tiles with complete sweep data) - current
+      production `friction_scale_factor=0.35` is close to but not exactly the population mean's
+      CSI peak; Severn/Menai tiles' 0.4-0.8 preference is above-average, not representative.**
+      Full per-tile CSI tables written to
+      `uniform_cap_csi_by_tile.csv` / `landcover_cap_csi_by_tile.csv` (session scratchpad; 17 tiles
+      excluded for partial sweep data). Aggregate CSI, `eikonal_landcover_cap` (friction_scale_factor):
+      mean peaks at fsf=0.3 (0.830), fsf=0.35 close behind (0.827); but PER-TILE argmax mode is
+      fsf=0.1 by a wide margin (514/1483 tiles), secondary mode at fsf=0.8 (141 tiles) - population
+      mean and per-tile mode disagree, i.e. a long tail of low-friction-preferring tiles pulls the
+      mode down while a smaller high-friction-preferring group (incl. the Severn/Menai tiles from
+      point 8) pulls the mean's peak higher. `eikonal_uniform_cap` (rate m/km): mean peaks at 0.1
+      (0.830), per-tile mode also lower, at 0.05 rate (624/1483 tiles). Min/max are 0/1 at every
+      sweep value for both variants (some tiles always perfect, some always fail - expected tail,
+      not informative alone). Net: 0.35 is a reasonable population-average choice, not obviously
+      wrong, but it is well below what the Severn/Menai calibration tiles specifically prefer
+      (0.4-0.8) - consistent with point 10's VolumeCap/land-cover mechanism being more pronounced
+      in flat, low-friction, wide-open coastal lowland tiles like these than in the sample at large.
+  12. **RETRACTION (user caught it, 2026-12-02): `variant_runs_per_tile.csv` is stale; points 8, 10,
+      11 above are unreliable for 2 of the 4 target tiles and for the whole population aggregate -
+      do not cite points 8/10/11's exact numbers without re-pulling from live `calibration_result.json`
+      first.** Real tracker (`check_calibration_progress.py --base-dir-name
+      calibration_roughness_SFINCS`, counts a tile done only when `outputs/calibration_run.done`
+      exists) shows stage-2 done=583/1500, running=16, pending=901 - NOT 1483 "complete" as point 11
+      claimed. Cause: `variant_runs_per_tile.csv` is a snapshot written by `compute_variant_metrics.py`,
+      last modified **2026-12-01 15:51**, aggregating whatever `calibration_result.json` files
+      existed at that time - under the OLD `eikonal_solver` (sweeps), not current `one_pass`
+      (config commit `f46f502`, landed 2026-12-02 07:53). The pipeline then reset and began
+      re-running under `one_pass`: a reset event at **2026-12-02 08:01-08:03** removed prior eikonal
+      result files for not-yet-rerun tiles (bathtub/straight_line variants, unaffected, were left
+      alone). So the stale CSV's "1483 complete" mixes genuinely-done tiles with tiles whose old
+      results were later deleted - it does not reflect what exists on disk right now.
+      **Direct, on-disk check of the four target tiles today:**
+      - **1852, 1854: WIPED, currently PENDING.** `outputs/` has only bathtub/straight_line files
+        (Nov 30-Dec 1); no `calibration_result.json`, no eikonal_landcover* files at all. Point 8's
+        and point 10's numbers for these two tiles are NOT reproducible on disk right now and came
+        entirely from the stale Dec-1 CSV.
+      - **1853, 1865: freshly re-run TODAY under `one_pass`**, `calibration_run.done` +
+        `calibration_result.json` both dated 2026-12-02. Re-pulled fresh fsf=0.35 values directly:
+        1853 CSI=0.851/bias=0.927 (stale CSV had 0.839); 1865 CSI=0.918/bias=0.997 (stale had
+        0.915) - close to the old numbers, same bias-toward-1 shape, so qualitatively still
+        consistent, but the exact figures quoted in points 8/10 for these two should be re-cited
+        from the live file, not the Dec-1 CSV.
+      **Net**: points 8 and 10's land-cover/VolumeCap mechanism is still plausible (corroborated by
+      1853/1865's fresh re-run matching the stale numbers qualitatively) but is now evidenced by only
+      2 of the 4 original tiles, and under the OLD sweeps solver, not current `one_pass` - needs
+      re-confirming once 1852/1854 are rerun under `one_pass`. Point 11's 1483-tile population
+      aggregate is withdrawn outright: it indiscriminately mixes old-solver (now partly deleted) and
+      new-solver tiles and should not be used until the `one_pass` rerun (583/1500 so far) completes
+      and a fresh aggregate is pulled.
+  13. **VolumeCap mechanism (points 8/10) does NOT apply to production - dead end for explaining the
+      2m-DEM under-prediction; reset does not affect these tiles either; still no apples-to-apples
+      1m-vs-2m comparison exists on disk.** Scope correction: the SFINCS calibration tiles
+      (1852/1853/1854/1865) use **DeltaDTM** (global DEM), confirmed via `sfincs_tiles/
+      build_elevation.py` - not local LIDAR - so that study only speaks to `friction_scale_factor`/
+      VolumeCap defaults shared by local+global production, never to the local-2m-DEM question
+      directly. And: `volume_cap.enabled: false` in `config.yml:298`, confirmed identically in
+      both `wales_local_input_materialized.yml:115` and `wales_global_input_materialized.yml:112`;
+      `git log -p` on config.yml shows every historical occurrence of `volume_cap:` is `enabled:
+      false` - it has never been on. Production's `friction_source: "landcover"` matches the
+      UNCAPPED `eikonal_landcover` variant, not `_cap`. VolumeCap cannot be trimming tile 241 or any
+      other Wales tile because it never runs in production at all - points 8/10's capped-variant
+      finding is real for the calibration study but irrelevant to the actual under-prediction.
+      Reset stability reconfirmed: `wales_local_input_materialized.yml:87` points `model_outputs` at
+      its own scenario-specific tree, fully separate from the bare production root the Dec-2 reset
+      wiped; tile 241's inputs/results (rebuilt/written 2026-12-01 23:59-2026-12-02 02:32) predate
+      and are untouched by the 08:01-08:03 reset. No re-verification needed for 232/236/237/240/
+      241/294/295/297.
+      **Resolution-driven-volume hypothesis: still open, untestable from existing data.** No 1m-DEM
+      run exists anywhere under the current calibration (fsf=0.35, current solver) to compare
+      against - the old 1m baseline lived in this SAME `wales_local_input/all_wales/model_outputs/`
+      tree and was overwritten when the 2m run's inputs were built (tile 241's `dem.tif` rebuilt
+      2026-12-01 23:59:55 with 2m inputs, destroying whatever 1m inputs/results preceded it). **Net:
+      back to open item (b) below** - a fresh 1m rerun under current config is the only way to
+      settle whether resolution (not calibration) is driving the gap; nothing newly found today
+      changes that requirement, but it does rule out VolumeCap and the solver reset as competing
+      explanations.
+  14. **Correction to point 13's "no 1m data exists" overclaim, and real per-tile 2m breakdown for
+      the 8 Severn tiles.** The 1m-era 0.775/0.80 severn_estuary numbers (TODO.md:1431-1434) are
+      region aggregates from a SEPARATE, smaller 21-tile sample (`wales_fine_tiles_severn_estuary.gpkg`,
+      its own tile numbering, built 2026-11-06) - that artifact (metrics table + agreement maps
+      dated 2026-11-06 16:17) genuinely still exists on disk, so "no 1m data exists anywhere" was
+      wrong; what's actually true and unchanged is narrower: for THESE SPECIFIC 8 tiles
+      (232/236/237/240/241/294/295/297, part of the 346-tile all-Wales grid), every `inputs/dem.tif`
+      was rebuilt 2026-12-01 23:59-00:04 and every `results/waterdepth_*.tif` rewritten 2026-12-02
+      02:21-02:46 (2m era) - confirmed by direct timestamp check, no older file survives for any of
+      the 8 - so no PER-TILE 1m comparison is possible for this exact tile set, only a region-level
+      one against the separate 21-tile sample.
+      **Real per-tile 2m metrics**, reproduced directly from `src/validation.py`
+      (`window_scoring_domain`, `confusion_counts_soft`) against `wales_nrw_floodzone_seas`, scored
+      over each tile's own extent:
+      | tile | RP | HR | FAR | CSI | bias | model_km2 | bench_km2 |
+      |---|---|---|---|---|---|---|---|
+      | 232 | 100 | 0.085 | 0.001 | 0.085 | 0.085 | 1.26 | 14.74 |
+      | 232 | 250 | 0.566 | 0.001 | 0.565 | 0.566 | 8.35 | 14.74 |
+      | 236 | 100 | 0.112 | 0.000 | 0.112 | 0.112 | 1.01 | 9.02 |
+      | 236 | 250 | 0.113 | 0.000 | 0.113 | 0.113 | 1.02 | 9.02 |
+      | 237 | 100 | 0.032 | 0.000 | 0.032 | 0.032 | 0.82 | 25.74 |
+      | 237 | 250 | 0.032 | 0.000 | 0.032 | 0.032 | 0.82 | 25.74 |
+      | 240 | 100 | 0.045 | 0.000 | 0.045 | 0.045 | 0.005 | 0.10 |
+      | 240 | 250 | 0.047 | 0.000 | 0.047 | 0.047 | 0.005 | 0.10 |
+      | 241 | 100 | 0.511 | 0.001 | 0.511 | 0.512 | 11.62 | 22.70 |
+      | 241 | 250 | 0.521 | 0.001 | 0.520 | 0.521 | 11.83 | 22.70 |
+      | 294 | 100 | 0.034 | 0.002 | 0.034 | 0.034 | 0.30 | 8.76 |
+      | 294 | 250 | 0.734 | 0.000 | 0.734 | 0.734 | 6.43 | 8.76 |
+      | 295 | 100 | 0.037 | 0.001 | 0.037 | 0.037 | 0.15 | 4.14 |
+      | 295 | 250 | 0.038 | 0.001 | 0.038 | 0.038 | 0.16 | 4.14 |
+      | 297 | 100 | 0.585 | 0.001 | 0.585 | 0.586 | 13.40 | 22.88 |
+      | 297 | 250 | 0.648 | 0.001 | 0.648 | 0.649 | 14.85 | 22.88 |
+      FAR is near-zero everywhere - this is a pure under-prediction (miss) problem throughout, not a
+      false-positive one. Tile 241 (previously the main qualitative offender by cell count) is
+      actually mid-pack by CSI; tiles 236/237/294(RP100)/295 are the worst (HR 0.03-0.11). **New,
+      unexplained observation**: tile 294 jumps from HR=0.034 (RP100) to HR=0.734 (RP250) - a
+      near-threshold flip, not a gradual change - likely a design-water-level or barrier threshold
+      the RP250 surge clears but RP100 doesn't. Not yet investigated.
+  15. **Fresh one_pass calibration check for the global tiles under the 8 local 2m tiles: only
+      1853 is done so far.** The 8 local tiles' `model_bbox.json` extents intersect global tiles
+      1852/1853/1854/1866; on disk 1852 is running, 1854 pending, 1866 has no `outputs/`, and only
+      1853 has `calibration_run.done` (2026-12-02 15:24). Production defaults: `friction_source:
+      landcover`, `friction_scale_factor: 0.35`, `uniform_attenuation_m_per_km: 0.125`
+      (`config.yml:239,251,254`; uniform rate only backs `straight_line`). Tile 1853, uncapped
+      `eikonal_landcover`: CSI peaks at fsf=0.5 (0.867, bias 0.91) vs 0.829 (bias 1.03) at 0.35.
+      Uncapped `eikonal_uniform`: peak at 0.125 (0.852), i.e. the production rate. One tile only;
+      re-check 1852/1854/1866 when their `calibration_run.done` appears.
+  16. **DEM vs forcing is not the cause: resolved defences in the 2 m DEM cut benchmark land off
+      from the sea.** Local levels (EA, ODN, `wales_local_input.yml:15`,
+      `data_catalog_local_input.yml:63-69,103-111`) are 0.13-0.25 m above global (GFM storm tide,
+      XGM2019e, `config.yml:23-28,118,132-139`); the local DEM is 0.15-0.4 m above DeltaDTM on
+      benchmark FZ3 land. Net WL-DEM on benchmark land agrees within ~0.1 m; 75-100 % of benchmark
+      cells lie below the level in both setups (WL-DEM peaks +2 to +3 m). But the 2 m DEM resolves
+      a barrier crest at ~8.4-8.9 m ODN (0.2-0.6 m above local RP250); DeltaDTM does not.
+      Sea-connected fraction of benchmark cells at the local level, local vs global: 237 0.20 vs
+      0.91, 236 0.51 vs 0.96, 241 0.64 vs 0.87 - and the local wet fraction on benchmark cells
+      (0.20/0.51/0.65) matches the local connected fraction, so the solver floods all it can reach.
+      Hypothesis (unchecked against NRW method notes): FZ3 ignores defences, so a DEM that resolves
+      them is penalised. Hop-1 tiles 294/295/297 have no sea cells and depend on hop-0 neighbours;
+      294's RP100->RP250 flip likely follows 232 (wet fraction 0.36->0.69), not verified. Open: the
+      per-tile wet fractions here (land, hard, 10 m subsample, no water exclusion) differ from
+      point 14's HR (e.g. 232 0.36 vs 0.085) - not reconciled. Script/figure in session scratch.
+  17. **Point 7 used the wrong tile.** `wales_global_input_tiles.gpkg` holds old-grid IDs
+      (2463/2465/2485/2487); in the current `domain_tiles_global.gpkg` (2026-11-30) `model_outputs/
+      2463` is a Caribbean tile and Wales is 1852/1853/1854/1866 (Nov-30 inputs, no results). The
+      Nov-29 global chunk came from the old-grid Welsh tiles, so "wiped by the rerun" is wrong; and
+      rerunning `wales_global_input` now would point at non-Welsh tile directories - its tile list
+      must be rebuilt on the current grid first.
 - [ ] Decide: replace the sweeps by a heap (fast-marching) solve in `src/eikonal.py:198` `solve_eikonal_dense` (changes results). On 69 calibration tiles the land error of the sweeps comes from `waterlevel_epsilon_m` (0.03 m per round), not from the round cap; inner solves never oscillate, blocked cells would only unblock under unconverged (tolerance-stopped) solves. `docs/methods_02_flood_depth.md:534` (two-state oscillation) is not reproduced.
 - [ ] Methods docs describe the sweeps as the eikonal model: rewrite `docs/methods_02_flood_depth.md` (solver, §2.2 calibrated values) and `docs/methods_03_calibration_sensitivity.md` for `eikonal_solver: one_pass` (`src/eikonal_one_pass.py`) once the calibration rerun (`rerun --part eikonal --archive sweeps`) is in; then recalibrate `friction_scale_factor` / `uniform_attenuation_m_per_km` in `snakemake_workflow/config/config.yml:239,248` from its `variant_selection.json`.
 - [ ] Production eikonal outputs predate `eikonal_solver: one_pass` and are not rerun by Snakemake (code/config edits are not a rerun trigger here): rerun production once the calibration is settled.
@@ -2213,3 +2431,5 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
 - Tide factor is now simple kriging of ln(gauge/FES) towards 0 (`src/tide_correction.py` `kriged_log_ratio`, `CORRELATION_KM` 22.6, exponential, no nugget; fitted to the gauge semivariogram with the sill at the variance about 0). Gauge LOO vs the median: +0.24 pp MAE (90 % CI -0.19..+0.76, neutral); stations with factor < 0.5 or > 2: 70 -> 29; single-gauge corrections > 0.5 m MHWS from gauges 15-24 km away shrink by ~40-60 % (George River 0.22 -> 0.48, Ile Haute 0.32 -> 0.6, Khepupara far stations 3.81 -> 1.7-1.8). A free-sill fit gave -0.47 pp LOO but an invalid model (sill 30x the variance, no shrinkage). Kriging on water-path distance (OSM 100 m grid, range refitted to 28.9 km) was tested and not adopted: +0.84 pp LOO vs great-circle kriging (90 % CI +0.50..+1.21), 50 instead of 29 extreme station factors; the water-path variogram is noisier at short range and coastline stations snapping into rivers shorten their paths (Moulmein 5.5 km straight, 0.4 km by water). Goes into the same product rebuild; then rerun `boundary_test/open_guesses.py tide_correction` (its radius test now runs on the kriged factor).
 - [ ] Methods text (review doc, Version 3 tab): regenerate Fig. S5 (it shows the median tide factor) after the product rebuild.
 - [ ] The remaining extreme tide factors after kriging (29 stations with factor < 0.5 or > 2; e.g. Khepupara 3.6 next to the gauge, Moulmein, Teknaf, Requa): check against official tidal datums (NOAA, CHS, BOM) and decide per site.
+- [ ] Rerun for the local-MSL water surface (`src/local_msl.py`, `flood_model.local_msl_grid`): ocean/lake/river cells sit at the 2020 local MSL (MDT_conv + B) instead of 0 m in production and in the calibration's flood-model runs; SFINCS GEBCO is clamped relative to local MSL and lifted onto it, lakes/rivers floored at it (`sfincs_tiles/build_elevation.py`). Existing outputs are not rerun by mtime: rerun the simulations and the SFINCS calibration (elevation, build, SFINCS, model runs), then re-select the parameters.
+- [ ] Calibration river representation: SFINCS lake/river pixels sit at the lowest land within +-250 m floored at local MSL, the flood-model variants flat at local MSL. Test: `sfincs_tiles/run_channel_test.py` (HPC job: `generate_channel_test_job.py`, output `calibration_channel_test`) (arms control / msl_wet: flat at local MSL, sea-connected ones started wet); decide from its pooled CSI and best parameters.

@@ -213,7 +213,7 @@ def run_tile_distance(tile_id: str, out_dir: str, save_maps: bool) -> list[dict]
     dist_px, (near_r, near_c) = ndimage.distance_transform_edt(~coastline, return_indices=True)
     distance_m = dist_px * t["cell_m"]
     nearest_level = seed_level[near_r, near_c]
-    dem_eff = effective_dem(t["dem"], t["mask"])
+    dem_eff = effective_dem(t["dem"], t["mask"], 0.0)  # as its flood_depth_dense solves (default surface)
     candidate = t["mask"] != rcm.OCEAN_CODE
     records = []
     for rate in DIST_M_PER_KM:

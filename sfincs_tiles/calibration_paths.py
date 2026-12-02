@@ -12,6 +12,9 @@ from pathlib import Path
 
 RETURN_PERIOD = "RP100"
 WATERLEVEL_NAME = "SLR_0"
+# A calibration tile's inputs/, copied from model_outputs (run_final_tile.sh).
+TILE_INPUT_FILES = ("tile_geometry.gpkg", "model_bbox.json", "dem.tif", "mask.tif", "friction.tif",
+                    f"boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg")
 # Sweep grids of the calibration group: land-cover friction_scale_factor (per metre, x the
 # subgrid cell size) and uniform attenuation (m/km).
 FRICTION_SCALE_FACTORS = (0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.8)

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retry_io import retry_transient_io  # noqa: E402
 
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
-LAND_CODE, OCEAN_CODE = 0, 1
+LAND_CODE, OCEAN_CODE, LAKE_CODE = 0, 1, 2
 NODATA_CODE = 4  # subgrid cells the native lon/lat mask.tif does not cover
 
 

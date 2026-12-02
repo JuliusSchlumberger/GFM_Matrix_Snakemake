@@ -13,7 +13,8 @@ from scipy import ndimage
 from shapely.geometry import box
 
 from config_utils import retry_transient_io
-from flood_model import effective_dem
+from flood_model import effective_dem, local_msl_grid
+from local_msl import MDT_STATIONS_FILENAME, msl_station_levels
 from merge import EIKONAL_NODATA, decode_waterdepth_array
 from rasters import decode_dem_cm, encode_waterlevel_cm
 from tiles import _scan_mask_dir, mosaic_water_fraction_downsampled
@@ -157,8 +158,6 @@ def save_boundary_points(stations: gpd.GeoDataFrame, output_path: str | Path, co
     retry_transient_io(stations.to_file, output_path, driver="GPKG")
 
 
-# Written by preparation/prepare_boundary_conditions.py into paths.processed_inputs_dir.
-MDT_STATIONS_FILENAME = "MDT_mapped_on_coastal_points.nc"
 # Written by preparation/prepare_storm_tide_product.py into boundary_conditions.storm_tide_product_dir.
 PRODUCT_LEVELS_FILENAME = "GFM_storm_tide_levels.nc"
 PRODUCT_HYDROGRAPHS_FILENAME = "GFM_storm_tide_hydrographs.nc"
@@ -169,7 +168,6 @@ STORM_TIDE_SOURCE_MARKER = "storm_tide_source.txt"
 
 # Written next to it: whether the scenario NetCDFs hold an MDT in the DEM's conventions.
 MDT_CONVENTION_MARKER = "mdt_convention.txt"
-MDT_SHIFT_VARIABLE = "MDT_convention_shift"
 
 
 def mdt_converted(config: dict) -> bool:
@@ -280,33 +278,46 @@ def static_station_levels(
             if not np.allclose(lonlat, other_lonlat):
                 raise ValueError("static_station_levels: station order differs between water-level and MDT files")
         fingerprint = ds_slr[var_slr].values.astype(np.float64) - ds_base[var_base].values.astype(np.float64)
-        if "SLR_baseline_offset" not in ds_mdt:
-            raise KeyError(f"{mdt_path} has no SLR_baseline_offset: rerun `run_preparation.py boundary_conditions`")
-        mdt = ds_mdt["MDT"].values.astype(np.float64)
+        try:
+            _, msl = msl_station_levels(ds_mdt, convert_mdt, static_level_m)
+        except KeyError as exc:
+            raise KeyError(f"{mdt_path}: {exc}") from exc
         if convert_mdt and static_level_m is None:
-            if MDT_SHIFT_VARIABLE not in ds_mdt:
-                raise KeyError(f"{mdt_path} has no {MDT_SHIFT_VARIABLE}: rerun `run_preparation.py boundary_conditions`")
             check_scenario_mdt(waterlevel_nc_dir, True)
-            mdt = mdt + ds_mdt[MDT_SHIFT_VARIABLE].values
-        mdt = np.nan_to_num(mdt, nan=0.0) + ds_mdt["SLR_baseline_offset"].values
     finally:
         for ds in (ds_slr, ds_base, ds_mdt):
             ds.close()
-    if static_level_m is not None:
-        mdt = np.full(len(lonlat), static_level_m)
-    return lonlat, mdt + fingerprint
+    return lonlat, msl + fingerprint
+
+
+def msl_stations(static_level_inputs: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Return (lonlat, level m) of the 2020 local mean sea level per station (`local_msl`).
+
+    `static_level_inputs` as `static_level_inputs(config)` returns.
+    """
+    path = static_level_inputs["mdt_path"]
+    with retry_transient_io(xr.open_dataset, path) as ds:
+        try:
+            return msl_station_levels(ds, bool(static_level_inputs["convert_mdt"]),
+                                      static_level_inputs.get("static_level_m"))
+        except KeyError as exc:
+            raise KeyError(f"{path}: {exc}") from exc
 
 
 def collect_neighbor_wave_seeds(
     target_dem_path: str | Path,
     source_paths: list[tuple[str | Path, str | Path, str | Path]],
+    msl: tuple[np.ndarray, np.ndarray],
+    k: int,
+    idw_power: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Collect direct eikonal seeds for a hop>=1 tile from lower-hop neighbour outputs.
 
     `source_paths` holds `(dem, mask, waterdepth)` per already-simulated neighbour
     (same scenario). Wet cells (depth > 0, not nodata) give absolute water level
-    `effective_dem(dem, mask) + depth` in metres; the raw DEM would double-count
-    terrain on non-land cells, since depth is `waterlevel - effective_dem`. Cell
+    `effective_dem(dem, mask, local MSL) + depth` in metres; the raw DEM would double-count
+    terrain on non-land cells, since depth is `waterlevel - effective_dem`. `msl` (`msl_stations`),
+    `k` and `idw_power` must be those the neighbours were solved with (`static_level_grid`). Cell
     centres snap to the target grid with floor; collisions keep the maximum. Seeds
     are used directly, not IDW-interpolated. Returns `(rows, cols, values)`, empty if
     nothing contributed. Raises ValueError if a source's mask/waterdepth grid differs
@@ -344,7 +355,10 @@ def collect_neighbor_wave_seeds(
                     f"mask raster grid does not match its DEM's ({source_mask_path} vs {source_dem_path})"
                 )
             source_mask = mask_src.read(1, window=window)
-        source_effective_dem = effective_dem(source_dem, source_mask)
+        # The neighbour's whole grid, windowed: the surface its depth was solved on.
+        water_surface_m = local_msl_grid(source_shape, source_transform, *msl, k=k, idw_power=idw_power,
+                                         crs=target_crs, window=(row_off, col_off, *source_mask.shape))
+        source_effective_dem = effective_dem(source_dem, source_mask, water_surface_m)
 
         with retry_transient_io(rasterio.open, source_waterdepth_path) as wd_src:
             if wd_src.transform != source_transform or (wd_src.height, wd_src.width) != source_shape:

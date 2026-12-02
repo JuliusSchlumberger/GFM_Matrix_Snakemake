@@ -8,8 +8,7 @@ from __future__ import annotations
 import geopandas as gpd
 import numpy as np
 import rasterio.crs
-import rasterio.transform
-import rasterio.warp
+from pyproj import Transformer
 from affine import Affine
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -23,14 +22,14 @@ from event_volume import VolumeCap
 LAND_CODE = 0
 
 
-def effective_dem(dem: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Set elevation (m) to 0.0 on non-land cells.
+def effective_dem(dem: np.ndarray, mask: np.ndarray, water_surface_m: np.ndarray | float) -> np.ndarray:
+    """Set elevation (m) on non-land cells to the water surface, the local MSL (`local_msl_grid`).
 
     Mask codes: 0=land, 1=ocean, 2=lake, 3=river. Needed because
     rasters.extract_dem only fills source nodata, so water cells can keep a
     real DeltaDTM elevation.
     """
-    return np.where(mask == LAND_CODE, dem, dem.dtype.type(0.0))
+    return np.where(mask == LAND_CODE, dem, water_surface_m).astype(dem.dtype, copy=False)
 
 EARTH_RADIUS_M = 6_371_000.0
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
@@ -92,10 +91,13 @@ def require_lonlat(lonlat: np.ndarray, what: str) -> np.ndarray:
 
 def cell_lonlat(transform: Affine, rows: np.ndarray, cols: np.ndarray, crs=None) -> np.ndarray:
     """Return the (lon, lat) degrees of grid cells; `crs` is the grid's (None: EPSG:4326)."""
-    xs, ys = rasterio.transform.xy(transform, rows, cols)
+    # Affine and pyproj, not rasterio.transform.xy / rasterio.warp.transform: those crash the
+    # hydromt-sfincs-dev env on Windows (DLL delay-load 0xc06d007f), which imports this module.
+    xs, ys = transform * (np.asarray(cols, dtype=np.float64) + 0.5, np.asarray(rows, dtype=np.float64) + 0.5)
     xs, ys = np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
     if crs is not None and rasterio.crs.CRS.from_user_input(crs).to_epsg() != 4326:
-        xs, ys = rasterio.warp.transform(crs, "EPSG:4326", xs, ys)
+        to_lonlat = Transformer.from_crs(rasterio.crs.CRS.from_user_input(crs).to_wkt(), "EPSG:4326", always_xy=True)
+        xs, ys = to_lonlat.transform(xs, ys)
     return require_lonlat(np.column_stack([xs, ys]), "grid cells")
 
 
@@ -111,9 +113,20 @@ def static_level_grid(
     """Interpolate the static sea level (m, DEM datum) onto the tile grid.
 
     Inverse-distance k-NN (weights distance^-idw_power) of the station values on a
-    STATIC_LEVEL_COARSEN grid, bilinearly upsampled. Station values are MDT + SLR fingerprint
-    (`boundaries.static_station_levels`); `crs` is the grid's (None: EPSG:4326).
+    STATIC_LEVEL_COARSEN grid, bilinearly upsampled. Station values are MDT + 2020 offset + SLR
+    fingerprint (`boundaries.static_station_levels`); `crs` is the grid's (None: EPSG:4326).
     """
+    coarse, rows, cols = _coarse_station_idw(shape, transform, stations_lonlat, station_values, k, idw_power, crs)
+    # Bilinear in index space between the coarse sample rows/cols.
+    r_full, c_full = np.arange(shape[0]), np.arange(shape[1])
+    r_pos = np.interp(r_full, rows, np.arange(len(rows)))
+    c_pos = np.interp(c_full, cols, np.arange(len(cols)))
+    return ndimage.map_coordinates(
+        coarse, np.meshgrid(r_pos, c_pos, indexing="ij"), order=1, mode="nearest",
+    ).astype(np.float64)
+
+
+def _coarse_station_idw(shape, transform, stations_lonlat, station_values, k, idw_power, crs):
     rows = np.arange(0, shape[0] + STATIC_LEVEL_COARSEN, STATIC_LEVEL_COARSEN).clip(max=shape[0] - 1)
     cols = np.arange(0, shape[1] + STATIC_LEVEL_COARSEN, STATIC_LEVEL_COARSEN).clip(max=shape[1] - 1)
     rows, cols = np.unique(rows), np.unique(cols)
@@ -123,13 +136,34 @@ def static_level_grid(
         cell_latlon_rad, np.radians(require_lonlat(stations_lonlat, "static-level stations")[:, ::-1]), station_values,
         min(k, len(station_values)), idw_power,
     ).reshape(rr.shape)
-    # Bilinear in index space between the coarse sample rows/cols.
-    r_full, c_full = np.arange(shape[0]), np.arange(shape[1])
-    r_pos = np.interp(r_full, rows, np.arange(len(rows)))
-    c_pos = np.interp(c_full, cols, np.arange(len(cols)))
-    return ndimage.map_coordinates(
-        coarse, np.meshgrid(r_pos, c_pos, indexing="ij"), order=1, mode="nearest",
-    ).astype(np.float64)
+    return coarse, rows, cols
+
+
+def local_msl_grid(
+    shape: tuple[int, int],
+    transform: Affine,
+    stations_lonlat: np.ndarray,
+    msl_m: np.ndarray,
+    k: int,
+    idw_power: float,
+    crs=None,
+    window: tuple[int, int, int, int] | None = None,
+) -> np.ndarray:
+    """Interpolate the 2020 local mean sea level (m, DEM datum) onto the tile grid, float32.
+
+    The same coarse IDW as `static_level_grid` (station values `boundaries.msl_stations`),
+    upsampled bilinearly one axis at a time so memory stays at the float32 output.
+    `window` (row_off, col_off, height, width) returns only that part of the tile's grid.
+    """
+    coarse, rows, cols = _coarse_station_idw(shape, transform, stations_lonlat, msl_m, k, idw_power, crs)
+    row_off, col_off, height, width = window or (0, 0, *shape)
+    r_pos = np.interp(np.arange(row_off, row_off + height), rows, np.arange(len(rows)))
+    c_pos = np.interp(np.arange(col_off, col_off + width), cols, np.arange(len(cols)))
+    along_rows = np.stack([np.interp(r_pos, np.arange(len(rows)), coarse[:, j]) for j in range(len(cols))], axis=1)
+    out = np.empty((height, width), dtype=np.float32)
+    for i in range(height):
+        out[i] = np.interp(c_pos, np.arange(len(cols)), along_rows[i])
+    return out
 
 
 def seed_level_idw(
@@ -203,8 +237,8 @@ def static_inundation(
 
     `dem` is the effective DEM (m); `sources` the coastline or hop>=1 seed cells.
     These cells are permanently inundated: a static sea level does not attenuate.
-    Rivers and lakes are excluded: their effective DEM is 0 m, so they would carry the
-    sea level (and the coastal storm tide seeded on it) up the whole river network.
+    Rivers and lakes are excluded: their effective DEM is the local MSL, so they would carry
+    the sea level (and the coastal storm tide seeded on it) up the whole river network.
     """
     below = (dem < static_level) & (mask == LAND_CODE)
     return prune_to_coast_connected(below, sources)
@@ -349,12 +383,13 @@ def _idw_nearest_k(
 def apply_volume_cap(
     depth: np.ndarray, dem: np.ndarray, mask: np.ndarray, source_rows: np.ndarray, source_cols: np.ndarray,
     source_levels: np.ndarray, volume_cap: VolumeCap, transform: Affine, cell_dx_m: float, cell_dy_m: float,
-    model: str,
+    model: str, *, water_surface_m: np.ndarray | float,
 ) -> tuple[np.ndarray, dict]:
     """Apply correction C to a finished `model` depth (m), as `flood_depth_dense` does last.
 
-    `dem` is the real ground (m) the depth was solved on, before `effective_dem`; the sources
-    are the seed cells and their levels (m). Returns the capped depth and its diagnostics.
+    `dem` is the real ground (m) the depth was solved on, before `effective_dem`, and
+    `water_surface_m` the water surface it was solved with; the sources are the seed cells and
+    their levels (m). Returns the capped depth and its diagnostics.
     """
     if model == "bathtub":
         raise ValueError("apply_volume_cap: the volume cap needs coast-connected patches, not 'bathtub'")
@@ -362,7 +397,7 @@ def apply_volume_cap(
     sources[source_rows, source_cols] = True
     seed_level = np.full(dem.shape, -np.inf)
     np.maximum.at(seed_level, (source_rows, source_cols), np.asarray(source_levels, dtype=np.float64))
-    level = effective_dem(dem, mask.astype(np.int8)) + depth
+    level = effective_dem(dem, mask.astype(np.int8), water_surface_m) + depth
     depth, patches = volume_cap.apply(depth, level, dem, sources, seed_level, transform, cell_dx_m, cell_dy_m,
                                       fill_order="distance" if model == "bathtub_connected" else "level")
     capped = [p for p in patches if p["capped"]]
@@ -400,10 +435,13 @@ def flood_depth_dense(
     attenuation_m_per_m: float | None = None,
     trace: SolveTrace | None = None,
     crs=None,
+    water_surface_m: np.ndarray | float = 0.0,
 ) -> tuple[np.ndarray, dict]:
     """Solve flood depth (m) on the full dense tile; 0.0 where not flooded.
 
     `crs` is the grid's (None: EPSG:4326); `boundaries` are stations in EPSG:4326.
+    `water_surface_m` is the ground of ocean, lake and river cells: the local MSL grid
+    (`local_msl_grid`) for real tiles; the 0.0 default (DEM datum zero) suits synthetic inputs.
 
     Every cell participates; only the post-solve coast-connectivity filter is applied.
     `dem` (m) must be nodata free. `friction` is the attenuation in m of water level per m
@@ -474,7 +512,7 @@ def flood_depth_dense(
 
     mask = mask.astype(np.int8)
     ground = dem
-    dem = effective_dem(dem, mask)
+    dem = effective_dem(dem, mask, water_surface_m)
     friction = np.where(friction > 0, friction, friction.dtype.type(MIN_FRICTION_M_PER_M))
 
     if using_seeds:
@@ -510,7 +548,8 @@ def flood_depth_dense(
 
     def capped(depth: np.ndarray, diagnostics: dict) -> np.ndarray:
         depth, cap_diagnostics = apply_volume_cap(depth, ground, mask, coastline_rows, coastline_cols, initial,
-                                                  volume_cap, transform, cell_dx_m, cell_dy_m, model)
+                                                  volume_cap, transform, cell_dx_m, cell_dy_m, model,
+                                                  water_surface_m=water_surface_m)
         diagnostics.update(cap_diagnostics)
         return depth
 

@@ -34,7 +34,6 @@ from scipy.spatial import cKDTree
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from boundaries import (  # noqa: E402
     MDT_CONVENTION_MARKER,
-    MDT_SHIFT_VARIABLE,
     STORM_TIDE_SOURCE_MARKER,
     check_scenario_mdt,
     mdt_converted,
@@ -42,6 +41,7 @@ from boundaries import (  # noqa: E402
     storm_tide_source,
 )
 from config_utils import get_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
+from local_msl import MDT_SHIFT_VARIABLE  # noqa: E402
 from mdt_conventions import mdt_convention_shift, mdt_reference_potential  # noqa: E402
 
 logger = logging.getLogger(__name__)

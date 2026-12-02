@@ -20,13 +20,16 @@ import rasterio.warp
 
 from boundaries import (
     collect_neighbor_wave_seeds,
+    msl_stations,
     static_level_inputs,
     static_station_levels,
     storm_tide_hydrograph_path,
 )
 from config_utils import path_ready, retry_transient_io
 from event_volume import VolumeCap, load_coast_hg
-from flood_model import FLOOD_MODELS, WATERLEVEL_EPSILON_M, SolveTrace, flood_depth_dense, static_level_grid
+from flood_model import (
+    FLOOD_MODELS, WATERLEVEL_EPSILON_M, SolveTrace, flood_depth_dense, local_msl_grid, static_level_grid,
+)
 from flood_variants import max_rounds
 from rasters import (
     decode_dem_cm,
@@ -80,15 +83,16 @@ def solve_wave0_tile(config: dict[str, Any], tile_id: int | str, return_period: 
     if flooding["slr_propagation"] not in SLR_PROPAGATION_MODES:
         raise ValueError(f"simulation.flooding.slr_propagation: {flooding['slr_propagation']!r} "
                          f"not in {SLR_PROPAGATION_MODES}")
+    static_inputs = static_level_inputs(config)
     static_stations = None
     if flooding["slr_propagation"] == "two_component":
-        static_stations = static_station_levels(**static_level_inputs(config), return_period=return_period,
+        static_stations = static_station_levels(**static_inputs, return_period=return_period,
                                                 waterlevel_name=waterlevel_name)
     settings = {
         **flooding_solve_settings(flooding), "variable": waterlevel_name,
         "boundaries_path": inputs / f"boundaries_{return_period}_{waterlevel_name}.gpkg",
         "ocean_code": config["tile_generation"]["ocean_code"], "river_code": config["tile_generation"]["river_code"],
-        "static_stations": static_stations,
+        "static_stations": static_stations, "msl_stations": msl_stations(static_inputs),
         "return_period": int(return_period.removeprefix("RP")),
         "hydrograph_path": str(storm_tide_hydrograph_path(config)), **overrides,
     }
@@ -103,6 +107,7 @@ def solve_tile(
     variable: str,
     *,
     idw_power: float,
+    msl_stations: tuple[np.ndarray, np.ndarray],
     boundaries_path: str | Path | None = None,
     seed_rows: np.ndarray | None = None,
     seed_cols: np.ndarray | None = None,
@@ -132,8 +137,8 @@ def solve_tile(
     `friction_scale_factor` (calibrated against SFINCS), or the uniform rate. The solver
     takes the DEM grid's tile-mean cell size in metres (`rasters.grid_spacing_m`), so a
     degree grid's cells are cos(latitude) narrower than tall. Raises MemoryError on OOM.
-    `k` and `idw_power` set the station interpolation of both the coastline seeds and the
-    static level.
+    `k` and `idw_power` set the station interpolation of the coastline seeds, the static level
+    and the local MSL (`msl_stations` from `boundaries.msl_stations`), the ground of water cells.
     `static_stations` = (lonlat, level) from `boundaries.static_station_levels`
     switches on two-component SLR propagation; `volume_cap_config` (`simulation.flooding.volume_cap`)
     with `enabled` switches on correction C (not "bathtub"), which needs `hydrograph_path`
@@ -170,6 +175,7 @@ def solve_tile(
     static_level = None
     if static_stations is not None:
         static_level = static_level_grid(dem.shape, transform, *static_stations, k=k, idw_power=idw_power, crs=crs)
+    water_surface_m = local_msl_grid(dem.shape, transform, *msl_stations, k=k, idw_power=idw_power, crs=crs)
 
     volume_cap = None
     if model != "bathtub" and volume_cap_config is not None and volume_cap_config["enabled"]:
@@ -195,6 +201,7 @@ def solve_tile(
         attenuation_m_per_m=uniform_m_per_m,
         trace=trace,
         crs=crs,
+        water_surface_m=water_surface_m,
     )
     return waterdepth, diagnostics
 
@@ -313,7 +320,7 @@ def run_tile_scenario(
     ocean_code: int,
     river_code: int,
     stage_boundaries: bool = False,
-    static_level_inputs: dict[str, str] | None = None,
+    static_level_inputs: dict[str, Any] | None = None,
     hydrograph_path: str | None = None,
 ) -> dict[str, Any]:
     """Solve or skip one (tile, return period, SLR scenario) and write its raster.
@@ -323,9 +330,9 @@ def run_tile_scenario(
     stations, or no wet cell in any neighbour output -> zero raster. A missing
     neighbour dem/mask/waterdepth raises FileNotFoundError and writes nothing.
     MemoryError -> OOM marker + TileOutOfMemoryError, no output. `stage_boundaries` copies the
-    GeoPackage to node-local scratch first (HPC). `flooding_config["slr_propagation"]`
-    "two_component" builds the static level from `static_level_inputs`
-    (`boundaries.static_level_inputs`); "attenuated" ignores them.
+    GeoPackage to node-local scratch first (HPC). `static_level_inputs`
+    (`boundaries.static_level_inputs`) give the local MSL of water cells and, with
+    `flooding_config["slr_propagation"]` "two_component", the static level.
     Timing is left to callers.
     Returns {"outcome": "skip_no_inundation" | "solved", ...}.
     """
@@ -333,8 +340,8 @@ def run_tile_scenario(
     slr_propagation = flooding_config["slr_propagation"]
     if slr_propagation not in SLR_PROPAGATION_MODES:
         raise ValueError(f"simulation.flooding.slr_propagation: {slr_propagation!r} not in {SLR_PROPAGATION_MODES}")
-    if slr_propagation == "two_component" and static_level_inputs is None:
-        raise ValueError("slr_propagation 'two_component' needs static_level_inputs")
+    if static_level_inputs is None:
+        raise ValueError("run_tile_scenario needs static_level_inputs (the local MSL of water cells)")
     if flooding_config["model"] not in FLOOD_MODELS:
         raise ValueError(f"simulation.flooding.model: {flooding_config['model']!r} not in {FLOOD_MODELS}")
     skipped_dir = os.path.join(model_outputs, "skipped_tiles")
@@ -390,7 +397,9 @@ def run_tile_scenario(
                     f"tile {tile_id} {scenario_name}: {len(missing)} lower-hop neighbour file(s) "
                     f"missing, nothing written: {missing}"
                 )
-            seed_rows, seed_cols, seed_values = collect_neighbor_wave_seeds(dem_path, available)
+            seed_rows, seed_cols, seed_values = collect_neighbor_wave_seeds(
+                dem_path, available, msl_stations(static_level_inputs), int(flooding_config["knn"]),
+                float(flooding_config["idw_power"]))
             if len(seed_rows) == 0:
                 skip_reason = NO_UPSTREAM_FLOODING_REASON
 
@@ -412,7 +421,7 @@ def run_tile_scenario(
                 boundaries_path=None if hop_distance >= 1 else read_boundaries_path,
                 seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
                 ocean_code=ocean_code, river_code=river_code,
-                static_stations=static_stations,
+                static_stations=static_stations, msl_stations=msl_stations(static_level_inputs),
                 return_period=int(return_period.removeprefix("RP")),
                 hydrograph_path=hydrograph_path,
             )

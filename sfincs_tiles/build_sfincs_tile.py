@@ -212,12 +212,15 @@ def _set_mask(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, msk: np.ndarray) -> N
 def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, tile_dir: Path, sfincs_dir: Path,
                                    seed_rule: dict, hydrograph_nc: Path, factor: int, fine_transform,
                                    fine_shape: tuple[int, int], window_hr: tuple[float, float] | None,
-                                   offset_cells: int) -> tuple[np.ndarray, np.ndarray]:
+                                   offset_cells: int, wet_channels: bool = False) -> tuple[np.ndarray, np.ndarray]:
     # Coast mode (build_coast_forcing.py): msk from the native mask's ocean fraction per SFINCS cell.
     # Writes the forcing points and hydrographs where line mode's build_line_forcing.py writes them;
-    # returns (msk, the start levels of the boundary cells and the open sea inside them, NaN elsewhere).
-    from build_coast_forcing import MSK_ACTIVE, coarsen_mask, coast_forcing, coast_msk, open_sea
-    from subgrid_coast import native_mask_on_grid
+    # returns (msk, the start levels of the boundary cells and the open sea inside them, NaN elsewhere;
+    # with wet_channels also of the cells holding sea-connected lake/river).
+    from build_coast_forcing import (
+        MSK_ACTIVE, coarsen_mask, coast_forcing, coast_msk, open_sea, sea_connected_water, wet_channel_start,
+    )
+    from subgrid_coast import LAKE_CODE, native_mask_on_grid
     fine = native_mask_on_grid(tile_dir / "mask.tif", fine_transform, sf.crs, fine_shape)
     coarse = coarsen_mask(fine, factor)
     msk = coast_msk(coarse, int(seed_rule["river_code"]), offset_cells)
@@ -228,6 +231,12 @@ def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, 
     points.to_file(sfincs_dir / "matched_boundary_points.gpkg", driver="GPKG")
     hydro.to_csv(sfincs_dir / "corrected_hydrographs.csv", index=False)
     print("      coast boundary: " + ", ".join(f"{k}={v}" for k, v in stats.items()))
+    if wet_channels:
+        channels = sea_connected_water(fine, factor, (LAKE_CODE, int(seed_rule["river_code"])))
+        n_before = int(np.isfinite(start).sum())
+        start = wet_channel_start(start, channels, msk)
+        print(f"      wet channels: {int(np.isfinite(start).sum()) - n_before} sea-connected lake/river cell(s) "
+              "start at their nearest sea cell's level")
     return msk, start
 
 
@@ -254,6 +263,7 @@ def build_sfincs_tile(
     seed_rule: dict | None = None,
     hydrograph_nc: Path | None = None,
     coast_offset_cells: int = 0,
+    wet_channels: bool = False,
 ) -> Path:
     """Build and write the SFINCS model to `root`/`base_dir_name`/`tile_id`/sfincs_model.
 
@@ -262,9 +272,12 @@ def build_sfincs_tile(
     boundary_mode "line": forced along `boundary_lines_gpkg` with build_line_forcing.py's points.
     "coast": forced at the eikonal's coastline cells, or `coast_offset_cells` cells seaward of
     them (build_coast_forcing.py; needs `seed_rule` and `hydrograph_nc`), which writes the forcing
-    points itself; zsini is then the start level of the boundary cells and the sea inside them.
+    points itself; zsini is then the start level of the boundary cells and the sea inside them, and
+    with `wet_channels` also of the cells holding lake/river connected to the open sea.
     Raises RuntimeError if the mask has no waterlevel-boundary cells.
     """
+    if wet_channels and boundary_mode != "coast":
+        raise ValueError("wet_channels needs boundary_mode coast")
     if boundary_mode == "line" and boundary_lines_gpkg is None:
         raise ValueError("boundary_mode line needs boundary_lines_gpkg (build_station_boundary_lines.py output)")
     if boundary_mode == "line" and window_hr is not None:
@@ -314,7 +327,7 @@ def build_sfincs_tile(
     else:
         coast_msk, coast_start = _create_coast_mask_and_forcing(
             sf, tile_gdf, tile_dir, sfincs_dir, seed_rule, hydrograph_nc, subgrid_nr_pixels,
-            fine_transform, (fine_height, fine_width), window_hr, coast_offset_cells)
+            fine_transform, (fine_height, fine_width), window_hr, coast_offset_cells, wet_channels)
     n_active = int((sf.grid.data["mask"] > 0).sum())
     n_bnd = int((sf.grid.data["mask"] == 2).sum())
     print(f"[2/8] mask: {n_active} active cell(s), {n_bnd} waterlevel-boundary cell(s)")
@@ -474,6 +487,8 @@ def main() -> None:
                         help="coast: forced at the eikonal's coastline cells (build_coast_forcing.py)")
     parser.add_argument("--coast-offset-cells", type=int, default=0,
                         help="coast mode: put the boundary this many cells seaward of the coastline")
+    parser.add_argument("--wet-channels", action="store_true",
+                        help="coast mode: start lake/river connected to the open sea at the nearest sea cell's level")
     parser.add_argument(
         "--no-rotated", dest="rotated", action="store_false",
         help="use an axis-aligned UTM grid instead of the default rotated grid",
@@ -486,6 +501,8 @@ def main() -> None:
         parser.error(f"--window-hr START must be before END, got {window_hr}")
     if window_hr is not None and args.boundary_mode != "coast":
         parser.error("--window-hr needs --boundary-mode coast")
+    if args.wet_channels and args.boundary_mode != "coast":
+        parser.error("--wet-channels needs --boundary-mode coast")
     seed_rule = hydrograph_nc = None
     if args.boundary_mode == "coast":
         with open(args.config, encoding="utf-8") as f:
@@ -500,7 +517,7 @@ def main() -> None:
         base_dir_name=args.base_dir_name, rotated=args.rotated,
         boundary_lines_gpkg=Path(args.boundary_lines_gpkg) if args.boundary_lines_gpkg else None,
         boundary_mode=args.boundary_mode, seed_rule=seed_rule, hydrograph_nc=hydrograph_nc,
-        coast_offset_cells=args.coast_offset_cells,
+        coast_offset_cells=args.coast_offset_cells, wet_channels=args.wet_channels,
     )
 
 

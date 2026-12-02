@@ -222,6 +222,6 @@ def test_capping_a_finished_run_equals_capping_inside_the_solve(model: str) -> N
     inside, d_inside = flood_depth_dense(dem, mask, friction, TRANSFORM, volume_cap=cap, **kw)
     base, _ = flood_depth_dense(dem, mask, friction, TRANSFORM, **kw)
     after, d_after = apply_volume_cap(base, dem, mask, common["seed_rows"], common["seed_cols"], common["seed_values"],
-                                      cap, TRANSFORM, CELL, CELL, model)
+                                      cap, TRANSFORM, CELL, CELL, model, water_surface_m=0.0)
     assert d_inside["n_volume_capped_patches"] == 1 and np.array_equal(inside, after)
     assert d_after["volume_cap_removed_m3"] == d_inside["volume_cap_removed_m3"]

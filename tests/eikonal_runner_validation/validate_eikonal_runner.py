@@ -18,6 +18,9 @@ from eikonal_runner import run_eikonal_python  # noqa: E402
 from rasters import decode_waterdepth_cm, encode_dem_cm, encode_friction_int16, encode_waterlevel_cm  # noqa: E402
 
 
+# Local MSL at the DEM datum zero, as these synthetic tiles assume.
+ZERO_MSL = (np.zeros((1, 2)), np.zeros(1))
+
 def _write_int16_raster(path: Path, encoded: np.ndarray, transform: Affine, nodata=None) -> None:
     profile = {
         "driver": "GTiff", "dtype": "int16", "count": 1,
@@ -62,7 +65,7 @@ def test_run_eikonal_python_end_to_end_on_synthetic_tile() -> None:
             dem_path, mask_path, friction_path, output_path,
             k=5, variable="SLR_0", idw_power=2.0, max_outer_iterations=3,
             friction_scale_factor=1.0, boundaries_path=boundaries_path,
-            ocean_code=1, river_code=None,
+            ocean_code=1, river_code=None, msl_stations=ZERO_MSL,
         )
 
         assert output_path.exists(), "run_eikonal_python did not write an output raster"
@@ -119,7 +122,7 @@ def test_run_eikonal_python_friction_scale_factor_is_applied() -> None:
                 dem_path, mask_path, friction_path, out_path,
                 k=5, variable="SLR_0", idw_power=2.0, max_outer_iterations=3,
                 boundaries_path=boundaries_path, ocean_code=1,
-                friction_scale_factor=scale_factor,
+                friction_scale_factor=scale_factor, msl_stations=ZERO_MSL,
             )
             with rasterio.open(out_path) as src:
                 return decode_waterdepth_cm(src.read(1))

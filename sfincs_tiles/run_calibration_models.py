@@ -3,8 +3,8 @@
 Every tile runs the bathtubs, straight_line and eikonal_uniform over UNIFORM_RATES_M_PER_KM and
 eikonal_landcover over FRICTION_SCALE_FACTORS (src/flood_variants.py), each capped too.
 A tile's group is calibration_split.split_group. Seeds, coastline and solver settings are
-production's (flood_model, config simulation.flooding); the forcing is the SFINCS run's, the
-volume cap takes its boundary hydrographs. No static (two-component) level: the
+production's (flood_model, config simulation.flooding), water cells at production's local MSL;
+the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
 The solves run in parallel, one per core of the job as far as its memory allows (SOLVE_BYTES_PER_CELL).
 Existing outputs are skipped.
@@ -33,8 +33,11 @@ import yaml
 from pyproj import Transformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from boundaries import msl_stations, static_level_inputs  # noqa: E402
 from event_volume import VolumeCap  # noqa: E402
-from flood_model import SolveTrace, apply_volume_cap, flood_depth_dense, idw_seed_values_at  # noqa: E402
+from flood_model import (  # noqa: E402
+    SolveTrace, apply_volume_cap, flood_depth_dense, idw_seed_values_at, local_msl_grid,
+)
 from flood_variants import VARIANTS, base_variant, max_rounds, run_key, variant_flooding  # noqa: E402
 from process_pool import process_pool, workers_for_memory  # noqa: E402
 from rasters import WATERDEPTH_NODATA_INT16, decode_waterlevel_cm, encode_waterdepth_cm, grid_spacing_m  # noqa: E402
@@ -203,6 +206,8 @@ def main() -> None:
                         help="run these instead (repeatable)")
     parser.add_argument("--out-dir", type=Path, default=None, help="default: the tile's outputs directory")
     parser.add_argument("--overwrite", action="store_true", help="redo outputs that already exist")
+    parser.add_argument("--workers", type=int, default=None,
+                        help="at most this many parallel solves (default: the job's cores, as memory allows)")
     args = parser.parse_args()
 
     with open(args.config, encoding="utf-8") as f:
@@ -234,6 +239,8 @@ def main() -> None:
     if seeds is None:
         raise SystemExit(f"tile {args.tile_id}: no coastline cell on the subgrid - nothing to seed")
     seed_rows, seed_cols, seed_values = seeds
+    water_surface_m = local_msl_grid(dem.shape, transform, *msl_stations(static_level_inputs(config)),
+                                     k=int(flooding["knn"]), idw_power=float(flooding["idw_power"]), crs=crs)
     print(f"tile {args.tile_id} ({group}): {len(todo)} run(s), {len(seed_rows)} coastline seed cell(s), levels "
           f"{seed_values.min():.2f}-{seed_values.max():.2f} m", flush=True)
 
@@ -247,10 +254,12 @@ def main() -> None:
     tile = {"dem": solver_dem, "mask": solver_mask, "base_friction": base_friction, "transform": transform,
             "crs": crs, "seed_rows": seed_rows, "seed_cols": seed_cols, "seed_values": seed_values,
             "cell_dx_m": cell_dx_m, "cell_dy_m": cell_dy_m, "flooding": flooding, "river_code": river_code,
-            "sfincs_dir": sfincs_dir, "out_dir": out_dir}
+            "sfincs_dir": sfincs_dir, "out_dir": out_dir, "water_surface_m": water_surface_m}
     # The solves are independent: one per core of the job, as many as fit in its memory.
     n_workers = workers_for_memory(len(solves), SOLVE_BYTES_PER_CELL * solver_dem.size,
                                    INPUT_BYTES_PER_CELL * solver_dem.size)
+    if args.workers:
+        n_workers = min(n_workers, args.workers)
     print(f"tile {args.tile_id}: {len(solves)} solve(s) on {n_workers} worker(s), {solver_dem.size / 1e6:.1f} Mcells",
           flush=True)
     with process_pool(n_workers, initializer=_set_tile, initargs=(tile,)) as pool:
@@ -330,6 +339,7 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
         max_rounds=max_rounds(v_flooding),
         waterlevel_epsilon_m=float(flooding["waterlevel_epsilon_m"]),
         model=spec["model"], eikonal_solver=solver, attenuation_m_per_m=rate_m_per_m, trace=trace,
+        water_surface_m=t["water_surface_m"],
     )
     if trace is not None and trace.per_outer:
         diagnostics["last_round_per_outer"] = trace.per_outer
@@ -343,7 +353,7 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
             depth, cap_diag = apply_volume_cap(
                 waterdepth, t["dem"], t["mask"], t["seed_rows"], t["seed_cols"], t["seed_values"],
                 sfincs_volume_cap(t["sfincs_dir"], t["crs"], cap_config), t["transform"],
-                t["cell_dx_m"], t["cell_dy_m"], spec["model"])
+                t["cell_dx_m"], t["cell_dy_m"], spec["model"], water_surface_m=t["water_surface_m"])
             diag = {**diagnostics, **cap_diag, "base_run": run_key(name, parameter)}
         key = run_key(output, parameter)
         _write_waterdepth(depth, t["transform"], t["crs"], run_path(t["out_dir"], key))

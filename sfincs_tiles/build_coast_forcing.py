@@ -93,6 +93,37 @@ def coast_msk(mask: np.ndarray, river_code: int, offset_cells: int = 0,
     return msk
 
 
+def sea_connected_water(fine: np.ndarray, factor: int, water_codes: tuple[int, ...],
+                        ocean_code: int = OCEAN_CODE) -> np.ndarray:
+    """Return the SFINCS cells holding a lake/river subgrid pixel 8-connected to the open sea.
+
+    `fine` is the class mask on the subgrid, `factor` subgrid pixels per SFINCS cell side.
+    """
+    water = np.isin(fine, water_codes)
+    labels, _ = ndimage.label(water, structure=_STRUCTURE_8)
+    sea_side = ndimage.binary_dilation(open_sea(fine, ocean_code), structure=_STRUCTURE_8)
+    touching = np.unique(labels[sea_side & water])
+    connected = np.isin(labels, touching[touching != 0])
+    h, w = fine.shape[0] // factor, fine.shape[1] // factor
+    return connected[:h * factor, :w * factor].reshape(h, factor, w, factor).any(axis=(1, 3))
+
+
+def wet_channel_start(start: np.ndarray, channels: np.ndarray, msk: np.ndarray) -> np.ndarray:
+    """Give the active `channels` cells the start level of their nearest sea cell (finite `start`).
+
+    Cells that already have a start level keep it. SFINCS leaves a cell dry where this level is
+    below its bed.
+    """
+    sea = np.isfinite(start)
+    cells = channels & (msk == MSK_ACTIVE) & ~sea
+    if not sea.any() or not cells.any():
+        return start
+    nearest = ndimage.distance_transform_edt(~sea, return_distances=False, return_indices=True)
+    out = start.copy()
+    out[cells] = start[tuple(i[cells] for i in nearest)]
+    return out
+
+
 def sfincs_interpolation(cell_xy: np.ndarray, point_xy: np.ndarray, point_series: np.ndarray) -> np.ndarray:
     """Return each cell's series as SFINCS builds it from the forcing points.
 
