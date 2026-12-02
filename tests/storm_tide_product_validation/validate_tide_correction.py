@@ -5,6 +5,8 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
+import pytest
 from shapely.geometry import box
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +30,49 @@ def test_gauge_in_the_next_fjord_does_not_correct_the_point(tmp_path: Path) -> N
     points = np.array([[-0.05, 0.0], [0.05, 0.0]])
     links = tc.water_links(points, gauges, _two_fjords(tmp_path), workers=1)
     assert links.toarray().tolist() == [[True, False], [False, True]]
-    factor, count = tc.correction_factors(points, gauges, np.log([2.0, 0.5]), links=links)
+    factor, count = tc.correction_factors(points, gauges, np.log([2.0, 0.5]), links=links, correlation_km=None)
     assert np.allclose(factor, [2.0, 0.5]) and count.tolist() == [1, 1]
-    unlinked, n = tc.correction_factors(points, gauges, np.log([2.0, 0.5]))
+    unlinked, n = tc.correction_factors(points, gauges, np.log([2.0, 0.5]), correlation_km=None)
     assert np.allclose(unlinked, 1.0) and n.tolist() == [2, 2]
+
+
+def _fits(**overrides) -> pd.DataFrame:
+    # two records of one site (0.5 km apart) and one site 50 km away; record 0 is preferred (research quality)
+    df = pd.DataFrame({"file_name": ["site_a-1-xxx-cmems", "site_a-2-xxx-uhslc_fd", "site_b-3-xxx-cmems"],
+                       "lon": [0.0, 0.0045, 0.45], "lat": [0.0, 0.0, 0.0], "n_years": [3, 18, 10],
+                       "cover": [1.0, 1.0, 1.0], "floor_share": [0.0, 0.0, 0.0], "range_m": [2.0, 2.0, 2.0]})
+    for k, v in overrides.items():
+        df[k] = v
+    return df
+
+
+def test_site_keeps_its_preferred_record_when_both_fit() -> None:
+    assert tc.usable_sites(_fits()).tolist() == [True, False, True]
+
+
+def test_site_falls_back_to_its_other_record_when_the_preferred_one_fails() -> None:
+    assert tc.usable_sites(_fits(cover=[0.1, 1.0, 1.0])).tolist() == [False, True, True]
+
+
+def _km_east(km: float) -> np.ndarray:
+    return np.array([[km / (tc.EARTH_RADIUS_KM * np.pi / 180.0), 0.0]])
+
+
+def test_one_gauge_counts_less_the_farther_it_is() -> None:
+    point = np.zeros((1, 2))
+    near, far = (tc.kriged_log_ratio(point[0], _km_east(km), np.log([2.0])) for km in (1.0, 20.0))
+    assert near == pytest.approx(np.exp(-1.0 / tc.CORRELATION_KM) * np.log(2.0), rel=1e-6)
+    assert far == pytest.approx(np.exp(-20.0 / tc.CORRELATION_KM) * np.log(2.0), rel=1e-6)
+    assert 0 < far < near < np.log(2.0)
+
+
+def test_gauges_clustered_on_one_side_share_their_weight() -> None:
+    point = np.zeros(2)
+    alone = tc.kriged_log_ratio(point, _km_east(10.0), np.log([2.0]))
+    pair = tc.kriged_log_ratio(point, np.vstack([_km_east(10.0), _km_east(10.5)]), np.log([2.0, 2.0]))
+    assert alone < pair < 1.1 * alone
+
+
+def test_factor_without_a_gauge_is_one() -> None:
+    factor, count = tc.correction_factors(np.zeros((1, 2)), _km_east(40.0), np.log([2.0]))
+    assert factor.tolist() == [1.0] and count.tolist() == [0]

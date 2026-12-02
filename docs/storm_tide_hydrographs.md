@@ -109,12 +109,14 @@ The hydrograph peak *is* the return level, so the level method is part of the hy
 5. **Convolution** (skew surge assumed independent of the tide):
    λ_ETC(z) = N_cycles/yr · θ · Σ_k w_k · P(S_corrected > z − t_k),
    with t_k the FES high-water heights over a nodal cycle binned to 1 cm and w_k their frequencies.
-6. **TC component.** COAST-RP_TC levels, raised by a shift fitted per IBTrACS basin, become an
-   annual exceedance rate λ_TC(z) (log-linear in the rate between COAST-RP's RPs, extrapolated
-   beyond). The shift is fitted in the build at TC-dominated gauges: each gauge's station is
-   rebuilt (mask, pooled shape, r without the gauge) at trial shifts 0-0.4 m, and the basin takes
-   the shift that zeroes the median RP100 error of the *other* basins' gauges (leave-one-basin-out).
-   Expected values 0.18-0.25 m.
+6. **TC component.** COAST-RP_TC levels, raised by one shift for all basins, become an annual
+   exceedance rate λ_TC(z) (log-linear in the rate between COAST-RP's RPs, extrapolated beyond).
+   The shift is fitted in the build at the TC-dominated gauges: each gauge's nearest station
+   within 25 km is rebuilt (mask, pooled shape, r without the gauge) at trial shifts 0-0.4 m, and
+   the shift is the trial value that zeroes the median RP100 error over all of them (0.223 m at
+   167 gauges; bootstrap 90 % 0.15-0.27 m). Per-basin shifts score no better when the gauges
+   within 300 km of the scored gauge are left out of the fit (`review_diagnostics.py basin_fit_cv`);
+   the leave-one-basin-out values are written to `tc_shifts.csv` as a check only.
 7. **Return level**: solve λ_ETC(z) + λ_TC(z) = −ln(1 − 1/RP) by bisection. This is the same
    combination COAST-RP uses for its own ETC and TC parts.
 8. **Flags** in the levels file: `flag_tail_uncertain` (pooled shape > 0.2), `flag_tc_coast` (a

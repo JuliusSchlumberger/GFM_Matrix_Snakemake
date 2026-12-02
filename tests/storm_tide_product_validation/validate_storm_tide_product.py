@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preparation"))
 from boundaries import storm_tide_hydrograph_path, storm_tide_levels_path  # noqa: E402
 from flood_model import _idw_nearest_k  # noqa: E402
 from skew_surge import HW_PROMINENCE, high_waters, profile_loglik, skew_level, total_level  # noqa: E402
-from prepare_boundary_conditions import nearest_slr_m  # noqa: E402
+from prepare_boundary_conditions import area_mean, nearest_slr_m  # noqa: E402
 from storm_tide_product import (  # noqa: E402
     BLEND_QUANTILES, FAILED_LEVEL_SOURCE, FLAG_COLUMNS, NODE_LEVEL_SOURCE, RPS, SHAPE_GRID, blended_model, export_levels, loo_basin_fit,
     model_vector, pooled_shapes, ratio_covariate, running_mean, station_basins, station_flags, station_ratio, station_ratios,
@@ -149,6 +149,15 @@ def test_slr_lookup_takes_the_nearest_value_inside_the_open_one_degree_box() -> 
     # [1.0, 0.0] lies on the box edge, [0.2, 0.0] has no value
     assert nearest_slr_m(slr_lonlat, slr_mm, station)[0] == pytest.approx(0.3)
     assert np.isnan(nearest_slr_m(slr_lonlat, slr_mm, station)[1])
+
+
+def test_global_mean_slr_weights_grid_points_by_area() -> None:
+    # one point per 1-degree latitude row of a regular grid: polar rows cover less ocean
+    lat = np.arange(-89.5, 90.0, 1.0)
+    values = np.where(np.abs(lat) > 60, 1.0, 0.0)
+    assert values.mean() == pytest.approx(60 / 180)
+    assert area_mean(values, lat) == pytest.approx(1 - np.sin(np.radians(60)), abs=1e-3)
+    assert area_mean(np.append(values, np.nan), np.append(lat, 0.0)) == pytest.approx(area_mean(values, lat))
 
 
 def test_profile_likelihood_peaks_at_the_sample_shape() -> None:

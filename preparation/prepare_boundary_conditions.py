@@ -47,6 +47,8 @@ from mdt_conventions import mdt_convention_shift, mdt_reference_potential  # noq
 logger = logging.getLogger(__name__)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
+# Recorded in the fingerprints file; a cache built with another global mean is rebuilt.
+GLOBAL_MEAN_METHOD = "area_weighted"
 
 
 def _slr_names_to_metres(names: list[str]) -> list[float]:
@@ -186,6 +188,16 @@ def compute_mdt_correction(
     return ds_mdt
 
 
+def area_mean(values: np.ndarray, lat_deg: np.ndarray) -> float:
+    """Area-weighted mean over the points of a regular lon/lat grid (weights cos(lat)); NaNs skipped.
+
+    On the AR6 1-degree grid (SSP2-4.5, 2100, median) this gives 0.548 m against AR6's global
+    mean 0.556 m; the rest is vertical land motion, which the regional (relative) field contains.
+    """
+    ok = np.isfinite(values) & np.isfinite(lat_deg)
+    return float(np.average(values[ok], weights=np.cos(np.radians(lat_deg[ok]))))
+
+
 def nearest_slr_m(slr_lonlat: np.ndarray, slr_mm: np.ndarray, station_lonlat: np.ndarray) -> np.ndarray:
     """Return the AR6 value (mm -> m) nearest each station inside the open +/-1 deg box around it, else NaN.
 
@@ -217,7 +229,8 @@ def compute_slr_fingerprints(
     """Scale IPCC AR6 SLR fingerprints to each target global-mean SLR level [m].
 
     base(station) = nearest sea_level_change (mm -> m; year 2100, median) from the
-    combined gauge + gridded AR6 data; fingerprint = base / global_mean_2100 * T.
+    combined gauge + gridded AR6 data; fingerprint = base / global_mean_2100 * T, with
+    global_mean_2100 the area-weighted mean of the AR6 grid (`area_mean`).
     Stations with no valid SLR within +/-1 deg get the uniform global mean, so
     the output is NaN-free. `SLR_baseline_offset` is the same scaling for
     baseline_offset_m (global-mean rise from the MDT epoch to 2020).
@@ -225,7 +238,8 @@ def compute_slr_fingerprints(
     if fingerprints_path.exists():
         cached = retry_transient_io(xr.open_dataset, fingerprints_path)
         required_keys = {f"SLR_{round(t * 1000)}mm" for t in target_slr_m} | {"SLR_baseline_offset"}
-        if required_keys.issubset(set(cached.data_vars)) and cached.attrs.get("baseline_offset_m") == baseline_offset_m:
+        if (required_keys.issubset(set(cached.data_vars)) and cached.attrs.get("baseline_offset_m") == baseline_offset_m
+                and cached.attrs.get("global_mean") == GLOBAL_MEAN_METHOD):
             logger.info("SLR fingerprints already exist — loading.")
             return cached
         cached.close()
@@ -242,7 +256,7 @@ def compute_slr_fingerprints(
     ds_grid  = ds_grid.where(ds_grid.sea_level_change.notnull(), drop=True)
     ds_combined = ds_gauge.merge(ds_grid)
 
-    mean_ori_m = float(ds_grid.sea_level_change.mean()) / 1000.0  # mm → m
+    mean_ori_m = area_mean(ds_grid.sea_level_change.values.astype(float), ds_grid.lat.values) / 1000.0  # mm → m
     logger.info(
         "  Global mean SLR 2100 (%s, %s confidence): %.3f m",
         scenario, confidence, mean_ori_m,
@@ -290,7 +304,8 @@ def compute_slr_fingerprints(
             "station_x_coordinate": ds_coastrp.station_x_coordinate,
             "station_y_coordinate": ds_coastrp.station_y_coordinate,
         },
-        attrs={**ds_base.attrs, "baseline_offset_m": baseline_offset_m},
+        attrs={**ds_base.attrs, "baseline_offset_m": baseline_offset_m, "global_mean": GLOBAL_MEAN_METHOD,
+               "global_mean_2100_m": mean_ori_m},
     )
     retry_transient_io(ds_fp.to_netcdf, fingerprints_path)
     logger.info("  SLR fingerprints saved → %s", fingerprints_path)

@@ -32,19 +32,35 @@ MIN_COVER = 0.7  # samples per hour of record span
 MAX_FLOOR_SHARE = 0.03  # a gauge that dries at low water records a flat floor and fits too small a tide
 MAX_RANGE_M = 20.0  # above the largest tidal range observed (~16 m, Bay of Fundy): a record in feet
 CORRECTION_KM = 25.0  # leave-one-out best of 10 / 25 / 50 / 100 / 200 km over the GESLA gauges
+# Exponential range of the correlation of ln(gauge / FES2022) between gauges linked through water,
+# fitted to their semivariogram (1-25 km) with the sill fixed at the variance about 0; no nugget.
+CORRELATION_KM = 22.6
 # water outside the OSM land polygons: 100 m cells keep the graph small, 25 m sub-cells keep
 # fjord and inlet channels open (GEBCO's ~460 m cells cut them)
 WATER_CELL_M, WATER_SUPERSAMPLE = 100.0, 4
 WATER_MARGIN_KM = 5.0
 CHUNK = 8
 LINK_CHUNK = 16
+# Records GESLA classes as having no obvious issues whose values are not the tide at the site.
+EXCLUDED_RECORDS = {
+    # one cycle per day with its low at 08-10 h on every day (a tide drifts ~50 min a day): fitted
+    # M2 2-3 mm against 0.26 m at Trieste-829, 13 km away in the same gulf
+    "koper_10minute-kop-svn-cmems": "non-tidal daily signal",
+    "koper_60minute-kop-svn-cmems": "non-tidal daily signal",
+    # 3.4 x FES (1 ft = 3.28 x 1 m) and a standard deviation of 0.70 m on a microtidal Caribbean coast
+    "south_caicos-720a-gbr-uhslc_rq": "values in feet",
+}
 
 
 def tide_sites(gesla_dir: Path) -> pd.DataFrame:
-    """Coastal GESLA sites with no obvious issues, any record length, one per DEDUP_KM."""
+    """Coastal GESLA records with no obvious issues, any record length, without EXCLUDED_RECORDS.
+
+    Records of one site are all kept; `gauge_table` keeps one usable fit per DEDUP_KM.
+    """
     df = read_metadata(gesla_dir)
-    ok = (df.gauge_type == "Coastal") & (df.overall_quality == "No obvious issues")
-    return deduplicate(df[ok]).reset_index(drop=True)
+    ok = (df.gauge_type == "Coastal") & (df.overall_quality == "No obvious issues") & ~df.file_name.isin(
+        list(EXCLUDED_RECORDS))
+    return df[ok].reset_index(drop=True)
 
 
 def fit_record(path: Path) -> dict | None:
@@ -86,7 +102,7 @@ def gauge_tides(gesla_dir: Path, sites: pd.DataFrame, workers: int) -> pd.DataFr
     tasks = [(str(gesla_dir), names[i:i + CHUNK]) for i in range(0, len(names), CHUNK)]
     with process_pool(workers) as pool:
         fits = [f for chunk in pool.map(_fit_task, tasks) for f in chunk]
-    rows = [{"file_name": n, "lon": float(s.lon), "lat": float(s.lat), **f}
+    rows = [{"file_name": n, "lon": float(s.lon), "lat": float(s.lat), "n_years": s.n_years, **f}
             for n, (_, s), f in zip(names, sites.iterrows(), fits) if f is not None]
     return pd.DataFrame(rows)
 
@@ -104,6 +120,12 @@ def usable(gt: pd.DataFrame) -> np.ndarray:
     return ((gt.cover >= MIN_COVER) & (gt.floor_share < MAX_FLOOR_SHARE) & (gt.range_m <= MAX_RANGE_M)).to_numpy()
 
 
+def usable_sites(gt: pd.DataFrame) -> np.ndarray:
+    """`usable`, then one record per DEDUP_KM among the usable ones."""
+    ok = usable(gt)
+    return gt.index.isin(deduplicate(gt[ok]).index)
+
+
 def log_ratios(gt: pd.DataFrame, fes_amp: np.ndarray) -> np.ndarray:
     """log(gauge / FES tide amplitude); NaN where either is missing or zero."""
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -112,10 +134,14 @@ def log_ratios(gt: pd.DataFrame, fes_amp: np.ndarray) -> np.ndarray:
 
 
 def gauge_table(gesla_dir: Path, models: dict, workers: int) -> pd.DataFrame:
-    """Fits of the coastal GESLA sites, `usable`, and per atlas (name -> pyTMD model) amp_<atlas>_m
-    and log_ratio_<atlas> (NaN where the gauge is not usable)."""
+    """Fits of the coastal GESLA records, `usable`, and per atlas (name -> pyTMD model) amp_<atlas>_m
+    and log_ratio_<atlas> (NaN where the gauge is not usable).
+
+    Records within DEDUP_KM of each other are one site, which keeps its best usable fit
+    (`deduplicate` order), so a preferred record that fails the checks does not drop the site.
+    """
     gt = gauge_tides(Path(gesla_dir), tide_sites(Path(gesla_dir)), workers)
-    gt["usable"] = usable(gt)
+    gt["usable"] = usable_sites(gt)
     lonlat = gt[["lon", "lat"]].to_numpy(dtype=float)
     for a, model in models.items():
         hc = tp.fill_masked(tp.grouped_constants(model, lonlat), lonlat)
@@ -159,14 +185,37 @@ def water_links(points_lonlat: np.ndarray, gauge_lonlat: np.ndarray, land_path: 
     return csr_matrix((np.ones(len(rows), bool), (rows, cols)), shape=(len(points_lonlat), len(gauge_lonlat)))
 
 
+def kriged_log_ratio(point_lonlat: np.ndarray, gauge_lonlat: np.ndarray, log_ratio: np.ndarray,
+                     correlation_km: float = CORRELATION_KM) -> float:
+    """Simple kriging of the gauges' log ratio at a point, towards 0 (FES unbiased).
+
+    Exponential correlation exp(-d / correlation_km) on great-circle distance, no nugget: one
+    gauge at distance d contributes exp(-d / correlation_km) of its log ratio, and gauges
+    clustered on one side share their weight.
+    """
+    g = np.radians(gauge_lonlat[:, ::-1])
+    corr = np.exp(-_haversine_km(g, g) / correlation_km)
+    to_point = np.exp(-_haversine_km(np.radians(point_lonlat[None, ::-1]), g)[0] / correlation_km)
+    return float(np.linalg.solve(corr, to_point) @ log_ratio)
+
+
+def _haversine_km(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    dlat, dlon = a[:, None, 0] - b[None, :, 0], a[:, None, 1] - b[None, :, 1]
+    h = np.sin(dlat / 2) ** 2 + np.cos(a[:, None, 0]) * np.cos(b[None, :, 0]) * np.sin(dlon / 2) ** 2
+    return 2 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
+
+
 def correction_factors(points_lonlat: np.ndarray, gauge_lonlat: np.ndarray, log_ratio: np.ndarray,
                        radius_km: float = CORRECTION_KM, exclude_km: float = 0.0,
-                       links: csr_matrix | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """Tide factor (exp of the median gauge log ratio within radius_km; 1 without a gauge) and gauge count.
+                       links: csr_matrix | None = None,
+                       correlation_km: float | None = CORRELATION_KM) -> tuple[np.ndarray, np.ndarray]:
+    """Tide factor (1 without a gauge) and gauge count from the gauges within radius_km.
 
-    `exclude_km` > 0 leaves out gauges that close to the point (leave-one-out at a gauge: DEDUP_KM,
-    which also drops records of the same site). `links` (point, gauge; `water_links`) keeps only
-    the gauges that reach the point through water.
+    The factor is exp of the gauges' log ratio kriged to the point (`kriged_log_ratio`), or with
+    `correlation_km` None the plain median of their log ratios. `exclude_km` > 0 leaves out
+    gauges that close to the point (leave-one-out at a gauge: DEDUP_KM, which also drops records
+    of the same site). `links` (point, gauge; `water_links`) keeps only the gauges that reach the
+    point through water.
     """
     ok = np.isfinite(log_ratio)
     gauge_rows = np.flatnonzero(ok)
@@ -182,5 +231,7 @@ def correction_factors(points_lonlat: np.ndarray, gauge_lonlat: np.ndarray, log_
         if links is not None:
             keep = keep[links[j, gauge_rows[keep]].toarray()[0]]
         if len(keep):
-            factor[j], count[j] = float(np.exp(np.median(lr[keep]))), len(keep)
+            est = (np.median(lr[keep]) if correlation_km is None
+                   else kriged_log_ratio(points_lonlat[j], glonlat[keep], lr[keep], correlation_km))
+            factor[j], count[j] = float(np.exp(est)), len(keep)
     return factor, count
