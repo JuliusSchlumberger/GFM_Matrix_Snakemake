@@ -76,3 +76,22 @@ def test_gauges_clustered_on_one_side_share_their_weight() -> None:
 def test_factor_without_a_gauge_is_one() -> None:
     factor, count = tc.correction_factors(np.zeros((1, 2)), _km_east(40.0), np.log([2.0]))
     assert factor.tolist() == [1.0] and count.tolist() == [0]
+
+
+def _gesla_file(path: Path, step_min: int, days: float) -> Path:
+    t = pd.date_range("2000-01-01", periods=int(days * 1440 / step_min), freq=f"{step_min}min")
+    flags = np.where(np.arange(len(t)) % 10 == 0, 0, 1)  # every tenth sample not for use
+    with open(path, "w") as f:
+        f.write("# header\n")
+        for ti, u in zip(t, flags):
+            f.write(f"{ti:%Y/%m/%d} {ti:%H:%M:%S} 1.000 1 {u}\n")
+    return path
+
+
+def test_fit_span_does_not_depend_on_the_sampling_step(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(tc, "READ_CHUNK_ROWS", 500)
+    for step in (1, 15):
+        t, z = tc.first_valid_days(_gesla_file(tmp_path / f"rec_{step}", step, 3.0), 2.0)
+        span_days = (t.iloc[-1] - t.iloc[0]) / pd.Timedelta(days=1)
+        assert 2.0 - step / 1440 - 1e-9 <= span_days <= 2.0
+        assert len(t) == len(z)

@@ -8,8 +8,9 @@ clusters / exceedances), and the empirical distribution below. Assuming skew sur
 of the tide, the annual rate of a level z is
     lambda(z) = cycles per year x theta x mean over predicted high waters t_k of P(S > z - t_k),
 over the predicted high waters, and the RP level solves
-lambda(z) = -ln(1 - 1/RP). Surge sources, on the same years (gauge years with >= YEAR_COVERAGE
-of their cycles observed):
+lambda(z) = -ln(1 - 1/RP). Surge sources, on the same years (years with >= YEAR_COVERAGE of their
+cycles observed in both the gauge and the GTSM-on-FES skew surges, as in production
+`storm_tide_product._ratio_site`):
   gauge  GESLA record with each year's mean removed, minus its harmonic tide (`gesla_harm`)
   gtsm   GTSM surge residual + the GTSM harmonic tide (`gtsm_harm`), minus that tide
 Tides (seasonal Sa / Ssa left in the surge): gauge and GTSM hourly over 1979-2024, FES2022 at the
@@ -50,7 +51,7 @@ from tide_prediction import HOURLY_START, on_hourly_grid, remove_annual_means  #
 from skew_surge import (  # noqa: E402
     HW_PROMINENCE, high_waters, scaled, skew_level, skew_surges, surge_model, tide_peaks, total_level)
 
-RPS = (2, 10, 50, 100)
+RPS = (2, 5, 10, 25, 50, 100)
 YEAR_COVERAGE = 0.8
 MIN_YEARS = 15
 RATIO_RP = 10
@@ -84,7 +85,7 @@ def _site_models(out: Path, site: dict, surge: np.ndarray, surge_idx: np.ndarray
         skew[name] = skew_surges(total, hw, height)
         yr = pd.Series(np.isfinite(skew[name])).groupby(year[hw]).mean()
         years[name] = (year[hw], set(yr.index[yr >= YEAR_COVERAGE]))
-    common = sorted(years["gauge"][1] & years["gtsm"][1])
+    common = sorted(years["gauge"][1] & years["gtsmfes"][1])
     if len(common) < MIN_YEARS:
         return None
     half = common[len(common) // 2]

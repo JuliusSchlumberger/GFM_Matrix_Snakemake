@@ -2092,6 +2092,48 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
   `dtm_1m_2022_coastal.vrt` (line 156) and is now stale relative to the catalog - unused while
   `native_datum: native` (no GOCO06s bridging), but will break if that opt-in step is ever run;
   update its `vrt_path` first if so.
+- [ ] **Wales's 2m-resampled-DEM test (`preparation/wales_resample_2m_dem.py`, full 346-tile
+  all-Wales grid) does NOT replicate England's defended/undefended-benchmark bias flip, and the
+  run isn't a clean test of it (2026-12-02).** `validate_wales_local_input` job 305287,
+  `wales_nrw_floodzone_seas` benchmark: local (2m) country-wide RP100 HR=0.450/FAR=0.0067/
+  bias=0.453, RP250 HR=0.502/FAR=0.0070/bias=0.506 - still badly underflooding (bias far below 1,
+  same direction as England's local-input problem), and now scores WORSE than global-input
+  (DeltaDTM ~25-30m) on the identical benchmark: global country-wide RP100 HR=0.651/FAR=0.0226,
+  RP250 HR=0.668/FAR=0.0260 (sub-region: severn_estuary 0.793/0.804, menai_strait 0.835/0.849).
+  Local-vs-global gap widened, not narrowed, the opposite of England's result (bias 0.32 -> 1.0
+  there). Not a clean resolution-only test though: the only prior local baseline is the small
+  Severn Estuary/Menai Strait sample at 1m, hop<=3 (HR 0.775-0.80, Section 6 above) - this run
+  is full-country, hop 0-5, and the already-documented hop-wave decay (flood wave runs dry by
+  hop 2-5 in many places, "decided correct, expected behaviour", Solver section above) is a
+  real independent confound on top of the DEM swap, and plausibly explains most of the
+  country-wide HR drop by itself. `rescore_floodzone3_local.py` only wrote a country-wide "wales"
+  row this run (`--region wales` hardcoded in `wales_local_input.yml:66`), no severn_estuary/
+  menai_strait sub-region breakdown for local - but `plot_local_vs_global_agreement.py`'s own
+  panel annotations give a same-region number anyway: severn_estuary local (2m) HR=0.49/CSI=0.49/
+  bias=0.49 (RP100), HR=0.58/CSI=0.58/bias=0.58 (RP250) (`validation/agreement_severn_RP{100,250}
+  _SLR_0.png`) - a real, same-region drop from the 1m baseline's 0.775/0.80 (Section 6 above), not
+  an artifact of the country-wide comparison. **Spatial pattern argues against the DEM-resolution
+  hypothesis as the main driver**: the local panel's underprediction is dominated by one large,
+  solid, contiguous dry block covering most of the outer estuary's south/English bank (roughly
+  Weston-super-Mare/Clevedon/Portishead, lon -3.09..-2.98, lat 51.51..51.58 - labelled "EA LIDAR +
+  EA boundary" in the plot despite this being the `wales_local_input` scenario), where the model
+  shows literally zero depth while global agrees with the benchmark almost everywhere there; this
+  block shrinks a little at RP250 vs RP100 (binary wet/dry by RP, not a graded edge). That is the
+  signature of a connectivity/seeding gap (consistent with the already-documented hop-distance
+  decay, not re-confirmed for this specific block) or an English/Welsh catalog-boundary issue on
+  this Wales-scenario tile grid, not of "2m DEM smooths out small real defences" - that mechanism
+  would show as a thin band hugging the benchmark's wet-area boundary, which IS visible separately,
+  but only as a minor contributor, along the river channel margins further upstream (north of
+  ~51.60). Not yet checked: which tile id(s) cover that SW block, whether they're in
+  `skipped_tiles` (107 entries, all the known benign "no non-zero water level in any overlapping
+  earlier-wave tile" reason - none of the ones sampled so far are geographically in this area) or
+  have a genuine all-zero `results/waterdepth_*.tif`, and their `hop_distance`/near_coast status.
+  No Menai Strait local (2m) score or map exists at all this run (same-region rerun needed there
+  too). To isolate the DEM-resolution effect the way England's test did: rerun local-input at 2m
+  restricted to just the severn_estuary/menai_strait sample (closer scope match to the 1m
+  baseline), or get a full-country 1m-DEM local score to diff against this full-country 2m one -
+  but first explain the SW block, since if it's a connectivity/boundary artifact it will swamp any
+  resolution signal in either comparison.
 - [ ] Decide: replace the sweeps by a heap (fast-marching) solve in `src/eikonal.py:198` `solve_eikonal_dense` (changes results). On 69 calibration tiles the land error of the sweeps comes from `waterlevel_epsilon_m` (0.03 m per round), not from the round cap; inner solves never oscillate, blocked cells would only unblock under unconverged (tolerance-stopped) solves. `docs/methods_02_flood_depth.md:534` (two-state oscillation) is not reproduced.
 - [ ] Methods docs describe the sweeps as the eikonal model: rewrite `docs/methods_02_flood_depth.md` (solver, §2.2 calibrated values) and `docs/methods_03_calibration_sensitivity.md` for `eikonal_solver: one_pass` (`src/eikonal_one_pass.py`) once the calibration rerun (`rerun --part eikonal --archive sweeps`) is in; then recalibrate `friction_scale_factor` / `uniform_attenuation_m_per_km` in `snakemake_workflow/config/config.yml:239,248` from its `variant_selection.json`.
 - [ ] Production eikonal outputs predate `eikonal_solver: one_pass` and are not rerun by Snakemake (code/config edits are not a rerun trigger here): rerun production once the calibration is settled.
@@ -2099,9 +2141,8 @@ History holds ~1.2 GB of old files that are no longer tracked (209 MB packed): `
 
 ## Boundary forcing: found while checking the methods text against the code
 
-- [ ] Rerun for the area-weighted AR6 global mean (`preparation/prepare_boundary_conditions.py` `area_mean`, fixed in code): every SLR fingerprint and the 2020 offset scale by 0.892 (global mean 2100 0.489 -> 0.548 m; median coastal rise at I = 1 m 1.019 -> 0.909 m). `run_preparation.py boundary_conditions` rebuilds the fingerprints (the cache now records the weighting), then all SLR > 0 simulations. Afterwards change "unweighted mean over the AR6 grid points" in A1.7 of the methods text.
-- `src/tide_correction.py:54`: rows are read by count (732·24·4) before flag filtering, so 6-min and 1-min records are cut short. Tested a read-by-time fit: only 109 of 2,373 gauges lengthen; leave-one-out amplitude MAE 15.88% both ways (paired bootstrap of the difference -0.02..+0.01 pp); 33 station factors change > 5%. Fold into the next product rebuild; no rebuild for it alone. The 898 fits under 6 months are genuinely short records (median 1 year in the metadata).
-- `boundary_test/surge_correction.py:85-95`: gauge reference levels use common years of gauge vs GTSM on its own harmonic tide; production pairs gauge vs GTSM on the FES tide (`src/storm_tide_product.py:218-226`). Same 618 gauges, possibly different years.
-- `boundary_test/level_product_gauges.py:38`: GAUGE_RPS lacks 5 and 25; Table A4 of the methods text interpolates the leave-out RP5 change. Add 5 and 25 when the leave-out scores are next rerun.
-- [ ] Product rebuild for the tide-gauge data checks in `src/tide_correction.py` (dedup among usable fits, `EXCLUDED_RECORDS`): 2,373 -> 2,500 usable gauges; Gulf of Trieste factor 0.05 -> 1.03 (MHWS +0.41 m), Turks and Caicos 3.39 -> 1.0 (MHWS -0.79 m), Wadden Sea 1.0 -> 0.88 from recovered Dutch gauges; 408 station factors change > 1 %, 81 MHWS > 5 cm; LOO amplitude MAE 14.83 -> 14.74 %. Rebuild `run_preparation.py storm_tide_product` (force) together with the read-by-time fit and the AR6 mean fix, then update Table A2b / A1.3 counts in the methods text. A narrow-point (inlet width) rule was tested and rejected: every width 250-2000 m worsens the LOO amplitude MAE (+0.25 to +9.6 pp), mostly by isolating gauges in narrow water; several suspected cases are real (Laguna Madre stations lie in the lagoon; George River corrects a FES2022 artefact).
-- Tide factor is now simple kriging of ln(gauge/FES) towards 0 (`src/tide_correction.py` `kriged_log_ratio`, `CORRELATION_KM` 22.6, exponential, no nugget; fitted to the gauge semivariogram with the sill at the variance about 0). Gauge LOO vs the median: +0.24 pp MAE (90 % CI -0.19..+0.76, neutral); stations with factor < 0.5 or > 2: 70 -> 29; single-gauge corrections > 0.5 m MHWS from gauges 15-24 km away shrink by ~40-60 % (George River 0.22 -> 0.48, Ile Haute 0.32 -> 0.6, Khepupara far stations 3.81 -> 1.7-1.8). A free-sill fit gave -0.47 pp LOO but an invalid model (sill 30x the variance, no shrinkage). Kriging on water-path distance (OSM 100 m grid, range refitted to 28.9 km) was tested and not adopted: +0.84 pp LOO vs great-circle kriging (90 % CI +0.50..+1.21), 50 instead of 29 extreme station factors; the water-path variogram is noisier at short range and coastline stations snapping into rivers shorten their paths (Moulmein 5.5 km straight, 0.4 km by water). Goes into the same product rebuild; then rewrite the tide-factor equation in A1.3 of the methods text (median -> kriging) and rerun `boundary_test/open_guesses.py tide_correction` (its radius test now runs on the kriged factor).
+- [ ] Rerun for the area-weighted AR6 global mean (`preparation/prepare_boundary_conditions.py` `area_mean`, fixed in code): every SLR fingerprint and the 2020 offset scale by 0.892 (global mean 2100 0.489 -> 0.548 m; median coastal rise at I = 1 m 1.019 -> 0.909 m). `run_preparation.py boundary_conditions` rebuilds the fingerprints (the cache now records the weighting), then all SLR > 0 simulations.
+- [ ] Product rebuild for the tide-gauge data checks in `src/tide_correction.py` (dedup among usable fits, `EXCLUDED_RECORDS`): 2,373 -> 2,500 usable gauges; Gulf of Trieste factor 0.05 -> 1.03 (MHWS +0.41 m), Turks and Caicos 3.39 -> 1.0 (MHWS -0.79 m), Wadden Sea 1.0 -> 0.88 from recovered Dutch gauges; 408 station factors change > 1 %, 81 MHWS > 5 cm; LOO amplitude MAE 14.83 -> 14.74 %. Rebuild `run_preparation.py storm_tide_product` (force) together with the read-by-time fit and the AR6 mean fix, then rescore the gauge tests and replace the [Open] note in A1.6 of the methods text. A narrow-point (inlet width) rule was tested and rejected: every width 250-2000 m worsens the LOO amplitude MAE (+0.25 to +9.6 pp), mostly by isolating gauges in narrow water; several suspected cases are real (Laguna Madre stations lie in the lagoon; George River corrects a FES2022 artefact).
+- Tide factor is now simple kriging of ln(gauge/FES) towards 0 (`src/tide_correction.py` `kriged_log_ratio`, `CORRELATION_KM` 22.6, exponential, no nugget; fitted to the gauge semivariogram with the sill at the variance about 0). Gauge LOO vs the median: +0.24 pp MAE (90 % CI -0.19..+0.76, neutral); stations with factor < 0.5 or > 2: 70 -> 29; single-gauge corrections > 0.5 m MHWS from gauges 15-24 km away shrink by ~40-60 % (George River 0.22 -> 0.48, Ile Haute 0.32 -> 0.6, Khepupara far stations 3.81 -> 1.7-1.8). A free-sill fit gave -0.47 pp LOO but an invalid model (sill 30x the variance, no shrinkage). Kriging on water-path distance (OSM 100 m grid, range refitted to 28.9 km) was tested and not adopted: +0.84 pp LOO vs great-circle kriging (90 % CI +0.50..+1.21), 50 instead of 29 extreme station factors; the water-path variogram is noisier at short range and coastline stations snapping into rivers shorten their paths (Moulmein 5.5 km straight, 0.4 km by water). Goes into the same product rebuild; then rerun `boundary_test/open_guesses.py tide_correction` (its radius test now runs on the kriged factor).
+- [ ] Methods text (review doc, Version 3 tab): regenerate Fig. S5 (it shows the median tide factor) after the product rebuild.
+- [ ] The remaining extreme tide factors after kriging (29 stations with factor < 0.5 or > 2; e.g. Khepupara 3.6 next to the gauge, Moulmein, Teknaf, Requa): check against official tidal datums (NOAA, CHS, BOM) and decide per site.

@@ -41,7 +41,7 @@ from gfm_config import read_root  # noqa: E402
 DATA_ROOT = read_root(Path(__file__).resolve().parents[1] / "snakemake_workflow" / "config" / "config.yml")
 
 INPUTS = DATA_ROOT / "inputs" / "COAST-RP_dataset"
-RPS = (2, 10, 50, 100)
+RPS = (2, 5, 10, 25, 50, 100)
 COAST_RP_RPS = (1, 2, 5, 10, 25, 50, 100, 250, 500, 1000)
 YEAR_COVERAGE = 0.8
 MIN_ANNUAL_MAXIMA = 15

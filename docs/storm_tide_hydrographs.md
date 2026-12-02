@@ -35,7 +35,7 @@ so that the combined peak equals the return level.
 | **GTSM-ERA5** storm-surge residual (Copernicus CDS, hourly, ~43,000 output points) | v3 reanalysis, 1950-2024 | surge time series at each station (nearest output point, all within 0.8 km): skew surges for the return levels; annual-maximum events for the hydrograph shapes. GTSM's own tide is **not** used (it is 7-8% too high on average, §5). |
 | **FES2022b** ocean tide (extrapolated grids) | - | default astronomical tide at stations, coastline nodes and gauges (34 constituents via pyTMD; Sa/Ssa removed, they belong to the surge). |
 | **FES2014b** ocean tide (extrapolated grids) | - | replaces FES2022 where FES2022 has a known artefact (version rule, §3.2): 66 stations. |
-| **GESLA-4.1** tide gauges | coastal, "no obvious issues", deduplicated at 1 km | (a) surge ratio r (gauge vs GTSM skew surge); (b) amplitude correction of the FES tide; (c) TC surge shapes; (d) veto on the FES version rule; (e) reference RP100 levels for the TC basin shift; (f) validation. |
+| **GESLA-4.1** tide gauges | coastal, "no obvious issues", deduplicated at 1 km (for (b): among the usable fits; three records excluded, `tide_correction.EXCLUDED_RECORDS`) | (a) surge ratio r (gauge vs GTSM skew surge); (b) amplitude correction of the FES tide; (c) TC surge shapes; (d) veto on the FES version rule; (e) reference RP100 levels for the TC basin shift; (f) validation. |
 | **COAST-RP** (Dullaart et al., 2021) total, `_ETC`, `_TC` | - | station locations, order and IDs (the product keeps COAST-RP's layout); TC component as an exceedance rate; fallback levels at 15 stations with a broken GTSM series; classification of gauges as TC-dominated. |
 | **IBTrACS** | v04r01, all tracks | cyclone mask on the ETC fit; cyclone basin of each TC station. |
 | **COAST-HG** (Dullaart et al., 2023) | RP100 | only in the fallback source `coast_rp` (§3.8), not in production. |
@@ -57,10 +57,17 @@ are added downstream (§3.7).
    represent seasonal sea level, which the GTSM surge residual already carries.
 3. **Gauge correction of the tide amplitude.** Each coastal GESLA record gets a short harmonic
    fit (first two years; M2, S2, N2, K1, O1, M4). The tide amplitude is the sum of the M2, S2, N2,
-   K1 and O1 amplitudes. A station or node takes factor = exp(median log(gauge / FES amplitude))
-   over the usable gauges within 25 km (leave-one-out best of 10-200 km), else 1. The factor
-   scales all FES constants (amplitude only, phases kept), and MHWS with them. Records that dry
-   at low water, have < 70% coverage, or a range > 20 m (feet) are not used.
+   K1 and O1 amplitudes. A station or node takes the usable gauges within 25 km that reach it
+   through water and krigs their log(gauge / FES amplitude) towards 0 (simple kriging,
+   correlation exp(-d / 22.6 km) on great-circle distance, no nugget; range fitted to the
+   semivariogram of the gauge pairs with the sill at the variance about 0). One gauge at 1 / 10 /
+   20 km thus contributes 96 / 64 / 41 % of its log ratio, and clustered gauges share their weight;
+   without a gauge the factor is 1. The factor scales all FES constants (amplitude only, phases
+   kept), and MHWS with them. Records that dry at low water, have < 70% coverage, or a range
+   > 20 m (feet) are not used. Records within 1 km are one site, which keeps its best usable fit,
+   so a preferred record that fails the checks does not drop the site. Three records GESLA rates
+   "no obvious issues" are excluded: both Koper records (a daily, non-tidal signal) and South
+   Caicos (values in feet).
 4. **Prediction.** Tide is predicted as a matrix product of a cached (time × constituent) basis
    with pyTMD nodal corrections and inferred minors (checked against pyTMD to 1e-8 m): hourly over
    the 1950-2024 record (aligned with GTSM) and at 10 min over one nodal cycle (18.61 y from 1996)
@@ -196,7 +203,9 @@ over stations and nodes in the same ocean component. Leave-one-out at 22,670 sta
   total(RP, SLR) = storm tide(RP) + MDT + 2020 offset + SLR fingerprint, where MDT (AVISO
   CNES-CLS22) re-references local MSL to the geoid of the DEM, the 2020 offset is the AR6
   global-mean rise from the MDT epoch to 2020 (0.049 m, regionalised) and the fingerprint is the
-  AR6 regional pattern scaled to the target global-mean SLR.
+  AR6 regional pattern scaled to the target global-mean SLR. Both divide the station's AR6 2100
+  value by the area-weighted (cos latitude) mean of the AR6 grid, 0.548 m for SSP2-4.5 (AR6
+  global mean 0.556 m; the rest is vertical land motion in the relative field).
 - **Volume cap** (correction C): each coast-connected flood patch holds at most what it can store
   during the nearest station's hydrograph at that RP (docs/methods_02 §2.4).
 - **SFINCS**: forcing points every ≤ 2 km along the boundary line, each with the IDW blend (k = 5,
@@ -302,8 +311,12 @@ Main sources: `boundary_test/INPUT_ANALYSIS.md` §3-8 and
 `input_analysis/boundary_forcing/boundary_forcing_input_analysis.md` (figures fig01-fig31).
 
 **Tide.** GTSM's tide is 7-8% too high against gauges; FES matches better. Gauge correction of the
-FES amplitude (2,373 usable gauges, leave-one-out): amplitude MAE 0.185 m (FES at the gauge) →
-0.133 m (locally corrected).
+FES amplitude (2,500 usable gauges, own site left out, FES2022): mean relative amplitude error
+27 % (FES at the gauge) → 18 % (kriged factor; median factor 17.8 %, difference within the
+bootstrap 90 % interval); gauges off by more than 25 %: 423 → 268. Kriging halves the stations with a factor < 0.5 or > 2 (70 → 29), mainly
+by weighting single gauges 15-24 km away less. Water-path distances in the kriging score worse
+(+0.8 percentage points) because of the 100 m water grid and coastline stations snapping into
+rivers.
 
 **Return levels** at 618 gauges with a station within 25 km; reference = the gauge's own skew-surge
 convolution; r rebuilt without the gauge. Station − gauge, median / MAE (m):
@@ -388,8 +401,8 @@ Implementation:
 - Dullaart, J. C. M., et al. (2023). Enabling dynamic modelling of global coastal flooding by
   defining storm tide hydrographs. *NHESS* 23, 1847-1862 (HGRAPHER, COAST-HG).
 - Haigh, I. D., et al. (2020). The tides they are a-changin'. *Rev. Geophys.* 58, e2018RG000636.
-- Haigh, I. D., et al. (2023). GESLA version 3. *Geosci. Data J.* 10, 293-314 (GESLA-4.1 follows the
-  same format).
+- Haigh, I., et al. (2026). GESLA Version 4: Further enhancements to the global higher-frequency
+  sea-level dataset. *Earth Syst. Sci. Data Discuss.* [preprint], https://doi.org/10.5194/essd-2026-809.
 - Horsburgh, K. J., and Wilson, C. (2007). Tide-surge interaction and its role in the distribution
   of surge residuals in the North Sea. *J. Geophys. Res.* 112, C08003.
 - Lyard, F. H., et al. (2021). FES2014 global ocean tide atlas. *Ocean Sci.* 17, 615-649; FES2022b

@@ -11,7 +11,7 @@ conditions used by other global coastal flood models. It answers four questions:
    correction of the eikonal friction?
 4. What should be tested, decided and refined first before the inputs go into production (§8),
    and how does this input chain compare with Fathom's RFA (Collings et al., 2024; Wing et al.,
-   2024) and the skew-surge + HAT seeding of Chaudhuri et al. (2027) (§9)?
+   2024) and the skew-surge + HAT seeding of Chaudhuri et al. (2026) (§9)?
 
 Scope: global, at the GESLA tide gauges. Model comparisons (eikonal vs SFINCS on real tiles) are
 outside this note.
@@ -26,7 +26,7 @@ outside this note.
 
 | Dataset | What it is | Coverage | Vertical reference | Role in the pipeline |
 |---|---|---|---|---|
-| **GESLA 4.1** | observed total water level at tide gauges (hourly or finer); successor of GESLA-3 (Haigh et al., 2023) | 1,154 sites with >= 20 y record | each gauge's own datum (chart datum, national datum, often unspecified) | reference ("truth") for this note |
+| **GESLA 4.1** | observed total water level at tide gauges (hourly or finer); GESLA Version 4 (Haigh et al., 2026) | 1,154 sites with >= 20 y record | each gauge's own datum (chart datum, national datum, often unspecified) | reference ("truth") for this note |
 | **GTSM v3 tide** (Copernicus CDS) | modelled tide from GTSMv3.0 (Muis et al., 2020): astronomic tide, self-attraction and loading, radiational tides and a rising mean sea level. Forward model with uncalibrated bathymetry and bottom friction; the calibrated successor is GTSMv4.1 (Wang et al., 2022) | global model stations, 10 min, 1996-2014 | model MSL (1986-2005; Collings et al., 2024), with a built-in trend (median 2.6 mm/yr) | tide component of COAST-RP |
 | **GTSM v3 surge** (CDS) | modelled water level minus tide, forced by ERA5 | hourly, 1979-2024 | relative to the tide run, no trend | surge component of COAST-RP (extratropical) |
 | **FES2022** | ocean-tide atlas, 34 harmonic constituents, assimilates altimetry and gauges; includes an atmospheric (radiational) S2 forcing, as FES2014 did (Lyard et al., 2021) | global grid, 1/30 deg | zero-mean by construction | candidate replacement for the GTSM tide |
@@ -207,7 +207,7 @@ smaller regions and a stratified sample of sites are in `input_analysis_data/tab
   level, so on calibration tile 891 (Minas Basin) CSI against SFINCS fell from 0.57 to 0.27.
   FES's native / extrapolated mask does not flag these nodes. Two other global pipelines read
   FES at the coast without such a filter: Collings et al. (2024) scale their index flood by the
-  FES2014 tidal range at every coastline point, and Chaudhuri et al. (2027) join each coastal
+  FES2014 tidal range at every coastline point, and Chaudhuri et al. (2026) join each coastal
   seed to the nearest FES2022b HAT vertex within 20 km. FES2014 does not share the artefact
   (§8.1, test 6): at the same nodes its proxy is 3.6-6.0 m, as EOT20's, so the failure is
   FES2022's extrapolation into the basin heads. FES2014 is therefore the fallback at such nodes
@@ -286,11 +286,11 @@ and to 46 years of GTSM (surge + harmonic tide). Data: `sites_extremes.csv`.
   skew-surge joint probability method (Pugh and Vassie, 1980; Batstone et al., 2013) separates
   them: compare the tidal-peak distribution (FES / GTSM vs gauge) and the skew-surge
   distribution (GTSM vs gauge) directly, then convolve. This is the method Alexandre and
-  Chaudhuri (2025) apply globally and Morim et al. (2025) use for the US. Skew surge and tidal
+  Chaudhuri (2026) apply globally and Morim et al. (2025) use for the US. Skew surge and tidal
   peak are near-independent at most sites (Williams et al., 2016), but not everywhere: Arns et
   al. (2020) find significant dependence for the skew surges that produce the highest 1% of total
   water levels, Santamaria-Aguilar and Vafeidis (2018) in mixed semidiurnal regimes, and
-  Alexandre and Chaudhuri (2025) reject independence at 17% of their GTSM coastal points. A tidal
+  Alexandre and Chaudhuri (2026) reject independence at 17% of their GTSM coastal points. A tidal
   covariate on the skew-surge tail (D'Arcy et al., 2023) or at least a per-site flag is needed
   on macrotidal shelves.
 
@@ -448,7 +448,7 @@ direction. The forms of m were compared on 540 synthetic 1-D SFINCS floodplains
 - The α and clip conclusions come from 1-D profiles, which have no lateral storage; in deltas it
   is storage that converts duration into extent. They are confirmed on real 2-D tiles, including
   a surge-dominated microtidal one, before production (§8.1, test 8). The static
-  friction-attenuation engine of Chaudhuri et al. (2027) is the closest published relative of the
+  friction-attenuation engine of Chaudhuri et al. (2026) is the closest published relative of the
   eikonal solver; it has no duration term at all, which is the main thing this correction adds.
 
 ## 7. Datum epoch of the zero-SLR scenario
@@ -475,7 +475,7 @@ with the MDT in the DEM's level surface and tide system (below).
   evidence and comparison with Seeger & Minderhoud (2026): docs/methods_01 §4. Collings et al.
   (2024) work on EGM2008 instead.
 - **Literature context.** Adding an MDT to a model-MSL level is the treatment used by Collings
-  et al. (2024) (CNES-CLS18 to EGM2008) and Wing et al. (2024). Chaudhuri et al. (2027) skip it,
+  et al. (2024) (CNES-CLS18 to EGM2008) and Wing et al. (2024). Chaudhuri et al. (2026) skip it,
   arguing that EGM2008 approximates MSL globally; the MDT reaches ±1 m (western Pacific, western
   boundary currents, Southern Ocean), so that assumption is a regional bias of that size.
   Coastal MDT is itself extrapolated from altimetry over the last 10-20 km (Mulet et al., 2021,
@@ -1368,7 +1368,7 @@ positive bias and the macrotidal coasts' RP2 spread (spring range > 4 m: RP2 MAE
 
 ## 9. Comparison with other global coastal boundary conditions
 
-| | GFM storm-tide product (§8.4-8.7) | Fathom RFA (Collings et al., 2024; Wing et al., 2024) | Chaudhuri et al. (2027) |
+| | GFM storm-tide product (§8.4-8.7) | Fathom RFA (Collings et al., 2024; Wing et al., 2024) | Chaudhuri et al. (2026) |
 |---|---|---|---|
 | Still-water extremes | GTSM-ERA5 skew surge (1950-2024) x gauge ratio r, GPD with the shape pooled over 300 km, convolved with the tide; ERA5 cyclones masked, COAST-RP_TC (STORM) + one 0.22 m shift added as a rate | RFA after Sweet et al. (2020, 2022): GPD on pooled, normalised daily maxima; gauges where >= 3 within 400 km (851 of 5,975 1° cells), otherwise GTSM-ERA5 (4,555 cells) or single-site GTSM-ERA5 (569 cells); shape capped at 0.35 | skew-surge return levels from a global SSJPM on GTSM-ERA5, bias-corrected at gauges (Alexandre and Chaudhuri, 2025) |
 | Tide | FES2022 (FES2014 where the version rule fires), scaled by the GESLA gauges within 25 km reached through water | FES2014: MHHW/MLLW scale the index flood; GTSM surge laid on FES2014 tide | HAT from FES2022b added to the skew-surge RP level |
@@ -1398,7 +1398,7 @@ sum has a return period far beyond 100 years: HAT is reached a few times per nod
 joint event is rarer still. Morim et al. (2025) compute the same alternative and describe the HAT
 variant as very conservative, exceeding the convolution everywhere and most on macrotidal coasts;
 the excess is roughly HAT - MHWS plus the interaction term, i.e. 0.3-0.5 m in NW Europe and ~1 m
-in Fundy. The irony is that Alexandre and Chaudhuri (2025) built a global SSJPM product precisely
+in Fundy. The irony is that Alexandre and Chaudhuri (2026) built a global SSJPM product precisely
 to avoid this, and the engine then discards the convolution. "100-year inundation envelope" is
 the accurate description; it is not comparable to an RP100 map. Two further differences: no MDT
 (§7), and no duration (§6). The friction-attenuation engine itself is the closest published
@@ -1500,7 +1500,7 @@ n, median, MAE, p10 and p90 of station - gauge.
 
 ## 12. References
 
-Alexandre, D. A. and Chaudhuri, C. (2025). A multistep statistical model to derive extreme sea
+Alexandre, D. A. and Chaudhuri, C. (2026). A multistep statistical model to derive extreme sea
 levels for the global coastlines. Coastal Engineering, 204, 104909.
 https://doi.org/10.1016/j.coastaleng.2025.104909
 
@@ -1532,7 +1532,7 @@ Calafat, F. M. and Marcos, M. (2020). Probabilistic reanalysis of storm surge ex
 Europe. Proceedings of the National Academy of Sciences, 117, 1877-1883.
 https://doi.org/10.1073/pnas.1913049117
 
-Chaudhuri, C., Alexandre, D. A. and Gill-Fortin, J. (2027). A global coastal flood depth model
+Chaudhuri, C., Alexandre, D. A. and Gill-Fortin, J. (2026). A global coastal flood depth model
 using friction-attenuated water surface elevation propagation on high-resolution terrain.
 Coastal Engineering, 213, 105164.
 https://www.sciencedirect.com/science/article/pii/S0378383926002188
@@ -1588,10 +1588,11 @@ Haigh, I. D., Pickering, M. D., Green, J. A. M., Arbic, B. K., Arns, A., Dangend
 changes in tides, their driving mechanisms, and future implications. Reviews of Geophysics, 58,
 e2018RG000636. https://doi.org/10.1029/2018RG000636
 
-Haigh, I. D., Marcos, M., Talke, S. A., Woodworth, P. L., Hunter, J. R., Hague, B. S., Arns,
-A., Bradshaw, E. and Thompson, P. (2023). GESLA Version 3: A major update to the global
-higher-frequency sea-level dataset. Geoscience Data Journal, 10, 293-314.
-https://doi.org/10.1002/gdj3.174
+Haigh, I., Marcos, M., Talke, S. A., Carneiro-Barros, J. E., Hague, B. S., Thompson, P.,
+Wilson, S., Nagaraj, M., Beemster, J. G. W., Kenwright, C., Martin, A., Quadrado, G., Wahl, T.
+and Hart-Davis, M. G. (2026). GESLA Version 4: Further enhancements to the global
+higher-frequency sea-level dataset. Earth Syst. Sci. Data Discuss. [preprint], in review.
+https://doi.org/10.5194/essd-2026-809
 
 Hodges, K., Cobb, A. and Vidale, P. L. (2017). How well are tropical cyclones represented in
 reanalysis datasets? Journal of Climate, 30, 5243-5264.

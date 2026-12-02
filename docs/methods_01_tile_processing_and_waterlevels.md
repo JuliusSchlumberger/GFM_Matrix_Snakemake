@@ -458,7 +458,9 @@ ice-sheet gravitational effects, and vertical land motion. This spatial
 pattern is scaled to a set of prescribed global-mean sea-level-rise
 levels (0, 0.5, 1.0, 1.5 and 2.0m), so each scenario keeps the same
 regional pattern while representing a different amount of global-mean
-rise. Where no reliable regional projection is available near a station,
+rise. The pattern is divided by its area-weighted global mean (cos
+latitude on the 1° AR6 grid; 0.548 m in 2100 against AR6's global mean
+of 0.556 m, the rest being vertical land motion). Where no reliable regional projection is available near a station,
 the global-mean value is applied uniformly instead, so every station
 always has a usable estimate.
 

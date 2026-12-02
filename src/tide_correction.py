@@ -41,6 +41,7 @@ WATER_CELL_M, WATER_SUPERSAMPLE = 100.0, 4
 WATER_MARGIN_KM = 5.0
 CHUNK = 8
 LINK_CHUNK = 16
+READ_CHUNK_ROWS = 200_000
 # Records GESLA classes as having no obvious issues whose values are not the tide at the site.
 EXCLUDED_RECORDS = {
     # one cycle per day with its low at 08-10 h on every day (a tide drifts ~50 min a day): fitted
@@ -63,19 +64,38 @@ def tide_sites(gesla_dir: Path) -> pd.DataFrame:
     return df[ok].reset_index(drop=True)
 
 
-def fit_record(path: Path) -> dict | None:
-    """Constituent amplitudes (m) and record checks of the first FIT_DAYS of one GESLA file."""
+def first_valid_days(path: Path, days: float) -> tuple[pd.Series, np.ndarray] | None:
+    """Times and levels of the valid samples (use 1, GOOD_QC) in the first `days` after the first one.
+
+    Read in chunks until that span is covered, so the span does not depend on the sampling step.
+    """
+    times, levels = [], []
     try:
-        df = pd.read_csv(path, comment="#", sep=r"\s+", header=None, names=["date", "time", "z", "qc", "use"],
-                         dtype={"date": str, "time": str}, nrows=FIT_DAYS * 24 * 4)
+        for df in pd.read_csv(path, comment="#", sep=r"\s+", header=None, names=["date", "time", "z", "qc", "use"],
+                              dtype={"date": str, "time": str}, chunksize=READ_CHUNK_ROWS):
+            df = df[(df.use == 1) & df.qc.isin(GOOD_QC)]
+            if not len(df):
+                continue
+            times.append(pd.to_datetime(df.date + " " + df.time, format="%Y/%m/%d %H:%M:%S"))
+            levels.append(df.z.to_numpy(float))
+            if (times[-1].iloc[-1] - times[0].iloc[0]) / pd.Timedelta(days=1) > days:
+                break
     except (OSError, ValueError, pd.errors.ParserError):
         return None
-    df = df[(df.use == 1) & df.qc.isin(GOOD_QC)]
-    if len(df) < 2:
+    if not times:
         return None
-    t = pd.to_datetime(df.date + " " + df.time, format="%Y/%m/%d %H:%M:%S")
+    t, z = pd.concat(times, ignore_index=True), np.concatenate(levels)
+    keep = ((t - t.iloc[0]) / pd.Timedelta(days=1)).to_numpy() <= days
+    return t[keep].reset_index(drop=True), z[keep]
+
+
+def fit_record(path: Path) -> dict | None:
+    """Constituent amplitudes (m) and record checks of the first FIT_DAYS of one GESLA file."""
+    record = first_valid_days(path, FIT_DAYS)
+    if record is None or len(record[0]) < 2:
+        return None
+    t, z = record
     hours = ((t - t.iloc[0]) / pd.Timedelta(hours=1)).to_numpy()
-    hours, z = hours[hours <= FIT_DAYS * 24], df.z.to_numpy(float)[hours <= FIT_DAYS * 24]
     span = float(np.ptp(hours))
     if span < MIN_DAYS * 24:
         return None

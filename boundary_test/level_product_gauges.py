@@ -35,7 +35,7 @@ import storm_tide_product as stp  # noqa: E402
 import tide_correction as tdc  # noqa: E402
 import tide_prediction as tp  # noqa: E402
 
-GAUGE_RPS = (2, 10, 50, 100)
+GAUGE_RPS = (2, 5, 10, 25, 50, 100)
 GROUPS = ("all", "non-TC-dominated gauges", "TC-dominated gauges", "stations with a TC part")
 RANGE_BINS = (0, 1, 2, 4, 20)  # gauge spring tidal range (m), the classes of generator_validation
 MIN_REGION_GAUGES = 15  # smaller AR6 regions are scored together as "other"
