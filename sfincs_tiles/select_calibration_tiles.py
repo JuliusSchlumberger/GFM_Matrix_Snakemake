@@ -2,15 +2,15 @@
 
   pool    hop_distance == 0 tiles minus antimeridian-crossing ones (no size/river/
           ocean/latitude filter, by design), split into --n-shards id files
-  screen  production inputs present and >= 1 COAST-RP station
+  screen  production inputs present and >= 1 RP100_SLR_0 station
   select  eligible tiles (--boundary-mode coast: screened; line: + suitable boundary line +
           SFINCS mask pre-flight ok); stratified sample of --n-tiles over 15 deg lon/lat bins
 
 Usage:
-    python select_calibration_tiles.py pool   --config <cfg> --base-dir-name calibration_roughness_SFINCS --n-shards 10
-    python select_calibration_tiles.py screen --config <cfg> --base-dir-name calibration_roughness_SFINCS \\
-        --tile-ids-file candidates/shard_000.txt --out-ids candidates/screened_000.txt
-    python select_calibration_tiles.py select --config <cfg> --base-dir-name calibration_roughness_SFINCS --n-tiles 1500
+    python select_calibration_tiles.py pool   --config <cfg> --n-shards 10
+    python select_calibration_tiles.py screen --config <cfg> \\
+        --tile-ids-file <base>/_selection/candidates/shard_000.txt --out-ids <base>/_selection/candidates/screened_000.txt
+    python select_calibration_tiles.py select --config <cfg> --n-tiles 1500
 """
 
 from __future__ import annotations
@@ -32,7 +32,10 @@ import rasterio  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from gfm_config import read_figures_root, read_root  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, SELECTION_DIR, read_calibration_boundaries,
+)
+from gfm_config import read_figures_root, read_root, tile_inputs_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 from _figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, LAND_COLOR, MM_PER_INCH, apply_style, panel_letters, save_figure, write_caption,
@@ -99,13 +102,13 @@ def _ids(path: Path) -> list[str]:
 
 
 def cmd_pool(args, root: Path, base: Path) -> None:
-    """Write the candidate tile pool and its interleaved shards under base/candidates/."""
+    """Write the candidate tile pool and its interleaved shards under base/_selection/candidates/."""
     tiles = gpd.read_file(root / TILE_GRID)
     n_all = len(tiles)
     tiles = tiles[tiles["hop_distance"] == 0]
     tiles = tiles[~touches_antimeridian(tiles.geometry.bounds)]
     ids = sorted(int(t) for t in tiles["tile_id"])
-    out = base / "candidates"
+    out = base / SELECTION_DIR / "candidates"
     out.mkdir(parents=True, exist_ok=True)
     (out / "candidate_tile_ids.txt").write_text("".join(f"{t}\n" for t in ids), newline="\n")
     for k in range(args.n_shards):  # interleaved, so every shard gets a similar mix of tile sizes
@@ -118,30 +121,31 @@ def screen_tile(tile_dir: Path) -> dict:
     """Check one tile's production inputs; the geometry stats are for the figures only."""
     tid = int(tile_dir.name)
     inputs = tile_dir / "inputs"
-    for f in ("mask.tif", "tile_geometry.gpkg", "boundaries_RP100_SLR_0.gpkg"):
+    for f in ("mask.tif", "tile_geometry.gpkg", BOUNDARIES_FILENAME):
         if not (inputs / f).exists():
-            return {"tile_id": tid, "ok": False, "reason": f"no model_outputs inputs/{f}"}
+            return {"tile_id": tid, "ok": False, "reason": f"no production inputs/{f}"}
     with retry_transient_io(rasterio.open, inputs / "mask.tif") as src:
         mask = src.read(1)
         b = src.bounds
-    n_st = len(retry_transient_io(gpd.read_file, inputs / "boundaries_RP100_SLR_0.gpkg"))
+    n_st = len(read_calibration_boundaries(inputs / BOUNDARIES_FILENAME))
     rec = {"tile_id": tid, "lon": (b.left + b.right) / 2, "lat": (b.bottom + b.top) / 2, "n_cells": int(mask.size),
            "ocean_frac": float(np.mean(mask == OCEAN_CODE)), "river_frac": float(np.mean(mask == RIVER_CODE)),
            "n_boundary_points": n_st}
     if n_st == 0:
-        return {**rec, "ok": False, "reason": "no COAST-RP station"}
+        return {**rec, "ok": False, "reason": "no RP100_SLR_0 station"}
     return {**rec, "ok": True, "reason": None}
 
 
 def cmd_screen(args, root: Path, base: Path) -> None:
     """Screen one shard's tiles and write the ids that passed.
 
-    Results are cached in candidates/screen/{tile}.json (reused unless --overwrite).
+    Results are cached in _selection/candidates/screen/{tile}.json (reused unless --overwrite).
     A tile whose screen raised is screened out for this run but not cached, so a
     rerun screens it again.
     """
-    out = base / "candidates" / "screen"
+    out = base / SELECTION_DIR / "candidates" / "screen"
     out.mkdir(parents=True, exist_ok=True)
+    tiles_root = tile_inputs_root(Path(args.config))
     passed = []
     ids = _ids(Path(args.tile_ids_file))
     for k, tid in enumerate(ids, 1):
@@ -150,7 +154,7 @@ def cmd_screen(args, root: Path, base: Path) -> None:
             rec = json.loads(p.read_text())
         else:
             try:
-                rec = screen_tile(root / "model_outputs" / tid)
+                rec = screen_tile(tiles_root / tid)
             except Exception as e:  # noqa: BLE001 - a broken tile is screened out, not fatal
                 rec = {"tile_id": int(tid), "ok": False, "reason": f"{type(e).__name__}: {e}"[:300]}
                 print(f"  tile {tid}: screen failed, not cached ({rec['reason']})", flush=True)
@@ -240,11 +244,12 @@ def _plot_histograms(funnel: pd.DataFrame, out: Path) -> None:
 
 def cmd_select(args, root: Path, base: Path) -> None:
     """Classify every candidate by funnel stage, sample the eligible ones and write the selection."""
-    cand = [int(t) for t in _ids(base / "candidates" / "candidate_tile_ids.txt")]
+    stage1 = base / SELECTION_DIR
+    cand = [int(t) for t in _ids(stage1 / "candidates" / "candidate_tile_ids.txt")]
     funnel = pd.DataFrame({"tile_id": cand})
-    screen = _read_jsons(base / "candidates" / "screen")
-    lines = _read_jsons(base / "boundary_lines" / "status")
-    pre = _read_jsons(base / "boundary_lines" / "preflight")
+    screen = _read_jsons(stage1 / "candidates" / "screen")
+    lines = _read_jsons(stage1 / "boundary_lines" / "status")
+    pre = _read_jsons(stage1 / "boundary_lines" / "preflight")
     funnel = funnel.merge(screen.rename(columns={"ok": "screen_ok", "reason": "screen_reason"}), on="tile_id", how="left")
     screened = funnel["screen_ok"].notna()
     if len(lines):
@@ -277,21 +282,22 @@ def cmd_select(args, root: Path, base: Path) -> None:
     if len(selected) < args.n_tiles:
         print(f"WARNING: only {len(selected)} eligible tile(s), fewer than --n-tiles {args.n_tiles}")
 
-    (base / "candidates").mkdir(parents=True, exist_ok=True)
-    funnel.to_csv(base / "candidates" / "candidate_funnel.csv", index=False)
-    selected.to_csv(base / "tile_selection_metadata.csv", index=False)
+    analysis = base / ANALYSIS_DIR
+    analysis.mkdir(parents=True, exist_ok=True)
+    funnel.to_csv(stage1 / "candidates" / "candidate_funnel.csv", index=False)
+    selected.to_csv(analysis / "tile_selection_metadata.csv", index=False)
     (base / "tile_ids.txt").write_text("".join(f"{t}\n" for t in selected["tile_id"]), newline="\n")
 
     all_tiles = gpd.read_file(root / TILE_GRID)
     all_tiles["tile_id"] = all_tiles["tile_id"].astype(int)
     gdf = all_tiles[["tile_id", "geometry"]].merge(funnel[["tile_id", "category"]], on="tile_id")
-    gdf.to_file(base / "tile_selection.gpkg", layer="tiles", driver="GPKG")
+    gdf.to_file(analysis / "tile_selection.gpkg", layer="tiles", driver="GPKG")
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
     _plot_map(gdf, all_tiles, fig_dir / "tile_selection_map.png")
     _plot_histograms(funnel, fig_dir / "tile_selection_histograms.png")
-    print(f"wrote {base / 'tile_ids.txt'}, tile_selection_metadata.csv, tile_selection.gpkg, "
-          f"candidates/candidate_funnel.csv, figures/tile_selection_{{map,histograms}}.png")
+    print(f"wrote {base / 'tile_ids.txt'}, {ANALYSIS_DIR}/tile_selection_metadata.csv, {ANALYSIS_DIR}/tile_selection.gpkg, "
+          f"{SELECTION_DIR}/candidates/candidate_funnel.csv, figures/tile_selection_{{map,histograms}}.png")
     print(funnel["category"].value_counts().to_string())
 
 
@@ -301,7 +307,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["pool", "screen", "select"])
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--n-shards", type=int, default=10, help="pool: number of stage-1 jobs")
     parser.add_argument("--tile-ids-file", help="screen: this shard's candidate ids")
     parser.add_argument("--out-ids", help="screen: where to write the ids that passed")

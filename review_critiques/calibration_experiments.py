@@ -46,6 +46,19 @@ SOLVER = dict(ocean_code=1, river_code=3, waterlevel_epsilon_m=0.03)
 MAP_TILES_DOWNSAMPLE = 3
 
 
+def _csv_hydrographs(sfincs_dir: Path) -> tuple[np.ndarray, np.ndarray, float]:
+    # run_calibration_models.sfincs_hydrographs for BASE's tiles, whose hydrographs are corrected_hydrographs.csv.
+    hydro = pd.read_csv(sfincs_dir / "corrected_hydrographs.csv")
+    span_hr = float(hydro.elapsed_hr.iloc[-1] - hydro.elapsed_hr.iloc[0])
+    simulated_hr = rcm.simulated_hours(sfincs_dir / "sfincs.inp")
+    if abs(span_hr - simulated_hr) > 0.01:
+        raise ValueError(f"{sfincs_dir}: hydrographs span {span_hr:g} h, SFINCS simulates {simulated_hr:g} h")
+    points = gpd.read_file(sfincs_dir / "matched_boundary_points.gpkg").to_crs("EPSG:4326")
+    series = np.vstack([hydro[str(i)].to_numpy(dtype=np.float64) for i in range(len(points))])
+    return (np.column_stack([points.geometry.x, points.geometry.y]), series,
+            float(np.median(np.diff(hydro.elapsed_hr))) * 3600.0)
+
+
 def load_tile(tile_id: str) -> dict:
     tile_dir = BASE / tile_id
     sfincs_dir = tile_dir / "sfincs_model"
@@ -61,7 +74,7 @@ def load_tile(tile_id: str) -> dict:
             sfincs[sfincs == src.nodata] = np.nan
     score = (mask == rcm.LAND_CODE) & active_on_subgrid(sfincs_dir, dem.shape, transform)
     cell_m2 = abs(transform.a * transform.e - transform.b * transform.d)
-    lonlat, series, dt_s = rcm.sfincs_hydrographs(sfincs_dir)
+    lonlat, series, dt_s = _csv_hydrographs(sfincs_dir)
     to_utm = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     px, py = to_utm.transform(lonlat[:, 0], lonlat[:, 1])
     prow, pcol = rasterio.transform.rowcol(transform, px, py)

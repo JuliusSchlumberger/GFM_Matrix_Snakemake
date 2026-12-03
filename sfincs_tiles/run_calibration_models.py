@@ -9,7 +9,7 @@ MSL, lakes and rivers on simulation.flooding.lake_river_surface, resampled neare
 the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
 The solves run in parallel, one per core of the job as far as its memory allows (SOLVE_BYTES_PER_CELL).
-Existing outputs are skipped.
+Existing outputs are skipped unless --overwrite; each raster is written to a temp file and renamed.
 
 Usage:
     python run_calibration_models.py --config <resolved_config.yml> --tile-id 1122
@@ -29,7 +29,6 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
-import pandas as pd
 import rasterio
 import yaml
 from pyproj import Transformer
@@ -37,6 +36,7 @@ from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from boundaries import msl_stations, static_level_inputs  # noqa: E402
+from config_utils import atomic_write  # noqa: E402
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from event_volume import VolumeCap  # noqa: E402
 from flood_model import (  # noqa: E402
@@ -49,8 +49,8 @@ from rasters import WATERDEPTH_NODATA_INT16, decode_waterlevel_cm, encode_waterd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    INPUT_BYTES_PER_CELL, RETURN_PERIOD, RUNS_NAME, SOLVE_BYTES_PER_CELL, WATERLEVEL_NAME, SweepGrid,
-    run_path, sweep_grid,
+    BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, INPUT_BYTES_PER_CELL, RUNS_NAME, SOLVE_BYTES_PER_CELL,
+    WATERLEVEL_NAME, SweepGrid, read_calibration_boundaries, read_hydrograph_table, run_path, sweep_grid,
 )
 from gfm_config import read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
@@ -98,8 +98,7 @@ def _write_waterdepth(waterdepth: np.ndarray, transform, crs, output_path: Path)
         "transform": transform, "crs": crs, "nodata": WATERDEPTH_NODATA_INT16,
         "compress": "zstd", "predictor": 1, "tiled": True, "blockxsize": 512, "blockysize": 512,
     }
-    with rasterio.open(output_path, "w", **profile) as dst:
-        dst.write(encoded, indexes=1)
+    atomic_write(output_path, lambda dst: dst.write(encoded, indexes=1), "w", opener=rasterio.open, **profile)
 
 
 def solver_inputs(dem: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -212,7 +211,7 @@ def sfincs_hydrographs(sfincs_dir: Path) -> tuple[np.ndarray, np.ndarray, float]
     Raises ValueError where they do not span SFINCS's simulated time: the volume cap then
     would not see the event SFINCS saw.
     """
-    hydro = pd.read_csv(sfincs_dir / "corrected_hydrographs.csv")
+    hydro = read_hydrograph_table(sfincs_dir / HYDROGRAPHS_NAME)
     span_hr = float(hydro.elapsed_hr.iloc[-1] - hydro.elapsed_hr.iloc[0])
     simulated_hr = simulated_hours(sfincs_dir / "sfincs.inp")
     if abs(span_hr - simulated_hr) > 0.01:
@@ -235,7 +234,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tile-id", required=True)
     parser.add_argument("--config", required=True, help="config.yml or the base dir's resolved_config.yml")
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--run", action="append", default=None, metavar="VARIANT[:PARAMETER]",
                         help="run these instead (repeatable)")
     parser.add_argument("--out-dir", type=Path, default=None, help="default: the tile's outputs directory")
@@ -260,9 +259,9 @@ def main() -> None:
         print(f"tile {args.tile_id}: {len(runs)} run(s) already done")
         return
 
-    boundaries = retry_transient_io(gpd.read_file, tile_dir / "inputs" / f"boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg")
+    boundaries = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME)
     if boundaries.empty:
-        raise SystemExit(f"tile {args.tile_id}: no station in boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg")
+        raise SystemExit(f"tile {args.tile_id}: no RP100_SLR_0 station in {BOUNDARIES_FILENAME}")
     dem, mask, base_friction, transform, crs = build_inputs_from_sfincs_subgrid(
         sfincs_dir, tile_dir / "inputs" / "mask.tif", friction_scale_factor=1.0,
         default_friction=float(flooding["default_friction"]))

@@ -17,7 +17,7 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 from build_line_forcing import (  # noqa: E402
     FORCING_SPACING_M, attach_hydrographs, level_at_nearest_seed, line_samples, production_seed_levels,
 )
-from calibration_paths import RETURN_PERIOD, WATERLEVEL_NAME  # noqa: E402
+from calibration_paths import BOUNDARIES_FILENAME, WATERLEVEL_NODATA_INT16  # noqa: E402
 
 RULE = {"knn": 2, "idw_power": 3.0, "river_code": 3}
 
@@ -31,9 +31,12 @@ def _tile(root: Path) -> Path:
     with rasterio.open(inputs / "mask.tif", "w", driver="GTiff", height=100, width=100, count=1, dtype="uint8",
                        crs="EPSG:4326", transform=rasterio.Affine(0.01, 0, 10.0, 0, -0.01, 51.0)) as dst:
         dst.write(mask, 1)
-    gpd.GeoDataFrame({WATERLEVEL_NAME: np.array([300, 100], dtype=np.int16)},
-                     geometry=gpd.points_from_xy([10.2, 10.2], [50.9, 50.1]), crs="EPSG:4326",
-                     ).to_file(inputs / f"boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg")
+    # boundaries.gpkg: one int16-cm column per scenario; the middle station has no RP100_SLR_0 level.
+    gpd.GeoDataFrame({"station_index": np.array([0, 1, 2], dtype=np.int32),
+                      "RP100_SLR_0": np.array([300, WATERLEVEL_NODATA_INT16, 100], dtype=np.int16),
+                      "RP100_SLR_500": np.array([350, 900, 150], dtype=np.int16)},
+                     geometry=gpd.points_from_xy([10.2, 10.6, 10.2], [50.9, 50.5, 50.1]), crs="EPSG:4326",
+                     ).to_file(inputs / BOUNDARIES_FILENAME)
     gpd.GeoDataFrame(geometry=[box(10.0, 50.0, 11.0, 51.0)], crs="EPSG:4326").to_file(inputs / "tile_geometry.gpkg")
     return root
 

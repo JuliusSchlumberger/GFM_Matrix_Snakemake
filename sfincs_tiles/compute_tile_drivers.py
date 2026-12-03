@@ -1,8 +1,8 @@
 """Compute per-tile characteristics (candidate drivers of model-vs-SFINCS disagreement) over the whole tile.
 
 Run under the gfm env:
-    python compute_tile_drivers.py --base-dir-name calibration_roughness_SFINCS [--workers 4]
-Writes tile_drivers.csv. Tiles already in it are kept (their inputs do not change between runs)
+    python compute_tile_drivers.py [--base-dir-name sfincs_comparison] [--workers 4]
+Writes _analysis/tile_drivers.csv. Tiles already in it are kept (their inputs do not change between runs)
 unless the file lacks a driver column, then all are recomputed. With --shard K/N only the missing
 tiles of that share of the scored tiles are computed and added to its part file
 (tile_drivers.partKofN.csv); a run without --shard merges the parts into the main file.
@@ -16,14 +16,16 @@ import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import geopandas as gpd
 import numpy as np
 import pandas as pd
 import rasterio
 from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import shard  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, WATERLEVEL_NAME, read_calibration_boundaries,
+    read_hydrograph_table, shard,
+)
 from calibration_results import RESULT_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
@@ -40,7 +42,6 @@ OCEAN_CODE = 1
 LAKE_CODE = 2
 RIVER_CODE = 3
 DEM_SCALE = 100.0  # dem.tif is int16 cm
-BOUNDARY_LEVEL_COLUMN = "SLR_0"  # boundaries_RP100_SLR_0.gpkg, cm
 ENCLOSED_DEPTH_M = 0.2  # a cell is behind a sill when its spill level is this far above its ground
 PEAK_HOLD_FRACTION = 0.8  # of the hydrograph's own range, from its minimum
 DRIVER_COLUMNS = ["coast_km", "bathtub_zone_km2", "reach_km", "friction_m_per_km", "river_pct", "lake_pct",
@@ -155,8 +156,8 @@ def _read_tile(tile_dir: Path) -> dict:
         mask = src.read(1)
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "friction.tif") as src:
         friction = decode_friction_int16(src.read(1))
-    levels = gpd.read_file(tile_dir / "inputs" / "boundaries_RP100_SLR_0.gpkg")[BOUNDARY_LEVEL_COLUMN]
-    hydro = pd.read_csv(tile_dir / "sfincs_model" / "corrected_hydrographs.csv", index_col=0)  # index: elapsed_hr
+    levels = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME)[WATERLEVEL_NAME]  # cm
+    hydro = read_hydrograph_table(tile_dir / "sfincs_model" / HYDROGRAPHS_NAME).set_index("elapsed_hr")
     inputs = {"dem_m": dem, "mask": mask, "friction_per_m": friction,
               "peak_levels_m": levels.to_numpy(dtype=float) / DEM_SCALE,
               "hydrographs_m": hydro.to_numpy(dtype=float),
@@ -185,9 +186,10 @@ def _complete(df: pd.DataFrame) -> pd.DataFrame:
     return df.dropna(subset=DRIVER_COLUMNS, how="all")
 
 
-def read_drivers(base: Path, name: str = DRIVERS_NAME) -> pd.DataFrame:
-    """Return the drivers of `name` in `base`: the main file and any shard part files, one row per tile."""
-    frames = [_complete(pd.read_csv(p)) for p in [base / name, *_part_paths(base, name)] if p.exists()]
+def read_drivers(analysis_dir: Path, name: str = DRIVERS_NAME) -> pd.DataFrame:
+    """Return the drivers of `name` in `analysis_dir`: the main file and any shard parts, one row per tile."""
+    frames = [_complete(pd.read_csv(p)) for p in [analysis_dir / name, *_part_paths(analysis_dir, name)]
+              if p.exists()]
     if not frames:
         return pd.DataFrame(columns=["tile_id", *DRIVER_COLUMNS])
     return pd.concat(frames, ignore_index=True).drop_duplicates("tile_id").sort_values("tile_id")
@@ -202,6 +204,7 @@ def _part_with_new_rows(path: Path, new: pd.DataFrame) -> pd.DataFrame:
 
 
 def _write_csv(df: pd.DataFrame, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     retry_transient_io(atomic_write, path, lambda f: df.to_csv(f, index=False), newline="")
 
 
@@ -209,14 +212,15 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use")
     parser.add_argument("--shard", default=None, metavar="K/N", help="compute only every N-th missing tile from the K-th")
     args = parser.parse_args()
     args.workers = args.workers or available_cpus()
 
     base = read_root(Path(args.config)) / args.base_dir_name
-    done = read_drivers(base)
+    analysis = base / ANALYSIS_DIR
+    done = read_drivers(analysis)
     kept = set(done["tile_id"].astype(int))
     # The share is taken of every scored tile, not of the missing ones: shards starting at different
     # times then still split the same tiles, and a rerun of a shard adds to its own part.
@@ -229,10 +233,10 @@ def main() -> None:
     new = pd.DataFrame(rows) if rows else done.iloc[:0]
     if args.shard:
         kk, nn = args.shard.split("/")
-        path = base / f"{Path(DRIVERS_NAME).stem}.part{kk}of{nn}.csv"
+        path = analysis / f"{Path(DRIVERS_NAME).stem}.part{kk}of{nn}.csv"
         out = _part_with_new_rows(path, new)
     else:
-        path, out = base / DRIVERS_NAME, pd.concat([done, new], ignore_index=True).sort_values("tile_id")
+        path, out = analysis / DRIVERS_NAME, pd.concat([done, new], ignore_index=True).sort_values("tile_id")
     _write_csv(out, path)
     print(f"Wrote {path} ({len(out)} tile(s))")
     n_failed = int(new.reindex(columns=DRIVER_COLUMNS).isna().all(axis=1).sum()) if len(new) else 0

@@ -40,12 +40,15 @@ steps:
     run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
 
   # ── SFINCS calibration, 1,500 tiles: stage 1 -> selection -> sweep (+ post job) ──
-  # Also removes both variant_selection.json files, so nothing downstream can read an old selection.
+  # Empties the calibration but for its _archive/ (earlier sweeps), its variant_selection.json
+  # included, so nothing downstream can read an old selection.
   - id: reset_sfincs
     destructive: true
     run: |
-      rm -rf "$R/calibration_roughness_SFINCS" "$R/calibration_roughness_SFINCS_dedup"
-      rm -rf "$R/figures/sfincs_runs/calibration_roughness_SFINCS" "$R/figures/sfincs_runs/calibration_roughness_SFINCS_dedup"
+      if [ -d "$R/sfincs_comparison" ]; then
+        find "$R/sfincs_comparison" -mindepth 1 -maxdepth 1 ! -name _archive -exec rm -rf {} +
+      fi
+      rm -rf "$R/figures/sfincs_runs/sfincs_comparison"
 
   - id: sfincs_sweep
     after: [production_preprocess, reset_sfincs]
@@ -56,7 +59,7 @@ steps:
     after: [sfincs_sweep]
     gate: >-
       set simulation.flooding in config.yml to the best flood-model variant
-      (calibration_roughness_SFINCS/variant_selection.json); commit, push and git pull here
+      (sfincs_comparison/_analysis/variant_selection.json); commit, push and git pull here
       (TODO.md, flood-model comparison steps 2 and 6).
 
   - id: rematerialize

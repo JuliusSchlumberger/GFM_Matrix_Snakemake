@@ -145,7 +145,7 @@ def test_shard_reruns_keep_their_part_and_together_cover_every_scored_tile(tmp_p
             monkeypatch.setattr(sys, "argv", ["compute_tile_drivers.py", "--config", "c.yml", "--base-dir-name", "cal",
                                               "--shard", f"{k}/2", "--workers", "1"])
             compute_tile_drivers.main()
-        return [list(pd.read_csv(base / f"tile_drivers.part{k}of2.csv").tile_id) for k in range(2)]
+        return [list(pd.read_csv(base / "_analysis" / f"tile_drivers.part{k}of2.csv").tile_id) for k in range(2)]
 
     monkeypatch.setattr(compute_tile_drivers, "read_root", lambda _: tmp_path)
     monkeypatch.setattr(compute_tile_drivers, "ProcessPoolExecutor", ThreadPoolExecutor)

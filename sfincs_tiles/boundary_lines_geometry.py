@@ -22,8 +22,10 @@ from scipy.spatial import cKDTree
 from shapely.geometry import LineString, MultiLineString, Point, shape
 from shapely.ops import linemerge, substring, unary_union
 
+from calibration_paths import BOUNDARIES_FILENAME, WATERLEVEL_NAME, read_calibration_boundaries
+
 OCEAN_CODE = 1
-TILE_STATIONS_GPKG = "inputs/boundaries_RP100_SLR_0.gpkg"
+TILE_STATIONS_GPKG = f"inputs/{BOUNDARIES_FILENAME}"
 MAX_HG_MATCH_DEG = 0.5  # a used station counts towards suitability with a hydrograph station this close
 NODE_LEVEL_SOURCE = "coastline_node"  # = storm_tide_product.NODE_LEVEL_SOURCE
 SAME_POSITION_DEG = 1e-6  # tile station files copy the level file's coordinates
@@ -684,9 +686,10 @@ def _node_tree(levels_nc: Path | None) -> cKDTree | None:
 def _tile_stations(tile_dir: Path, levels_nc: Path | None = None) -> gpd.GeoDataFrame:
     # production's selection (search box + ocean connectivity), MDT-corrected, int16 cm. The product's
     # coastline nodes (in `levels_nc`) carry the coastal tide for the eikonal seeds but have no
-    # hydrograph; offshore the line takes the stations only. station_index stays the gpkg row.
-    st = gpd.read_file(tile_dir / TILE_STATIONS_GPKG).to_crs("EPSG:4326").reset_index(drop=True)
-    level = st["SLR_0"].to_numpy(dtype=np.float64) / 100.0
+    # hydrograph; offshore the line takes the stations only. station_index is the row among the
+    # RP100_SLR_0 stations.
+    st = read_calibration_boundaries(tile_dir / TILE_STATIONS_GPKG).to_crs("EPSG:4326").reset_index(drop=True)
+    level = st[WATERLEVEL_NAME].to_numpy(dtype=np.float64) / 100.0
     keep = np.ones(len(st), dtype=bool)
     tree = _node_tree(levels_nc)
     if tree is not None and len(st):

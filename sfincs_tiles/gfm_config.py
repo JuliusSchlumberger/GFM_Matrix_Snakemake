@@ -84,6 +84,19 @@ def storm_tide_hydrograph_path(config_path: Path) -> Path:
     return _expand(cfg["boundary_conditions"]["storm_tide_product_dir"], root, proc) / PRODUCT_HYDROGRAPHS_FILENAME
 
 
+def tile_inputs_root(config_path: Path) -> Path:
+    """Return the directory holding production's per-tile inputs, ``<it>/<tile_id>/inputs``.
+
+    ``simulation.preprocessing_inputs_dir``, else ``simulation.model_outputs``, as
+    snakemake_workflow/scripts/run_eikonal_cli.py reads them.
+    """
+    cfg = load_config(config_path)
+    root = read_root(config_path)
+    proc = str(cfg["paths"]["processed_inputs_dir"]).replace("{root}", str(root))
+    simulation = cfg["simulation"]
+    return _expand(simulation.get("preprocessing_inputs_dir") or simulation["model_outputs"], root, proc)
+
+
 def msl_inputs(config_path: Path) -> tuple[Path, bool, float | None]:
     """Return (MDT station file, convert_mdt, static_level_m) for local_msl.msl_station_levels.
 

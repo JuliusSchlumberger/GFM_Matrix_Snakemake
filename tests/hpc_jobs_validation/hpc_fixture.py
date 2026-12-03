@@ -93,13 +93,14 @@ def add_sim_results(base: Path) -> None:
             (d / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
 
 
-def add_sfincs_stage2(base: Path, base_dir_name: str = "calibration_roughness_SFINCS") -> Path:
+def add_sfincs_stage2(base: Path, base_dir_name: str = "sfincs_comparison") -> Path:
     """Tiles 1, 2, 3, 5 selected; 1-3 with pre-flight cell counts, 5 done. Return the base dir."""
     b = base / "root" / base_dir_name
-    (b / "boundary_lines" / "preflight").mkdir(parents=True, exist_ok=True)
+    preflight = b / "_selection" / "boundary_lines" / "preflight"
+    preflight.mkdir(parents=True, exist_ok=True)
     (b / "tile_ids.txt").write_text("1\n2\n3\n5\n")
     for tid, n in ((1, 2_000_000), (2, 500_000), (3, 4_000_000)):
-        (b / "boundary_lines" / "preflight" / f"{tid}.json").write_text(json.dumps({"n_active": n}))
+        (preflight / f"{tid}.json").write_text(json.dumps({"n_active": n}))
     (b / "5" / "outputs").mkdir(parents=True, exist_ok=True)
     (b / "5" / "outputs" / "calibration_run.done").write_text("x")
     return b

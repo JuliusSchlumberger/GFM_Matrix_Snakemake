@@ -9,15 +9,14 @@ attenuation requirement against tile characteristics); 6 plot_sfincs_tile_diagno
 the worst tiles (or all, --forcing-checks-all) into figures/forcing_checks/.
 
 Usage:
-    python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS
-    python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS --forcing-checks-only
+    python run_calibration_sweep_analysis.py
+    python run_calibration_sweep_analysis.py --forcing-checks-only
     # forcing figures for every scored tile instead of only the worst ones:
-    python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS --forcing-checks-all
+    python run_calibration_sweep_analysis.py --forcing-checks-all
     # a tile subset instead of every tile with a result:
-    python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS --tile-ids-file <ids.txt>
+    python run_calibration_sweep_analysis.py --tile-ids-file <ids.txt>
     # the same tile set as another base dir's run, for a fair comparison (worst-tiles panel excepted):
-    python run_calibration_sweep_analysis.py --base-dir-name calibration_roughness_SFINCS \\
-        --common-tile-ids-file <common_ids.txt>
+    python run_calibration_sweep_analysis.py --common-tile-ids-file <common_ids.txt>
 """
 
 from __future__ import annotations
@@ -37,7 +36,7 @@ _THIS_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _THIS_DIR.parent
 
 sys.path.insert(0, str(_THIS_DIR))
-from calibration_paths import SELECTION_NAME  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 
 
@@ -49,7 +48,7 @@ def _run(cmd: list[str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--tile-ids-file", default=None,
                         help="restrict every step to these tiles (default: every tile with a calibration_result.json)")
     parser.add_argument("--n-panel-tiles", type=int, default=6, help="worst-tile panel size, forwarded to plot_worst_tiles_panel.py")
@@ -82,7 +81,7 @@ def main() -> None:
         return
 
     _run([python, str(_THIS_DIR / "compute_variant_metrics.py"), *common, *subset, "--select-by", args.select_by])
-    if (root / args.base_dir_name / "variant_runs_depth_accuracy.csv").exists():
+    if (root / args.base_dir_name / ANALYSIS_DIR / "variant_runs_depth_accuracy.csv").exists():
         _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common, *common_subset])
     _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
     best = _best_run(root, args)
@@ -96,7 +95,7 @@ def main() -> None:
 
 
 def _best_run(root: Path, args) -> str:
-    selection = json.loads((root / args.base_dir_name / SELECTION_NAME).read_text())
+    selection = json.loads((root / args.base_dir_name / ANALYSIS_DIR / SELECTION_NAME).read_text())
     variant = selection["best_variant"]
     e = selection["variants"][variant]
     g = e["scores"]
@@ -130,7 +129,7 @@ def _forcing_checks(args, root: Path, key: str) -> None:
     base = root / args.base_dir_name
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
     out_dir = fig_dir / "forcing_checks"
-    per_tile = pd.read_csv(base / "variant_runs_per_tile.csv")
+    per_tile = pd.read_csv(base / ANALYSIS_DIR / "variant_runs_per_tile.csv")
     rows = per_tile[per_tile["run_key"] == key].sort_values("tile_id")
     if args.tile_ids_file:
         rows = rows[rows["tile_id"].astype(str).isin(Path(args.tile_ids_file).read_text().split())]

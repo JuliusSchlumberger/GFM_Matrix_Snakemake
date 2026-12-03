@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import rasterio
 from affine import Affine
@@ -17,6 +18,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "sfincs_tiles"))
 sys.path.insert(0, str(REPO / "preparation"))
+import boundaries as src_boundaries  # noqa: E402
 import calibration_paths as sf_paths  # noqa: E402
 import config_utils  # noqa: E402
 import flood_agreement as sf_agree  # noqa: E402
@@ -67,6 +69,22 @@ def test_waterdepth_decoding_matches() -> None:
     print("PASS: waterdepth decoding identical (nodata: NaN vs EIKONAL_NODATA, both non-wet)")
 
 
+def test_calibration_boundaries_read_the_rp100_slr0_scenario_as_src_does(tmp_path: Path) -> None:
+    assert sf_paths.BOUNDARIES_FILENAME == src_boundaries.BOUNDARIES_FILENAME
+    assert sf_paths.WATERLEVEL_NODATA_INT16 == rasters.WATERLEVEL_NODATA_INT16
+    stations = gpd.GeoDataFrame(
+        {src_boundaries.STATION_INDEX: np.array([3, 5, 8, 9], dtype=np.int32),
+         "RP100_SLR_0": [1.234, np.nan, -0.5, 2.0], "RP100_SLR_500": [1.7, 2.0, np.nan, 2.5]},
+        geometry=gpd.points_from_xy([0.0, 1.0, 2.0, 3.0], [50.0, 50.5, 51.0, 51.5]), crs="EPSG:4326")
+    path = tmp_path / src_boundaries.BOUNDARIES_FILENAME
+    src_boundaries.save_tile_boundaries(stations, path)
+    want = src_boundaries.read_scenario_boundaries(path, sf_paths.RETURN_PERIOD, sf_paths.WATERLEVEL_NAME)
+    got = sf_paths.read_calibration_boundaries(path)
+    gpd.testing.assert_geodataframe_equal(got, want)
+    assert got[sf_paths.WATERLEVEL_NAME].tolist() == [123, -50, 200]
+    print("PASS: the RP100_SLR_0 stations of boundaries.gpkg read alike (rows with a level, int16 cm)")
+
+
 def test_retry_semantics_match() -> None:
     for impl in (sf_retry.retry_transient_io, config_utils.retry_transient_io):
         calls = []
@@ -92,6 +110,8 @@ def test_retry_semantics_match() -> None:
 def main() -> None:
     test_confusion_counts_and_metrics_match()
     test_waterdepth_decoding_matches()
+    with tempfile.TemporaryDirectory() as td:
+        test_calibration_boundaries_read_the_rp100_slr0_scenario_as_src_does(Path(td))
     test_retry_semantics_match()
     print("\nAll sfincs_tiles/src parity checks passed.")
 

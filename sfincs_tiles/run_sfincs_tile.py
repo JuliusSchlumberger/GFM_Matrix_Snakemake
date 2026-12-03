@@ -1,13 +1,14 @@
-"""Run a built SFINCS tile model and write max depth + extent in EPSG:4326, as the eikonal does.
+"""Downscale a SFINCS tile run's peak water level onto the 30 m subgrid (hmax_subgrid.tif).
 
-Run under the hydromt-sfincs-dev env:
-    python run_sfincs_tile.py --tile-id 1907 --sfincs-exe <path>
+Optionally runs SFINCS first (--sfincs-exe). Run under the hydromt-sfincs-dev env:
+    python run_sfincs_tile.py --tile-id 1907 --skip-run
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 from pathlib import Path
 
 import geopandas as gpd
@@ -17,13 +18,14 @@ import rasterio.features
 import shapely.geometry
 from hydromt_sfincs import SfincsModel
 from hydromt_sfincs.workflows.downscaling import downscale_floodmap
-from rasterio.warp import Resampling, calculate_default_transform, reproject
-from rasterio.warp import transform as warp_transform
+from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from calibration_paths import BASE_DIR_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 from sfincs_run import run_sfincs_subprocess  # noqa: E402
+from tile_steps import HMAX_NAME, install_file  # noqa: E402
 
 
 class _SimpleLog:
@@ -66,7 +68,8 @@ def compute_max_inundation(sfincs_dir: Path, land_mask_path: Path) -> tuple[np.n
 
     `land_mask_path` is the tile's native mask.tif (EPSG:4326, land=0), applied
     both as downscale_floodmap's gdf_mask and as a raster doublecheck.
-    Side effect: writes sfincs_dir/hmax_subgrid.tif.
+    Side effect: writes sfincs_dir/hmax_subgrid.tif (downscale_floodmap's pixels, without
+    overviews; an unchanged file is kept).
     """
     map_path = sfincs_dir / "sfincs_map.nc"
     if not map_path.exists():
@@ -93,11 +96,17 @@ def compute_max_inundation(sfincs_dir: Path, land_mask_path: Path) -> tuple[np.n
 
     land_gdf = _mask_polygon_wgs84(land_mask_path, code=0)
 
-    hmax_subgrid_path = sfincs_dir / "hmax_subgrid.tif"
-    downscale_floodmap(
-        zsmax=zsmax, dep=dep_subgrid_path, reproj_method="nearest", subtract_dem=True,
-        hmin=0.05, gdf_mask=land_gdf, floodmap_fn=hmax_subgrid_path,
-    )
+    hmax_subgrid_path = sfincs_dir / HMAX_NAME
+    # downscale_floodmap writes a COG with overviews: on local scratch, then rewritten without them.
+    with tempfile.TemporaryDirectory(prefix="hmax_subgrid_", ignore_cleanup_errors=True) as tmp:
+        cog_path = Path(tmp) / HMAX_NAME
+        written = downscale_floodmap(
+            zsmax=zsmax, dep=dep_subgrid_path, reproj_method="nearest", subtract_dem=True,
+            hmin=0.05, gdf_mask=land_gdf, floodmap_fn=cog_path,
+        )
+        if written is not None:
+            written.close()
+        install_file(cog_path, hmax_subgrid_path)
 
     with retry_transient_io(rasterio.open, hmax_subgrid_path) as src:
         hmax = src.read(1)
@@ -109,53 +118,6 @@ def compute_max_inundation(sfincs_dir: Path, land_mask_path: Path) -> tuple[np.n
     hmax = _apply_land_mask_doublecheck(hmax, transform, crs, land_mask_path)
 
     return hmax, {"transform": transform, "crs": crs}
-
-
-def reproject_to_4326(arr: np.ndarray, transform, crs, out_path: Path, nodata: float = -9999.0) -> None:
-    """Bilinearly reproject a metric-CRS array (NaN = nodata) to an EPSG:4326 GeoTIFF.
-
-    A footprint crossing the antimeridian is written with longitudes wrapped to 0..360
-    (WGS84 +lon_wrap=180); in -180..180 its raster would span the whole globe.
-    """
-    src_bounds = rasterio.transform.array_bounds(arr.shape[0], arr.shape[1], transform)
-    edge = np.linspace(0.0, 1.0, 21)
-    xs = np.concatenate([src_bounds[0] + edge * (src_bounds[2] - src_bounds[0])] * 2
-                        + [np.full(21, src_bounds[0]), np.full(21, src_bounds[2])])
-    ys = np.concatenate([np.full(21, src_bounds[1]), np.full(21, src_bounds[3])]
-                        + [src_bounds[1] + edge * (src_bounds[3] - src_bounds[1])] * 2)
-    lons, _ = warp_transform(crs, "EPSG:4326", xs, ys)
-    crosses_antimeridian = np.ptp(lons) > 180.0
-    dst_crs = "+proj=longlat +datum=WGS84 +lon_wrap=180 +no_defs" if crosses_antimeridian else "EPSG:4326"
-
-    # Per-axis degrees at the tile's centre latitude keep cells square in ground distance;
-    # calculate_default_transform's own guess is square only at the equator.
-    src_res_m = abs(transform.a)
-    center_x = (src_bounds[0] + src_bounds[2]) / 2.0
-    center_y = (src_bounds[1] + src_bounds[3]) / 2.0
-    _, center_lat = warp_transform(crs, "EPSG:4326", [center_x], [center_y])
-    res_x_deg = src_res_m / (111320.0 * np.cos(np.radians(center_lat[0])))
-    res_y_deg = src_res_m / 110540.0
-
-    dst_transform, width, height = calculate_default_transform(
-        crs, dst_crs, arr.shape[1], arr.shape[0], *src_bounds, resolution=(res_x_deg, res_y_deg),
-    )
-    dst = np.full((height, width), nodata, dtype=np.float32)
-    src_arr = np.where(np.isnan(arr), nodata, arr).astype(np.float32)
-    reproject(
-        source=src_arr, destination=dst,
-        src_transform=transform, src_crs=crs,
-        dst_transform=dst_transform, dst_crs=dst_crs,
-        src_nodata=nodata, dst_nodata=nodata,
-        resampling=Resampling.bilinear,
-    )
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    profile = {
-        "driver": "GTiff", "dtype": "float32", "count": 1,
-        "height": height, "width": width,
-        "transform": dst_transform, "crs": dst_crs, "nodata": nodata, "compress": "deflate",
-    }
-    with rasterio.open(out_path, "w", **profile) as f:
-        f.write(dst, 1)
 
 
 def main() -> None:
@@ -171,14 +133,13 @@ def main() -> None:
              "already run elsewhere (e.g. run_final_tile.sh's apptainer run on HPC), "
              "whose sfincs_map.nc has already been copied back into sfincs_model/.",
     )
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS", help="output root directory name under paths.root (default: calibration_roughness_SFINCS)")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
     args = parser.parse_args()
     if not args.skip_run and not args.sfincs_exe:
         parser.error("--sfincs-exe is required unless --skip-run is given")
 
     root = read_root(Path(args.config))
     sfincs_dir = root / args.base_dir_name / args.tile_id / "sfincs_model"
-    out_dir = root / args.base_dir_name / args.tile_id / "outputs"
     # The model is built from base_dir_name's mask.tif, so the doublecheck must use that one.
     land_mask_path = root / args.base_dir_name / args.tile_id / "inputs" / "mask.tif"
 
@@ -191,17 +152,12 @@ def main() -> None:
         log = _SimpleLog()
         run_sfincs_subprocess(Path(args.sfincs_exe), sfincs_dir, args.timeout_s, log, label=f"SFINCS tile {args.tile_id}")
 
-    hmax, grid_info = compute_max_inundation(sfincs_dir, land_mask_path)
+    hmax, _ = compute_max_inundation(sfincs_dir, land_mask_path)
     n_flooded = int(np.isfinite(hmax).sum())
     print(f"Flooded cells (UTM grid): {n_flooded} of {hmax.size} ({100 * n_flooded / hmax.size:.1f}%)")
     if n_flooded:
         print(f"Max inundation depth: {np.nanmax(hmax):.3f} m")
-
-    reproject_to_4326(hmax, grid_info["transform"], grid_info["crs"], out_dir / "hmax.tif")
-    extent = np.where(np.isfinite(hmax), 1.0, np.nan)
-    reproject_to_4326(extent, grid_info["transform"], grid_info["crs"], out_dir / "flood_extent.tif")
-    print(f"Wrote {out_dir / 'hmax.tif'}")
-    print(f"Wrote {out_dir / 'flood_extent.tif'}")
+    print(f"Wrote {sfincs_dir / HMAX_NAME}")
 
 
 if __name__ == "__main__":

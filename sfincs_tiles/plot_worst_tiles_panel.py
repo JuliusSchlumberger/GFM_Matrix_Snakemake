@@ -5,7 +5,7 @@ CSI counts. --min-union-km2 keeps a few noisy pixels from crowding out real
 disagreement. Needs only rasterio/scipy/matplotlib.
 
 Usage:
-    python plot_worst_tiles_panel.py --base-dir-name calibration_roughness_SFINCS --run-key eikonal_landcover_fsf0.25 \
+    python plot_worst_tiles_panel.py --run-key eikonal_landcover_fsf0.25 \
         [--n-panel-tiles 6] [--min-union-km2 50]
 """
 
@@ -27,7 +27,7 @@ from matplotlib.patches import Patch
 from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import decode_waterdepth_cm, run_path  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, decode_waterdepth_cm, run_path  # noqa: E402
 from flood_agreement import WET_THRESHOLD_M  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from sfincs_grid import active_on_subgrid  # noqa: E402
@@ -200,7 +200,7 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--run-key", required=True, help="the run to rank and plot (variant_runs_per_tile.csv)")
     parser.add_argument("--n-panel-tiles", type=int, default=6, help="tiles in the panel")
     parser.add_argument("--min-eikonal-only-km2", type=float, default=50.0,
@@ -216,7 +216,7 @@ def main() -> None:
     fig_dir.mkdir(parents=True, exist_ok=True)
     key = args.run_key
 
-    per_tile_path = base_dir / "variant_runs_per_tile.csv"
+    per_tile_path = base_dir / ANALYSIS_DIR / "variant_runs_per_tile.csv"
     per_tile = pd.read_csv(per_tile_path)
     df = per_tile[per_tile["run_key"] == key].copy()
     df = df.rename(columns={"CSI": "csi", "model_only_km2": "eikonal_only_km2", "sfincs_only_km2": "eikonal_sfincs_only_km2"})

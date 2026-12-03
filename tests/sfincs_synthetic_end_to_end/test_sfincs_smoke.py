@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
@@ -23,11 +24,12 @@ SFINCS_TILES_DIR = REPO_ROOT / "sfincs_tiles"
 sys.path.insert(0, str(SFINCS_TILES_DIR))
 
 from build_sfincs_tile import build_sfincs_tile  # noqa: E402
+from calibration_paths import HYDROGRAPHS_NAME, write_hydrograph_table  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from run_sfincs_tile import compute_max_inundation  # noqa: E402
 from sfincs_run import run_sfincs_subprocess  # noqa: E402
 
-FIXTURE_BASE_DIR_NAME = "calibration_roughness_SFINCS"  # read-only
+FIXTURE_BASE_DIR_NAME = "calibration_roughness_SFINCS"  # read-only; its tiles hold corrected_hydrographs.csv
 SMOKE_BASE_DIR_NAME = "sfincs_smoke_test"
 PREP_FILES = ["elevation_combined.tif", "manning_n.tif", "matched_boundary_points.gpkg", "corrected_hydrographs.csv"]
 CONFIG_DIR = REPO_ROOT / "snakemake_workflow" / "config"
@@ -83,8 +85,10 @@ def _stage_fixture(root: Path, tile_id: str, stage_root: Path) -> Path:
     src, dst = root / FIXTURE_BASE_DIR_NAME / tile_id, stage_root / SMOKE_BASE_DIR_NAME / tile_id
     shutil.copytree(src / "inputs", dst / "inputs")
     (dst / "sfincs_model").mkdir(parents=True)
-    for f in PREP_FILES:
+    for f in PREP_FILES[:-1]:
         shutil.copy2(src / "sfincs_model" / f, dst / "sfincs_model" / f)
+    write_hydrograph_table(dst / "sfincs_model" / HYDROGRAPHS_NAME,
+                           pd.read_csv(src / "sfincs_model" / PREP_FILES[-1], float_precision="round_trip"))
     line = dst / f"boundary_line_{tile_id}.gpkg"
     shutil.copy2(src / line.name, line)
     return line
