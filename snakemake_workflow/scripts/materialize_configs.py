@@ -11,7 +11,7 @@ Usage:
     python snakemake_workflow/scripts/materialize_configs.py deltas_ssp126 bangkok_chao_phraya
     python snakemake_workflow/scripts/materialize_configs.py --out-dir <dir>  # write elsewhere (e.g. to diff)
     python snakemake_workflow/scripts/materialize_configs.py england_local_input --variants all \
-        --selection <variant_selection.json>
+        --selection <root>/sfincs_comparison/_analysis/variant_selection.json
 """
 
 import argparse

@@ -288,11 +288,16 @@ def test_sfincs_stage2_lpt_and_post(tmp_path) -> None:
     jobs = _chain(tmp_path, sfincs.cmd_stage2(args))
     shards = [f"cal_post_sweep_shard{k}" for k in range(4)]
     assert list(jobs) == ["cal_final_000", "cal_final_001", *shards, "cal_post_sweep"]
-    out = base / "hpc_jobs_stage2"
+    out = base / "_jobs" / "stage2"
     assert [(out / f"tiles_00{j}.txt").read_text().split() for j in (0, 1)] == [["3"], ["1", "2"]]
     assert all(jobs[s]["after"] == ["cal_final_000", "cal_final_001"] for s in shards)
     assert jobs["cal_post_sweep"]["after"] == shards
     assert jobs["cal_post_sweep"]["mem"] == "120G"
+    analysis = (out / "post_models_sweep.sbatch").read_text()
+    steps = ["run_calibration_sweep_analysis.py", "exposure_depth_pass.py select", "exposure_depth_pass.py stage1",
+             "exposure_depth.py report", "exposure_depth.py cdf"]
+    assert [analysis.index(s) for s in steps] == sorted(analysis.index(s) for s in steps)
+    assert "--fsf" not in analysis
     shard2 = (out / "post_sweep_shard2.sbatch").read_text()
     assert "compute_tile_drivers.py" in shard2 and "--shard 2/4" in shard2 and "dedup" not in shard2
     final = (out / "final_000.sbatch").read_text()
@@ -307,7 +312,7 @@ def test_sfincs_post_reruns_the_drivers_and_the_analysis_only(tmp_path) -> None:
     args = Namespace(config=str(cfg), base_dir_name=base.name, submit=False, profile_set=[], post_shards=2,
                      rescore=False)
     jobs = _chain(tmp_path, sfincs.cmd_post(args))
-    out = base / "hpc_jobs_stage2"
+    out = base / "_jobs" / "stage2"
     scripts = "".join(f.read_text() for f in out.glob("post_*.sbatch"))
     assert list(jobs) == ["cal_post_sweep_shard0", "cal_post_sweep_shard1", "cal_post_sweep"]
     assert "compute_calibration_result.py" not in scripts and "dedup" not in scripts
@@ -319,7 +324,7 @@ def test_sfincs_post_rescore_scores_each_shard_before_its_drivers(tmp_path) -> N
     args = Namespace(config=str(cfg), base_dir_name=base.name, submit=False, profile_set=[], post_shards=2,
                      rescore=True)
     _chain(tmp_path, sfincs.cmd_post(args))
-    shard1 = (base / "hpc_jobs_stage2" / "post_sweep_shard1.sbatch").read_text()
+    shard1 = (base / "_jobs" / "stage2" / "post_sweep_shard1.sbatch").read_text()
     rescore = shard1.index("compute_calibration_result.py")
     assert "--shard 1/2 || exit 1" in shard1[rescore:].splitlines()[0]
     assert rescore < shard1.index("compute_tile_drivers.py")

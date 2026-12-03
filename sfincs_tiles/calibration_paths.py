@@ -1,6 +1,6 @@
-"""Output names and waterdepth decoder of the SFINCS calibration (both envs).
+"""Layout, file names and shared readers of the SFINCS calibration (both envs).
 
-Imports only numpy/rasterio (lazily) so gfm and hydromt-sfincs-dev can share it.
+Imports numpy, pandas, geopandas and rasterio lazily so gfm and hydromt-sfincs-dev can share it.
 """
 
 from __future__ import annotations
@@ -12,8 +12,21 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
+BASE_DIR_NAME = "sfincs_comparison"  # the calibration under paths.root; tile folders directly inside
+# Non-tile entries of the base dir. tile_ids.txt and resolved_config.yml stay at its top level.
+JOBS_DIR = "_jobs"  # HPC job scripts, tile lists and logs: stage1/, stage2/
+SELECTION_DIR = "_selection"  # stage-1 screening (candidates/) and boundary lines (boundary_lines/)
+ANALYSIS_DIR = "_analysis"  # tile selection, run tables, variant_selection.json, drivers, exposure_depth/
+ARCHIVE_DIR = "_archive"  # earlier sweeps' tables, one folder per --archive suffix
 RETURN_PERIOD = "RP100"
 WATERLEVEL_NAME = "SLR_0"
+# SFINCS grid: 120 m main cells of 4 x 4 subgrid pixels at 30 m (DeltaDTM's resolution), the grid the
+# flood models run on; build_sfincs_tile.py's defaults.
+MAIN_RES_M = 120.0
+SUBGRID_NR_PIXELS = 4
+BOUNDARIES_FILENAME = "boundaries.gpkg"  # = src/boundaries.BOUNDARIES_FILENAME
+WATERLEVEL_NODATA_INT16 = -32768  # = src/rasters.WATERLEVEL_NODATA_INT16
+HYDROGRAPHS_NAME = "corrected_hydrographs.npz"  # per tile: elapsed_hr + one series (m) per forcing point
 # Full sweep grids of the calibration, 0.05-1.0 in steps of 0.05: land-cover friction_scale_factor
 # (per metre, x the subgrid cell size) and uniform attenuation (m/km), the latter up to the published
 # maxima (Vafeidis et al. 2019: up to 1.0 m/km, urban; Kasmalkar et al. 2023: 0.05-1.0 m/km).
@@ -71,6 +84,45 @@ def run_path(out_dir: Path, key: str) -> Path:
 
 WATERDEPTH_SCALE = 100.0  # waterdepth rasters are int16 cm
 WATERDEPTH_NODATA_INT16 = 32767
+
+
+# Twin of src/boundaries.py's read_scenario_boundaries for RP100_SLR_0: hydromt-sfincs-dev can't
+# import src/boundaries. Pinned by tests/metric_parity_validation/validate_sfincs_src_parity.py.
+def read_calibration_boundaries(path: Path):
+    """Read the RP100_SLR_0 stations of a tile's boundaries.gpkg: int16 cm in a SLR_0 column.
+
+    Rows with a level only, in file order; the other scenarios' columns are dropped.
+    """
+    import geopandas as gpd
+    import numpy as np
+
+    from retry_io import retry_transient_io
+
+    stations = retry_transient_io(gpd.read_file, path)
+    column = f"{RETURN_PERIOD}_{WATERLEVEL_NAME}"
+    if column not in stations.columns:
+        raise ValueError(f"boundaries file holds no levels of scenario {column}")
+    values = stations[column].to_numpy()
+    has_level = values != WATERLEVEL_NODATA_INT16
+    return gpd.GeoDataFrame({WATERLEVEL_NAME: values[has_level].astype(np.int16)},
+                            geometry=stations.geometry.to_numpy()[has_level], crs=stations.crs)
+
+
+def write_hydrograph_table(path: Path, hydro) -> None:
+    """Write a hydrograph table (elapsed_hr + one column per forcing point) as float64 npz."""
+    import numpy as np
+
+    np.savez_compressed(path, columns=np.array([str(c) for c in hydro.columns]),
+                        values=hydro.to_numpy(dtype=np.float64))
+
+
+def read_hydrograph_table(path: Path):
+    """Read `write_hydrograph_table`' table: string column names, float64 values."""
+    import numpy as np
+    import pandas as pd
+
+    with np.load(path) as f:
+        return pd.DataFrame(f["values"], columns=f["columns"].tolist())
 
 
 # Twin of src/rasters.py's decode_waterdepth_cm: hydromt-sfincs-dev can't import src/

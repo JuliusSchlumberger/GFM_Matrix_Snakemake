@@ -8,7 +8,7 @@ and SFINCS depth by model depth to calibration_depth_given_model.npz. Without --
 every tile of tile_ids.txt that has a SFINCS result (--shard K/N: every N-th from the K-th).
 
 Usage:
-    python compute_calibration_result.py --config <config.yml> --base-dir-name calibration_roughness_SFINCS --tile-id 1122
+    python compute_calibration_result.py --config <config.yml> --tile-id 1122
 """
 
 from __future__ import annotations
@@ -31,7 +31,8 @@ from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, RUNS_NAME, decode_waterdepth_cm, run_path, shard,
+    ANALYSIS_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, RUNS_NAME, decode_waterdepth_cm,
+    run_path, shard,
 )
 from flood_agreement import (  # noqa: E402
     DEPTH_CATEGORY_EDGES, DEPTH_CORR_FINE_EDGES, WET_THRESHOLD_M, confusion_counts, depth_corr_sufficient_stats,
@@ -223,7 +224,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--tile-id", default=None, help="one tile (default: every tile of tile_ids.txt with a result)")
     parser.add_argument("--shard", default=None, metavar="K/N", help="every N-th tile from the K-th (K = 0..N-1)")
     parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use")
@@ -236,7 +237,7 @@ def main() -> None:
     base = root / args.base_dir_name
     flooding = config["simulation"]["flooding"]
     pop_path = population_path(Path(args.config), Path(args.catalog))
-    footprints = load_footprints(base / "tile_selection.gpkg")
+    footprints = load_footprints(base / ANALYSIS_DIR / "tile_selection.gpkg")
     if args.tile_id:
         result = score_tile(base / args.tile_id, flooding, pop_path, footprints)
         csi = ", ".join(f"{k}:{v['vs_sfincs']['CSI']:.3f}" for k, v in result["runs"].items())

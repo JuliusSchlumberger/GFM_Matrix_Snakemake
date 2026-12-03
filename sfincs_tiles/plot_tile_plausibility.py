@@ -9,7 +9,7 @@ variant_selection.json (compute_variant_metrics.py), variant_runs_solver.csv
 tile_selection_metadata.csv.
 
 Usage:
-    python plot_tile_plausibility.py --base-dir-name calibration_roughness_SFINCS
+    python plot_tile_plausibility.py [--base-dir-name sfincs_comparison]
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from sklearn.model_selection import StratifiedKFold, permutation_test_score
 from sklearn.tree import DecisionTreeClassifier
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import SELECTION_NAME  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME  # noqa: E402
 from calibration_results import DISPLAY_LABEL, best_runs  # noqa: E402
 from collect_solver_diagnostics import SOLVER_NAME  # noqa: E402
 from compute_tile_drivers import read_drivers  # noqa: E402
@@ -937,7 +937,7 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--min-union-km2", type=float, default=1.0,
                         help="score only tiles where the run or SFINCS floods at least this area")
     parser.add_argument("--tile-ids-file", default=None,
@@ -947,17 +947,17 @@ def main() -> None:
     apply_style()
 
     root = read_root(Path(args.config))
-    base = root / args.base_dir_name
+    analysis = root / args.base_dir_name / ANALYSIS_DIR
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
-    selection = json.loads((base / SELECTION_NAME).read_text())
+    selection = json.loads((analysis / SELECTION_NAME).read_text())
     entries = selection["variants"]
-    per_tile = pd.read_csv(base / "variant_runs_per_tile.csv")
+    per_tile = pd.read_csv(analysis / "variant_runs_per_tile.csv")
     if args.tile_ids_file:
         ids = Path(args.tile_ids_file).read_text().split()
         per_tile = per_tile[per_tile["tile_id"].astype(str).isin(ids)]
 
-    core, sfincs_core_s = core_seconds(pd.read_csv(base / SOLVER_NAME))
+    core, sfincs_core_s = core_seconds(pd.read_csv(analysis / SOLVER_NAME))
     out = fig_dir / "metric_distributions.png"
     table = distribution_table(per_tile, core, entries, args.min_union_km2)
     table.to_csv(out.with_suffix(".csv"), index=False)
@@ -972,8 +972,8 @@ def main() -> None:
                            fig_dir / "sweep_metrics.png")
 
 
-    meta = pd.read_csv(base / "tile_selection_metadata.csv", usecols=["tile_id", "lat"])
-    features = read_drivers(base).merge(
+    meta = pd.read_csv(analysis / "tile_selection_metadata.csv", usecols=["tile_id", "lat"])
+    features = read_drivers(analysis).merge(
         meta.assign(abs_lat_deg=meta["lat"].abs())[["tile_id", "abs_lat_deg"]], on="tile_id", how="left")
     attenuation_analysis(per_tile, entries, features, args.min_union_km2, fig_dir)
 

@@ -1,14 +1,14 @@
-"""Draw per-tile SFINCS diagnostic figures into {base_dir_name}/{tile_id}/figures/.
+"""Draw per-tile SFINCS diagnostic figures into <figures>/sfincs_runs/{base_dir_name}/{tile_id}/.
 
 Figures: mask, boundary_forcing, biggest_disagreement (largest model-only or
 SFINCS-only patch of one run), coastrp_forcing. Reads sfincs.msk/ind raw, so it runs in `gfm`.
 
 Usage:
-    python plot_sfincs_tile_diagnostics.py --tile-id 1693 --base-dir-name calibration_roughness_SFINCS
-    python plot_sfincs_tile_diagnostics.py --tile-id 1974 --base-dir-name calibration_roughness_SFINCS \
+    python plot_sfincs_tile_diagnostics.py --tile-id 1693
+    python plot_sfincs_tile_diagnostics.py --tile-id 1974 \
         --run-key eikonal_landcover_fsf0.25
     # one figure only, into another directory under another name:
-    python plot_sfincs_tile_diagnostics.py --tile-id 1974 --base-dir-name calibration_roughness_SFINCS \
+    python plot_sfincs_tile_diagnostics.py --tile-id 1974 \
         --figures coastrp_forcing --fig-dir <dir> --out-name underprediction_1974_forcing_comparison.png
 """
 
@@ -25,7 +25,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 import rasterio
 import yaml
 from matplotlib.colors import ListedColormap
@@ -35,7 +34,10 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import SELECTION_NAME  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, SELECTION_NAME, WATERLEVEL_NAME,
+    read_calibration_boundaries, read_hydrograph_table,
+)
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from sfincs_grid import read_sfincs_mask  # noqa: E402
 from plot_worst_tiles_panel import (  # noqa: E402
@@ -67,7 +69,7 @@ PREFIXED_FIGURE_NAMES = {"coastrp_forcing": "forcing_comparison"}  # --out-prefi
 
 def _read_sfincs_bnd_bzs(sfincs_dir: Path) -> tuple[np.ndarray, np.ndarray] | tuple[None, None]:
     # bnd: x/y in model CRS; bzs: time (s), then one column per bnd point
-    bnd_path, bzs_path = sfincs_dir / "sfincs.bnd", sfincs_dir / "sfincs.bzs"
+    bnd_path, bzs_path = sfincs_dir / "sfincs.bnd", sfincs_dir / "sfincs.bzs.gz"  # loadtxt reads .gz
     if not (bnd_path.exists() and bzs_path.exists()):
         return None, None
     return np.loadtxt(bnd_path, ndmin=2), np.loadtxt(bzs_path, ndmin=2)
@@ -173,8 +175,7 @@ def plot_boundary_forcing(mask2d: np.ndarray, transform: rasterio.Affine, crs: s
     ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.08), frameon=False)
 
     ax = axes[1]
-    hydro_path = sfincs_dir / "corrected_hydrographs.csv"
-    hydro = pd.read_csv(hydro_path)
+    hydro = read_hydrograph_table(sfincs_dir / HYDROGRAPHS_NAME)
     station_cols = [c for c in hydro.columns if c != "elapsed_hr"]
     for col in station_cols:
         ax.plot(hydro["elapsed_hr"], hydro[col], color=SFINCS_COLOR, alpha=0.35, linewidth=0.9)
@@ -288,8 +289,8 @@ def _coastrp_context(tile_dir: Path, knn: int, river_code: int, idw_power: float
     with rasterio.open(tile_dir / "inputs" / "mask.tif") as src:
         mask_native = src.read(1).astype(np.int8)
         native_transform, bounds = src.transform, src.bounds
-    stations = gpd.read_file(tile_dir / "inputs" / "boundaries_RP100_SLR_0.gpkg").to_crs("EPSG:4326")
-    level_m = decode_waterlevel_cm(stations["SLR_0"].to_numpy())
+    stations = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME).to_crs("EPSG:4326")
+    level_m = decode_waterlevel_cm(stations[WATERLEVEL_NAME].to_numpy())
     st_lon, st_lat = stations.geometry.x.to_numpy(), stations.geometry.y.to_numpy()
     coast = coastline_mask(mask_native, ocean_code=OCEAN_CODE, river_code=river_code)
     c_rows, c_cols = np.nonzero(coast)
@@ -494,7 +495,7 @@ def main(argv: list[str] | None = None) -> None:
     """Draw the requested diagnostic figure(s) for one tile."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tile-id", required=True)
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--run-key", default=None,
                         help="biggest_disagreement: which run to compare against "
                              "(default: the best variant's run in variant_selection.json)")
@@ -503,7 +504,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--figures", nargs="+", choices=FIGURES, default=FIGURES,
                         help="which figure(s) to draw (default: all four)")
     parser.add_argument("--fig-dir", default=None,
-                        help="output directory (default: {base-dir-name}/{tile_id}/figures)")
+                        help="output directory (default: <figures>/sfincs_runs/{base-dir-name}/{tile_id})")
     parser.add_argument("--out-prefix", default=None,
                         help="name every figure <prefix>_<figure>.png (coastrp_forcing -> forcing_comparison), "
                              "e.g. --out-prefix underprediction_1974")
@@ -542,7 +543,7 @@ def main(argv: list[str] | None = None) -> None:
     if "biggest_disagreement" in args.figures:
         key = args.run_key
         if key is None:
-            selection = json.loads((root / args.base_dir_name / SELECTION_NAME).read_text())
+            selection = json.loads((root / args.base_dir_name / ANALYSIS_DIR / SELECTION_NAME).read_text())
             key = selection["variants"][selection["best_variant"]]["run_key"]
         plot_biggest_disagreement(tile_dir, out_path("biggest_disagreement"), key)
     if "coastrp_forcing" in args.figures:

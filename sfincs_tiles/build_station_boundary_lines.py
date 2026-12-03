@@ -2,7 +2,7 @@
 
 The line runs ~1 km offshore instead of along the open-sea tile edge, whose distance
 from the coast lets the tide amplify across a -10 m-floored sea (build_elevation.py
-MIN_BATHYMETRY_M). Writes boundary_lines/{tile_id}.gpkg (boundary_line is the layer to
+MIN_BATHYMETRY_M). Writes _selection/boundary_lines/{tile_id}.gpkg (boundary_line is the layer to
 hand-edit; kept unless --overwrite), figures/ or figures_unsuitable/, status/*.json.
 
 Usage:
@@ -64,7 +64,10 @@ from shapely.geometry import MultiLineString, Point, box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gfm_config import read_figures_root, read_root, storm_tide_hydrograph_path, storm_tide_product_levels_path  # noqa: E402
+from calibration_paths import BASE_DIR_NAME, SELECTION_DIR  # noqa: E402
+from gfm_config import (  # noqa: E402
+    read_figures_root, read_root, storm_tide_hydrograph_path, storm_tide_product_levels_path, tile_inputs_root,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from process_pool import available_cpus  # noqa: E402
@@ -346,15 +349,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1]
                                                  / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS",
-                        help="where boundary_lines/ is written, under paths.root")
-    parser.add_argument("--tile-ids", nargs="*", help="default: every tile in --tiles-dir-name with a station file")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME,
+                        help="where _selection/boundary_lines/ is written, under paths.root")
+    parser.add_argument("--tile-ids", nargs="*", help="default: every tile in --tiles-dir-name with a boundaries file")
     parser.add_argument("--tile-ids-file", default=None, help="one tile id per line (e.g. one HPC job's share)")
     parser.add_argument("--sample", type=int, default=0, help="random sample of N tiles (seed 0) instead of all")
     parser.add_argument("--station-buffer-deg", type=float, default=None,
                         help="search-box buffer (default: the config's boundary_conditions.station_search_buffer_deg)")
-    parser.add_argument("--tiles-dir-name", default="model_outputs",
-                        help="where the tile dirs (with inputs/) live, under paths.root (default: model_outputs)")
+    parser.add_argument("--tiles-dir-name", default=None,
+                        help="where the tile dirs (with inputs/) live, under paths.root (default: the config's "
+                             "simulation.preprocessing_inputs_dir, else simulation.model_outputs)")
     parser.add_argument("--overwrite", action="store_true", help="rebuild existing {tile_id}.gpkg (loses hand edits)")
     parser.add_argument("--skip-existing", action="store_true",
                         help="skip tiles that already have a status file (not an error one) - resume a run")
@@ -362,16 +366,17 @@ def main() -> None:
                         help="which tiles get the inspection figure - suitable ones go to figures/, "
                              "unsuitable ones to figures_unsuitable/ (default: all)")
     parser.add_argument("--summarize", action="store_true",
-                        help="only collect boundary_lines/status/*.json into summary.csv + suitable/unsuitable/errored lists")
+                        help="only collect _selection/boundary_lines/status/*.json into summary.csv + "
+                             "suitable/unsuitable/errored lists")
     parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use (the job's allocation)")
     args = parser.parse_args()
     args.workers = args.workers or available_cpus()
 
     root = read_root(Path(args.config))
     base = root / args.base_dir_name
-    out_dir = base / "boundary_lines"
+    out_dir = base / SELECTION_DIR / "boundary_lines"
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name / "boundary_lines"
-    tiles_root = root / args.tiles_dir_name
+    tiles_root = root / args.tiles_dir_name if args.tiles_dir_name else tile_inputs_root(Path(args.config))
     with open(args.config, encoding="utf-8") as f:
         bc = (yaml.safe_load(f) or {}).get("boundary_conditions", {})
     buffer_deg = args.station_buffer_deg if args.station_buffer_deg is not None else float(bc.get("station_search_buffer_deg", 1.0))

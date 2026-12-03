@@ -1,5 +1,6 @@
 """Load the tile grid and mosaic DeltaDTM mask coverage onto a bbox window."""
 
+import os
 import time
 from pathlib import Path
 
@@ -81,8 +82,19 @@ def get_tile_geometry(tile_grid: gpd.GeoDataFrame, tile_id: int) -> gpd.GeoDataF
 
 
 def save_tile_geometry(tile: gpd.GeoDataFrame, output_path: str | Path) -> None:
-    """Save a single tile geometry to a GeoPackage file."""
-    retry_transient_io(tile.to_file, output_path, driver="GPKG")
+    """Save a single tile geometry to a GeoPackage file.
+
+    Written to a temp file and renamed, so a rewrite replaces the file instead of changing it in
+    place (the SFINCS calibration hardlinks it).
+    """
+    output_path = Path(output_path)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{os.getpid()}{output_path.suffix}")
+    try:
+        retry_transient_io(tile.to_file, tmp_path, driver="GPKG")
+        retry_transient_io(os.replace, tmp_path, output_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def chunk_id_from_corner(lon_deg: int, lat_deg: int) -> str:

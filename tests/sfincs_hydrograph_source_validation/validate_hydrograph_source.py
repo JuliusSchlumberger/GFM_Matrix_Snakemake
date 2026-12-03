@@ -49,7 +49,7 @@ def test_product_rp100_keeps_its_whole_window_and_peaks_at_zero_hours() -> None:
             _, _, series, peak_hr = read_hydrographs(nc)
             assert peak_hr[int(np.nanargmax(series[0]))] == 0.0
             assert np.isclose(np.nanmax(series), 1.2)  # RP100, not RP10
-            window = common_window(series, peak_hr)
+            window = common_window(series)
             assert (peak_hr[window][0], peak_hr[window][-1]) == (-half_steps / 6, half_steps / 6)
 
 
@@ -57,12 +57,10 @@ def test_common_window_is_the_shortest_stations_and_never_holds_an_end_level() -
     peak_hr = np.arange(-120.0, 121.0)
     long, short = np.zeros(241), np.full(241, np.nan)
     short[48:193] = 0.0
-    window = common_window(np.vstack([long, short]), peak_hr)
+    window = common_window(np.vstack([long, short]))
     assert (peak_hr[window][0], peak_hr[window][-1]) == (-72.0, 72.0)
-    cut = common_window(long[None], peak_hr, (-34.5, 35.5))
-    assert (peak_hr[cut][0], peak_hr[cut][-1]) == (-34.0, 35.0)
     with pytest.raises(ValueError):
-        common_window(np.full((1, 241), np.nan), peak_hr)
+        common_window(np.full((1, 241), np.nan))
 
 
 def test_blend_peaks_at_zero_where_its_stations_peak_at_different_times() -> None:
@@ -114,8 +112,12 @@ def test_boundary_line_stations_leave_out_the_coastline_nodes() -> None:
                            "station_y_coordinate": ("stations", lat)}).to_netcdf(levels)
         tile = Path(tmp) / "1"
         (tile / TILE_STATIONS_GPKG).parent.mkdir(parents=True)
-        gpd.GeoDataFrame({"SLR_0": np.array([120, 130, 140], dtype=np.int16)},
-                         geometry=gpd.points_from_xy(lon, lat), crs="EPSG:4326").to_file(tile / TILE_STATIONS_GPKG)
+        # A fourth station holds levels of another scenario only: not a RP100_SLR_0 station.
+        gpd.GeoDataFrame({"station_index": np.array([0, 1, 2, 3], dtype=np.int32),
+                          "RP100_SLR_0": np.array([120, 130, 140, -32768], dtype=np.int16),
+                          "RP10_SLR_0": np.array([100, 110, 120, 90], dtype=np.int16)},
+                         geometry=gpd.points_from_xy([*lon, 10.3], [*lat, 50.0]), crs="EPSG:4326",
+                         ).to_file(tile / TILE_STATIONS_GPKG)
         st = _tile_stations(tile, levels)
         assert st.station_index.tolist() == [0, 2]
         assert np.allclose(st.rp100_level_m, [1.2, 1.4])

@@ -1,11 +1,10 @@
 """Plot one flood-model run against the selected connected bathtub, both vs SFINCS.
 
-Writes {base}/figures/*_<run key> and {base}/metrics_overview_table_<run key>.csv
+Writes <figures>/sfincs_runs/{base}/*_<run key> and {base}/_analysis/metrics_overview_table_<run key>.csv
 (every selected run in the table).
 
 Usage:
-    python plot_validation_results.py --base-dir-name calibration_roughness_SFINCS \
-        --run-key eikonal_landcover_fsf0.25
+    python plot_validation_results.py --run-key eikonal_landcover_fsf0.25
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import SELECTION_NAME  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME  # noqa: E402
 from calibration_results import load_results, metrics_overview, run_label, tile_table  # noqa: E402
 from flood_agreement import metrics_from_counts  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
@@ -133,7 +132,7 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--run-key", required=True, help="the run to plot (variant_runs_per_tile.csv)")
     parser.add_argument("--reference-run-key", default=None,
                         help="default: the connected bathtub's run in variant_selection.json")
@@ -144,7 +143,8 @@ def main() -> None:
     base_dir = read_root(Path(args.config)) / args.base_dir_name
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
-    selection = json.loads((base_dir / SELECTION_NAME).read_text())
+    analysis = base_dir / ANALYSIS_DIR
+    selection = json.loads((analysis / SELECTION_NAME).read_text())
     key = args.run_key
     ref_key = args.reference_run_key or selection["variants"]["bathtub_connected"]["run_key"]
     sfx = f"_{key}"
@@ -152,7 +152,7 @@ def main() -> None:
     ids = Path(args.tile_ids_file).read_text().split() if args.tile_ids_file else None
     results = load_results(base_dir, ids)
     LABEL.update(ref=run_label(ref_key, results), model=run_label(key, results))
-    meta = pd.read_csv(base_dir / "tile_selection_metadata.csv")
+    meta = pd.read_csv(analysis / "tile_selection_metadata.csv")
     df = tile_table(results, {"ref": ref_key, "model": key}, meta)
     print(f"{len(df)} tile result(s) loaded: {LABEL['model']} against {LABEL['ref']}")
     df.to_csv(fig_dir / f"validation_summary{sfx}.csv", index=False)
@@ -163,7 +163,7 @@ def main() -> None:
 
     keys = [e["run_key"] for e in selection["variants"].values()]
     table = metrics_overview(results, keys if key in keys else [*keys, key])
-    table_path = base_dir / f"metrics_overview_table{sfx}.csv"
+    table_path = analysis / f"metrics_overview_table{sfx}.csv"
     table.to_csv(table_path, index=False)
     print(f"\nWrote {table_path}")
     with pd.option_context("display.float_format", "{:.3f}".format, "display.width", 160):

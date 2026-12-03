@@ -1,12 +1,12 @@
 """Check that a tile's SFINCS grid + mask builds from its boundary line, before selection.
 
-Writes {base}/boundary_lines/preflight/{tile_id}.json. Only tiles whose line is
+Writes {base}/_selection/boundary_lines/preflight/{tile_id}.json. Only tiles whose line is
 suitable are checked unless --all. A pre-flight that raised is recorded with
 "exception": true (ok=False) and retried under --skip-existing. Runs under hydromt-sfincs-dev.
 
 Usage:
-    python preflight_sfincs_mask.py --config <config.yml> --base-dir-name calibration_roughness_SFINCS \\
-        --tiles-dir-name model_outputs --tile-ids-file tiles_000.txt [--skip-existing]
+    python preflight_sfincs_mask.py --config <config.yml> \\
+        --tile-ids-file tiles_000.txt [--skip-existing]
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ from hydromt_sfincs import SfincsModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_sfincs_tile import MAIN_RES_M_DEFAULT, _create_mask  # noqa: E402
-from gfm_config import read_root  # noqa: E402
+from calibration_paths import BASE_DIR_NAME, SELECTION_DIR  # noqa: E402
+from gfm_config import read_root, tile_inputs_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 
 MIN_BOUNDARY_CELLS = 1
@@ -61,9 +62,10 @@ def preflight_tile(tile_id: str, tiles_root: Path, lines_dir: Path, resolution_m
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
-    parser.add_argument("--tiles-dir-name", default="model_outputs",
-                        help="where the tile dirs (with inputs/) live, under paths.root (default: model_outputs)")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
+    parser.add_argument("--tiles-dir-name", default=None,
+                        help="where the tile dirs (with inputs/) live, under paths.root (default: the config's "
+                             "simulation.preprocessing_inputs_dir, else simulation.model_outputs)")
     parser.add_argument("--tile-ids", nargs="*", default=[])
     parser.add_argument("--tile-ids-file", default=None)
     parser.add_argument("--resolution-m", type=float, default=MAIN_RES_M_DEFAULT)
@@ -73,8 +75,8 @@ def main() -> None:
     args = parser.parse_args()
 
     root = read_root(Path(args.config))
-    lines_dir = root / args.base_dir_name / "boundary_lines"
-    tiles_root = root / args.tiles_dir_name
+    lines_dir = root / args.base_dir_name / SELECTION_DIR / "boundary_lines"
+    tiles_root = root / args.tiles_dir_name if args.tiles_dir_name else tile_inputs_root(Path(args.config))
     out_dir = lines_dir / "preflight"
     out_dir.mkdir(parents=True, exist_ok=True)
     ids = list(args.tile_ids)

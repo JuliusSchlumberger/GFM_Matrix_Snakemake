@@ -1,7 +1,7 @@
 """Report progress of the SFINCS calibration chain (generate_calibration_jobs.py).
 
 Usage:
-    python check_calibration_progress.py [--base-dir-name calibration_roughness_SFINCS] [--list-failed] [--watch 600]
+    python check_calibration_progress.py [--base-dir-name sfincs_comparison] [--list-failed] [--watch 600]
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from calibration_paths import BASE_DIR_NAME, JOBS_DIR, SELECTION_DIR  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 
 
@@ -29,7 +30,8 @@ def _json(p: Path) -> dict | None:
 
 def stage1(base: Path) -> None:
     """Print stage-1 counts per candidate shard."""
-    shards = sorted((base / "candidates").glob("shard_*.txt"))
+    stage1_dir = base / SELECTION_DIR
+    shards = sorted((stage1_dir / "candidates").glob("shard_*.txt"))
     if not shards:
         print("stage 1: no candidate shards yet")
         return
@@ -37,10 +39,10 @@ def stage1(base: Path) -> None:
     print("stage 1   candidates  screened  passed  lines  suitable  preflight  ok")
     for s in shards:
         ids = _ids(s)
-        scr = [_json(base / "candidates" / "screen" / f"{t}.json") for t in ids]
+        scr = [_json(stage1_dir / "candidates" / "screen" / f"{t}.json") for t in ids]
         passed = [t for t, r in zip(ids, scr) if r and r.get("ok")]
-        st = [_json(base / "boundary_lines" / "status" / f"{t}.json") for t in passed]
-        pf = [_json(base / "boundary_lines" / "preflight" / f"{t}.json") for t in passed]
+        st = [_json(stage1_dir / "boundary_lines" / "status" / f"{t}.json") for t in passed]
+        pf = [_json(stage1_dir / "boundary_lines" / "preflight" / f"{t}.json") for t in passed]
         row = [len(ids), sum(r is not None for r in scr), len(passed), sum(r is not None for r in st),
                sum(bool(r and r.get("suitable")) for r in st), sum(r is not None for r in pf)]
         row.append(sum(bool(r and r.get("ok")) for r in pf))
@@ -51,7 +53,7 @@ def stage1(base: Path) -> None:
 
 def stage2(base: Path, list_failed: bool) -> None:
     """Print stage-2 done/failed/running/pending counts per job file."""
-    jobs = sorted((base / "hpc_jobs_stage2").glob("tiles_*.txt"))
+    jobs = sorted((base / JOBS_DIR / "stage2").glob("tiles_*.txt"))
     print(f"\nbridge: tile_ids.txt {'present (' + str(len(_ids(base / 'tile_ids.txt'))) + ' tiles)' if (base / 'tile_ids.txt').exists() else 'not yet'}, "
           f"stage-2 jobs {'written (' + str(len(jobs)) + ')' if jobs else 'not yet'}")
     if not jobs:
@@ -91,7 +93,7 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--list-failed", action="store_true")
     parser.add_argument("--watch", type=float, default=None, metavar="SECONDS",
                         help="re-check and reprint every SECONDS (0 or absent: one report)")

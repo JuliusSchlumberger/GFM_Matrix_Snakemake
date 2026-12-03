@@ -6,7 +6,7 @@ the bias per SFINCS depth class and CSI. depth_tolerance.png (the tiles' depth-d
 for the selected runs, which depth tolerance the model meets, by SFINCS depth class and per tile.
 
 Usage:
-    python plot_depth_accuracy.py --base-dir-name calibration_roughness_SFINCS
+    python plot_depth_accuracy.py [--base-dir-name sfincs_comparison]
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ from scipy.stats import norm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, SELECTION_NAME, sweep_grid, threaded_map,
+    ANALYSIS_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, SELECTION_NAME, sweep_grid,
+    threaded_map,
 )
 from calibration_results import (  # noqa: E402
     DISPLAY_LABEL, RESULT_NAME, depth_accuracy_table, load_results, read_hists, run_tables,
@@ -585,7 +586,7 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--tile-ids-file", default=None,
                         help="restrict the depth-accuracy and tolerance figures to these tiles, e.g. the "
                              "same set used across base dirs for comparability, and report the tiles left "
@@ -595,16 +596,17 @@ def main() -> None:
 
     base_dir = read_root(Path(args.config)) / args.base_dir_name
     ids = Path(args.tile_ids_file).read_text().split() if args.tile_ids_file else None
-    per_tile_runs = pd.read_csv(base_dir / "variant_runs_per_tile.csv")
+    analysis = base_dir / ANALYSIS_DIR
+    per_tile_runs = pd.read_csv(analysis / "variant_runs_per_tile.csv")
     if ids is None:
-        depth = pd.read_csv(base_dir / "variant_runs_depth_accuracy.csv")
-        pooled = pd.read_csv(base_dir / "variant_runs_pooled.csv")
+        depth = pd.read_csv(analysis / "variant_runs_depth_accuracy.csv")
+        pooled = pd.read_csv(analysis / "variant_runs_pooled.csv")
     else:
         results = load_results(base_dir, ids)
         grid = sweep_grid(load_config(Path(args.config)))
         _, pooled = run_tables(results, grid)
         depth = depth_accuracy_table(base_dir, results, grid, available_cpus())
-    selection_path = base_dir / SELECTION_NAME
+    selection_path = analysis / SELECTION_NAME
     selection = json.loads(selection_path.read_text()) if selection_path.exists() else {}
     fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)

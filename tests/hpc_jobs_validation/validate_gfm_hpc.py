@@ -105,11 +105,14 @@ def _rerun_site(tmp_path: Path) -> tuple[Path, Path]:
             (out / f).write_text("x")
         (base / t / "sfincs_model").mkdir(exist_ok=True)
         (base / t / "sfincs_model" / "sfincs.inp").write_text("x")
+        (out / "stamps").mkdir(exist_ok=True)
+        for step in ("build", "models", "sfincs_run", "downscale", "result"):
+            (out / "stamps" / f"{step}.json").write_text("{}")
     hpc_view = yaml.safe_load(yaml.safe_dump(hpc_common_load(cfg)))
     hpc_view["paths"]["root"] = (tmp_path / "root").as_posix()
     (base / "resolved_config.yml").write_text(yaml.safe_dump(hpc_view))
-    jobs = base / "hpc_jobs_stage2"
-    jobs.mkdir()
+    jobs = base / "_jobs" / "stage2"
+    jobs.mkdir(parents=True)
     for stale in ("final_007.sbatch", "tiles_007.txt"):
         (jobs / stale).write_text("old")
     return cfg, base
@@ -143,7 +146,7 @@ def test_rerun_models_keeps_runs_and_clears_stale_job_files(tmp_path, submitted)
     assert not any((out / m).exists() for m in sfincs.TILE_MARKERS)
     assert (out / "model_runs.json").exists() and (out / "bathtub_waterdepth_RP100_SLR_0.tif").exists()
     assert (base / "1" / "sfincs_model" / "sfincs.inp").exists()
-    jobs = base / "hpc_jobs_stage2"
+    jobs = base / "_jobs" / "stage2"
     assert not (jobs / "final_007.sbatch").exists() and not (jobs / "tiles_007.txt").exists()
     assert submitted == [submit]
     names = list(fx.jobs(jobs / "submit_all.sh"))
@@ -155,9 +158,9 @@ def test_rerun_models_reset_runs(tmp_path, submitted) -> None:
     cfg, base = _rerun_site(tmp_path)
     sfincs.run("rerun", _rerun_args(cfg, base, part="models", reset_runs=True, no_post=True))
     out = base / "2" / "outputs"
-    assert sorted(p.name for p in out.iterdir()) == []
+    assert sorted(p.name for p in out.iterdir()) == ["stamps"]
     assert submitted == []  # no --submit
-    assert list(fx.jobs(base / "hpc_jobs_stage2" / "submit_all.sh")) == ["cal_final_000", "cal_final_001"]
+    assert list(fx.jobs(base / "_jobs" / "stage2" / "submit_all.sh")) == ["cal_final_000", "cal_final_001"]
 
 
 def _sweep_results(cfg: Path, base: Path) -> Path:
@@ -170,7 +173,8 @@ def _sweep_results(cfg: Path, base: Path) -> Path:
             (out / f).write_text("x")
         (out / "model_runs.json").write_text(json.dumps({
             "bathtub": {"variant": "bathtub"}, "eikonal_landcover_fsf0.25": {"variant": "eikonal_landcover"}}))
-    (base / "variant_runs_per_tile.csv").write_text("previous")
+    (base / "_analysis").mkdir(exist_ok=True)
+    (base / "_analysis" / "variant_runs_per_tile.csv").write_text("previous")
     figures = sfincs.read_figures_root(cfg) / "sfincs_runs" / base.name
     figures.mkdir(parents=True)
     (figures / "runtime_vs_csi.png").write_text("x")
@@ -183,9 +187,9 @@ def test_rerun_eikonal_archives_the_results_then_resets_only_the_eikonal_runs(tm
     cfg, base = _rerun_site(tmp_path)
     figures = _sweep_results(cfg, base)
     sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="previous", no_post=True))
-    kept = base.parent / f"{base.name}_previous"
+    kept = base / "_archive" / "previous"
     assert (kept / "variant_runs_per_tile.csv").read_text() == "previous"
-    assert (kept / "tile_ids.txt").exists() and (base / "variant_runs_per_tile.csv").exists()
+    assert (kept / "tile_ids.txt").exists() and (base / "_analysis" / "variant_runs_per_tile.csv").exists()
     assert not figures.exists()
     assert (figures.parent / f"{base.name}_previous" / "runtime_vs_csi.png").exists()
     out = base / "1" / "outputs"
@@ -202,7 +206,7 @@ def test_rerun_eikonal_dry_run_touches_nothing(tmp_path, submitted, capsys) -> N
     figures = _sweep_results(cfg, base)
     sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="previous", dry_run=True))
     assert "would reset 3 tile(s), 3 model raster(s)" in capsys.readouterr().out
-    assert figures.exists() and not (base.parent / f"{base.name}_previous").exists()
+    assert figures.exists() and not (base / "_archive" / "previous").exists()
     assert (base / "1" / "outputs" / "eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif").exists()
 
 
@@ -228,7 +232,7 @@ def test_rerun_with_lanes_runs_small_tiles_side_by_side(tmp_path, submitted, mon
     monkeypatch.setattr(hc, "resolve_profile",
                         lambda hpc, name, *a: {**profile(hpc, name, *a), "cpus_per_task": 4, "mem": "30G"})
     sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", no_post=True, n_jobs=1, max_lanes=4))
-    jobs = base / "hpc_jobs_stage2"
+    jobs = base / "_jobs" / "stage2"
     body = (jobs / "final_000.sbatch").read_text()
     assert "GFM_CPUS=1 GFM_MEM_MB=7680 SFINCS_THREADS=1" in body and "GFM_CPUS=2 GFM_MEM_MB=15360" in body
     assert body.count("wait") == 2 and body.index("GFM_CPUS=1") < body.index("GFM_CPUS=2")
@@ -236,6 +240,36 @@ def test_rerun_with_lanes_runs_small_tiles_side_by_side(tmp_path, submitted, mon
     # tile 9 has no subgrid yet: alone, after the others
     assert lanes == ["tiles_000_x1_0.txt", "tiles_000_x2_0.txt", "tiles_000_x4_0.txt", "tiles_000_x4_1.txt"]
     assert (jobs / "tiles_000_x2_0.txt").read_text().split() == ["2"]
+
+
+def test_subgrid_estimate_before_the_build_runs_small_tiles_side_by_side(tmp_path, submitted) -> None:
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    cfg = fx.make_fixture(tmp_path)
+    base = fx.add_sfincs_stage2(tmp_path)
+    (base / "_analysis").mkdir()
+    # Tiles 1 and 2 ~0.1 x 0.1 deg (~0.1 Mcells at 30 m), tile 3 10 x 10 deg (~1 Gcells): none built yet.
+    gpd.GeoDataFrame({"tile_id": [1, 2, 3, 4], "category": ["selected"] * 3 + ["eligible"]},
+                     geometry=[box(0, 50, 0.1, 50.1), box(1, 50, 1.1, 50.1), box(2, 40, 12, 50), box(4, 50, 5, 51)],
+                     crs="EPSG:4326").to_file(base / "_analysis" / "tile_selection.gpkg", layer="tiles")
+    cells = sfincs.estimated_subgrid_cells(base)
+    assert sorted(cells) == ["1", "2", "3"]
+    area = gpd.GeoSeries([box(0, 50, 0.1, 50.1)], crs="EPSG:4326").to_crs("EPSG:6933").area.iloc[0]
+    assert 0 <= cells["1"] - area / 900.0 * sfincs.GRID_OVERHANG < 1  # 30 m cells, rounded up
+    args = Namespace(config=str(cfg), base_dir_name=base.name, n_jobs=1, boundary_mode="coast", overhead_min=35.0,
+                     sfincs_min_per_mcell=29.0, eikonal_min_per_mcell=10.0, time_margin=1.5, post=False,
+                     submit=False, profile_set=[], post_shards=4)
+    sfincs.cmd_stage2(args)  # --max-lanes: the job's 4 cores
+    jobs = base / "_jobs" / "stage2"
+    assert sorted(p.name for p in jobs.glob("tiles_000*.txt")) == [
+        "tiles_000_x1_0.txt", "tiles_000_x4_0.txt", "tiles_000_x4_1.txt"]
+    body = (jobs / "final_000.sbatch").read_text()
+    assert "GFM_CPUS=1 GFM_MEM_MB=7680 SFINCS_THREADS=1" in body
+    # A tile in one of 4 lanes costs the job a quarter of its 35 min overhead but all of its SFINCS run
+    # and solves (pre-flight Mcells x (29 + 10 x 4 solves)): 501 min, x1.5 -> 13 h.
+    minutes = (35 / 4 + 2.0 * 69) + (35 / 4 + 0.5 * 69) + (35 + 4.0 * 69)
+    assert minutes == 501.0 and "--time=0-13:00:00" in body
 
 
 def test_rerun_records_the_sweep_grid_and_sweep_changes_only_it(tmp_path, submitted) -> None:
@@ -266,18 +300,20 @@ def test_rerun_takes_the_current_solver_settings(tmp_path, submitted) -> None:
 def test_rerun_sfincs_part(tmp_path, submitted) -> None:
     cfg, base = _rerun_site(tmp_path)
     sfincs.run("rerun", _rerun_args(cfg, base, part="sfincs"))
-    assert not (base / "3" / "sfincs_model" / "sfincs.inp").exists()
+    stamps = base / "3" / "outputs" / "stamps"
+    assert sorted(p.stem for p in stamps.iterdir()) == ["models"]  # build, SFINCS run, downscale, scores redone
+    assert (base / "3" / "sfincs_model" / "sfincs.inp").exists()
     assert not (base / "3" / "outputs" / "calibration_run.done").exists()
     assert (base / "3" / "outputs" / "model_runs.json").exists()
-    assert not (base / "hpc_jobs_stage2" / "final_007.sbatch").exists()
+    assert not (base / "_jobs" / "stage2" / "final_007.sbatch").exists()
 
 
 def test_rerun_sfincs_part_with_reset_runs_redoes_the_model_runs_too(tmp_path, submitted) -> None:
     cfg, base = _rerun_site(tmp_path)
     sfincs.run("rerun", _rerun_args(cfg, base, part="sfincs", reset_runs=True, no_post=True))
-    assert not (base / "3" / "sfincs_model" / "sfincs.inp").exists()
-    assert sorted(p.name for p in (base / "2" / "outputs").iterdir()) == []
-    assert "SFINCS_BOUNDARY_MODE=coast" in (base / "hpc_jobs_stage2" / "final_000.sbatch").read_text()
+    assert not (base / "3" / "outputs" / "stamps" / "build.json").exists()
+    assert sorted(p.name for p in (base / "2" / "outputs").iterdir()) == ["stamps"]
+    assert "SFINCS_BOUNDARY_MODE=coast" in (base / "_jobs" / "stage2" / "final_000.sbatch").read_text()
 
 
 @pytest.mark.parametrize("mode", ["coast", "line"])
@@ -286,7 +322,7 @@ def test_stage1_coast_mode_screens_only_and_selects_for_its_boundary(tmp_path, m
     base_name = "cal_stage1"
 
     def fake_pool(cmd, check):  # select_calibration_tiles.py pool needs the global tile grid
-        shards = sfincs.read_root(cfg) / base_name / "candidates"
+        shards = sfincs.read_root(cfg) / base_name / "_selection" / "candidates"
         shards.mkdir(parents=True, exist_ok=True)
         (shards / "shard_000.txt").write_text("1\n2\n")
 
@@ -295,7 +331,7 @@ def test_stage1_coast_mode_screens_only_and_selects_for_its_boundary(tmp_path, m
     args = parser.parse_args(["sfincs", "stage1", "--config", str(cfg), "--base-dir-name", base_name, "--n-jobs", "1",
                               "--boundary-mode", mode])
     sfincs.run("stage1", args)
-    jobs = sfincs.read_root(cfg) / base_name / "hpc_jobs_stage1"
+    jobs = sfincs.read_root(cfg) / base_name / "_jobs" / "stage1"
     stage1, bridge = (jobs / "stage1_000.sbatch").read_text(), (jobs / "bridge.sbatch").read_text()
     assert "select_calibration_tiles.py screen" in stage1
     assert ("build_station_boundary_lines.py" in stage1) == (mode == "line")
@@ -309,7 +345,7 @@ def test_rerun_dry_run_and_guards(tmp_path, submitted, capsys) -> None:
     assert sfincs.run("rerun", _rerun_args(cfg, base, part="models", reset_runs=True, dry_run=True)) is None
     assert "would reset 3 tile(s), 6 model raster(s) (1 listed without" in capsys.readouterr().out
     assert (base / "1" / "outputs" / "calibration_run.done").exists()
-    assert (base / "hpc_jobs_stage2" / "final_007.sbatch").exists()
+    assert (base / "_jobs" / "stage2" / "final_007.sbatch").exists()
     (base / "tile_ids.txt").unlink()
     with pytest.raises(SystemExit, match="tile_ids.txt"):
         sfincs.run("rerun", _rerun_args(cfg, base, part="models"))

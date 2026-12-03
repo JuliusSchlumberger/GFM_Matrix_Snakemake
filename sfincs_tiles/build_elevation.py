@@ -174,13 +174,14 @@ def main() -> None:
     import yaml
 
     _repo_root = Path(__file__).resolve().parent.parent
+    from calibration_paths import BASE_DIR_NAME
     from gfm_config import msl_inputs, read_root, resolve_catalog_path
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tile-id", required=True)
     parser.add_argument("--config", default=str(_repo_root / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--out", default=None, help="output GeoTIFF path (default: {base-dir-name}/{tile_id}/sfincs_model/elevation_combined.tif)")
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS", help="output root directory name under paths.root (default: calibration_roughness_SFINCS)")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
     parser.add_argument("--lake-river-surface", choices=LAKE_RIVER_SURFACES, default="filled",
                         help="method of lake_river_surface.lake_river_surface (default filled); its other "
                              "settings from the config's simulation.flooding.lake_river_surface")

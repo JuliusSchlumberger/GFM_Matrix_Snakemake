@@ -3,15 +3,15 @@
 Points every FORCING_SPACING_M along the line's segments near the tile, plus the interior points
 (connected_forcing.py). Each point's peak is production's eikonal seed level at its nearest
 coastline cell (`production_seed_levels`), so SFINCS and the eikonal models get the same forcing;
-the station line only decides where SFINCS's boundary lies. Writes
-sfincs_model/matched_boundary_points.gpkg (EPSG:4326) and corrected_hydrographs.csv (elapsed_hr +
-one column per point). The hydrograph shapes come from the config's
-boundary_conditions.storm_tide_source: COAST-HG (RP100) or the storm-tide product's RP100
-hydrographs, over the longest span every station used has data for (`common_window`).
+the station line only decides where SFINCS's boundary lies. Writes matched_boundary_points.gpkg
+(EPSG:4326) and corrected_hydrographs.npz (elapsed_hr + one column per point) to --out-dir. The
+hydrograph shapes come from the config's boundary_conditions.storm_tide_source: COAST-HG (RP100)
+or the storm-tide product's RP100 hydrographs, over the longest span every station used has data
+for (`common_window`).
 
 Usage:
-    python build_line_forcing.py --tile-id 1122 --base-dir-name calibration_roughness_SFINCS \\
-        --lines-gpkg <root>/calibration_roughness_SFINCS/boundary_lines/1122.gpkg
+    python build_line_forcing.py --tile-id 1122 --out-dir <scratch>/sfincs_model \\
+        --lines-gpkg <root>/sfincs_comparison/_selection/boundary_lines/1122.gpkg
 """
 
 from __future__ import annotations
@@ -29,7 +29,10 @@ import yaml
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import RETURN_PERIOD, WATERLEVEL_NAME  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, WATERLEVEL_NAME, read_calibration_boundaries,
+    write_hydrograph_table,
+)
 from gfm_config import read_root, storm_tide_hydrograph_path  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 
@@ -66,16 +69,13 @@ def read_hydrographs(nc_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray,
     return lon, lat, series, times / np.timedelta64(1, "h")
 
 
-def common_window(series: np.ndarray, peak_hr: np.ndarray, window_hr: tuple[float, float] | None = None) -> slice:
-    """Return the time steps in which every row of `series` has data, cut to `window_hr` if given.
+def common_window(series: np.ndarray) -> slice:
+    """Return the time steps in which every row of `series` has data.
 
     A shorter series has no levels outside its window: holding its end level instead would flood
-    the land below it for days. `window_hr` is (start, end) h from the storm peak.
+    the land below it for days.
     """
-    ok = np.isfinite(series).all(axis=0)
-    if window_hr is not None:
-        ok &= (peak_hr >= window_hr[0]) & (peak_hr <= window_hr[1])
-    steps = np.flatnonzero(ok)
+    steps = np.flatnonzero(np.isfinite(series).all(axis=0))
     if steps.size < 2 or steps[-1] - steps[0] + 1 != steps.size:
         raise ValueError("the hydrograph stations have no unbroken common window")
     return slice(int(steps[0]), int(steps[-1]) + 1)
@@ -85,18 +85,18 @@ def production_seed_levels(tile_dir: Path, seed_rule: dict) -> tuple[np.ndarray,
     """Return ((n, 2) lon/lat, (n,) level_m) of production's eikonal seeds on the tile's native mask.
 
     As flood_model.flood_depth_dense seeds a production tile: coastline_mask cells, each the IDW
-    (k = seed_rule["knn"], weights distance^-seed_rule["idw_power"]) of every row of the tile's
-    boundaries gpkg (stations and coastline nodes) in its own ocean component.
+    (k = seed_rule["knn"], weights distance^-seed_rule["idw_power"]) of every RP100_SLR_0 row of
+    the tile's boundaries.gpkg (stations and coastline nodes) in its own ocean component.
     """
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
         mask, transform = src.read(1), src.transform
     rows, cols = np.nonzero(coastline_mask(mask, ocean_code=OCEAN_CODE, river_code=int(seed_rule["river_code"])))
     if not len(rows):
         raise ValueError(f"{tile_dir}: no coastline cell in inputs/mask.tif - nothing to take the forcing from")
-    stations_gpkg = tile_dir / "inputs" / f"boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg"
-    st = retry_transient_io(gpd.read_file, stations_gpkg)
+    stations_gpkg = tile_dir / "inputs" / BOUNDARIES_FILENAME
+    st = read_calibration_boundaries(stations_gpkg)
     if st.empty:
-        raise ValueError(f"{stations_gpkg}: no station")
+        raise ValueError(f"{stations_gpkg}: no RP100_SLR_0 station")
     # cell centres, as rasterio.transform.xy
     c, r = cols + 0.5, rows + 0.5
     cells = np.column_stack([transform.c + transform.a * c + transform.b * r,
@@ -209,7 +209,7 @@ def attach_hydrographs(points: gpd.GeoDataFrame, hydrograph_nc: Path, knn: int =
     used = points.loc[fixed, "hydrograph_station"].to_numpy(dtype=int)
     if (~fixed).any():
         used = np.union1d(used, stations_used(point_xy[~fixed], hg_lonlat, knn))
-    window = common_window(hg[used], peak_hr)
+    window = common_window(hg[used])
     shapes = peak_relative_shapes(hg[:, window])
     blended = np.empty((len(points), shapes.shape[1]), dtype=np.float64)
     blended[fixed] = shapes[points.loc[fixed, "hydrograph_station"].to_numpy(dtype=int)]
@@ -261,8 +261,9 @@ def build_line_forcing(lines_gpkg: Path, hydrograph_nc: Path, tile_dir: Path, ro
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tile-id", required=True)
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--lines-gpkg", required=True)
+    parser.add_argument("--out-dir", type=Path, default=None, help="default: the tile's sfincs_model/")
     parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1]
                                                  / "snakemake_workflow" / "config" / "config.yml"))
     args = parser.parse_args()
@@ -275,16 +276,16 @@ def main() -> None:
                  "river_code": config["tile_generation"]["river_code"]}
     hydrograph_nc = storm_tide_hydrograph_path(Path(args.config))
     print(f"hydrographs: {hydrograph_nc}")
-    out_dir = root / args.base_dir_name / args.tile_id / "sfincs_model"
+    out_dir = args.out_dir or root / args.base_dir_name / args.tile_id / "sfincs_model"
     out_dir.mkdir(parents=True, exist_ok=True)
     points, hydro = build_line_forcing(Path(args.lines_gpkg), hydrograph_nc,
                                        root / args.base_dir_name / args.tile_id, root, seed_rule)
     points.to_file(out_dir / "matched_boundary_points.gpkg", driver="GPKG")
-    hydro.to_csv(out_dir / "corrected_hydrographs.csv", index=False)
+    write_hydrograph_table(out_dir / HYDROGRAPHS_NAME, hydro)
     print(f"{len(points)} forcing point(s) ({int((points['kind'] == 'interior').sum())} interior); "
           f"peaks {points.rp100_level_m.min():.2f}-{points.rp100_level_m.max():.2f} m")
     print(f"Wrote {out_dir / 'matched_boundary_points.gpkg'}")
-    print(f"Wrote {out_dir / 'corrected_hydrographs.csv'}")
+    print(f"Wrote {out_dir / HYDROGRAPHS_NAME}")
 
 
 if __name__ == "__main__":

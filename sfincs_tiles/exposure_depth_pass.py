@@ -1,15 +1,17 @@
 """Stage-1 raster pass of the exposure/depth assessment: population-weighted agreement per tile.
 
-For each tile, on SFINCS's 30 m subgrid over SFINCS-active land, each cell weighted
-by its coverage share as in the calibration scoring: area- and population-weighted matched / model-only / SFINCS-only counts per
-population-density class, exact depth-difference histograms per SFINCS depth class on both-wet
-cells, and the depths in each model's own-only cells. Population: WorldPop counts, each subgrid
+For each tile, on SFINCS's 30 m subgrid over SFINCS-active land, each cell weighted by its coverage
+share as in the calibration scoring: area- and population-weighted matched / model-only /
+SFINCS-only counts per population-density class, exact depth-difference histograms per SFINCS depth
+class on both-wet cells, and the depths in each model's own-only cells, of one run (--run-key,
+default the best variant's run of variant_selection.json). Population: WorldPop counts, each subgrid
 pixel weighted count x pixel area / cell area (production's equal share, average_pool_to_grid).
-Reads the calibration directory; writes one npz + json per tile to --out-dir.
+Reads the calibration directory; writes one npz + json per tile to --out-dir/tiles (default
+<base>/_analysis/exposure_depth); a tile already passed for the same run is kept.
 
-Usage:
-    python exposure_depth_pass.py select --config <config.yml> --out-dir <dir>
-    python exposure_depth_pass.py stage1 --config <config.yml> --out-dir <dir> [--fsf 12] [--workers 4]
+Usage (a step of the calibration's post job, generate_calibration_jobs.py):
+    python exposure_depth_pass.py select --config <config.yml>
+    python exposure_depth_pass.py stage1 --config <config.yml> [--run-key KEY] [--workers 4]
 """
 
 from __future__ import annotations
@@ -27,7 +29,9 @@ from rasterio.warp import Resampling, reproject, transform_bounds
 from rasterio.windows import from_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import decode_waterdepth_cm, run_path  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME, decode_waterdepth_cm, run_path,
+)
 from flood_agreement import DIFF_EDGES, SFINCS_CLASS_EDGES, WET_THRESHOLD_M  # noqa: E402
 from gfm_config import read_root, resolve_catalog_path  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
@@ -46,25 +50,20 @@ N_PER_DENSITY_CLASS = 25
 NAMED_SITES = {"SF Bay": (-122.3, 37.8), "Severn": (-3.0, 51.4), "Fundy": (-64.5, 45.3)}
 
 
-def legacy_raster(out_dir: Path, fsf: float) -> Path:
-    """Return the eikonal raster of the earlier calibration layout (effective friction factor)."""
-    return out_dir / f"eikonal_on_subgrid_waterdepth_RP100_SLR_0_fsf{fsf:g}.tif"
-
-
 def _weighted_hist(values: np.ndarray, weights: np.ndarray, edges: np.ndarray) -> np.ndarray:
     full = np.concatenate(([-np.inf], edges, [np.inf]))
     return np.histogram(values, bins=full, weights=weights)[0]
 
 
-def tile_pass(tile_dir: Path, fsf: float, pop_path: Path, footprints, run_key: str | None = None) -> dict:
-    """Compute one tile's stage-1 accumulators (dict of arrays and scalars)."""
+def tile_pass(tile_dir: Path, run_key: str, pop_path: Path, footprints) -> dict:
+    """Compute one tile's stage-1 accumulators of run `run_key` (dict of arrays and scalars)."""
     sfincs_dir = tile_dir / "sfincs_model"
     with retry_transient_io(rasterio.open, sfincs_dir / "hmax_subgrid.tif") as src:
         sf = src.read(1).astype(np.float32)
         nodata, transform, crs, shape = src.nodata, src.transform, src.crs, src.shape
     if nodata is not None and not np.isnan(nodata):
         sf[sf == nodata] = np.nan
-    path = run_path(tile_dir / "outputs", run_key) if run_key else legacy_raster(tile_dir / "outputs", fsf)
+    path = run_path(tile_dir / "outputs", run_key)
     model, _, _, mshape = decode_waterdepth_cm(path)
     if mshape != shape:
         raise ValueError(f"{path.name} {mshape} does not match the subgrid {shape}")
@@ -82,7 +81,7 @@ def tile_pass(tile_dir: Path, fsf: float, pop_path: Path, footprints, run_key: s
     sf_wet = score & np.isfinite(sf) & (sf > WET_THRESHOLD_M)
     m_wet = score & np.isfinite(model) & (model > WET_THRESHOLD_M)
     both, m_only, s_only = m_wet & sf_wet, m_wet & ~sf_wet, ~m_wet & sf_wet
-    out = {"tile_id": tile_dir.name, "pixel_km2": pixel_km2,
+    out = {"tile_id": tile_dir.name, "run_key": run_key, "pixel_km2": pixel_km2,
            "pop_total": float(people[score].sum()), "area_km2": float((pixel_km2 * share)[score].sum())}
     weights = {"area": pixel_km2 * share, "pop": people}
     for wname, w in weights.items():
@@ -98,9 +97,9 @@ def tile_pass(tile_dir: Path, fsf: float, pop_path: Path, footprints, run_key: s
 
 
 def _pass_task(args) -> tuple[str, str | None]:
-    tile_dir, out_dir, fsf, pop_path, footprints = args
+    tile_dir, out_dir, run_key, pop_path, footprints = args
     try:
-        res = tile_pass(tile_dir, fsf, pop_path, footprints)
+        res = tile_pass(tile_dir, run_key, pop_path, footprints)
     except Exception as exc:  # one broken tile must not stop the pass; it is reported
         return tile_dir.name, f"{type(exc).__name__}: {exc}"
     arrays = {k: v for k, v in res.items() if isinstance(v, np.ndarray)}
@@ -138,7 +137,7 @@ def select(args) -> None:
         hit = tiles[[b[0] <= lon <= b[2] and b[1] <= lat <= b[3] for b in tiles.bounds]]
         subset = pd.concat([subset, hit.assign(site=name)])
     subset = subset.drop_duplicates("tile_id").drop(columns="bounds")
-    out = Path(args.out_dir)
+    out = args.out_dir
     out.mkdir(parents=True, exist_ok=True)
     tiles.drop(columns="bounds").to_csv(out / "tile_density.csv", index=False)
     subset.to_csv(out / "subset_tiles.csv", index=False)
@@ -146,19 +145,31 @@ def select(args) -> None:
     print(f"{len(subset)} tile(s) in the subset -> {out / 'subset_tiles.csv'}")
 
 
+def selected_run_key(base: Path) -> str:
+    """Return the run of the best variant in the calibration's variant_selection.json."""
+    selection = json.loads((base / ANALYSIS_DIR / SELECTION_NAME).read_text())
+    return selection["variants"][selection["best_variant"]]["run_key"]
+
+
+def _passed(tiles_out: Path, tile_id: str, run_key: str) -> bool:
+    info = tiles_out / f"{tile_id}.json"
+    return ((tiles_out / f"{tile_id}.npz").exists() and info.exists()
+            and json.loads(info.read_text()).get("run_key") == run_key)
+
+
 def stage1(args) -> None:
     root = read_root(Path(args.config))
     base = root / args.base_dir_name
     pop_path = resolve_catalog_path(Path(args.catalog), root, "population")
-    out = Path(args.out_dir)
-    tiles_out = out / "tiles"
+    run_key = args.run_key or selected_run_key(base)
+    tiles_out = args.out_dir / "tiles"
     tiles_out.mkdir(parents=True, exist_ok=True)
-    ids = (pd.read_csv(out / "subset_tiles.csv").tile_id.astype(str).tolist() if not args.all_tiles
+    ids = (pd.read_csv(args.out_dir / "subset_tiles.csv").tile_id.astype(str).tolist() if not args.all_tiles
            else (base / "tile_ids.txt").read_text().split())
-    todo = [t for t in ids if not (tiles_out / f"{t}.npz").exists()]
-    footprints = load_footprints(base / "tile_selection.gpkg")
-    print(f"{len(todo)} of {len(ids)} tile(s) to pass", flush=True)
-    jobs = [(base / t, tiles_out, args.fsf, pop_path, footprints) for t in todo]
+    todo = [t for t in ids if not _passed(tiles_out, t, run_key)]
+    footprints = load_footprints(base / ANALYSIS_DIR / "tile_selection.gpkg")
+    print(f"run {run_key}: {len(todo)} of {len(ids)} tile(s) to pass", flush=True)
+    jobs = [(base / t, tiles_out, run_key, pop_path, footprints) for t in todo]
     failed = []
     with ProcessPoolExecutor(args.workers) as pool:
         for k, fut in enumerate(as_completed([pool.submit(_pass_task, j) for j in jobs]), 1):
@@ -170,19 +181,30 @@ def stage1(args) -> None:
                 print(f"  {k}/{len(jobs)} done, {len(failed)} failed", flush=True)
 
 
+def add_common_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the options this pass and exposure_depth.py share."""
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
+    parser.add_argument("--out-dir", type=Path, default=None, help="default: <base>/_analysis/exposure_depth")
+    parser.add_argument("--all-tiles", action="store_true", help="every tile instead of the stratified subset")
+
+
+def resolve_out_dir(args) -> Path:
+    """Return --out-dir, else the calibration's _analysis/exposure_depth."""
+    return args.out_dir or read_root(Path(args.config)) / args.base_dir_name / ANALYSIS_DIR / "exposure_depth"
+
+
 def main() -> None:
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stage", choices=["select", "stage1"])
-    parser.add_argument("--config", required=True)
+    add_common_arguments(parser)
     parser.add_argument("--catalog", default=str(repo / "snakemake_workflow" / "config" / "data_catalog_gfm.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
-    parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--fsf", type=float, default=12.0, help="effective friction factor of the earlier layout")
-    parser.add_argument("--all-tiles", action="store_true", help="stage1: every tile instead of the subset")
+    parser.add_argument("--run-key", default=None, help="stage1: default the best variant's run (variant_selection.json)")
     parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use (the job's allocation)")
     args = parser.parse_args()
     args.workers = args.workers or available_cpus()
+    args.out_dir = resolve_out_dir(args)
     {"select": select, "stage1": stage1}[args.stage](args)
 
 

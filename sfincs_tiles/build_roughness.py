@@ -62,15 +62,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tile-id", required=True)
     parser.add_argument("--config", default=str(_repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS", help="output root directory name under paths.root (default: calibration_roughness_SFINCS)")
-    args = parser.parse_args()
-
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from calibration_paths import BASE_DIR_NAME
     from gfm_config import read_root
+
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
+    parser.add_argument("--out", type=Path, default=None,
+                        help="output GeoTIFF path (default: {base-dir-name}/{tile_id}/sfincs_model/manning_n.tif)")
+    args = parser.parse_args()
 
     root = read_root(Path(args.config))
     tile_dir = root / args.base_dir_name / args.tile_id / "inputs"
-    out_path = root / args.base_dir_name / args.tile_id / "sfincs_model" / "manning_n.tif"
+    out_path = args.out or root / args.base_dir_name / args.tile_id / "sfincs_model" / "manning_n.tif"
 
     lo, hi = build_manning_n(tile_dir / "friction.tif", out_path)
     print(f"Manning's n range: {lo:.5f} to {hi:.5f} (expected ~0.01-0.15 for real land cover)")

@@ -76,7 +76,7 @@ recomputing the land-cover raster. It is fitted against SFINCS (RP100) on 1500
 tiles (overlaps counted once by coverage weighting), with the
 eikonal solved on SFINCS's 30 m UTM subgrid; the
 optima are the same with and without the volume cap
-(`<data_root>/calibration_roughness_SFINCS/variant_runs_pooled.csv`).
+(`<data_root>/sfincs_comparison/_analysis/variant_runs_pooled.csv`).
 The value maximises population-weighted CSI pooled over all tiles, since the
 maps feed exposure: **`friction_scale_factor = 0.35`** (population CSI 0.70).
 Area CSI peaks one step lower, at 0.3; flooding that

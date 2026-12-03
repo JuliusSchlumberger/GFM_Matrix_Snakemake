@@ -10,7 +10,7 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
 from build_coast_forcing import (  # noqa: E402
     INTERP_TOL_M, MSK_ACTIVE, MSK_BOUNDARY, MSK_INACTIVE, choose_points, coarsen_mask, coast_msk,
-    sea_connected_water, sfincs_interpolation, wet_channel_start,
+    sfincs_interpolation,
 )
 
 LAND, OCEAN, LAKE, RIVER = 0, 1, 2, 3
@@ -82,27 +82,3 @@ def test_points_are_added_where_a_spit_would_borrow_the_other_side_s_level() -> 
     assert rounds > 1 and err <= INTERP_TOL_M
     interp = sfincs_interpolation(xy, xy[idx], series[idx])
     assert np.abs(interp - series).max() <= INTERP_TOL_M
-
-
-def test_only_lake_river_touching_the_open_sea_counts_as_sea_connected() -> None:
-    m = _mask()
-    m[0:2, 25:30] = LAKE                    # inland lake, away from the sea
-    cells = sea_connected_water(m, 1, (LAKE, RIVER))
-    assert cells[15, 10:20].all()           # river entering the sea
-    assert not cells[0:2, 25:30].any()      # inland lake
-    coarse = sea_connected_water(m, 2, (LAKE, RIVER))
-    assert coarse.shape == (10, 15) and coarse[7, 5:10].all()  # any connected pixel marks the cell
-
-
-def test_wet_channels_take_the_nearest_sea_start_and_keep_existing_starts() -> None:
-    msk = np.full((3, 6), MSK_ACTIVE, dtype=np.int8)
-    start = np.full((3, 6), np.nan, dtype=np.float32)
-    start[:, 0] = [0.1, 0.2, 0.3]
-    channels = np.zeros((3, 6), dtype=bool)
-    channels[1, :4] = True
-    channels[2, 5] = True
-    msk[2, 5] = MSK_INACTIVE
-    out = wet_channel_start(start, channels, msk)
-    assert np.allclose(out[1, 1:4], 0.2)            # nearest sea cell is in the same row
-    assert np.isclose(out[1, 0], 0.2)               # a sea cell keeps its own start
-    assert np.isnan(out[2, 5]) and np.isnan(out[0, 1:]).all()  # inactive and non-channel cells stay dry

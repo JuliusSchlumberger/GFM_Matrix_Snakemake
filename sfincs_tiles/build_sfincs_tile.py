@@ -1,8 +1,8 @@
 """Build a runnable subgrid SFINCS model for one GFM tile (no weirs, restart or discharge).
 
 Inputs: build_elevation.py, build_roughness.py, build_station_boundary_lines.py and
-build_line_forcing.py outputs. Runs in hydromt-sfincs-dev:
-    <sfincs_python> build_sfincs_tile.py --tile-id 1907
+build_line_forcing.py outputs, in the model directory. Runs in hydromt-sfincs-dev:
+    <sfincs_python> build_sfincs_tile.py --tile-id 1907 --model-dir <scratch>/sfincs_model
 """
 
 from __future__ import annotations
@@ -25,6 +25,9 @@ from rasterio.warp import Resampling, reproject
 from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from calibration_paths import (  # noqa: E402
+    BASE_DIR_NAME, HYDROGRAPHS_NAME, MAIN_RES_M, SUBGRID_NR_PIXELS, read_hydrograph_table, write_hydrograph_table,
+)
 from gfm_config import read_root, storm_tide_hydrograph_path  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 
@@ -211,39 +214,29 @@ def _set_mask(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, msk: np.ndarray) -> N
 
 def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, tile_dir: Path, sfincs_dir: Path,
                                    seed_rule: dict, hydrograph_nc: Path, factor: int, fine_transform,
-                                   fine_shape: tuple[int, int], window_hr: tuple[float, float] | None,
-                                   offset_cells: int, wet_channels: bool = False) -> tuple[np.ndarray, np.ndarray]:
+                                   fine_shape: tuple[int, int], offset_cells: int) -> tuple[np.ndarray, np.ndarray]:
     # Coast mode (build_coast_forcing.py): msk from the native mask's ocean fraction per SFINCS cell.
     # Writes the forcing points and hydrographs where line mode's build_line_forcing.py writes them;
-    # returns (msk, the start levels of the boundary cells and the open sea inside them, NaN elsewhere;
-    # with wet_channels also of the cells holding sea-connected lake/river).
-    from build_coast_forcing import (
-        MSK_ACTIVE, coarsen_mask, coast_forcing, coast_msk, open_sea, sea_connected_water, wet_channel_start,
-    )
-    from subgrid_coast import LAKE_CODE, native_mask_on_grid
+    # returns (msk, the start levels of the boundary cells and the open sea inside them, NaN elsewhere).
+    from build_coast_forcing import MSK_ACTIVE, coarsen_mask, coast_forcing, coast_msk, open_sea
+    from subgrid_coast import native_mask_on_grid
     fine = native_mask_on_grid(tile_dir / "mask.tif", fine_transform, sf.crs, fine_shape)
     coarse = coarsen_mask(fine, factor)
     msk = coast_msk(coarse, int(seed_rule["river_code"]), offset_cells)
     _set_mask(sf, tile_gdf, msk)
     points, hydro, start, stats = coast_forcing(msk, sf.grid.data["mask"].raster.transform, sf.crs, tile_dir.parent,
-                                                seed_rule, hydrograph_nc, window_hr,
+                                                seed_rule, hydrograph_nc,
                                                 start_cells=open_sea(coarse) & (msk == MSK_ACTIVE))
     points.to_file(sfincs_dir / "matched_boundary_points.gpkg", driver="GPKG")
-    hydro.to_csv(sfincs_dir / "corrected_hydrographs.csv", index=False)
+    write_hydrograph_table(sfincs_dir / HYDROGRAPHS_NAME, hydro)
     print("      coast boundary: " + ", ".join(f"{k}={v}" for k, v in stats.items()))
-    if wet_channels:
-        channels = sea_connected_water(fine, factor, (LAKE_CODE, int(seed_rule["river_code"])))
-        n_before = int(np.isfinite(start).sum())
-        start = wet_channel_start(start, channels, msk)
-        print(f"      wet channels: {int(np.isfinite(start).sum()) - n_before} sea-connected lake/river cell(s) "
-              "start at their nearest sea cell's level")
     return msk, start
 
 
 # 120 m grid / 4 = 30 m subgrid = DeltaDTM's native resolution; finer would let
 # hydromt_sfincs's forced bilinear resampling fabricate sub-pixel depressions.
-MAIN_RES_M_DEFAULT = 120.0
-SUBGRID_NR_PIXELS_DEFAULT = 4
+MAIN_RES_M_DEFAULT = MAIN_RES_M
+SUBGRID_NR_PIXELS_DEFAULT = SUBGRID_NR_PIXELS
 SUBGRID_NR_LEVELS_DEFAULT = 20  # hypsometric bins; memory scales linearly with this
 SUBGRID_NRMAX_DEFAULT = 2000  # hydromt_sfincs default block size
 
@@ -251,44 +244,38 @@ SUBGRID_NRMAX_DEFAULT = 2000  # hydromt_sfincs default block size
 
 def build_sfincs_tile(
     tile_id: str, root: Path, resolution_m: float = MAIN_RES_M_DEFAULT,
-    dtmapout_s: float = 1800.0, tref: datetime | None = None,
-    window_hr: tuple[float, float] | None = None,
+    tref: datetime | None = None,
     subgrid_nr_pixels: int = SUBGRID_NR_PIXELS_DEFAULT,
     subgrid_nr_levels: int = SUBGRID_NR_LEVELS_DEFAULT,
     subgrid_nrmax: int = SUBGRID_NRMAX_DEFAULT,
-    base_dir_name: str = "calibration_roughness_SFINCS",
+    base_dir_name: str = BASE_DIR_NAME,
     rotated: bool = True,
     boundary_lines_gpkg: Path | None = None,
     boundary_mode: str = "line",
     seed_rule: dict | None = None,
     hydrograph_nc: Path | None = None,
     coast_offset_cells: int = 0,
-    wet_channels: bool = False,
+    model_dir: Path | None = None,
 ) -> Path:
-    """Build and write the SFINCS model to `root`/`base_dir_name`/`tile_id`/sfincs_model.
+    """Build and write the SFINCS model to `model_dir` (default `root`/`base_dir_name`/`tile_id`/sfincs_model).
 
-    The run covers the whole forcing series; `window_hr` (start, end; h from the storm peak, coast
-    mode only) cuts it. `tref` defaults to 2026-01-01 (only elapsed time matters).
+    The run covers the whole forcing series. `tref` defaults to 2026-01-01 (only elapsed time matters).
     boundary_mode "line": forced along `boundary_lines_gpkg` with build_line_forcing.py's points.
     "coast": forced at the eikonal's coastline cells, or `coast_offset_cells` cells seaward of
     them (build_coast_forcing.py; needs `seed_rule` and `hydrograph_nc`), which writes the forcing
-    points itself; zsini is then the start level of the boundary cells and the sea inside them, and
-    with `wet_channels` also of the cells holding lake/river connected to the open sea.
+    points itself; zsini is then the start level of the boundary cells and the sea inside them.
+    Inputs are the tile's inputs/ and, in `model_dir`, the prep rasters (and in line mode the forcing).
     Raises RuntimeError if the mask has no waterlevel-boundary cells.
     """
-    if wet_channels and boundary_mode != "coast":
-        raise ValueError("wet_channels needs boundary_mode coast")
     if boundary_mode == "line" and boundary_lines_gpkg is None:
         raise ValueError("boundary_mode line needs boundary_lines_gpkg (build_station_boundary_lines.py output)")
-    if boundary_mode == "line" and window_hr is not None:
-        raise ValueError("window_hr needs boundary_mode coast")
     if boundary_mode == "coast" and (seed_rule is None or hydrograph_nc is None):
         raise ValueError("boundary_mode coast needs seed_rule and hydrograph_nc")
     if boundary_mode not in ("line", "coast"):
         raise ValueError(f"boundary_mode must be line or coast, got {boundary_mode!r}")
     _validate_subgrid_params(resolution_m, subgrid_nr_pixels)
     tile_dir = root / base_dir_name / tile_id / "inputs"
-    sfincs_dir = root / base_dir_name / tile_id / "sfincs_model"
+    sfincs_dir = Path(model_dir) if model_dir is not None else root / base_dir_name / tile_id / "sfincs_model"
     sfincs_dir.mkdir(parents=True, exist_ok=True)
 
     tile_gdf = retry_transient_io(gpd.read_file, tile_dir / "tile_geometry.gpkg")
@@ -308,8 +295,8 @@ def build_sfincs_tile(
         yaml.dump(local_catalog, fh, sort_keys=False)
 
     # rotated: create_from_region fits the grid to the region geometry, so fewer cells
-    # are wasted on corners than with an axis-aligned UTM grid
-    sf =SfincsModel(data_libs=[str(local_catalog_path)], root=str(sfincs_dir), mode="w+")
+    # are wasted on corners than with an axis-aligned UTM grid. write_gis=False: no gis/ copies.
+    sf = SfincsModel(data_libs=[str(local_catalog_path)], root=str(sfincs_dir), mode="w+", write_gis=False)
     sf.grid.create_from_region(region={"geom": tile_gdf}, res=resolution_m, crs="utm", rotated=rotated)
     print(f"[1/8] grid created: {dict(sf.grid.data.sizes)} cells, crs={sf.crs}, rotated={rotated}")
 
@@ -327,7 +314,7 @@ def build_sfincs_tile(
     else:
         coast_msk, coast_start = _create_coast_mask_and_forcing(
             sf, tile_gdf, tile_dir, sfincs_dir, seed_rule, hydrograph_nc, subgrid_nr_pixels,
-            fine_transform, (fine_height, fine_width), window_hr, coast_offset_cells, wet_channels)
+            fine_transform, (fine_height, fine_width), coast_offset_cells)
     n_active = int((sf.grid.data["mask"] > 0).sum())
     n_bnd = int((sf.grid.data["mask"] == 2).sum())
     print(f"[2/8] mask: {n_active} active cell(s), {n_bnd} waterlevel-boundary cell(s)")
@@ -360,7 +347,7 @@ def build_sfincs_tile(
     with open(local_catalog_path, "w") as fh:
         yaml.dump(local_catalog, fh, sort_keys=False)
     # DataCatalog is parsed once at construction: rebuild sf to pick up the new entries
-    sf =SfincsModel(data_libs=[str(local_catalog_path)], root=str(sfincs_dir), mode="w+")
+    sf = SfincsModel(data_libs=[str(local_catalog_path)], root=str(sfincs_dir), mode="w+", write_gis=False)
     sf.grid.create_from_region(region={"geom": tile_gdf}, res=resolution_m, crs="utm", rotated=rotated)
     if coast_msk is None:
         _create_mask(sf, tile_gdf, boundary_lines_gpkg, resolution_m, interior, tile_dir / "mask.tif")
@@ -383,7 +370,7 @@ def build_sfincs_tile(
 
     # Forcing points along the line and their hydrographs, peaks at production's seed levels (build_line_forcing.py)
     matched_points = retry_transient_io(gpd.read_file, sfincs_dir / "matched_boundary_points.gpkg")
-    hydrographs = retry_transient_io(pd.read_csv, sfincs_dir / "corrected_hydrographs.csv")
+    hydrographs = retry_transient_io(read_hydrograph_table, sfincs_dir / HYDROGRAPHS_NAME)
 
     elapsed_hr = hydrographs["elapsed_hr"].to_numpy()
     station_cols = [c for c in hydrographs.columns if c != "elapsed_hr"]
@@ -450,12 +437,13 @@ def build_sfincs_tile(
           if n_wet else "[5/8] zsini set - WARNING: 0 ocean cells found, every cell left dry")
 
     # dtmaxout spans the whole run so zsmax is one whole-run maximum (default 86400 s
-    # is shorter than the events). +1 h margin so it never resets.
+    # is shorter than the events). +1 h margin so it never resets. dtmapout likewise: no reader
+    # needs zs snapshots, so the map file holds zs once (0 would switch the map file off).
     total_span_s = elapsed_hr[-1] * 3600.0
     sf.config.set("dtmaxout", total_span_s + 3600.0)
-    sf.config.set("dtmapout", dtmapout_s)
+    sf.config.set("dtmapout", total_span_s + 3600.0)
     sf.config.set("baro", 0)
-    print(f"[6/8] output config: dtmaxout={total_span_s + 3600.0:.0f}s (whole-run max), dtmapout={dtmapout_s:.0f}s")
+    print(f"[6/8] output config: dtmaxout=dtmapout={total_span_s + 3600.0:.0f}s (whole-run max, one zs map)")
 
     sf.write()
     print(f"[7/8] wrote SFINCS model to {sfincs_dir}")
@@ -472,12 +460,10 @@ def main() -> None:
     parser.add_argument("--subgrid-nr-pixels", type=int, default=SUBGRID_NR_PIXELS_DEFAULT, help="subgrid refinement factor (must be a multiple of 2) - subgrid res = resolution-m / this")
     parser.add_argument("--subgrid-nr-levels", type=int, default=SUBGRID_NR_LEVELS_DEFAULT)
     parser.add_argument("--subgrid-nrmax", type=int, default=SUBGRID_NRMAX_DEFAULT)
-    parser.add_argument(
-        "--window-hr", type=float, nargs=2, metavar=("START", "END"), default=None,
-        help="coast mode: simulate only these hours from the storm peak (default: the whole hydrographs, "
-             "+-72 or +-120 h)",
-    )
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS", help="output root directory name under paths.root (default: calibration_roughness_SFINCS)")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
+    parser.add_argument("--model-dir", type=Path, default=None,
+                        help="where the model is built (default: the tile's sfincs_model/); holds the prep "
+                             "rasters and, in line mode, the forcing")
     parser.add_argument(
         "--boundary-lines-gpkg", default=None,
         help="line mode: build_station_boundary_lines.py output for this tile: the ocean side of its "
@@ -487,8 +473,6 @@ def main() -> None:
                         help="coast: forced at the eikonal's coastline cells (build_coast_forcing.py)")
     parser.add_argument("--coast-offset-cells", type=int, default=0,
                         help="coast mode: put the boundary this many cells seaward of the coastline")
-    parser.add_argument("--wet-channels", action="store_true",
-                        help="coast mode: start lake/river connected to the open sea at the nearest sea cell's level")
     parser.add_argument(
         "--no-rotated", dest="rotated", action="store_false",
         help="use an axis-aligned UTM grid instead of the default rotated grid",
@@ -496,13 +480,6 @@ def main() -> None:
     args = parser.parse_args()
 
     root = read_root(Path(args.config))
-    window_hr = tuple(args.window_hr) if args.window_hr else None
-    if window_hr is not None and window_hr[0] >= window_hr[1]:
-        parser.error(f"--window-hr START must be before END, got {window_hr}")
-    if window_hr is not None and args.boundary_mode != "coast":
-        parser.error("--window-hr needs --boundary-mode coast")
-    if args.wet_channels and args.boundary_mode != "coast":
-        parser.error("--wet-channels needs --boundary-mode coast")
     seed_rule = hydrograph_nc = None
     if args.boundary_mode == "coast":
         with open(args.config, encoding="utf-8") as f:
@@ -512,12 +489,12 @@ def main() -> None:
                      "river_code": config["tile_generation"]["river_code"]}
         hydrograph_nc = storm_tide_hydrograph_path(Path(args.config))
     build_sfincs_tile(
-        args.tile_id, root, resolution_m=args.resolution_m, window_hr=window_hr,
+        args.tile_id, root, resolution_m=args.resolution_m,
         subgrid_nr_pixels=args.subgrid_nr_pixels, subgrid_nr_levels=args.subgrid_nr_levels, subgrid_nrmax=args.subgrid_nrmax,
         base_dir_name=args.base_dir_name, rotated=args.rotated,
         boundary_lines_gpkg=Path(args.boundary_lines_gpkg) if args.boundary_lines_gpkg else None,
         boundary_mode=args.boundary_mode, seed_rule=seed_rule, hydrograph_nc=hydrograph_nc,
-        coast_offset_cells=args.coast_offset_cells, wet_channels=args.wet_channels,
+        coast_offset_cells=args.coast_offset_cells, model_dir=args.model_dir,
     )
 
 

@@ -1,6 +1,6 @@
 """Tabulate the eikonal solver diagnostics of every calibration run, one row per tile and run.
 
-Reads each tile's model_runs.json and writes <base>/variant_runs_solver.csv plus a per-variant
+Reads each tile's model_runs.json and writes <base>/_analysis/variant_runs_solver.csv plus a per-variant
 summary, variant_runs_solver_summary.csv. n_wet_cells (cells the eikonal's fast marching reached
 above their ground) stays empty for the other models. solve_s is the solve alone (a capped run shares its base
 run's solve); runtime_s adds writing and the volume cap. For context every row also carries
@@ -9,7 +9,7 @@ lines of sfincs_model/sfincs.log, and its thread count ("Using N of M available 
 lists the SFINCS runs as variant "sfincs".
 
 Usage:
-    python collect_solver_diagnostics.py --config <resolved_config.yml> --base-dir-name calibration_roughness_SFINCS
+    python collect_solver_diagnostics.py --config <resolved_config.yml>
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import pandas as pd
 
 _THIS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_THIS_DIR))
-from calibration_paths import RUNS_NAME  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, RUNS_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 
 SOLVER_NAME = "variant_runs_solver.csv"
@@ -86,7 +86,7 @@ def summarize(table: pd.DataFrame) -> pd.DataFrame:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--base-dir-name", default="calibration_roughness_SFINCS")
+    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     args = parser.parse_args()
 
     base = read_root(Path(args.config)) / args.base_dir_name
@@ -98,10 +98,12 @@ def main() -> None:
     if not rows:
         raise SystemExit(f"no {RUNS_NAME} under {base}")
     table = pd.DataFrame(rows)
-    table.to_csv(base / SOLVER_NAME, index=False)
+    analysis = base / ANALYSIS_DIR
+    analysis.mkdir(parents=True, exist_ok=True)
+    table.to_csv(analysis / SOLVER_NAME, index=False)
     summary = summarize(table)
-    summary.to_csv(base / SUMMARY_NAME, index=False)
-    print(f"{len(table)} run(s) on {table['tile_id'].nunique()} tile(s) -> {base / SOLVER_NAME}")
+    summary.to_csv(analysis / SUMMARY_NAME, index=False)
+    print(f"{len(table)} run(s) on {table['tile_id'].nunique()} tile(s) -> {analysis / SOLVER_NAME}")
     print(summary.to_string(index=False))
 
 

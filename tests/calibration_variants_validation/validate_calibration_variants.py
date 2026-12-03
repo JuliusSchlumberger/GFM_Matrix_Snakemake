@@ -11,7 +11,9 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
-from calibration_paths import FRICTION_SCALE_FACTORS, UNIFORM_RATES_M_PER_KM, SweepGrid, sweep_grid  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    FRICTION_SCALE_FACTORS, HYDROGRAPHS_NAME, UNIFORM_RATES_M_PER_KM, SweepGrid, sweep_grid, write_hydrograph_table,
+)
 from calibration_results import blocked_cv, cv_folds, run_tables, select_runs  # noqa: E402
 from run_calibration_models import calibration_runs, parse_run  # noqa: E402
 
@@ -105,7 +107,7 @@ def test_depth_accuracy_pools_exact_differences(tmp_path) -> None:
 def test_corrections_need_hydrographs_spanning_the_simulated_time(tmp_path) -> None:
     import run_calibration_models as rcm
     hours = np.arange(0.0, 144.0 + 1e-9, 1.0)
-    pd.DataFrame({"elapsed_hr": hours, "0": np.sin(hours)}).to_csv(tmp_path / "corrected_hydrographs.csv", index=False)
+    write_hydrograph_table(tmp_path / HYDROGRAPHS_NAME, pd.DataFrame({"elapsed_hr": hours, 0: np.sin(hours)}))
     gpd.GeoDataFrame({"kind": ["coast"]}, geometry=gpd.points_from_xy([10.0], [50.0]), crs="EPSG:4326").to_file(
         tmp_path / "matched_boundary_points.gpkg")
     inp = "tref                 = 20260101 000000\ntstart               = 20260101 000000\ntstop                = {}\n"
