@@ -20,7 +20,7 @@ preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   R=$(gfm_hpc config production --hpc --key paths.root)
-  # SFINCS post jobs: 8 shards of the tile characteristics (and rescoring) and the
+  # SFINCS post jobs: 12 shards of the tile characteristics (and rescoring) and the
   # analysis, on the profile's default cores; 1-day limit.
   SFINCS_POST="--profile-set sfincs_post.time=1-00:00:00"
 

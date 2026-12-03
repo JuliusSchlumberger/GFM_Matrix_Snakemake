@@ -55,7 +55,7 @@ DONE_MARKER = "calibration_run.done"
 TILE_MARKERS = ("calibration_run.done", "calibration_run.failed", "calibration_run.step")
 # Steps of run_final_tile.sh (tile_steps.py) `rerun --part sfincs` redoes whether or not their inputs changed.
 SFINCS_STEPS = ("build", "sfincs_run", "downscale", "result")
-POST_SHARDS = 8  # post jobs sharing the tile drivers (and the rescore), I/O-bound: ~1.5 min per tile, one node each
+POST_SHARDS = 12  # post jobs sharing the tile drivers (and the rescore), one node each: ~1.5 min per tile and job
 DEFAULT_CONFIG = _HERE.parent / "snakemake_workflow" / "config" / "config.yml"
 TILE_RESULTS = ("calibration_result.json", DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME)
 ARCHIVED_SUFFIXES = (".csv", ".json", ".yml", ".txt")  # result tables and settings of a base dir
