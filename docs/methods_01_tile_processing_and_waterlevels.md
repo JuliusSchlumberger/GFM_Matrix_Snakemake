@@ -430,7 +430,7 @@ Land height above mean sea level against lidar and gauges is −0.07 m at 125 US
 England (53 tiles).
 
 Tables and figures: `python input_analysis/vertical_datum_check.py fetch`, then `run` (in git at 7d9ba17; public data,
-about 2 h of downloads and 10 minutes; `.cleanup_baseline/vertical_datum_check/`, figures in its `figures/`).
+about 2 h of downloads and 10 minutes; `<data_root>/investigations/vertical_reference/`, figures in its `figures/`).
 
 *Not included.*
 

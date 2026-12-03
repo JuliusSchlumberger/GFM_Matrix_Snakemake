@@ -7,7 +7,7 @@ configurable. Counting permanent inundation in the EAI is decided but not built 
 
 Scripts: `review_critiques/` (removed; in git at 7d9ba17). `review_critiques/calibration_experiments.py`
 stays while `boundary_test/fes_tide_stats.py` imports its `load_tile`. Results, figures R1-R3 and the
-summary page: `.cleanup_baseline/review_critiques/`.
+summary page: `<data_root>/investigations/review_critiques/`.
 
 The experiments scored eikonal variants against the SFINCS RP100 calibration tiles on SFINCS's 30 m
 subgrid (land and SFINCS-active cells, wet > 0.10 m). Friction factors below are effective factors
@@ -48,7 +48,7 @@ CSI on 498 random tiles, with and without correction B.
 
 498 random RP100 tiles: pooled CSI 0.763 (bias 1.08) at 7.5 and 0.757 (bias 0.98) at 9.0; the bias
 crosses 1 near 8.7. Without B the optimum is 12.0 (CSI 0.742). Results in
-`.cleanup_baseline/review_critiques/calibration/representative/`, figures R1/R2.
+`<data_root>/investigations/review_critiques/calibration/representative/`, figures R1/R2.
 
 ## Straight-line baseline
 
