@@ -19,7 +19,7 @@ through `split_component_to_budget`, `merge_small_domains_tiered`, `pad_hop0_dom
 `preparation/build_tile_manifest.py`. A constant 3600 x 3600 px per degree tile overestimates domain
 cell counts at >= 50 deg by 1.5-2x in the budget split, merge and pad steps. This sets domain
 granularity only: tile rasters are read with their own transforms. The tile grid
-`processed_inputs/mask/domain_tiles_global.gpkg` (written 2026-11-30 02:52) postdates the commit
+`processed_inputs/tiling/tile_grid.gpkg` (written 2026-11-30 02:52) postdates the commit
 that introduced the lookup (7e535e8, 2026-11-30 01:27). Test:
 `tests/connectivity_tiling_validation/validate_native_cells.py`.
 
@@ -42,8 +42,8 @@ several km2, and across 14 sampled tile edges the depth jumps 0.006 m at equal h
 across one hop, with DEM jumps of ~0 m (the merge copies pixels, no resampling).
 
 Share of tiles written dry, local-input England and Wales, RP100 / SLR_0 (hop distances from
-`processed_inputs/mask/validation/england_fine_tiles_all_england.gpkg` and
-`wales_fine_tiles_wales.gpkg`):
+`processed_inputs/tilings_fine/england_all_england/tile_grid.gpkg` and
+`tilings_fine/wales_all_wales/tile_grid.gpkg`):
 
 | hop | England (tiles) | Wales (tiles) |
 |---|---|---|

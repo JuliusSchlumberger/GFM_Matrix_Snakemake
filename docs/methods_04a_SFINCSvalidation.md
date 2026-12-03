@@ -21,7 +21,7 @@ SFINCS is forced close to the coast, on cells that follow the eikonal model's ow
 3. Waterlevel-boundary cells (msk 2) are the open-sea cells **3 cells (360 m) seaward** of the coastline (chessboard distance, `SFINCS_COAST_OFFSET_CELLS`). Sea closer to the coast is active, and is boundary too where it meets the domain edge or no-data, which would otherwise act as a wall.
 4. Open sea beyond the boundary is inactive. Everything else is active, including ocean bodies that do not reach the domain edge (unresolved lagoons), which are not forced, as in the eikonal.
 
-**Offset.** With the boundary on the coastline cells themselves, SFINCS overshoots next to it: on tile 3758, active cells peak at up to 13.5 m under a highest forcing of 2.0 m. From 2 cells seaward the overshoot next to the boundary is gone, and at 3 cells the flood extent matches that of a station boundary line offshore (CSI 0.995, same tile). The offset is tested on that one tile only ([findings_coast_boundary.md](../sfincs_tiles/findings_coast_boundary.md)).
+**Offset.** With the boundary on the coastline cells themselves, SFINCS overshoots next to it: on tile 3758, active cells peak at up to 13.5 m under a highest forcing of 2.0 m. From 2 cells seaward the overshoot next to the boundary is gone, and at 3 cells the flood extent matches that of a station boundary line offshore (CSI 0.995, same tile). The offset is tested on that one tile only ([findings](findings/sfincs_coast_boundary.md)).
 
 Over the 1,500 tiles a tile has a median of 3,198 boundary cells and 800 forcing points; the mean distance of the boundary cells to the nearest land cell is 0.55 km for the median tile (5-95 % of tiles: 0.51-0.62 km; a few tiles much farther, up to 21 km).
 

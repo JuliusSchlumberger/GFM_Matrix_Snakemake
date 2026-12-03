@@ -3,178 +3,98 @@
 Open work only, one item per line with file:line where it applies. Closed studies, decisions and
 their numbers: `docs/findings/`.
 
-## Review plan: speed, storage, P: layout, stale code, tests (decided 2026-12-03)
+## Data-root cleanup and the full rerun
 
-Order: every code phase in one go on branch `review-cleanup` (P0, P5, P1, P2, P4, P3, P7), then the
-`<data_root>` batch (P6), then one rerun of the whole harness (product -> production inputs ->
-SFINCS sweep -> choose_parameters -> production_run -> case studies). No HPC runs in between.
-The proof of each phase is in brackets. All Python code stays in the repo; data, figures and
-study outputs live on `<data_root>`.
+On the HPC, in this order and with nothing run in between: `hpc/plans/data_root_cleanup.yml`
+(`--allow-destructive`; moves into the layout of docs/output_restructure_plan.md, deletes old-grid
+runs, closed studies and superseded copies), then `hpc/plans/hydrax_rerun.yml` from a fresh state
+(product -> production inputs -> SFINCS sweep -> choose_parameters -> local_validation.yml at its
+gate -> production_run), then `hpc/plans/case_studies_rerun.yml` (deltas, Bangkok; the global-input
+twins are local_validation.yml's).
+- [ ] Before the cleanup: ask IT whether deleted data stays in snapshots (and is billed) until they expire.
+- [ ] After production_preprocess: every tile under `processed_inputs/tiling/tile_inputs/` has
+  `lake_river_surface.tif` and `boundaries.gpkg` (the moved inputs of 2026-11-30 have neither).
+- [ ] After the product rebuild: delete the extracted GTSM copies (74 GB; the 94 zips stay). After the
+  cleanup ran: delete `hpc/plans/data_root_cleanup.yml`.
+- [ ] Local `.cleanup_baseline/` (81 GB): the study folders already copied to
+  `<data_root>/investigations/` can go (`review_critiques`, `vertical_datum_check`, `exposure_depth`,
+  `coast_boundary`, `channel_test_carved_preview`, `carve_real_tiles`, `ls_real_tiles`,
+  `lake_river_surface_production`, `wide_lakes`, `hop_static`); most of the rest is the boundary-forcing
+  working data (Boundary forcing, below); keep `dryrun_bangkok/` and the dry-run baselines.
 
-**P0 retry sleep** (maintain) [unit tests of the four cases; 3 real tiles into scratch bit-identical,
-no `[retry` lines; ruff, pytest] Done (7d9ba17): 4/4 real-tile rasters bit-identical, 15 s less per
-scenario, default tests 7:40 -> 1:47.
-- [x] `path_ready`: on "not found" stat the nearest existing parent; parent answers -> missing at once
-  (one re-stat first); share unreachable -> back off up to ~5 min, then raise; other OSErrors retried
-  as now. `src/config_utils.py:81`
-- [x] `missing_paths`: one directory listing per folder instead of a stat per path. `src/hpc_common.py:136`
-- [x] Import hydromt only where a catalog is built. `src/config_utils.py:10`, `src/rasters.py:11`
-- [x] conftest fixture setting every retry delay to 0 in tests.
+## Decisions from the review
 
-**P1 tests** (maintain) [same pass count; default run ~1 min] Done: plain `pytest` runs 385 tests in
-48 s; `pytest -m slow` the 20 slow ones (45 s); `-m needs_data` the data-reading ones.
-- [x] Marker `slow` (tests/conftest.py `_SLOW`: tile drivers, fjord, pool parity), out of the default run;
-  a default-run test over 10 s fails. No `study` marker: the closed studies' tests are gone and the
-  remaining study tests are fast.
-- [x] Profile-likelihood test n 20,000 -> 1,000; `MPLBACKEND=Agg`; flood_model_memory test dropped;
-  connectivity_* test folders merged.
-- [x] Tests for the flood fraction (`rasters.write_flood_fraction`, moved out of the Snakemake script),
-  the country EAI and the SLR/population pathways.
-- [ ] Not done: smoke tests of `analysis/compute_exposure_analysis.py` (needs a fixture of merged chunks
-  and exposure grids) and of connectivity_tiling split/merge (needs DeltaDTM-like mask and DEM tiles);
-  `tmp_path` for the `mkdtemp` tests (they clean up already); calibration_selection into
-  calibration_variants and the config_local.yml read of `validate_parallel_model_runs.py` (P4's tests).
+- [ ] Drop `sfincs.msk` / `sfincs.ind` from the SFINCS tile folders (~13 GB over 1,500 tiles) and read
+  the mask from `sfincs_map.nc`? Needs its own scoring parity check (`sfincs_tiles/tile_steps.py`).
+- [ ] `sfincs_comparison/_selection/` (stage-1 screening, boundary lines) and `tile_ids.txt` /
+  `resolved_config.yml` at the top of `sfincs_comparison/`: keep this layout?
+- [ ] Exposure/depth step of the SFINCS post job on the stratified subset (~95 tiles) or `--all-tiles`
+  (1,500; risks the post job's 12 h limit)? `sfincs_tiles/generate_calibration_jobs.py:214`
+- [ ] Before the sweep: zsmax with `dtmapout` = run span + 1 h on one HPC tile with the v2.4.0 container
+  (checked with a local SFINCS v2.3.0 only).
+- [ ] `validation.flood_totals_dir` is per run and the global-input twins write no flood totals, so their
+  `validate_country.py` rows get NaN `model_total_wet_km2` (Wales global input): read production's flood
+  totals for the twins, or leave the column empty there.
 
-**P2 production speed and formats** (maintain; int16 chunks and one boundaries file per tile: develop,
-values identical) [4 tiles x 45 scenarios bit-identical; 2 chunks: int16 decodes exactly to the
-old float32; new boundaries file equals the 45 old ones; new Bangkok dry-run baseline]
-- [x] One process per tile for all its scenarios (`eikonal_runner.TileScenarioRunner`), largest tiles
-  first; tile 1500: 4 scenarios 223 s -> 87 s, bit-identical.
-- [x] Boundaries: one job and one `boundaries.gpkg` per tile, one level column per scenario
-  (`boundaries.extract_tile_boundaries`); station caches carry `station_index`, so the global caches
-  (`WL_scenarios_cache`) and the prebuilt local ones must be rebuilt (P6 deletes the old ones).
-- [x] Remove the OOM tile split; an OOM keeps its marker, is retried alone once, then fails the batch.
-- [x] Hop >= 2 in one job, hop by hop; `--resume` and `run_eikonal_cli.py` redo a hop>=1 output older
-  than one of its lower-hop neighbours'.
-- [x] Batches packed by tile size (`approx_cells_M`, `lpt_pack`).
-- [x] Merge: maximum on the int16 centimetres; provenance only with `postprocessing.write_provenance`.
-  The chunks were already int16 cm (`merge.py`); only chunks written before that are float32.
-- [ ] Not done: flood fraction in the merge pass (needs the exposure grid before the merge; memory,
-  2.6 GB per job, is within the 7 GB/core budget; the gain is one read per chunk) and one merge
-  process per chunk (saves ~3 s start-up x 41,760 jobs, ~35 core-hours, minutes of wall time).
-- [x] Exposure population grids written zstd-compressed.
-- [x] Row blocks in the static-level upsampling (32 bytes/pixel peak). `src/flood_model.py:98-108`
-- [x] Score each (country, RP) once, not once per benchmark. `validation/run_multi_rp_summary.py`
-- [ ] Production's per-tile inputs of 2026-11-30 have no `lake_river_surface.tif`, which the solver needs:
-  the harness rerun's production_preprocess creates it.
+## Review leftovers
 
-**P3 `<data_root>` layout** (maintain: paths only) [materialized configs compared before/after;
-Bangkok dry run]
-- [ ] One tile grid, no versions: `processed_inputs/tiling/` (grid + its build files now in
-  `mask/rebuild/`); delete `hpc/plans/sfincs_rerun.yml` and its test (`validate_gfm_hpc.py:379-389`).
-- [ ] Config-derived run roots: `main_production/`, `case_studies/<case>/<domain>/<input>[__<variant>]/`,
-  `sfincs_comparison/<tid>/` flat (non-tile entries `_jobs/`, `_analysis/`, `_archive/`),
-  `investigations/<topic>/`, `references/`, new `paths.investigations_root` (config.yml; approved).
-- [ ] New runs write straight into the new layout; old trees are deleted (P6), not moved. Only
-  production's `model_outputs/` is renamed into `main_production/` (one mv, after the sweep).
-- [ ] Rebuild the case-study tile subsets on the current grid: bangkok, deltas
-  (`preparation/build_delta_tile_subset.py`), england/wales/sf_bay global input (`select_country_tiles.py`).
-- [ ] `hpc/plans/case_studies_rerun.yml`, one gated step per case study: deltas ssp126 + ssp245 (subset ->
-  simulate -> merge -> `compute_delta_flood_extent.py` -> `add_slr_year_column.py` -> figures), Bangkok,
-  global-input twins, then local_rerun / local_validation and the exposure tables. Written, not run.
-- [ ] Rewrite `docs/output_restructure_plan.md` for this (inventory, one grid, write-in-place).
-
-**P4 SFINCS lean tile** (values unchanged, fewer files) [3 tiles old vs new: zsmax, hmax_subgrid,
-variant rasters and calibration_result.json identical]
-- [ ] `dtmapout` = run span + 1 h: `zs` stored once instead of 289 times (77 -> ~2.5 MB per tile).
-  `sfincs_tiles/build_sfincs_tile.py:254,456`
-- [ ] Build, run and downscale on node-local disk; keep on `<data_root>` only what later steps read:
-  sfincs.inp, .bnd, .bzs (gz), matched points, hydrographs, `subgrid/dep_subgrid.tif` +
-  `manning_subgrid.tif` and `hmax_subgrid.tif` (written zstd + predictor 3 without overviews in the
-  first place: 1.6-2.2x, bit-identical),
-  sfincs_map.nc, outputs/. Not kept: sfincs_subgrid.nc (980 MB of tile 10's 1,225 MB), prep rasters. `run_final_tile.sh:58-148`
-- [ ] Inputs as hardlinks to production's, after checking every production input writer is atomic. `run_final_tile.sh:58-64`
-- [ ] Drop `regenerate_dem_mask.py` (output identical to production's), gis/, outputs/hmax.tif and flood_extent.tif.
-- [ ] corrected_hydrographs.csv -> npz (24 -> 9 MB, exact): `build_line_forcing.py:283`,
-  `build_sfincs_tile.py:232,386`, `run_calibration_models.py:215`, `compute_tile_drivers.py:159`,
-  `plot_sfincs_tile_diagnostics.py:176`
-- [ ] Step markers record their inputs (size + mtime) and settings; a step reruns when they change.
-- [ ] Jobs: build the batch's tiles in parallel -> variant runs + SFINCS -> downscale/score in parallel;
-  SFINCS threads per run from a 1/2/4-thread benchmark on one tile. `generate_calibration_jobs.py:245`
-- [ ] Base dir `sfincs_comparison`, tile folders directly inside.
-- [ ] Exposure depth folded in: `exposure_depth_pass.py stage1` + `exposure_depth.py report|cdf` on the
-  selected variant (`variant_selection.json`, not `--fsf 12`) as a step of the post job; old result
-  layout dropped. `exposure_depth_pass.py:181`, `exposure_depth.py:484`, `generate_calibration_jobs.py:200`
-- [ ] Before the current tree is deleted: keep its top-level CSV/JSON/GPKG files (last sweep) in
-  `sfincs_comparison/_archive/`.
-
-**P5 repo: stale code, studies, data out of the repo** (maintain) [moved definitions AST-identical;
-ruff; tests; Bangkok dry run] Closed studies and the OOM split deleted (p5a-deletions, 54824f8). Left:
-- [ ] `review_critiques/calibration_experiments.py` stays until `boundary_test/fes_tide_stats.py:35,65-80`
-  stops importing its `load_tile` (an active study; another session edits boundary_test/ now).
-- [ ] `docs/gauge_validation_*` (boundary-forcing figures, listed in `boundary_test/INPUT_ANALYSIS.md:1235`)
-  -> `<data_root>/investigations/boundary_forcing/`; the plot script writes `figS4_cyclone_raise`, not `tc_raise`.
-- [ ] `data_catalog_gfm.yml:578` `mss_cnes_cls22`: its only reader (vertical datum check) is gone (protected file).
-- [x] Validation tables written to `validation.output_dir`, not into the repo (compare_against_published,
-  build_overview_table).
-- [ ] Delete closed studies' code and tests; each findings file names the last commit holding the
-  code: review_critiques/, window test (helpers into calibration_results.py first), coast boundary,
-  hop test, channel test, vertical datum check (`input_analysis/vertical_datum_check.py`),
-  compare_storm_tide_products, compare_slr_fingerprint_scenarios, run_simulate_waves, 3 doc figure
-  scripts, docs/gauge_validation_* duplicates, validation/*.csv, england_hop_test.yml, dead src functions.
-- [ ] Kept studies write to `paths.investigations_root`: validate_adaptation_measures; boundary forcing
-  moves to `studies/boundary_forcing/`, its defaults leave `.cleanup_baseline` for `<data_root>`
-  (`boundary_test/*.py`, e.g. `level_product_gauges.py:240`, `levels_tides.py:43`, `regions.py:16`).
-- [ ] Tracked data out of the repo: `boundary_test/input_analysis_data/` (24 CSV) -> `<data_root>`.
+- [ ] Smoke tests of `analysis/compute_exposure_analysis.py` (needs a fixture of merged chunks and
+  exposure grids) and of connectivity_tiling split/merge (needs DeltaDTM-like mask and DEM tiles);
+  `tests/calibration_selection_validation` into `calibration_variants_validation`; `tmp_path` for the
+  `mkdtemp` tests.
+- [ ] Flood fraction in the merge pass (needs the exposure grid before the merge; 2.6 GB per job, within
+  the 7 GB/core budget; saves one read per chunk) and one merge process per chunk (~3 s start-up x
+  41,760 jobs, ~35 core-hours).
 - [ ] Code moves (figure_style into src/, input builders into preparation/, monitors into hpc/monitor/,
   case_studies/{bangkok,deltas}/) and the CLI naming pass.
-- [ ] Discard worktrees gfm_wt_domain_tiling, gfm_wt_old, wt_671e96b; delete the merged branches
-  review-critiques and domain-tiling-assessment.
-- [ ] Local junk: `sfincs_tiles/*.npy` (1.0 GB), `batch_logs/`, `preparation/logs/`, `new.log`,
-  `sfincs.log`; `run_timings.csv` after P2's timing comparison.
-- [ ] `.cleanup_baseline` (92 GB): study results -> investigations; delete refactor baselines, the
-  outdated storm_tide_product copy (43 GB), extracted series duplicated by the production cache
-  (level_product, level_sources/{gesla,gtsm_*}, ~27 GB), fes/ibtracs copies; keep the dry-run baselines
-  named in CLAUDE.local.md.
+- [ ] SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
+  under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
+- [ ] `sfincs_tiles/boundary_lines_geometry.py:33` `MASK_VRT` is a literal path equal to the catalog's
+  `deltadtm_mask`; read it from the catalog.
+- [ ] `preparation/build_tile_subset_by_id.py` has no caller and no doc mention: keep as a CLI tool or delete.
+- [ ] `review_critiques/calibration_experiments.py` stays until `boundary_test/fes_tide_stats.py:35,65-80`
+  stops importing its `load_tile`.
+- [ ] Worktree `wt_671e96b` (another session's scratchpad, one local change): remove when that session ends.
 
-**P6 `<data_root>` deletions**, one batch after IT answers on snapshot retention and billing
-[approved list with sizes; `du -s` before/after on the HPC]
-- [ ] Old-grid outputs: bangkok_chao_phraya/, deltas_floodmaps/, {england,wales,sf_bay}_global_input/,
-  local_vs_global_exposure/, their subset gpkgs, `*.before_rebuild`, figures/{main_production, validation,
-  500_tiles, input_forcing_qa/other, sfincs_runs/calibration_roughness_SFINCS_L0}.
-- [ ] Closed studies: calibration_channel_test, calibration_roughness_SFINCS_dedup, england_hop_test,
-  fundy_extreme_forcing_experiment, input_analysis/, storm_tide_product_{median,rebuild},
-  sfincs_calibration_bline, old england_local_input root folders, delta_merge_scratch;
-  calibration_window_test -> its 3 CSVs and logs to investigations.
-- [ ] Local-input outputs: replaced when local_rerun succeeds.
-- [ ] Raw inputs: GTSM extracted copies (74 GB; the 94 zips stay), ESA WorldCover entirely (118 GB;
-  production uses Copernicus LC100, its only reader was the vertical datum check), England
-  `_tile_cache` (6 GB), production's 45 per-scenario boundaries files per tile (the rerun writes one
-  file per tile); papers, plans, .eml, .xlsx -> references/.
-- [ ] Boundary forcing: the harness rerun regenerates the product; its local working data
-  (`.cleanup_baseline/level_*`, phase*, caches) is deleted, only figures and summary tables move.
+## Final sweep
 
-**P7 docs** (text) [lint]
-- [ ] `CLAUDE.md:23,34` (deleted rerun_*_calibration.sh, site_env.sh), AUDIT.md, README links.
-- [ ] TODO.md: closed sections (local-input validation, reviewer critiques) and `sfincs_tiles/findings_*.md`
-  -> `docs/findings/<topic>.md`.
+Not yet checked systematically; report first, fix on approval.
+- [ ] Dead code at function level: public functions, constants and CLI flags with no caller across
+  scripts, `.smk` files, shell drivers and generated job text.
+- [ ] Config keys no code reads, and `.get(..., default)` reads that hide a missing setting.
+- [ ] Docs vs code: README.md, docs/hpc.md, docs/running.md, docs/methods_*.md (commands, file names,
+  defaults, numbers).
+- [ ] String literals: argparse help, print/log messages and generated sbatch text with stale names,
+  history or wrong defaults.
+- [ ] Duplication between `src/`, `sfincs_tiles/` (separate env: flag, do not merge across it) and scripts.
+- [ ] Error handling: broad `except Exception` hiding failures, retries around non-transient errors,
+  driver exit codes.
+- [ ] Shell drivers (`sfincs_tiles/*.sh`, harness preambles): quoting, `set -euo pipefail`, cluster paths.
+- [ ] Naming across scripts: CLI flags, output file patterns, `rp` / `return_period`, `slr` / `waterlevel_name`.
 
 ## Before and around the HPC rerun
 
-- [ ] `sfincs_tiles/` reads production's per-scenario `inputs/boundaries_RP100_SLR_0.gpkg` (`run_final_tile.sh:59`, `build_line_forcing.py:96`, `run_calibration_models.py:263`, `compute_tile_drivers.py:158`, `boundary_lines_geometry.py:26`, `plot_sfincs_tile_diagnostics.py:291`, `select_calibration_tiles.py:121,127`); production writes one `boundaries.gpkg` per tile with an `RP100_SLR_0` column (`src/boundaries.py:29`, `read_scenario_boundaries` :266). Adapt with P4, before the SFINCS sweep.
-- [ ] `snakemake_workflow/rules/simulation.smk:58` passes `raster_config`, which run_eikonal.py does not use; removing it changes the rule's params (a rerun trigger), so drop it before the rerun.
-- [ ] Sweep grid of the rerun: `calibration_roughness_SFINCS` ran 8 uniform rates (0.05-0.45 m/km) and 10 friction factors (0.1-0.8); `sfincs_tiles/calibration_paths.py:20-21` holds 0.05-1.0 in steps of 0.05 (40 eikonal solves per tile instead of 18). Full grid or a subset (`rerun --uniform-rates-m-per-km ... --friction-scale-factors ...`)?
-- [ ] choose_parameters (`hpc/plans/hydrax_rerun.yml:55-60`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km). The gate's "TODO.md, flood-model comparison steps 2 and 6" means this item.
+- [ ] Sweep grid of the rerun: the last sweep (`sfincs_comparison/_archive/before_cleanup`) ran 8 uniform rates (0.05-0.45 m/km) and 10 friction factors (0.1-0.8); `sfincs_tiles/calibration_paths.py:20-21` holds 0.05-1.0 in steps of 0.05 (40 eikonal solves per tile instead of 18). Full grid or a subset (`rerun --uniform-rates-m-per-km ... --friction-scale-factors ...`)?
+- [ ] choose_parameters (`hpc/plans/hydrax_rerun.yml:58`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
 - [ ] Local validation variants (`hpc/plans/local_validation.yml:29,45`): materialize with `--selection <variant_selection.json>` (`materialize_configs.py:50`) so each variant runs at its own calibrated parameter, not config.yml's.
-- [ ] Scotland and New Brunswick are scored from the production run (`validate_country.py --country GBR|CAN`); no step of `hpc/plans/hydrax_rerun.yml` does it after `production_run` (:77).
+- [ ] Scotland and New Brunswick are scored from the production run (`validate_country.py --country GBR|CAN`); no step of `hpc/plans/hydrax_rerun.yml` does it after `production_run` (:80).
 - [ ] `snakemake_workflow/config/england_local_input.yml:81` `exposure_table` has no SF Bay row (`exposure_validation_report.py --local-vs-global sf_bay ...`) although both SF Bay runs exist.
 - [ ] `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
 - [ ] All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8,192 px blocks over a VRT of ~300 chunks; runtime unmeasured (validation profile: 2 days).
 - [ ] After the rerun: count per tile the forcing points that `sfincs_tiles/build_line_forcing.py:42` (`MAX_MATCH_KM` 55) drops (tile 1082: 19 of 264; SFINCS fills those cells from the neighbouring points).
-- [ ] After the rerun: tile 891 seeds 19.10 m RP100 at the Cobequid Bay head (-63.8..-63.6 E, 45.3-45.4 N) and fed an eikonal-only patch at -64.46 E, 45.12 N over 6 km of land from an 8.87 m seed; check the station and node levels there (`sfincs_tiles/findings_coast_boundary.md`, stage 1; FES head rule under Boundary forcing).
+- [ ] After the rerun: tile 891 seeds 19.10 m RP100 at the Cobequid Bay head (-63.8..-63.6 E, 45.3-45.4 N) and fed an eikonal-only patch at -64.46 E, 45.12 N over 6 km of land from an 8.87 m seed; check the station and node levels there (`docs/findings/sfincs_coast_boundary.md`, stage 1; FES head rule under Boundary forcing).
 - [ ] PROJ: `proj_create_from_database: Open of .../envs/gfm/share/proj failed` after `unset PROJ_LIB PROJ_DATA GDAL_DATA` (SFINCS post job `cal_post_sweep_298174.err`; hydrax_rerun `production_preprocess`); find the script and whether a reprojection silently fell back.
 - [ ] Harness (`hpc/harness.py`): `retry_on_timeout` for steps whose jobs hit their wall-clock limit (resubmit once with the step's resume command), and `status` showing each step's progress from the matching `gfm_hpc.py progress` monitor.
 - [ ] Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
-- [ ] `<data_root>/sfincs_smoke_test/` is unused: add it to P6.
 
 ## Flood model and solver
 
 - [ ] Skip dry hops: once every tile of a hop is dry for a scenario, all higher hops are dry (seeds come only from lower hops); write them with `write_zero_waterdepth` (src/eikonal_runner.py:329) instead of solving, e.g. in `run_simulation_batch.py` (hops >= 2 in one job). England RP100 / SLR_0: hops 9-13 (66 tiles) dry (docs/findings/eikonal_solver.md).
 - [ ] Local multi-hop `snakemake simulate` can run a hop>=1 tile before its neighbours and fail (`run_eikonal` in `simulation.smk` declares no neighbour outputs); run wave by wave (`run_delta_floodmaps.py:43` `run_simulate_stage`) or declare the inputs.
-- [ ] IJsselmeer and Markermeer are ocean-coded and joined to the North Sea in the native mask (tile 1677, `sfincs_tiles/findings_coast_boundary.md:114`), so their shores get storm-tide seeds (~3.6 m RP100); find the leak (diagonal across the dams or a sluice gap) and check other dammed water (Haringvliet, Zeeland, Thames barrier) before the production run.
+- [ ] IJsselmeer and Markermeer are ocean-coded and joined to the North Sea in the native mask (tile 1677, `docs/findings/sfincs_coast_boundary.md:113`), so their shores get storm-tide seeds (~3.6 m RP100); find the leak (diagonal across the dams or a sluice gap) and check other dammed water (Haringvliet, Zeeland, Thames barrier) before the production run.
 - [ ] Lake/river sea connection between tiles of equal hop: a hop-0 tile's river whose sea connection lies in another hop-0 tile keeps the filled surface (`lake_river_surface._from_sea`, src/lake_river_surface.py:137); quantify on the grid before deciding (docs/findings/lake_river_surface.md).
 - [ ] Storm tide along statically inundated channels (`static_inundation`, src/flood_model.py:212): do channel cells keep the nearest coastline seed's level, or carry the storm tide attenuated at water friction? Bangkok 1194 SLR_1000: +139 km2 flooded land (docs/findings/lake_river_surface.md).
-- [ ] Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `.cleanup_baseline/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
+- [ ] Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `<data_root>/investigations/lake_river_surface/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
 - [ ] `_bank_filled` (src/lake_river_surface.py:111): open sea > 6 km from land is NaN in the interpolated field and scipy's minimum filter handles NaN inconsistently, so lake/river pixels within one window (16-32 px) of such sea (wide river mouths, tile 543) get a partly wrong minimum (598: 25 px off by 2-5 cm).
 - [ ] Two cell sizes for one surface: `_cell_size_m` (sfincs_tiles/build_elevation.py:43, 111320 cos(lat) / 110540 m per degree) vs `grid_spacing_m` (src/rasters.py:46, geodesic); the 500 m window can differ by 1 px. Minor.
 - [ ] Permanent inundation in the EAI: anchor the exceedance curve at p = 1 with the static-flood extent (`n_static_wet_cells`, src/flood_model.py:531; EAI src/exposure_analysis.py:35) and report it separately (docs/findings/review_critiques.md).
@@ -214,6 +134,7 @@ ruff; tests; Bangkok dry run] Closed studies and the OOM split deleted (p5a-dele
 - [ ] `boundary_test/sill_experiment.py:183` and `surge_tail_check.py:65` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); fig31 needs the rebuilt product's durations.
 - [ ] `boundary_test/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
 - [ ] `boundary_test/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `analysis/_figure_style.py`; `msl_sensitivity.py:28` imports them.
+- [ ] Study layout: the code to `studies/boundary_forcing/`, its defaults from `.cleanup_baseline/` to `<data_root>/investigations/boundary_forcing/` (`git grep -n cleanup_baseline boundary_test`); `boundary_test/input_analysis_data/` (22 CSV) and `docs/gauge_validation_*` (listed in `boundary_test/INPUT_ANALYSIS.md`; the plot script writes `figS4_cyclone_raise`, not `tc_raise`) move there too, and `docs/figure_scripts/*` default to `figures/input_forcing_qa`. Of its local working data in `.cleanup_baseline/` (~78 GB: `level_product`, `level_sources`, `storm_tide_product`, `fes20*_cache`, `ibtracs*`, `phase*`) only figures and summary tables move; the rest is deleted.
 
 ## Local-input validation
 
@@ -246,7 +167,7 @@ ruff; tests; Bangkok dry run] Closed studies and the OOM split deleted (p5a-dele
 - [ ] `docs/methods_02_flood_depth.md`: §4.1 (:262) seeds by IDW-squared of the 15 nearest stations, config has `knn: 5`, `idw_power: 3`; §4.5 (:417) says permanent open water is excluded, the code excludes only ocean (src/flood_model.py:560), lakes and rivers count.
 - [ ] `docs/methods_01_tile_processing_and_waterlevels.md`: §3 (:103) seeds hop>=1 tiles "along their shared edge" (the code uses the whole overlap); §4 lacks the coastline nodes and the 2020 baseline offset.
 - [ ] `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.
-- [ ] `generate_hpc_postprocess_job.py:131` and `run_bangkok_case_study.bat:67` pass `--rerun-triggers mtime`, overriding the profile's params and input triggers; `CLAUDE.md:50` describes only the profile.
+- [ ] `generate_hpc_postprocess_job.py:131` and `run_bangkok_case_study.bat:67` pass `--rerun-triggers mtime`, overriding the profile's params and input triggers; CLAUDE.md (Commands) describes only the profile.
 
 ## Figures
 
@@ -260,4 +181,4 @@ ruff; tests; Bangkok dry run] Closed studies and the OOM split deleted (p5a-dele
 ## Git history rewrite
 
 - [ ] History holds ~1.2 GB of untracked old files (209 MB packed): `sfincs_tiles/*.npy`, `batch_logs/`, `batch_logs_simulate_regions/`, `run_timings.csv`, `run_postprocess.log`, `preparation/logs/`, `adaptation_validation_output/`, `tests/*/output/`, `tests/*/plots/`.
-  With no unpushed work in any clone: `git filter-repo --invert-paths` with those paths on a fresh `git clone --mirror`, check `git count-objects -vH`, `git push --force --mirror`, re-clone (copy `config_local.yml`, `*_materialized.yml`, `.cleanup_baseline/`). Hashes cited in docs change (`.git/filter-repo/commit-map`; AUDIT.md's 89e130e, docs/findings' 7d9ba17).
+  With no unpushed work in any clone: `git filter-repo --invert-paths` with those paths on a fresh `git clone --mirror`, check `git count-objects -vH`, `git push --force --mirror`, re-clone (copy `config_local.yml`, `*_materialized.yml`, `.cleanup_baseline/`). Hashes cited in docs/findings change (`.git/filter-repo/commit-map`).

@@ -1,4 +1,4 @@
-"""SFINCS forced at the eikonal's coastline cells (variant C1 of findings_coast_boundary.md).
+"""SFINCS forced at the eikonal's coastline cells (variant C1 of docs/findings/sfincs_coast_boundary.md).
 
 Boundary cells (msk 2) are the coastline cells of the native mask coarsened to the SFINCS grid:
 ocean next to land or river in sea reaching the domain edge (subgrid_coast.subgrid_coastline_mask),

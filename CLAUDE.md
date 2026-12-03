@@ -12,17 +12,19 @@ adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
 - `preparation/run_preparation.py`: run first; builds tile grid + boundary inputs.
 - `Snakefile`: targets `preprocess`, `simulate`, `postprocess`, `all`.
   Rules in `snakemake_workflow/rules/`, rule scripts in `snakemake_workflow/scripts/`.
-- HPC/SLURM: `snakemake_workflow/scripts/generate_hpc_{preprocess,postprocess}_job.py`,
-  `generate_hpc_simulation_jobs.py` (see `docs/hpc.md`).
+- HPC/SLURM: `hpc/gfm_hpc.py` is the front door (config views, job generation, submission,
+  progress); it drives `snakemake_workflow/scripts/generate_hpc_*.py` (see `docs/hpc.md`).
+  `hpc/harness.py` runs the plans in `hpc/plans/` under one core budget: steps marked
+  `destructive` run only with `--allow-destructive`, a `gate:` step waits for `mark-done`.
 - `analysis/run_analysis.py`: exposure/adaptation figures (HPC exposure jobs also
   import `analysis/compute_exposure_analysis.py`).
 - `validation/run_validation.py`: eikonal vs national hazard maps (soft-scored HR/FAR/CSI).
   Scope is ONLY Scotland, Wales, England, New Brunswick and California/SF Bay (+ subregions);
   SF Bay and England FZ2/FZ3 run via standalone scripts in `validation/`. Do not add
   other countries back without asking.
-- `sfincs_tiles/generate_calibration_jobs.py stage1|stage2`, `rerun_*_calibration.sh`:
-  eikonal vs SFINCS friction calibration, HPC only (`run_final_tile.sh` is the
-  per-tile SLURM worker).
+- `sfincs_tiles/generate_calibration_jobs.py stage1|stage2` (via `hpc/gfm_hpc.py sfincs`):
+  eikonal vs SFINCS calibration, HPC only. `run_final_tile.sh` is the per-tile worker;
+  `tile_steps.py` stamps each step's inputs and settings, and a step reruns when they change.
 - `src/`: shared library, flat layout; scripts add it via `sys.path.insert`. Follow the
   sibling file's pattern; do not introduce packaging/relative imports.
 
@@ -30,9 +32,10 @@ adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
 - `snakemake_workflow/config/config.yml` is the single source of truth for every pipeline.
 - Machine-specific paths go in `config_local.yml` (gitignored, auto-loaded). Never put
   per-machine values in `config.yml`.
-- HPC site values: gitignored `config_hpc.yml` (copy `config_hpc.example.yml`) and
-  `sfincs_tiles/site_env.sh` (copy `site_env.example.sh`); the HPC generators and shell
-  drivers require them. Never put site values in `config.yml`.
+- HPC site values: gitignored `config_hpc.yml` (copy `config_hpc.example.yml`); the HPC
+  generators, harness plans and SFINCS jobs require it. Never put site values in `config.yml`.
+- Output locations derive from `paths.root` and `paths.run` (`{run_root}`, `{investigations_root}`,
+  `{variant}` placeholders); a scenario override sets its own `paths.run` and `tile_grid.path`.
 - `*_materialized.yml` are generated; never hand-edit them.
 
 ## Environments
@@ -46,19 +49,25 @@ adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
 - Dry run: never on the full DAG (it is split into parallel HPC jobs; a full local `-n all`
   does not finish). Use the subset config instead, via
   `GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialized.yml`
-  `snakemake -n all --cores 1` (~10 s). Baseline job count: see CLAUDE.local.md.
+  `snakemake -n all --forceall --cores 1` (~10 s). It needs the Bangkok subset
+  `processed_inputs/tiling/subsets/bangkok_chao_phraya.gpkg` on `<data_root>`
+  (`hpc/plans/case_studies_rerun.yml` builds it). Baseline job count: see CLAUDE.local.md.
 - `profiles/default/config.yaml` (auto-loaded) sets `rerun-triggers: [mtime, params, input, software-env]`:
   code/comment edits never re-run outputs. A real logic change needs its outputs removed or re-run explicitly.
-- Local run: `python run_eikonal_dag.py`  or  `snakemake all --cores 4 --resources mem_mb=8000`
-- Tests: `pytest -m "not needs_data"` in `gfm` (sfincs_* tests are skipped automatically);
-  `pytest tests/sfincs_* -m "not needs_data"` in `hydromt-sfincs-dev`.
+- Local run: `snakemake all --cores 4 --resources mem_mb=8000`
+- Tests: `pytest` in `gfm` runs the default suite (~1 min; `slow` and `needs_data` excluded,
+  sfincs_* skipped); `pytest -m slow`, `pytest -m needs_data` run those. A default-run test
+  over 30 s fails (`GFM_SLOW_TEST_S` overrides). In `hydromt-sfincs-dev`: `pytest tests/sfincs_*`.
 - Lint: `ruff check .` must stay clean.
 - Progress monitors (`check_*_progress.py`, `sfincs_tiles/check_calibration_progress.py`):
   the user runs these themselves, usually on the HPC. Give the command, don't run it.
 
 ## Data
-Inputs/outputs live under `<data_root>` (= `paths.root`; this machine's mounts: CLAUDE.local.md).
-Never write to, move, or delete anything under `<data_root>` or the model output directories.
+Inputs/outputs live under `<data_root>` (= `paths.root`; this machine's mounts: CLAUDE.local.md);
+layout in `docs/output_restructure_plan.md`. Never write to, move, or delete anything under
+`<data_root>` or the model output directories; moves and deletions there are harness plan steps
+the user runs. The repo holds code only: study data and figures live under `<data_root>`
+(`investigations/<topic>/`, `figures/`).
 
 ## Do not touch without asking
 - Output path patterns and wildcard constraints in `snakemake_workflow/rules/*.smk`:
@@ -68,12 +77,26 @@ Never write to, move, or delete anything under `<data_root>` or the model output
 - `sfincs_tiles/` while an HPC batch is running (ask whether one is).
 
 ## Conventions
-- The per-tile solve lives in `src/eikonal_runner.run_tile_scenario`; `run_eikonal.py`
-  (Snakemake) and `run_eikonal_cli.py` (HPC) are thin wrappers - change behaviour there, not in them.
+- The per-tile solve lives in `src/eikonal_runner`: `TileScenarioRunner` (one process per tile,
+  all its scenarios) and `run_tile_scenario` (one scenario); `run_eikonal.py` (Snakemake) and
+  `run_eikonal_cli.py` (HPC) are thin wrappers - change behaviour there, not in them.
 - Docstrings and comments follow the documentation standard below.
 - Stale code and one-off diagnostics are deleted (git history keeps them), not archived.
 - Open questions, deferred decisions and work still to tackle go to `TODO.md` by default,
-  not only into chat.
+  not only into chat. A closed study keeps its outcome and numbers in `docs/findings/<topic>.md`
+  (naming the last commit with its code) and its data in `<data_root>/investigations/<topic>/`.
+
+## Verification
+- Docs/comments only: ruff; token stream (minus comments and docstrings) and docstring-stripped
+  AST equal to `git show HEAD:<file>`.
+- Moves/splits: every moved definition AST-identical to HEAD and defined once.
+- Behaviour parity: old code in a `git worktree` and new code on the same inputs (synthetic, or
+  real tiles read from `<data_root>` with outputs to `.cleanup_baseline/`); compare raster hashes,
+  GeoPackage geometry/attribute hashes and CSV/DataFrame equality.
+- Config edits: `materialize_configs.py --out-dir <scratch>` before and after; compare parsed values.
+- Rules: Bangkok `--forceall` dry-run job count against the baseline (CLAUDE.local.md).
+- Harness plans: the tests load every plan and `bash -n` every step; run a plan's destructive
+  steps on a mock tree in scratch before the user runs it.
 
 ## Figures
 
@@ -126,9 +149,3 @@ Documentation is for future readers of the code, not a record of this session.
   explain a name, rename.
 - When unsure whether to document something: leave it out. Missing docs are
   cheap to add; noise is expensive to remove.
-
-## Cleanup state
-`AUDIT.md` describes the current repo state, the rules for changes, the verification
-toolkit and the areas still to sweep. Changes stay behaviour-preserving; real
-(result-changing) issues go to `TODO.md` instead of being made. Where reference and
-local test outputs live: see CLAUDE.local.md.

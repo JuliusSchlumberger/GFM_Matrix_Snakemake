@@ -45,18 +45,15 @@ sfincs_tiles/*.npy
 .ipynb_checkpoints
 snakemake_workflow/.snakemake/ 
 
-# Cleanup reference outputs (AUDIT.md section 8 baseline)
+# Local reference and test outputs
 .cleanup_baseline/
 
-# Generated / machine-specific config (cleanup Phase 1, AUDIT.md Q7/Q8).
-# *_materialized.yml: written
-# by snakemake_workflow/scripts/materialize_configs.py.
+# Written by snakemake_workflow/scripts/materialize_configs.py.
 snakemake_workflow/config/*_materialized.yml
 
-# Run logs and regenerable outputs (cleanup Phase 1, AUDIT.md Q9)
+# Run logs and regenerable outputs
 *.log
 batch_logs/
 batch_logs_simulate/
 preparation/logs/
-adaptation_validation_output/
 run_timings.csv

@@ -16,7 +16,8 @@ Terms:
 
 ## Stage 0: from the result files only
 
-`exposure_depth.py stage0`; tables and figures in `.cleanup_baseline/exposure_depth/stage0/`.
+`exposure_depth.py stage0` (removed; in git at 75ab7af); tables and figures in
+`<data_root>/investigations/exposure_depth/stage0/`.
 Depths are stored as a 0.1 m joint histogram, so a cell pair's difference is known only to within a
 bin. The estimate assumes depths uniform within their bins (checked against Monte Carlo); the
 brackets are the bounds the binning allows. Exact values come from stage 1.
@@ -63,7 +64,7 @@ Dropped for the next stage: nothing. Not answerable from the result files: the 1
 ## Stage 1: population-weighted agreement, one raster pass (friction factor 12)
 
 `exposure_depth_pass.py select | stage1`, `exposure_depth.py report`; outputs in
-`.cleanup_baseline/exposure_depth/stage1/`. Subset: 92 tiles with SFINCS flooding, 25 per tile
+`<data_root>/investigations/exposure_depth/stage1/`. Subset: 92 tiles with SFINCS flooding, 25 per tile
 density class (people per km2 of tile land), all 14 tiles above 1000/km2, plus two SF Bay
 tiles (728, 817) and one Bay of Fundy tile (891); no calibration tile covers the Severn. Population per subgrid pixel = WorldPop count x pixel
 area / cell area (a full cell sums to its count within 1 %, test). Density classes below are those
@@ -150,7 +151,7 @@ differences included, under half of CoSMoS's flooded area is within 50 cm.
 ### Stage 1b: the full 1000-tile pass
 
 `exposure_depth_pass.py stage1 --all-tiles`, `exposure_depth.py report|cdf --all-tiles`; outputs in
-`.cleanup_baseline/exposure_depth/stage1/full/`. 997 of 1000 tiles; three fail in the pass (1359:
+`<data_root>/investigations/exposure_depth/stage1/full/`. 997 of 1000 tiles; three fail in the pass (1359:
 window outside the subgrid; 2059, 3164: subgrid stored south-up, which the nesting check rejects).
 
 | cell density | CSI area | CSI population | HR population | FAR population | exposure bias population |
@@ -181,7 +182,7 @@ Depth, exact, both-wet (area / population): within 10 cm 0.31 / 0.27, 20 cm 0.51
 `validate_country.py` gained soft counts at the exposure threshold (0.10 m) and population-weighted
 (WorldPop people per model pixel, `exposure_grid.population_per_pixel`); it was rerun on the
 production merged chunks the saved scores used (`merged_results`), output local
-(`.cleanup_baseline/exposure_depth/stage3/`). `exposure_validation_report.py`: table T3, X8, X9.
+(`<data_root>/investigations/exposure_depth/stage3/`). `exposure_validation_report.py`: table T3, X8, X9.
 Replication of the saved area counts: exact for New Brunswick, Scotland and Wales (Severn hits
 +1.7 %); England does NOT reproduce (FZ3 hits +130 %, misses +270 %): the England flood-zone
 files were rewritten some hours after the saved scores, so the saved run likely used an earlier

@@ -214,10 +214,8 @@ Scotland's local case would swap only the boundary (EA design levels bridged ODN
 global DEM. The Firth of Forth region (`select_country_tiles.py --benchmark-key --region`: 4
 production tiles, all hop 0) has no EA station inside the estuary: the nearest is ~55 km from its
 centre, and the ~91 nearest lie on the open coast outside the firth's mouth. With global levels the
-local case has nothing local left; New Brunswick is the same. `scotland_local_input.yml` and its
-station caches under `{root}/scotland_local_input/` rest on the EA-levels approach.
-`processed_inputs/mask/calibration/{gbr_wales_scotland,new_brunswick}_tiles.gpkg` predate the
-reshaped Wales regions (44 vs 56 tiles on a rebuild) and have no consumer.
+local case has nothing local left; New Brunswick is the same. `scotland_local_input.yml` rests on
+the EA-levels approach.
 
 ## Input data
 
@@ -233,7 +231,6 @@ reshaped Wales regions (44 vs 56 tiles on a rebuild) and have no consumer.
   nodata cannot mark the sea on its own (it also marks unsurveyed inland water), so the global mask
   classifies edge-touching nodata.
 - HydroMT's `get_rasterdataset(bbox=...)` reads `bbox` as EPSG:4326; projected DEM bounds go through
-  `rasters.dem_bounds_4326` (src/rasters.py:178). `sfincs_tiles/regenerate_dem_mask.py:49` passes
-  native bounds, inert there (DeltaDTM only).
+  `rasters.dem_bounds_4326` (src/rasters.py:180).
 - `src/step_runner.py`'s banner fails under Windows' cp1252 console when piped; run with
   `PYTHONUTF8=1 PYTHONIOENCODING=utf-8`.

@@ -69,12 +69,12 @@ Alternatives on the same deltas:
 
 ## Carve and monotone fit on real tiles
 
-- Carve on the 8 channel-test tiles (`.cleanup_baseline/channel_test_carved_preview`): lake/river
+- Carve on the 8 channel-test tiles (`<data_root>/investigations/lake_river_surface/channel_test_carved_preview`): lake/river
   pixels lowered p50 0.4-2.2 m, p90 1.3-4.4 m. In large connected networks the lowest value upstream
   is near MSL, so the lake/river pixels at MSL go from 12k to 506k (1855), 195k to 611k (1054) and
   550k to 1.8M (159); barring floor or near-MSL pixels as sources still lowers 1855 by a median
   2.1-2.2 m. There the carve is close to a dry-start flat-MSL surface.
-- Carve on 8 further calibration tiles of different type (`.cleanup_baseline/carve_real_tiles`:
+- Carve on 8 further calibration tiles of different type (`<data_root>/investigations/lake_river_surface/carve_real_tiles`:
   Sundarbans 723, Amazon mouth 543, Mekong 887, Rhine-Meuse 1266, Bohai coast 738, Lena delta 950,
   Lagoa dos Patos 598, a lake-rich tile east of St Petersburg 1276): the median carved surface of
   sea-connected water sits at the local MSL on every tile; 34-95 % of the pixels more than 0.5 m
@@ -83,7 +83,7 @@ Alternatives on the same deltas:
   7.9 m) to reach these pixels through the channels, and 35-100 % of them sit behind a sill. On 1276
   the carve puts a lake 6.6 m above MSL at MSL (lowering p50 4.4 m, max 11.6 m).
 - Least-squares monotone fit on the same 8 further tiles (tree isotonic regression on the in-channel shortest-path tree, equal
-  pixel weights, the same mouth anchor; exact against sklearn and a QP; `.cleanup_baseline/ls_real_tiles`):
+  pixel weights, the same mouth anchor; exact against sklearn and a QP; `<data_root>/investigations/lake_river_surface/ls_real_tiles`):
   no sills, and no pixel more than 0.5 m above MSL is pulled to MSL on any tile. The sea level needed
   to reach the network is p50 0.38-0.98 m above MSL (bank-derived 0.87-1.45 m, carve 0.00 m). It
   lowers p50 0.14-0.24 m (max 2.5-14 m where sills are cut) and raises the pixels behind sills (p90
@@ -91,7 +91,7 @@ Alternatives on the same deltas:
 
 ## Effect in production
 
-Bangkok tile 1194, RP100 SLR_0 (`.cleanup_baseline/lake_river_surface_production`): `msl` reproduces
+Bangkok tile 1194, RP100 SLR_0 (`<data_root>/investigations/lake_river_surface/lake_river_surface_production`): `msl` reproduces
 the flat local-MSL surface bit for bit; `monotone` floods 1,671.6 instead of 1,682.9 km2 of land
 (-0.7 %), the newly dry land lies within 0.3 / 0.7 km (p50 / p90) of water, and no cell is newly
 wet; `filled` would remove 35.7 km2. `lake_river_surface.tif` has two bands (ground; distance from
@@ -106,13 +106,13 @@ starts a channel that crosses in from a neighbour's sea-connected water on that 
 beyond the 200 px (~6 km) bank interpolation flat at the lowest interpolated value on their rim. A
 fallback to the local MSL leaves a lake wider than ~12 km as an MSL pit inside a ring at shore level
 (1276: 11.9M lake px between MSL and p50 3.2 m above it; 598 Lagoa dos Patos: 1.5M px, 0.5 m). Mask
-scan (`.cleanup_baseline/wide_lakes/unreached_water_scan.csv`, 10x decimated, within 1-20 % of exact
+scan (`<data_root>/investigations/lake_river_surface/wide_lakes/unreached_water_scan.csv`, 10x decimated, within 1-20 % of exact
 counts): 89 of the 1,500 calibration tiles have such water, 26 with >= 100k px: 1276 487 6 598 1273
 990 405 63 562 790 193 520 4 624 130 543 2041 1161 7 8 1017 234 556 388 921 323.
 
 ## Evidence for the open channel questions (TODO.md)
 
-- Sea connection between tiles of equal hop: in Bangkok (`.cleanup_baseline/hop_static`) the hop-1
+- Sea connection between tiles of equal hop: in Bangkok (`<data_root>/investigations/lake_river_surface/hop_static`) the hop-1
   tiles 3930 / 3933 / 3943 root 33k / 140k / 17k of their 506k / 814k / 849k lake/river px in a
   lower-hop neighbour. The rest is the water mask's fragmentation: 4.8k-10.9k separate pieces per
   tile, only 65k / 219k / 100k px in pieces touching the tile edge (3943's largest piece, 410k px,

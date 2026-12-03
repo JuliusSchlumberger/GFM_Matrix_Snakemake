@@ -2,7 +2,7 @@
 
 The calibration itself (tile selection, SFINCS setup, scoring) is described in
 docs/methods_04a_SFINCSvalidation.md; the coast boundary and exposure-depth studies are in
-`sfincs_tiles/findings_coast_boundary.md` and `sfincs_tiles/findings_exposure_depth.md`.
+sfincs_coast_boundary.md and exposure_depth.md.
 
 ## Window test: simulated window around the peak
 
@@ -14,7 +14,7 @@ control -34.5..35.5 (the calibration's own), late_end -34.5..72, early_start -72
 -72..72, and every flood-model run was scored against each. On 10 tiles the full window floods
 20 % more area in SFINCS, and the optimum uniform rate is 0.1 instead of 0.125 m/km. Scripts:
 `sfincs_tiles/run_window_test_tile.sh`, `generate_window_test_jobs.py`, `compare_window_test.py`
-(removed; in git at 7d9ba17). Outputs: `<data_root>/calibration_window_test`
+(removed; in git at 7d9ba17). Outputs: `<data_root>/investigations/sfincs_window_test`
 (`window_test_tiles.csv`, `window_test_runs.csv`, `window_test_pooled.csv`).
 
 ## Welsh calibration tiles (Severn Estuary, Menai Strait)
@@ -22,7 +22,7 @@ control -34.5..35.5 (the calibration's own), late_end -34.5..72, early_start -72
 The SFINCS calibration tiles under the Severn Estuary (1852, 1853, 1854; 1866 is not a calibration
 tile) and the Menai Strait (1865) were read to see whether the land-cover factor 0.35 suits the
 Welsh coast. They run on DeltaDTM, not on the local lidar, so they say nothing about the local-input
-DEM question (local_input_validation.md). Basis: `calibration_roughness_SFINCS/variant_runs_per_tile.csv`
+DEM question (local_input_validation.md). Basis: `sfincs_comparison/_archive/before_cleanup/variant_runs_per_tile.csv`
 from the 70 h window and the sweeps solver. The rows of 1852 and 1854 cannot be reproduced from
 disk; for 1853 and 1865 the fast-marching solver gives values within ~0.01.
 

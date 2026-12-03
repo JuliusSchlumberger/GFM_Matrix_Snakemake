@@ -9,7 +9,7 @@
 # A failure appends to outputs/calibration_run.failed (cleared on success) and exits 0 so the job's
 # tile loop continues. calibration_run.done skips the tile; calibration_run.step holds the running step.
 # SFINCS_BOUNDARY_MODE coast (default): forced SFINCS_COAST_OFFSET_CELLS (default 3) cells seaward of
-# the eikonal's coastline with its seed levels (findings_coast_boundary.md); line: along the station
+# the eikonal's coastline with its seed levels (docs/findings/sfincs_coast_boundary.md); line: along the station
 # boundary line.
 # Site values come from the exports of the stage-2 job header (generate_calibration_jobs.py).
 # Usage: BASE_DIR_NAME=sfincs_comparison [SFINCS_THREADS=4] bash run_final_tile.sh <tile_id>

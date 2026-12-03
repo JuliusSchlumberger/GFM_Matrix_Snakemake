@@ -60,7 +60,7 @@ steps:
     gate: >-
       set simulation.flooding in config.yml to the best flood-model variant
       (sfincs_comparison/_analysis/variant_selection.json); commit, push and git pull here
-      (TODO.md, flood-model comparison steps 2 and 6).
+      (TODO.md, choose_parameters).
 
   - id: rematerialize
     after: [choose_parameters]

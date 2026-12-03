@@ -3,7 +3,7 @@
 **Outcome:** the SFINCS calibration uses the coast boundary with an offset of 3 cells (variant R3,
 "Seaward ring" below): run_final_tile.sh's default. C1 itself, on the coastline cells, overshoots and
 is not used. R3 is compared with the station line on tile 3758 only. The setup is described in
-[methods_04a](../docs/methods_04a_SFINCSvalidation.md#sfincs-boundary-the-coast-boundary).
+[methods_04a](../methods_04a_SFINCSvalidation.md#sfincs-boundary-the-coast-boundary).
 
 Plan: `<data_root>/inputs/coast_forcing_test_plan.md`. One section per stage; a stage starts only
 after the previous section exists.
@@ -99,7 +99,7 @@ Measure (instability concern): per pair of adjacent boundary cells, the largest 
 Stations are matched within the cell's ocean body on the tile grid, a station joining the body of
 its nearest cell, as the seeds. (Matching on the global 30 m mask instead split Cobequid Bay at a
 causeway the coarse grid does not resolve, giving 5 m jumps and 197 unconnected cells.)
-Outputs: `.cleanup_baseline/coast_boundary/stage0b_coast_hg/`.
+Outputs: `<data_root>/investigations/sfincs_coast_boundary/stage0b_coast_hg/`.
 
 | tile | boundary cells | adjacent pairs with a station switch | seeds alone: max | nearest: max / pairs > 25 cm | blend: max / pairs > 25 cm |
 |---|---|---|---|---|---|
