@@ -48,7 +48,7 @@ def prepare_exposure_grid_chunk(
     pop_profile = {
         "driver": "GTiff", "crs": pop_da.raster.crs, "transform": pop_da.raster.transform,
         "width": pop_da.raster.width, "height": pop_da.raster.height,
-        "count": 1, "dtype": pop_da.dtype, "nodata": pop_da.raster.nodata,
+        "count": 1, "dtype": pop_da.dtype, "nodata": pop_da.raster.nodata, "compress": "zstd",
     }
     _atomic_raster_write(population_output_path, pop_profile, lambda dst: dst.write(pop_da.values, indexes=1))
 

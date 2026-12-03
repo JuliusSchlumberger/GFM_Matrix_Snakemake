@@ -21,15 +21,17 @@ from shapely.geometry import Point, box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import eikonal_runner  # noqa: E402
+from boundaries import BOUNDARIES_FILENAME, STATION_INDEX, save_tile_boundaries  # noqa: E402
 from eikonal_runner import (  # noqa: E402
     NO_STATIONS_REASON,
     NO_UPSTREAM_FLOODING_REASON,
     TileOutOfMemoryError,
+    TileScenarioRunner,
     compute_tile_lake_river_surface,
     mark_tile_oom,
     run_tile_scenario,
 )
-from rasters import encode_dem_cm, encode_friction_int16, encode_waterlevel_cm, save_lake_river_surface  # noqa: E402
+from rasters import encode_dem_cm, encode_friction_int16, save_lake_river_surface  # noqa: E402
 
 D, M, N = 0.0003, 10, 12
 SCN, SLR = "RP100_SLR_0", "SLR_0"
@@ -52,6 +54,15 @@ def _write_surface(d: Path) -> None:
                             {"driver": "GTiff", "compression": "zstd", "predictor": 3}, settings)
 
 
+def _write_boundaries(d: Path, lonlat: list[tuple[float, float]], levels: dict[str, list[float]]) -> None:
+    # A tile's boundaries.gpkg: one level column (m) per scenario name.
+    save_tile_boundaries(gpd.GeoDataFrame(
+        {STATION_INDEX: np.arange(len(lonlat), dtype=np.int32),
+         **{scenario: np.asarray(v, dtype=float) for scenario, v in levels.items()}},
+        geometry=gpd.GeoSeries([Point(x, y) for x, y in lonlat], crs="EPSG:4326"), crs="EPSG:4326",
+    ), d / BOUNDARIES_FILENAME)
+
+
 def _write_tile(root: Path, tid: int, x0: float, dem_m, mask, stations) -> box:
     d = root / "inputs" / str(tid) / "inputs"
     d.mkdir(parents=True, exist_ok=True)
@@ -62,9 +73,7 @@ def _write_tile(root: Path, tid: int, x0: float, dem_m, mask, stations) -> box:
                            transform=tr, crs="EPSG:4326") as dst:
             dst.write(np.asarray(arr).astype(np.int16), 1)
     _write_surface(d)
-    gpd.GeoDataFrame({SLR: encode_waterlevel_cm(np.array([s[2] for s in stations], dtype=float))},
-                     geometry=[Point(s[0], s[1]) for s in stations], crs="EPSG:4326",
-                     ).to_file(d / f"boundaries_{SCN}.gpkg", driver="GPKG")
+    _write_boundaries(d, [(s[0], s[1]) for s in stations], {SCN: [s[2] for s in stations]})
     return box(x0, 50.0 - M * D, x0 + N * D, 50.0)
 
 
@@ -84,10 +93,8 @@ def _setup(root: Path) -> None:
                      crs="EPSG:4326").to_file(root / "tile_grid.gpkg", driver="GPKG")
 
 
-def _run(root: Path, tid: int, **kw) -> tuple[dict, np.ndarray]:
+def _runner_kwargs(root: Path, tid: int, model_outputs: str = "mo", **kw) -> dict:
     d = root / "inputs" / str(tid) / "inputs"
-    out = root / "mo" / str(tid) / "results" / f"waterdepth_{SCN}.tif"
-    out.parent.mkdir(parents=True, exist_ok=True)
     mdt_path = root / "mdt_stations.nc"
     if not mdt_path.exists():  # local MSL at the DEM datum zero, as these synthetic tiles assume
         xr.Dataset({"MDT": ("stations", [0.0]), "SLR_baseline_offset": ("stations", [0.0])},
@@ -95,14 +102,23 @@ def _run(root: Path, tid: int, **kw) -> tuple[dict, np.ndarray]:
                            "station_y_coordinate": ("stations", [0.0])}).to_netcdf(mdt_path)
     kw.setdefault("static_level_inputs", {"mdt_path": str(mdt_path), "convert_mdt": False})
     kw.setdefault("flooding_config", FLOODING)
-    res = run_tile_scenario(
-        str(tid), "RP100", SLR,
+    return dict(
         dem_path=str(d / "dem.tif"), mask_path=str(d / "mask.tif"), friction_path=str(d / "friction.tif"),
-        lake_river_surface_path=str(d / "lake_river_surface.tif"),
-        boundaries_path=str(d / f"boundaries_{SCN}.gpkg"), output_path=str(out),
-        model_outputs=str(root / "mo"), preprocessing_inputs_dir=str(root / "inputs"),
+        lake_river_surface_path=str(d / "lake_river_surface.tif"), boundaries_path=str(d / BOUNDARIES_FILENAME),
+        model_outputs=str(root / model_outputs), preprocessing_inputs_dir=str(root / "inputs"),
         tile_grid_path=str(root / "tile_grid.gpkg"), ocean_code=1, river_code=3, **kw,
     )
+
+
+def _output(root: Path, tid: int, scenario: str = SCN, model_outputs: str = "mo") -> Path:
+    out = root / model_outputs / str(tid) / "results" / f"waterdepth_{scenario}.tif"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _run(root: Path, tid: int, **kw) -> tuple[dict, np.ndarray]:
+    out = _output(root, tid)
+    res = run_tile_scenario(str(tid), "RP100", SLR, output_path=str(out), **_runner_kwargs(root, tid, **kw))
     with rasterio.open(out) as src:
         return res, src.read(1)
 
@@ -254,11 +270,40 @@ def test_projected_tile_is_seeded_at_the_nearest_station_level(tmp_path) -> None
             dst.write(np.asarray(arr).astype(np.int16), 1)
     _write_surface(d)
     lon, lat = warp_transform("EPSG:26910", "EPSG:4326", [560010.0, 630000.0], [4149950.0, 4210000.0])
-    gpd.GeoDataFrame({SLR: encode_waterlevel_cm(np.array([2.5, 9.0]))},
-                     geometry=gpd.points_from_xy(lon, lat), crs="EPSG:4326").to_file(
-                         d / f"boundaries_{SCN}.gpkg", driver="GPKG")
+    _write_boundaries(d, list(zip(lon, lat)), {SCN: [2.5, 9.0]})
     gpd.GeoDataFrame({"tile_id": [1], "hop_distance": [0]}, geometry=[box(560000.0, 4149900.0, 560120.0, 4150000.0)],
                      crs="EPSG:26910").to_file(tmp_path / "tile_grid.gpkg", driver="GPKG")
     _, depth = _run(tmp_path, 1)
     level_cm = np.where(depth > 0, depth, 0)[:, 3:].max() + int(round(dem[0, 3] * 100))
     assert abs(level_cm / 100.0 - 2.5) < 0.1, level_cm
+
+
+def test_one_runner_writes_what_separate_runs_write(tmp_path) -> None:
+    _setup(tmp_path)
+    d = tmp_path / "inputs" / "1" / "inputs"
+    scenarios = {"RP100_SLR_0": [2.5], "RP100_SLR_500": [3.0], "RP10_SLR_0": [1.8]}
+    _write_boundaries(d, [(10.0002, 49.9985)], scenarios)
+    with TileScenarioRunner("1", **_runner_kwargs(tmp_path, 1, model_outputs="shared")) as runner:
+        for scenario in scenarios:
+            rp, slr = scenario.split("_", 1)
+            runner.run(rp, slr, str(_output(tmp_path, 1, scenario, "shared")))
+    for scenario in scenarios:
+        rp, slr = scenario.split("_", 1)
+        out = _output(tmp_path, 1, scenario, "alone")
+        run_tile_scenario("1", rp, slr, output_path=str(out), **_runner_kwargs(tmp_path, 1, model_outputs="alone"))
+        with rasterio.open(out) as alone, rasterio.open(_output(tmp_path, 1, scenario, "shared")) as shared:
+            assert np.array_equal(alone.read(), shared.read()) and alone.profile == shared.profile, scenario
+
+
+def test_hop1_output_older_than_its_neighbours_output_is_not_current(tmp_path) -> None:
+    _setup(tmp_path)
+    _run(tmp_path, 1)
+    _run(tmp_path, 3)
+    out1, out3 = _output(tmp_path, 1), _output(tmp_path, 3)
+    with TileScenarioRunner("3", **_runner_kwargs(tmp_path, 3)) as runner:
+        assert runner.output_current(out3, "RP100", SLR)
+        newer = out3.stat().st_mtime + 10.0
+        os.utime(out1, (newer, newer))
+        assert not runner.output_current(out3, "RP100", SLR)
+    with TileScenarioRunner("1", **_runner_kwargs(tmp_path, 1)) as runner:
+        assert runner.output_current(out1, "RP100", SLR)  # hop 0: no seeds to be older than

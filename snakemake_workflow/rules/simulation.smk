@@ -32,9 +32,9 @@ rule run_eikonal:
     waterdepth is written ("definitely dry") and logged to
     `model_outputs/skipped_tiles/{tile_id}_{return_period}_{waterlevel_name}.txt`.
 
-    On `MemoryError` the tile is marked in `model_outputs/oom_tiles/{tile_id}.txt`
-    and an all-`EIKONAL_NODATA` placeholder ("not computed") is written, which
-    `merge_results` ignores; other scenarios of that tile then skip the solve.
+    On `MemoryError` the tile is marked in `model_outputs/oom_tiles/{tile_id}.txt` and the
+    job fails without output; the tile's other scenarios then fail at once until the
+    marker is removed (give the jobs more memory first).
     """
     input:
         dem=rules.extract_dem.output.dem,

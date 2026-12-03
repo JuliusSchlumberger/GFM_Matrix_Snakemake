@@ -27,6 +27,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from boundaries import BOUNDARIES_FILENAME  # noqa: E402
 from config_utils import (  # noqa: E402
     atomic_write, dem_source_by_tile, dem_source_meta, get_data_catalog, load_config, load_hpc_config,
     merged_waterlevel_names, retry_transient_io,
@@ -42,14 +43,9 @@ SUBMIT_NAMES = {"fuse": "submit_fused_batches.sh", "preprocess_only": "submit_pr
                 "dispatch": "submit_preprocess_and_dispatch.sh"}
 
 
-def _target_paths(tile_dir: str, return_periods: list[str], waterlevel_names: list[str],
-                  with_surface: bool = True) -> list[str]:
+def _target_paths(tile_dir: str, with_surface: bool = True) -> list[str]:
     names = ("dem.tif", "mask.tif", "friction.tif") + (("lake_river_surface.tif",) if with_surface else ())
-    paths = [f"{tile_dir}/inputs/{name}" for name in names]
-    for rp in return_periods:
-        for slr in waterlevel_names:
-            paths.append(f"{tile_dir}/inputs/boundaries_{rp}_{slr}.gpkg")
-    return paths
+    return [f"{tile_dir}/inputs/{name}" for name in (*names, BOUNDARIES_FILENAME)]
 
 
 def _needs_goco06s_absolute_raster(config: dict) -> bool:
@@ -178,7 +174,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         name = f"preprocess_batch_{batch_id}"
         targets = [
             p for tile_id in batch_tiles
-            for p in _target_paths(f"{linux_preprocessing_inputs_dir}/{tile_id}", return_periods, waterlevel_names,
+            for p in _target_paths(f"{linux_preprocessing_inputs_dir}/{tile_id}",
                                    with_surface=hop[tile_id] == 0 or len(batches) == 1)
         ]
         body = snakemake_body(name, f"Preprocessing batch {batch_id}: {len(batch_tiles)} tiles", targets)

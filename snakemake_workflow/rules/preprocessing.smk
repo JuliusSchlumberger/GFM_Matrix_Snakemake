@@ -206,19 +206,24 @@ if not _bc["stations_cache_prebuilt"]:
         "../scripts/cache_waterlevel_stations.py"
 
 
+# Every (return period, SLR scenario) of the run, in one order for the caches and their names.
+_SCENARIOS = [(rp, slr) for rp in RETURN_PERIODS for slr in WATERLEVEL_NAMES]
+
+
 rule extract_boundaries:
-    """Extract water level boundary points for a single tile, return period and SLR scenario."""
+    """Extract a tile's water level boundary points of every return period and SLR scenario.
+
+    One file per tile (boundaries.BOUNDARIES_FILENAME), one level column per scenario.
+    """
     input:
         tile_geometry=rules.extract_tile_geometry.output.tile_geometry,
-        stations_cache=_stations_cache,
+        stations_caches=[_stations_cache.format(return_period=rp, waterlevel_name=slr) for rp, slr in _SCENARIOS],
     output:
-        boundaries=os.path.join(
-            _preprocessing_inputs_dir, "{tile_id}", "inputs",
-            "boundaries_{return_period}_{waterlevel_name}.gpkg",
-        ),
+        boundaries=os.path.join(_preprocessing_inputs_dir, "{tile_id}", "inputs", BOUNDARIES_FILENAME),
     params:
         bc_cfg={k: _bc[k] for k in ("station_search_buffer_deg", "station_search_min_size_deg",
                                     "connectivity_resolution_m", "connectivity_water_fraction_threshold")},
         mask_dir=_deltadtm_mask_dir,
+        scenarios=_SCENARIOS,
     script:
         "../scripts/extract_boundaries.py"

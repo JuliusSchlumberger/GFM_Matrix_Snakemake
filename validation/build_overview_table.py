@@ -29,8 +29,6 @@ from compare_against_published import (  # noqa: E402
     sf_bay_results_path,
 )
 
-OUT_DIR = Path(__file__).resolve().parent
-
 # (label, (source, region), ranged). ranged=True: the benchmark's native
 # ~200yr RP is bracketed by RP100/RP250, so one row per RP. New Brunswick has no RP250
 # run. England comes from its rescore files: metrics_GBR_{RP}_{SLR}.csv "england" rows are stale.
@@ -127,7 +125,7 @@ def build_sf_bay_depth_table(sf_bay_csv: Path) -> pd.DataFrame:
 
 
 def main(config_path: str | Path | None = None) -> None:
-    """Print both overview tables and write them as CSV next to this script."""
+    """Print both overview tables and write them as CSV into `validation.output_dir`."""
     cfg = load_config(config_path or _REPO_ROOT / "snakemake_workflow" / "config" / "config.yml")
     validation_dir = Path(cfg["validation"]["output_dir"])
     slr = cfg["validation"]["waterlevel_name"]
@@ -151,14 +149,14 @@ def main(config_path: str | Path | None = None) -> None:
         print("\nNotes:")
         for _, r in notes.iterrows():
             print(f"  - {r['Region']}: {r['Note']}")
-    extent_out = OUT_DIR / "overview_extent_metrics.csv"
+    extent_out = validation_dir / "overview_extent_metrics.csv"
     extent_df.to_csv(extent_out, index=False)
     print(f"\nwrote {extent_out}")
 
     sf_bay_df = build_sf_bay_depth_table(sf_bay_csv)
     print("\n=== San Francisco Bay depth accuracy (RMSE/MAE, m) ===")
     print(sf_bay_df.round(3).to_string(index=False))
-    sf_bay_out = OUT_DIR / "overview_sf_bay_depth.csv"
+    sf_bay_out = validation_dir / "overview_sf_bay_depth.csv"
     sf_bay_df.to_csv(sf_bay_out, index=False)
     print(f"\nwrote {sf_bay_out}")
 

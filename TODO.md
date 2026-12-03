@@ -12,13 +12,14 @@ The proof of each phase is in brackets. All Python code stays in the repo; data,
 study outputs live on `<data_root>`.
 
 **P0 retry sleep** (maintain) [unit tests of the four cases; 3 real tiles into scratch bit-identical,
-no `[retry` lines; ruff, pytest]
-- [ ] `path_ready`: on "not found" stat the nearest existing parent; parent answers -> missing at once
+no `[retry` lines; ruff, pytest] Done (7d9ba17): 4/4 real-tile rasters bit-identical, 15 s less per
+scenario, default tests 7:40 -> 1:47.
+- [x] `path_ready`: on "not found" stat the nearest existing parent; parent answers -> missing at once
   (one re-stat first); share unreachable -> back off up to ~5 min, then raise; other OSErrors retried
-  as now. Twins: `sfincs_tiles/retry_io.py:13`, `src/tiles.py:16-32`. `src/config_utils.py:81`
-- [ ] `missing_paths`: one directory listing per folder instead of a stat per path. `src/hpc_common.py:136`
-- [ ] Import hydromt only where a catalog is built. `src/config_utils.py:10`, `src/rasters.py:11`
-- [ ] conftest fixture setting every retry delay to 0 in tests.
+  as now. `src/config_utils.py:81`
+- [x] `missing_paths`: one directory listing per folder instead of a stat per path. `src/hpc_common.py:136`
+- [x] Import hydromt only where a catalog is built. `src/config_utils.py:10`, `src/rasters.py:11`
+- [x] conftest fixture setting every retry delay to 0 in tests.
 
 **P1 tests** (maintain) [same pass count; default run ~1 min]
 - [ ] Markers `study` and `slow`; default `-m "not slow and not study and not needs_data"`; fail any
@@ -33,22 +34,25 @@ no `[retry` lines; ruff, pytest]
 **P2 production speed and formats** (maintain; int16 chunks and one boundaries file per tile: develop,
 values identical) [4 tiles x 45 scenarios bit-identical; 2 chunks: int16 decodes exactly to the
 old float32; new boundaries file equals the 45 old ones; new Bangkok dry-run baseline]
-- [ ] One process per tile for all its scenarios, shared setup read-only, largest tiles first,
-  concurrency capped by `estimate_eikonal_mem_mb`. `run_simulation_batch.py:47`, `src/eikonal_runner.py:111`
-- [ ] Boundaries: one job and one file per tile, one value column per scenario; the literal
-  `boundaries_RP100_SLR_0.gpkg` (7 files) behind one helper. `preprocessing.smk:209` (protected; approved)
-- [ ] Remove the OOM tile split (`run_eikonal_dag.py`, `src/tile_split.py`, config `tile_split`); an OOM
-  keeps its marker (`oom_tiles/<tid>.txt`), is retried alone once, then fails the batch (exit 1) and
-  check-run. `run_simulation_batch.py:113-139`, `hpc/gfm_hpc.py:292`
-- [ ] Hop >= 2 in one job, hop by hop with a barrier; `--resume` also redoes a higher-hop output older
-  than one of its lower-hop neighbours'. `generate_hpc_simulation_jobs.py:69`
-- [ ] Batches packed by estimated cost (`lpt_pack`), not tile count. `src/hpc_common.py:121`
-- [ ] Merge: maximum on int16, one process per chunk for all 45 scenarios, int16 cm output (approved),
-  provenance only on request, flood fraction in the same pass; one decode helper for every chunk
-  reader. `src/merge.py:237,389`, `compute_flood_fraction_chunk.py:41`, `postprocessing.smk`
-- [ ] Exposure grids written zstd-compressed (lossless; now uncompressed). `postprocessing.smk` prepare_exposure_grid_chunk
-- [ ] Row blocks in the static-level upsampling (32 bytes/pixel peak). `src/flood_model.py:98-104`
-- [ ] Score each (country, RP) once, not once per benchmark. `validation/run_multi_rp_summary.py:66-71`
+- [x] One process per tile for all its scenarios (`eikonal_runner.TileScenarioRunner`), largest tiles
+  first; tile 1500: 4 scenarios 223 s -> 87 s, bit-identical.
+- [x] Boundaries: one job and one `boundaries.gpkg` per tile, one level column per scenario
+  (`boundaries.extract_tile_boundaries`); station caches carry `station_index`, so the global caches
+  (`WL_scenarios_cache`) and the prebuilt local ones must be rebuilt (P6 deletes the old ones).
+- [x] Remove the OOM tile split; an OOM keeps its marker, is retried alone once, then fails the batch.
+- [x] Hop >= 2 in one job, hop by hop; `--resume` and `run_eikonal_cli.py` redo a hop>=1 output older
+  than one of its lower-hop neighbours'.
+- [x] Batches packed by tile size (`approx_cells_M`, `lpt_pack`).
+- [x] Merge: maximum on the int16 centimetres; provenance only with `postprocessing.write_provenance`.
+  The chunks were already int16 cm (`merge.py`); only chunks written before that are float32.
+- [ ] Not done: flood fraction in the merge pass (needs the exposure grid before the merge; memory,
+  2.6 GB per job, is within the 7 GB/core budget; the gain is one read per chunk) and one merge
+  process per chunk (saves ~3 s start-up x 41,760 jobs, ~35 core-hours, minutes of wall time).
+- [x] Exposure population grids written zstd-compressed.
+- [x] Row blocks in the static-level upsampling (32 bytes/pixel peak). `src/flood_model.py:98-108`
+- [x] Score each (country, RP) once, not once per benchmark. `validation/run_multi_rp_summary.py`
+- [ ] Production's per-tile inputs of 2026-11-30 have no `lake_river_surface.tif`, which the solver needs:
+  the harness rerun's production_preprocess creates it.
 
 **P3 `<data_root>` layout** (maintain: paths only) [materialized configs compared before/after;
 Bangkok dry run]
@@ -91,7 +95,14 @@ variant rasters and calibration_result.json identical]
   `sfincs_comparison/_archive/`.
 
 **P5 repo: stale code, studies, data out of the repo** (maintain) [moved definitions AST-identical;
-ruff; tests; Bangkok dry run]
+ruff; tests; Bangkok dry run] Closed studies and the OOM split deleted (p5a-deletions, 54824f8). Left:
+- [ ] `review_critiques/calibration_experiments.py` stays until `boundary_test/fes_tide_stats.py:35,65-80`
+  stops importing its `load_tile` (an active study; another session edits boundary_test/ now).
+- [ ] `docs/gauge_validation_*` (boundary-forcing figures, listed in `boundary_test/INPUT_ANALYSIS.md:1235`)
+  -> `<data_root>/investigations/boundary_forcing/`; the plot script writes `figS4_cyclone_raise`, not `tc_raise`.
+- [ ] `data_catalog_gfm.yml:578` `mss_cnes_cls22`: its only reader (vertical datum check) is gone (protected file).
+- [x] Validation tables written to `validation.output_dir`, not into the repo (compare_against_published,
+  build_overview_table).
 - [ ] Delete closed studies' code and tests; each findings file names the last commit holding the
   code: review_critiques/, window test (helpers into calibration_results.py first), coast boundary,
   hop test, channel test, vertical datum check (`input_analysis/vertical_datum_check.py`),

@@ -14,6 +14,7 @@ written as int16 centimetres; read it with `open_depth`.
 from __future__ import annotations
 
 import os
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,9 +29,9 @@ from rasterio.windows import Window
 
 EIKONAL_NODATA = np.finfo(np.float32).max
 
-# int16-cm per-tile rasters (rasters.encode_waterdepth_cm) are decoded to float32 m +
-# EIKONAL_NODATA on read, before any merge arithmetic. int16 max is the "not computed"
-# sentinel. Single definition: rasters imports these.
+# Per-tile rasters hold int16 centimetres (rasters.encode_waterdepth_cm); readers decode them to
+# float32 m + EIKONAL_NODATA (decode_waterdepth_array), the merge compares the centimetres. int16
+# max is the "not computed" sentinel. Single definition: rasters imports these.
 WATERDEPTH_NODATA_INT16 = np.iinfo(np.int16).max
 WATERDEPTH_SCALE = 100  # cm per metre
 
@@ -116,9 +117,8 @@ def open_depth(path: str | Path, **kwargs) -> DepthRaster:
     return retry_transient_io(DepthRaster, path, **kwargs)
 
 
-def _read_waterdepth_patch(src: rasterio.DatasetReader, window: Window) -> np.ndarray:
-    raw = src.read(1, window=window, boundless=True, fill_value=WATERDEPTH_NODATA_INT16)
-    return decode_waterdepth_array(raw)
+def _read_waterdepth_patch_cm(src: rasterio.DatasetReader, window: Window) -> np.ndarray:
+    return src.read(1, window=window, boundless=True, fill_value=WATERDEPTH_NODATA_INT16)
 
 
 @dataclass
@@ -208,7 +208,7 @@ def merge_tile_rasters_chunk(
     tile_rasters: list[str | Path],
     chunk_bounds: tuple[float, float, float, float],
     waterdepth_output_path: str | Path,
-    provenance_output_path: str | Path,
+    provenance_output_path: str | Path | None,
     block_size: int,
     raster_config: dict[str, Any],
 ) -> None:
@@ -219,8 +219,8 @@ def merge_tile_rasters_chunk(
     barrier poisons the mosaic; flood_model.py's native-resolution
     ocean-connectivity check is therefore sole authority on boundary assignment.
 
-    Also writes an int16 provenance raster (winning tile_id, PROVENANCE_NODATA
-    where uncovered). ``chunk_bounds`` is (minx, miny, maxx, maxy) in EPSG:4326
+    Unless `provenance_output_path` is None, also writes an int16 provenance raster (winning
+    tile_id, PROVENANCE_NODATA where uncovered). ``chunk_bounds`` is (minx, miny, maxx, maxy) in EPSG:4326
     (build_chunk_grid's own convention - every chunk_id names a 4326 cell) - every
     tile must already natively share EPSG:4326 (true of every deltadtm-sourced
     tile). A tile in a different, projected native CRS (checked from the data
@@ -298,7 +298,7 @@ def merge_native_chunk(
     tile_rasters: list[str | Path],
     chunk_bounds: tuple[float, float, float, float],
     waterdepth_output_path: str | Path,
-    provenance_output_path: str | Path,
+    provenance_output_path: str | Path | None,
     block_size: int,
     raster_config: dict[str, Any],
 ) -> None:
@@ -324,7 +324,7 @@ def _merge_tiles_in_native_grid(
     tile_rasters: list[str | Path],
     chunk_bounds: tuple[float, float, float, float],
     waterdepth_output_path: str | Path,
-    provenance_output_path: str | Path,
+    provenance_output_path: str | Path | None,
     block_size: int,
     raster_config: dict[str, Any],
 ) -> None:
@@ -334,8 +334,9 @@ def _merge_tiles_in_native_grid(
     (whole-pixel offsets only, no resampling) - the EPSG:4326 chunk grid for every
     deltadtm-sourced tile, or a native-CRS bounding envelope for a foreign-CRS one
     (merge_tile_rasters_chunk's dispatch). Depth is written as int16 cm (WATERDEPTH_NODATA_INT16
-    where uncovered, band scale 0.01 for GIS), with an int16 provenance raster
-    (winning tile_id, PROVENANCE_NODATA where uncovered). Peak memory ~
+    where uncovered, band scale 0.01 for GIS), and, unless `provenance_output_path` is None, an
+    int16 provenance raster (winning tile_id, PROVENANCE_NODATA where uncovered). The maximum is
+    taken on the tiles' int16 centimetres; ties keep the first tile. Peak memory ~
     block_size**2 x tiles_per_block. Outputs are written to temp files and
     os.replace-d so a killed job cannot leave a truncated file that Snakemake
     treats as complete.
@@ -376,17 +377,21 @@ def _merge_tiles_in_native_grid(
 
     # Inline temp+rename (not rasters._atomic_raster_write): two files share one block loop.
     wd_tmp = Path(waterdepth_output_path).with_name(f"{Path(waterdepth_output_path).name}.tmp{os.getpid()}")
-    prov_tmp = Path(provenance_output_path).with_name(f"{Path(provenance_output_path).name}.tmp{os.getpid()}")
+    prov_tmp = (None if provenance_output_path is None else
+                Path(provenance_output_path).with_name(f"{Path(provenance_output_path).name}.tmp{os.getpid()}"))
     try:
-        with retry_transient_io(rasterio.open, wd_tmp, "w", **wd_profile) as wd_dst, \
-             retry_transient_io(rasterio.open, prov_tmp, "w", **prov_profile) as prov_dst:
+        with ExitStack() as stack:
+            wd_dst = stack.enter_context(retry_transient_io(rasterio.open, wd_tmp, "w", **wd_profile))
+            prov_dst = (None if prov_tmp is None else
+                        stack.enter_context(retry_transient_io(rasterio.open, prov_tmp, "w", **prov_profile)))
             wd_dst.scales, wd_dst.units = (1.0 / WATERDEPTH_SCALE,), ("m",)
             for row_off in range(0, out_h, block_size):
                 block_h = min(block_size, out_h - row_off)
                 for col_off in range(0, out_w, block_size):
                     block_w = min(block_size, out_w - col_off)
 
-                    best_depth = np.full((block_h, block_w), -np.inf, dtype="float64")
+                    # Below every real depth (>= 0 cm); cells no tile covers keep it.
+                    best_cm = np.full((block_h, block_w), np.iinfo(np.int16).min, dtype=np.int16)
                     best_tile_id = np.full((block_h, block_w), PROVENANCE_NODATA, dtype=PROVENANCE_DTYPE)
 
                     for tm in tile_metas:
@@ -398,37 +403,30 @@ def _merge_tiles_in_native_grid(
                             continue
                         s_r0 = tm.src_r0 + (out_r0 - tm.row_off)
                         s_c0 = tm.src_c0 + (out_c0 - tm.col_off)
-                        win_h = out_r1 - out_r0
-                        win_w = out_c1 - out_c0
-                        win = Window(s_c0, s_r0, win_w, win_h)
-                        patch = _read_waterdepth_patch(tm.src, win)
+                        win = Window(s_c0, s_r0, out_c1 - out_c0, out_r1 - out_r0)
+                        patch = _read_waterdepth_patch_cm(tm.src, win)
 
-                        br0 = out_r0 - row_off
-                        br1 = out_r1 - row_off
-                        bc0 = out_c0 - col_off
-                        bc1 = out_c1 - col_off
-
-                        valid = patch < EIKONAL_NODATA
-                        sub_best = best_depth[br0:br1, bc0:bc1]
+                        br0, br1 = out_r0 - row_off, out_r1 - row_off
+                        bc0, bc1 = out_c0 - col_off, out_c1 - col_off
+                        sub_best = best_cm[br0:br1, bc0:bc1]
                         sub_id = best_tile_id[br0:br1, bc0:bc1]
-                        depth64 = patch.astype("float64")
-                        wins = valid & (depth64 > sub_best)
-                        sub_best[wins] = depth64[wins]
+                        wins = (patch != WATERDEPTH_NODATA_INT16) & (patch > sub_best)
+                        sub_best[wins] = patch[wins]
                         sub_id[wins] = tile_ids[tm.path]
-                        best_depth[br0:br1, bc0:bc1] = sub_best
-                        best_tile_id[br0:br1, bc0:bc1] = sub_id
 
                     covered = best_tile_id != PROVENANCE_NODATA
-                    # The tiles are int16 cm already, so this rounding only undoes the float decode.
-                    merged = np.where(covered, np.round(best_depth * WATERDEPTH_SCALE), WATERDEPTH_NODATA_INT16)
+                    merged = np.where(covered, best_cm, np.int16(WATERDEPTH_NODATA_INT16))
                     window = Window(col_off, row_off, block_w, block_h)
                     wd_dst.write(merged.astype("int16"), 1, window=window)
-                    prov_dst.write(best_tile_id, 1, window=window)
+                    if prov_dst is not None:
+                        prov_dst.write(best_tile_id, 1, window=window)
         retry_transient_io(os.replace, wd_tmp, waterdepth_output_path)
-        retry_transient_io(os.replace, prov_tmp, provenance_output_path)
+        if prov_tmp is not None:
+            retry_transient_io(os.replace, prov_tmp, provenance_output_path)
     except BaseException:
         wd_tmp.unlink(missing_ok=True)
-        prov_tmp.unlink(missing_ok=True)
+        if prov_tmp is not None:
+            prov_tmp.unlink(missing_ok=True)
         raise
     finally:
         for tm in tile_metas:

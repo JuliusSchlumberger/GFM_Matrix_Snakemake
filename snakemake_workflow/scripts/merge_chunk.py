@@ -14,7 +14,7 @@ merge_tile_rasters_chunk(
     tile_rasters=list(snakemake.input.waterdepth_tiles),  # noqa: F821
     chunk_bounds=chunk_bounds,
     waterdepth_output_path=snakemake.output.waterdepth,  # noqa: F821
-    provenance_output_path=snakemake.output.provenance,  # noqa: F821
+    provenance_output_path=getattr(snakemake.output, "provenance", None),  # noqa: F821  (postprocessing.write_provenance)
     block_size=pp_cfg["block_size"],
     raster_config=snakemake.params.raster_config,  # noqa: F821
 )

@@ -69,15 +69,13 @@ def test_run_eikonal_python_end_to_end_on_synthetic_tile() -> None:
             geometry=[Point(10.0002, 49.9985)],
             crs="EPSG:4326",
         )
-        boundaries_path = tmpdir / "boundaries_RP100_SLR_0.gpkg"
-        boundaries_gdf.to_file(boundaries_path, driver="GPKG")
 
         output_path = tmpdir / "waterdepth_RP100_SLR_0.tif"
 
         diagnostics = run_eikonal_python(
             dem_path, mask_path, friction_path, output_path,
             k=5, variable="SLR_0", idw_power=2.0,
-            friction_scale_factor=1.0, boundaries_path=boundaries_path,
+            friction_scale_factor=1.0, boundaries=boundaries_gdf,
             ocean_code=1, river_code=None, msl_stations=ZERO_MSL, **_surface_kwargs(dem_path, mask_path),
         )
 
@@ -126,8 +124,6 @@ def test_run_eikonal_python_friction_scale_factor_is_applied() -> None:
             geometry=[Point(10.0002, 49.9985)],
             crs="EPSG:4326",
         )
-        boundaries_path = tmpdir / "boundaries_RP100_SLR_0.gpkg"
-        boundaries_gdf.to_file(boundaries_path, driver="GPKG")
 
         surface_kwargs = _surface_kwargs(dem_path, mask_path)
 
@@ -136,7 +132,7 @@ def test_run_eikonal_python_friction_scale_factor_is_applied() -> None:
             run_eikonal_python(
                 dem_path, mask_path, friction_path, out_path,
                 k=5, variable="SLR_0", idw_power=2.0,
-                boundaries_path=boundaries_path, ocean_code=1,
+                boundaries=boundaries_gdf, ocean_code=1,
                 friction_scale_factor=scale_factor, msl_stations=ZERO_MSL, **surface_kwargs,
             )
             with rasterio.open(out_path) as src:

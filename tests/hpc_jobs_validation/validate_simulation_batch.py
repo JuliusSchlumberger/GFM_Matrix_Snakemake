@@ -1,6 +1,8 @@
-"""run_simulation_batch.py: solves that ran out of memory are repeated alone."""
+"""run_simulation_batch.py: one process per tile, hops in order, out-of-memory tiles repeated alone."""
 
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -13,23 +15,32 @@ import run_simulation_batch as batch  # noqa: E402
 OOM = "eikonal_runner.TileOutOfMemoryError: tile 7: out of memory in the solve"
 
 
-def _run(tmp_path, monkeypatch, solve) -> tuple[list, Path, int]:
-    config, triples, fail_log = tmp_path / "c.yml", tmp_path / "t.csv", tmp_path / "fail.txt"
-    config.write_text(yaml.safe_dump({"simulation": {"model_outputs": str(tmp_path / "out")}}))
-    triples.write_text("7,RP100,SLR_0\n8,RP100,SLR_0\n7,RP250,SLR_0\n")
-    marker = tmp_path / "out" / "oom_tiles" / "7.txt"
+def _run(tmp_path, monkeypatch, solve, triples="7,RP100,SLR_0\n8,RP100,SLR_0\n7,RP250,SLR_0\n",
+         workers: int = 1) -> tuple[list, Path, int]:
+    config, triples_file, fail_log = tmp_path / "c.yml", tmp_path / "t.csv", tmp_path / "fail.txt"
+    out = tmp_path / "out"
+    config.write_text(yaml.safe_dump({"simulation": {"model_outputs": str(out)}}))
+    triples_file.write_text(triples)
+    marker = out / "oom_tiles" / "7.txt"
     marker.parent.mkdir(parents=True)
     marker.write_text("MemoryError")
     calls = []
+    lock = threading.Lock()
 
-    def run_one(_python, _config, tile_id, rp, slr, _timeout):
-        calls.append((tile_id, rp))
-        code, err = solve(tile_id, rp, marker, calls)
-        return tile_id, rp, slr, code, 1.0, "", err
+    def run_tile(_python, _config, tile_id, scenarios, _timeout):
+        with lock:
+            calls.append((tile_id, list(scenarios)))
+        code, err = solve(tile_id, marker, calls)
+        if code == 0:
+            for s in scenarios:
+                path = out / tile_id / "results" / f"waterdepth_{s}.tif"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x")
+        return tile_id, scenarios, code, 1.0, "", err
 
-    monkeypatch.setattr(batch, "_run_one", run_one)
-    monkeypatch.setattr(sys, "argv", ["x", "--triples-file", str(triples), "--config", str(config), "--workers", "1",
-                                      "--fail-log", str(fail_log)])
+    monkeypatch.setattr(batch, "_run_tile", run_tile)
+    monkeypatch.setattr(sys, "argv", ["x", "--triples-file", str(triples_file), "--config", str(config),
+                                      "--workers", str(workers), "--fail-log", str(fail_log)])
     rc = 0
     try:
         batch.main()
@@ -38,27 +49,65 @@ def _run(tmp_path, monkeypatch, solve) -> tuple[list, Path, int]:
     return calls, fail_log, rc
 
 
-def test_out_of_memory_solves_run_again_alone_without_marker(tmp_path, monkeypatch) -> None:
-    def solve(tile_id, _rp, marker, calls):
-        return (1, OOM) if tile_id == "7" and (marker.exists() or len(calls) <= 3) else (0, "")
+def test_a_tile_runs_its_scenarios_in_one_process(tmp_path, monkeypatch) -> None:
+    calls, fail_log, rc = _run(tmp_path, monkeypatch, lambda *_: (0, ""))
+    assert calls == [("7", ["RP100_SLR_0", "RP250_SLR_0"]), ("8", ["RP100_SLR_0"])]
+    assert rc == 0 and not fail_log.exists()
+
+
+def test_out_of_memory_tile_runs_again_alone_without_marker(tmp_path, monkeypatch) -> None:
+    def solve(tile_id, marker, calls):
+        if tile_id == "7" and len(calls) == 1:
+            return 1, f"FAILED RP100_SLR_0: TileOutOfMemoryError: x\nFAILED RP250_SLR_0: x\n{OOM}"
+        assert not (tile_id == "7" and marker.exists()), "the retry must run without the marker"
+        return 0, ""
 
     calls, fail_log, rc = _run(tmp_path, monkeypatch, solve)
-    assert calls[3:] == [("7", "RP100"), ("7", "RP250")]
+    assert calls[2:] == [("7", ["RP100_SLR_0", "RP250_SLR_0"])]
     assert rc == 0 and not fail_log.exists()
 
 
 def test_second_out_of_memory_fails_the_batch(tmp_path, monkeypatch) -> None:
     calls, fail_log, rc = _run(tmp_path, monkeypatch, lambda t, *_: (-9, "") if t == "7" else (0, ""))
-    assert len(calls) == 5 and rc == 1
+    assert len(calls) == 3 and rc == 1
     assert fail_log.read_text().splitlines() == ["7 RP100 SLR_0", "7 RP250 SLR_0"]
 
 
 def test_other_failures_and_timeouts_are_not_repeated(tmp_path, monkeypatch) -> None:
     def solve(tile_id, *_):
-        return (batch._TIMED_OUT, "TIMEOUT") if tile_id == "8" else (1, "ValueError: bad CRS")
+        return (batch._TIMED_OUT, "TIMEOUT") if tile_id == "8" else (1, "FAILED RP100_SLR_0: ValueError: bad CRS")
 
     calls, fail_log, rc = _run(tmp_path, monkeypatch, solve)
-    assert len(calls) == 3 and rc == 1 and len(fail_log.read_text().splitlines()) == 3
+    assert len(calls) == 2 and rc == 1
+    assert sorted(fail_log.read_text().splitlines()) == ["7 RP100 SLR_0", "7 RP250 SLR_0", "8 RP100 SLR_0"]
+
+
+def test_a_hop_starts_only_after_the_lower_hops_have_finished(tmp_path, monkeypatch) -> None:
+    finished = set()
+    seen_at_start = {}
+
+    def solve(tile_id, *_):
+        seen_at_start[tile_id] = set(finished)
+        if tile_id == "7":
+            time.sleep(0.2)
+        finished.add(tile_id)
+        return 0, ""
+
+    triples = "9,RP100,SLR_0,2\n7,RP100,SLR_0,0\n8,RP100,SLR_0,1\n6,RP100,SLR_0,0\n"
+    calls, _, rc = _run(tmp_path, monkeypatch, solve, triples=triples, workers=3)
+    assert rc == 0
+    assert [c[0] for c in calls][-2:] == ["8", "9"]
+    assert {"6", "7"} <= seen_at_start["8"] and "8" in seen_at_start["9"]
+
+
+def test_failed_scenarios_are_the_reported_ones_and_those_without_output(tmp_path) -> None:
+    (tmp_path / "RP10_SLR_0.tif").write_bytes(b"x")
+    (tmp_path / "RP100_SLR_0.tif").write_bytes(b"x")
+    def output(s):
+        return tmp_path / f"{s}.tif"
+    scenarios = ["RP10_SLR_0", "RP100_SLR_0", "RP250_SLR_0"]
+    assert batch.failed_scenarios(0, "", scenarios, output) == []
+    assert batch.failed_scenarios(1, "FAILED RP100_SLR_0: x", scenarios, output) == ["RP100_SLR_0", "RP250_SLR_0"]
 
 
 @pytest.mark.parametrize(("code", "stderr", "expected"), [

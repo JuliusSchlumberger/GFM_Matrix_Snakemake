@@ -8,7 +8,7 @@ Scope: **Wales, Scotland, England (GBR), New Brunswick (CAN) and San Francisco B
 
 Not part of the Snakemake DAG — standalone entry points, run manually after the production pipeline has produced `merged_results/chunks/waterdepth_*.tif`. `validate_country.py --run-tag` tags every output row, for aggregating several runs.
 
-`merge_chunk`'s waterdepth/provenance output (`snakemake_workflow/rules/postprocessing.smk`) always stays on disk, regardless of `postprocessing.plots.enabled` — validation's dependency on `merged_results/chunks/` is a guaranteed contract.
+`merge_chunk`'s waterdepth output (`snakemake_workflow/rules/postprocessing.smk`; its provenance raster too with `postprocessing.write_provenance`) always stays on disk, regardless of `postprocessing.plots.enabled` — validation's dependency on `merged_results/chunks/` is a guaranteed contract.
 
 ## Benchmark catalog
 
@@ -120,8 +120,8 @@ On grid A the script also writes, to `{validation.output_dir}/USA/`, `agreement_
 
 ## Reporting tables
 
-- `compare_against_published.py` → `validation/comparison_vs_published.csv`: our CSI per (sub-)region against Bates et al. (2023), Wing et al. (2024) and Chaudhuri et al. (2026), and SF Bay RMSE/MAE against Kasmalkar et al. (2024). Published values are transcribed, not re-derived.
-- `build_overview_table.py` → `validation/overview_extent_metrics.csv` (HR/FAR/bias/CSI per region, with published CSI) and `validation/overview_sf_bay_depth.csv` (SF Bay RMSE/MAE, both directions). No new scoring — reshapes the outputs of `validate_country.py`, `rescore_england_fz3.py`, `validate_england_fz2_band.py` and `validate_sf_bay.py`.
+- `compare_against_published.py` → `<validation.output_dir>/comparison_vs_published.csv`: our CSI per (sub-)region against Bates et al. (2023), Wing et al. (2024) and Chaudhuri et al. (2026), and SF Bay RMSE/MAE against Kasmalkar et al. (2024). Published values are transcribed, not re-derived.
+- `build_overview_table.py` → `<validation.output_dir>/overview_extent_metrics.csv` (HR/FAR/bias/CSI per region, with published CSI) and `<validation.output_dir>/overview_sf_bay_depth.csv` (SF Bay RMSE/MAE, both directions). No new scoring — reshapes the outputs of `validate_country.py`, `rescore_england_fz3.py`, `validate_england_fz2_band.py` and `validate_sf_bay.py`.
 
 ## Orchestration and plots
 
@@ -153,7 +153,7 @@ On grid A the script also writes, to `{validation.output_dir}/USA/`, `agreement_
 | New Brunswick (CAN) | GeoNB present-day 1-in-100 (combined inland + coastal) | RP100 | `new_brunswick_present_day_1in100yr` | `cumberland_basin`, `petitcodiac` |
 | San Francisco Bay (USA) | USGS CoSMoS depth, RP100, no SLR | RP100 | no catalog entry; `build_sf_bay_benchmark_mosaic.py` + `validate_sf_bay.py` | — |
 
-Current CSI (from `validation/overview_extent_metrics.csv`; RP250 in brackets where scored):
+Current CSI (from `<validation.output_dir>/overview_extent_metrics.csv`; RP250 in brackets where scored):
 
 | Region | CSI | Published CSI |
 |---|---|---|

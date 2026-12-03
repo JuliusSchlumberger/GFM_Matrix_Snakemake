@@ -54,7 +54,8 @@ def main() -> None:
     summary_rows: list[dict] = []
     # plot_country() finds every RP itself, so it runs once per country after scoring.
     plotted_countries: set[str] = set()
-    written_metrics_csvs: set[tuple[str, str]] = set()
+    # One scoring covers every benchmark of the country: each (country, RP) is scored and written once.
+    scored: dict[tuple[str, str], pd.DataFrame] = {}
 
     for country_iso in countries:
         for benchmark_key in _find_benchmark_keys(bench_catalog, country_iso):
@@ -65,22 +66,22 @@ def main() -> None:
 
             for rp in spec.comparison_return_periods:
                 rp_label = f"RP{rp}"
-                cfg = copy.deepcopy(base_cfg)
-                cfg["validation"]["return_period"] = rp_label
-
-                df = validate_country_national_coverage(country_iso, cfg, gfm_catalog, bench_catalog)
+                if (country_iso, rp_label) not in scored:
+                    cfg = copy.deepcopy(base_cfg)
+                    cfg["validation"]["return_period"] = rp_label
+                    df = validate_country_national_coverage(country_iso, cfg, gfm_catalog, bench_catalog)
+                    scored[(country_iso, rp_label)] = df
+                    if not df.empty and "benchmark_key" in df.columns:
+                        # plot_country() reads this file for its panel annotations.
+                        metrics_out_dir = Path(val_cfg["output_dir"]) / country_iso
+                        retry_transient_io(metrics_out_dir.mkdir, parents=True, exist_ok=True)
+                        metrics_path = metrics_out_dir / f"metrics_{country_iso}_{rp_label}_{val_cfg['waterlevel_name']}.csv"
+                        atomic_write(metrics_path, lambda f: df.to_csv(f, index=False), mode="w", encoding="utf-8",
+                                     newline="")
+                df = scored[(country_iso, rp_label)]
                 if df.empty or "benchmark_key" not in df.columns:
                     print(f"  RP{rp}: no rows produced (no chunks/regions had real data) - skipping.")
                     continue
-
-                # df already covers every benchmark of the country: write once per RP.
-                # plot_country() reads this file for its panel annotations.
-                if (country_iso, rp_label) not in written_metrics_csvs:
-                    metrics_out_dir = Path(val_cfg["output_dir"]) / country_iso
-                    retry_transient_io(metrics_out_dir.mkdir, parents=True, exist_ok=True)
-                    metrics_path = metrics_out_dir / f"metrics_{country_iso}_{rp_label}_{val_cfg['waterlevel_name']}.csv"
-                    atomic_write(metrics_path, lambda f: df.to_csv(f, index=False), mode="w", encoding="utf-8", newline="")
-                    written_metrics_csvs.add((country_iso, rp_label))
                 plotted_countries.add(country_iso)
 
                 df_this = df[df["benchmark_key"] == benchmark_key]

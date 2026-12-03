@@ -47,6 +47,8 @@ MIN_FRICTION_M_PER_M = 0.001 / 30.0
 # Grid step (cells) of the coarse grid the static level is interpolated on before bilinear
 # upsampling; the level (MDT + SLR fingerprint) varies over tens of km.
 STATIC_LEVEL_COARSEN = 32
+# Rows per block of that upsampling: bounds its temporaries to one block.
+STATIC_LEVEL_BLOCK_ROWS = 512
 
 # Cells per nearest-seed query: a low-lying 1 m tile has tens of millions of static-wet cells.
 STATIC_SEED_CHUNK = 1_000_000
@@ -95,13 +97,16 @@ def static_level_grid(
     fingerprint (`boundaries.static_station_levels`); `crs` is the grid's (None: EPSG:4326).
     """
     coarse, rows, cols = _coarse_station_idw(shape, transform, stations_lonlat, station_values, k, idw_power, crs)
-    # Bilinear in index space between the coarse sample rows/cols.
-    r_full, c_full = np.arange(shape[0]), np.arange(shape[1])
-    r_pos = np.interp(r_full, rows, np.arange(len(rows)))
-    c_pos = np.interp(c_full, cols, np.arange(len(cols)))
-    return ndimage.map_coordinates(
-        coarse, np.meshgrid(r_pos, c_pos, indexing="ij"), order=1, mode="nearest",
-    ).astype(np.float64)
+    # Bilinear in index space between the coarse sample rows/cols. Order-1 interpolation is
+    # pointwise, so row blocks give the same values with temporaries of one block only.
+    r_pos = np.interp(np.arange(shape[0]), rows, np.arange(len(rows)))
+    c_pos = np.interp(np.arange(shape[1]), cols, np.arange(len(cols)))
+    out = np.empty(shape, dtype=np.float64)
+    for r0 in range(0, shape[0], STATIC_LEVEL_BLOCK_ROWS):
+        r1 = min(r0 + STATIC_LEVEL_BLOCK_ROWS, shape[0])
+        out[r0:r1] = ndimage.map_coordinates(coarse, np.meshgrid(r_pos[r0:r1], c_pos, indexing="ij"),
+                                             order=1, mode="nearest")
+    return out
 
 
 def _coarse_station_idw(shape, transform, stations_lonlat, station_values, k, idw_power, crs):

@@ -40,7 +40,7 @@ def _retrying_makedirs(name, mode=0o777, exist_ok=False, _retries=5, _delay_s=15
 os.makedirs = _retrying_makedirs
 
 sys.path.insert(0, os.path.join(workflow.basedir, "src"))
-from boundaries import static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
+from boundaries import BOUNDARIES_FILENAME, static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
 from eikonal_runner import estimate_eikonal_mem_mb  # noqa: E402
 from config_utils import (  # noqa: E402
     DELTADTM_PIXEL_SIZE_M, _expand_paths, dem_source_by_tile, dem_source_meta, get_data_catalog,
@@ -163,10 +163,7 @@ _PREPROCESS_OUTPUTS = (
     + expand(rules.extract_dem_mask.output.mask, tile_id=TILE_IDS)
     + expand(rules.compute_friction.output.friction, tile_id=TILE_IDS)
     + expand(rules.compute_lake_river_surface.output.lake_river_surface, tile_id=TILE_IDS)
-    + expand(
-        rules.extract_boundaries.output.boundaries,
-        tile_id=TILE_IDS, return_period=RETURN_PERIODS, waterlevel_name=WATERLEVEL_NAMES,
-    )
+    + expand(rules.extract_boundaries.output.boundaries, tile_id=TILE_IDS)
 )
 
 _SIMULATION_OUTPUTS = expand(

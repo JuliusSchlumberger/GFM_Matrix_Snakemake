@@ -10,10 +10,13 @@ _merge_chunk_waterdepth_path = os.path.join(
     config["postprocessing"]["merged_outputs"], "chunks",
     "waterdepth_{chunk_id}_{return_period}_{waterlevel_name}.tif",
 )
-_merge_chunk_provenance_path = os.path.join(
-    config["postprocessing"]["merged_outputs"], "chunks",
-    "provenance_{chunk_id}_{return_period}_{waterlevel_name}.tif",
-)
+_merge_chunk_outputs = {"waterdepth": _merge_chunk_waterdepth_path}
+if config["postprocessing"]["write_provenance"]:
+    # Per-cell winning tile_id (int16) of the max-combine; debugging handle.
+    _merge_chunk_outputs["provenance"] = os.path.join(
+        config["postprocessing"]["merged_outputs"], "chunks",
+        "provenance_{chunk_id}_{return_period}_{waterlevel_name}.tif",
+    )
 
 
 rule merge_chunk:
@@ -26,9 +29,7 @@ rule merge_chunk:
     input:
         waterdepth_tiles=waterdepth_tiles_for_chunk,
     output:
-        waterdepth=_merge_chunk_waterdepth_path,
-        # Per-cell winning tile_id (int32) of the max-combine; debugging handle.
-        provenance=_merge_chunk_provenance_path,
+        **_merge_chunk_outputs,
     params:
         chunk_bounds=lambda wildcards: _chunk_bounds_dict[wildcards.chunk_id],
         pp_cfg=config["postprocessing"],

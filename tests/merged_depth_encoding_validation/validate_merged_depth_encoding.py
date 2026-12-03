@@ -64,6 +64,23 @@ def test_chunk_merge_writes_int16_cm_that_decodes_to_the_tile_maximum(tmp_path) 
         window[:] = np.where(window == MERGED_NODATA_M, depth, np.maximum(window, depth))
     np.testing.assert_array_equal(merged, expected)
     assert ((provenance == -1) == (merged == MERGED_NODATA_M)).all()
+    # In the overlap a tie keeps the first tile, a strictly deeper second tile wins.
+    (t1, d1, _), (t2, d2, _) = tiles[1], tiles[2]
+    c_off = round((t2.c - t1.c) / RES)
+    r0 = round((CHUNK[3] - t1.f) / RES)
+    first, second = d1[:, c_off:], d2[:, :d1.shape[1] - c_off]
+    prov_overlap = provenance[r0:r0 + d1.shape[0], c_off:d1.shape[1]]
+    assert (prov_overlap[second > first] == 2).all() and (prov_overlap[second <= first] == 1).all()
+
+
+def test_chunk_merge_without_provenance_writes_the_same_depth(tmp_path) -> None:
+    wd, _, tiles = _merge(tmp_path / "a")
+    alone = tmp_path / "b" / "waterdepth_chunk.tif"
+    alone.parent.mkdir()
+    merge_tile_rasters_chunk([p for _, _, p in tiles.values()], CHUNK, alone, None, 32, RASTER)
+    with rasterio.open(wd) as a, rasterio.open(alone) as b:
+        np.testing.assert_array_equal(a.read(), b.read())
+    assert sorted(p.name for p in alone.parent.iterdir()) == ["waterdepth_chunk.tif"]
 
 
 def test_depth_raster_passes_float_files_through(tmp_path) -> None:

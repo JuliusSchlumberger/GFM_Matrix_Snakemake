@@ -1,10 +1,13 @@
 """Functions for extracting water-level boundary points for a tile and scenario."""
 
 import math
+import os
 from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
+import pyogrio
 import rasterio
 import rasterio.transform
 import xarray as xr
@@ -17,18 +20,28 @@ from flood_model import effective_dem, local_msl_grid
 from lake_river_surface import water_surface
 from local_msl import MDT_STATIONS_FILENAME, msl_station_levels
 from merge import EIKONAL_NODATA, decode_waterdepth_array
-from rasters import decode_dem_cm, encode_waterlevel_cm, read_lake_river_surface
+from rasters import WATERLEVEL_NODATA_INT16, decode_dem_cm, encode_waterlevel_cm, read_lake_river_surface
 from tiles import _scan_mask_dir, mosaic_water_fraction_downsampled
 
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
+
+# A tile's boundary stations of every scenario, in its inputs directory (`extract_tile_boundaries`).
+BOUNDARIES_FILENAME = "boundaries.gpkg"
+# Position of a station in its source file: one station has one index in every scenario's cache.
+STATION_INDEX = "station_index"
+
+
+def scenario_name(return_period: str, waterlevel_name: str) -> str:
+    """Return the "RP100_SLR_0" name of a scenario, the column of its levels in boundaries.gpkg."""
+    return f"{return_period}_{waterlevel_name}"
 
 
 def load_waterlevel_stations(nc_path: str | Path, variable: str, x_var: str, y_var: str, column_name: str) -> gpd.GeoDataFrame:
     """Load COAST-RP_EWL water level stations from NetCDF as a GeoDataFrame.
 
     `column_name` is the scenario's waterlevel_name (the boundary column). Water levels are
-    float64 metres, geometries EPSG:4326. NaN stations are dropped (the eikonal
-    model cannot handle missing boundary values).
+    float64 metres, geometries EPSG:4326, `STATION_INDEX` the station's position in the file.
+    NaN stations are dropped (the eikonal model cannot handle missing boundary values).
     """
     with retry_transient_io(xr.open_dataset, nc_path) as ds:
         waterlevel = ds[variable].values.astype(np.float64)
@@ -36,11 +49,26 @@ def load_waterlevel_stations(nc_path: str | Path, variable: str, x_var: str, y_v
         lat = ds[y_var].values
 
     stations = gpd.GeoDataFrame(
-        {column_name: waterlevel},
+        {column_name: waterlevel, STATION_INDEX: np.arange(len(waterlevel), dtype=np.int32)},
         geometry=gpd.points_from_xy(lon, lat),
         crs="EPSG:4326",
     )
     return stations[stations[column_name].notna()].reset_index(drop=True)
+
+
+def read_stations_cache(cache_path: str | Path, bounds: tuple[float, float, float, float]) -> gpd.GeoDataFrame:
+    """Read the stations of one scenario's cache inside the lon/lat `bounds`, in file order.
+
+    The cache holds every station of the product (~480k), so only the box is read, through the
+    GeoPackage's spatial index. That read returns rows in index order and leaves an empty result
+    untyped: file order and the cache's dtypes are restored, as a full read gives them.
+    """
+    info = pyogrio.read_info(cache_path)
+    if STATION_INDEX not in info["fields"]:
+        raise ValueError(f"{cache_path} has no {STATION_INDEX} column: rebuild the station caches "
+                         "(cache_waterlevel_stations, or preparation/cache_*_stations.py for prebuilt ones)")
+    stations = retry_transient_io(pyogrio.read_dataframe, cache_path, bbox=bounds, fid_as_index=True)
+    return stations.sort_index().astype(dict(zip(info["fields"], info["dtypes"])))
 
 
 def station_search_bounds(
@@ -148,15 +176,96 @@ def filter_stations_by_ocean_connectivity(
     return stations[keep].reset_index(drop=True)
 
 
-def save_boundary_points(stations: gpd.GeoDataFrame, output_path: str | Path, column_name: str) -> None:
-    """Save stations to a GeoPackage with water levels encoded as int16 centimetres.
+def extract_tile_boundaries(
+    tile: gpd.GeoDataFrame,
+    stations_caches: dict[tuple[str, str], str | Path],
+    *,
+    buffer_deg: float,
+    min_search_size_deg: float,
+    mask_dir: str | Path,
+    connectivity_resolution_m: float,
+    connectivity_water_fraction_threshold: float,
+) -> gpd.GeoDataFrame:
+    """Return a tile's boundary stations of every scenario, one level column (m) per scenario.
 
-    Input `column_name` is float64 metres; readers must decode with
-    `rasters.decode_waterlevel_cm`.
+    `stations_caches` maps (return_period, waterlevel_name) to that scenario's station cache. A
+    scenario keeps the stations inside `station_search_bounds` that
+    `filter_stations_by_ocean_connectivity` keeps, which runs once per distinct candidate set.
+    Rows are the union over scenarios in `STATION_INDEX` order; columns are named by
+    `scenario_name`, NaN where a scenario has no level. Station selection does not consult
+    lower-hop neighbours; hinterland forcing from them happens at run time.
+    """
+    search = {"buffer_deg": buffer_deg, "min_search_size_deg": min_search_size_deg}
+    bounds = station_search_bounds(tile, **search)
+    kept_by_candidates: dict[tuple[int, ...], np.ndarray] = {}
+    levels: dict[str, pd.Series] = {}
+    points = []
+    crs = "EPSG:4326"
+    for (return_period, waterlevel_name), cache_path in stations_caches.items():
+        candidates = select_stations_for_tile(read_stations_cache(cache_path, bounds), tile, **search)
+        crs = candidates.crs or crs
+        key = tuple(candidates[STATION_INDEX].tolist())
+        if key not in kept_by_candidates:
+            kept = filter_stations_by_ocean_connectivity(
+                candidates, tile, mask_dir=mask_dir, target_resolution_m=connectivity_resolution_m,
+                water_fraction_threshold=connectivity_water_fraction_threshold,
+            )
+            kept_by_candidates[key] = kept[STATION_INDEX].to_numpy()
+        selected = candidates[candidates[STATION_INDEX].isin(kept_by_candidates[key])].set_index(STATION_INDEX)
+        levels[scenario_name(return_period, waterlevel_name)] = selected[waterlevel_name].astype(np.float64)
+        points.append(selected.geometry)
+    geometry = pd.concat(points) if points else gpd.GeoSeries([], crs=crs)
+    geometry = geometry[~geometry.index.duplicated()].sort_index()
+    out = gpd.GeoDataFrame({STATION_INDEX: geometry.index.to_numpy(dtype=np.int32)},
+                           geometry=gpd.GeoSeries(geometry.to_numpy(), crs=crs), crs=crs)
+    for name, series in levels.items():
+        out[name] = series.reindex(geometry.index).to_numpy(dtype=np.float64)
+    return out
+
+
+def save_tile_boundaries(stations: gpd.GeoDataFrame, output_path: str | Path) -> None:
+    """Write `extract_tile_boundaries`' stations with levels as int16 centimetres.
+
+    A scenario's missing levels become `rasters.WATERLEVEL_NODATA_INT16`; read a scenario
+    back with `read_scenario_boundaries`. Written to a temp file and renamed, so a rewrite
+    replaces the file instead of changing it in place.
     """
     stations = stations.copy()
-    stations[column_name] = encode_waterlevel_cm(stations[column_name].to_numpy())
-    retry_transient_io(stations.to_file, output_path, driver="GPKG")
+    for column in stations.columns:
+        if column in (STATION_INDEX, stations.geometry.name):
+            continue
+        values = stations[column].to_numpy(dtype=np.float64)
+        encoded = np.full(values.shape, WATERLEVEL_NODATA_INT16, dtype=np.int16)
+        has_level = ~np.isnan(values)
+        encoded[has_level] = encode_waterlevel_cm(values[has_level])
+        stations[column] = encoded
+    output_path = Path(output_path)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{os.getpid()}{output_path.suffix}")
+    try:
+        retry_transient_io(stations.to_file, tmp_path, driver="GPKG")
+        retry_transient_io(os.replace, tmp_path, output_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def select_scenario_boundaries(stations: gpd.GeoDataFrame, return_period: str, waterlevel_name: str) -> gpd.GeoDataFrame:
+    """Return one scenario's stations of a read boundaries.gpkg: int16-cm levels in a `waterlevel_name` column.
+
+    Decode the levels with `rasters.decode_waterlevel_cm`.
+    """
+    column = scenario_name(return_period, waterlevel_name)
+    if column not in stations.columns:
+        raise ValueError(f"boundaries file holds no levels of scenario {column}")
+    values = stations[column].to_numpy()
+    has_level = values != WATERLEVEL_NODATA_INT16
+    return gpd.GeoDataFrame({waterlevel_name: values[has_level].astype(np.int16)},
+                            geometry=stations.geometry.to_numpy()[has_level], crs=stations.crs)
+
+
+def read_scenario_boundaries(path: str | Path, return_period: str, waterlevel_name: str) -> gpd.GeoDataFrame:
+    """Read one scenario's stations from a tile's boundaries.gpkg (`select_scenario_boundaries`)."""
+    return select_scenario_boundaries(retry_transient_io(gpd.read_file, path), return_period, waterlevel_name)
 
 
 # Written by preparation/prepare_storm_tide_product.py into boundary_conditions.storm_tide_product_dir.

@@ -1,7 +1,8 @@
 """Report simulation progress per wave (hop_distance) from waterdepth files (read-only).
 
-Every finished scenario writes one waterdepth tif (solve, zero-skip or OOM
-placeholder). Waves run sequentially: 0% means "waiting", not "stuck".
+Every finished scenario writes one waterdepth tif (solve or zero-skip); an out-of-memory tile
+writes none and is counted from its oom_tiles/ marker. Waves run sequentially: 0% means
+"waiting", not "stuck".
 
 Usage:
     python check_simulation_progress.py [--config path/to/config.yml] [--watch SECONDS]

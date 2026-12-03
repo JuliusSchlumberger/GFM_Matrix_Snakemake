@@ -45,7 +45,8 @@ def _write_tiles(root: Path) -> dict[int, tuple[Affine, np.ndarray]]:
 
 def _config(root: Path, chunk_m: float) -> dict:
     return {"simulation": {"model_outputs": str(root / "mo")}, "raster_format": RASTER,
-            "postprocessing": {"merged_outputs": str(root / "merged"), "native_chunk_m": chunk_m, "block_size": 64}}
+            "postprocessing": {"merged_outputs": str(root / "merged"), "native_chunk_m": chunk_m, "block_size": 64,
+                               "write_provenance": False}}
 
 
 def test_chunk_plan_tiles_cover_their_chunks_without_overlap() -> None:

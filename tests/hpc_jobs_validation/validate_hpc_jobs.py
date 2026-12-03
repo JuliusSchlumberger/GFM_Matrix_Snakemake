@@ -83,16 +83,28 @@ def test_preprocess_only_and_fuse(tmp_path) -> None:
     assert "SIMULATE_TARGETS" in (tmp_path / "b" / "root" / JOBS_DIR / "preprocess_batch_000.sbatch").read_text()
 
 
-def _triples(path: Path) -> list[tuple[str, str, str]]:
+def _triples(path: Path) -> list[tuple[str, ...]]:
     return [tuple(r) for r in csv.reader(path.open())]
 
 
-def test_simulation_waves_keep_whole_tiles_in_order(tmp_path) -> None:
+def _write_grid(tmp_path: Path, tiles: list[tuple[int, int, float, tuple]]) -> None:
+    # (tile_id, hop_distance, approx_cells_M, bbox) in place of the fixture's tile grid.
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    gpd.GeoDataFrame({"tile_id": [t[0] for t in tiles], "hop_distance": [t[1] for t in tiles],
+                      "approx_cells_M": [t[2] for t in tiles]}, geometry=[box(*t[3]) for t in tiles],
+                     crs="EPSG:4326").to_file(tmp_path / "root" / "processed_inputs" / "mask" /
+                                              "domain_tiles_global.gpkg", driver="GPKG")
+
+
+def test_simulation_waves_keep_whole_tiles_together(tmp_path) -> None:
     jobs = _chain(tmp_path, sim.generate(fx.make_fixture(tmp_path)))
     d = tmp_path / "root" / JOBS_DIR
-    tiles = {n: [t for t, _, _ in _triples(d / f"{n}_triples.csv")] for n in jobs if n.startswith("wave")}
-    assert tiles == {"wave0_batch_000": ["1", "2"] * 2, "wave0_batch_001": ["3"] * 2,
+    tiles = {n: [r[0] for r in _triples(d / f"{n}_triples.csv")] for n in jobs if n.startswith("wave")}
+    assert tiles == {"wave0_batch_000": ["1", "1", "3", "3"], "wave0_batch_001": ["2", "2"],
                      "wave1_batch_000": ["4"] * 2, "wave1_batch_001": ["5"] * 2}
+    assert {r[3] for r in _triples(d / "wave1_batch_000_triples.csv")} == {"1"}  # the hop column
     assert jobs["wave0_batch_000"]["after"] == []
     assert jobs["wave1_batch_000"]["after"] == ["wave0_batch_000", "wave0_batch_001"]
     assert jobs["gfm_generate_postprocess_and_dispatch"]["after"] == [n for n in jobs if n.startswith("wave")]
@@ -138,11 +150,44 @@ def test_simulation_resume_and_tiers(tmp_path) -> None:
     d = tmp_path / "root" / JOBS_DIR
     items = {n: _triples(d / f"{n}_triples.csv") for n in jobs if n.startswith("resume_wave")}
     assert sorted(i for v in items.values() for i in v) == [
-        ("2", "RP100", "SLR_500"), ("3", "RP100", "SLR_0"), ("3", "RP100", "SLR_500"),
-        ("5", "RP100", "SLR_0"), ("5", "RP100", "SLR_500")]
+        ("2", "RP100", "SLR_500", "0"), ("3", "RP100", "SLR_0", "0"), ("3", "RP100", "SLR_500", "0"),
+        ("5", "RP100", "SLR_0", "1"), ("5", "RP100", "SLR_500", "1")]
     assert jobs["resume_wave0_batch_000"]["partition"] == "24vcpu"
-    assert items["resume_wave1_batch_000"] == [("5", "RP100", "SLR_0"), ("5", "RP100", "SLR_500")]  # one job per tile
+    assert items["resume_wave1_batch_000"] == [("5", "RP100", "SLR_0", "1"), ("5", "RP100", "SLR_500", "1")]
     assert jobs["resume_wave1_batch_000"]["after"] == ["resume_wave0_batch_000", "resume_wave0_batch_001"]
+
+
+def test_hops_from_two_up_share_one_job_and_large_tiles_start_first(tmp_path) -> None:
+    cfg = fx.make_fixture(tmp_path, n_nodes=1)
+    _write_grid(tmp_path, [(1, 0, 5.0, (0.0, 0.0, 1.0, 1.0)), (2, 0, 50.0, (5.0, 5.0, 6.0, 6.0)),
+                           (4, 1, 9.0, (0.9, 0.0, 1.9, 1.0)), (5, 2, 9.0, (1.8, 0.0, 2.8, 1.0)),
+                           (6, 3, 9.0, (2.7, 0.0, 3.7, 1.0))])
+    jobs = _chain(tmp_path, sim.generate(cfg))
+    d = tmp_path / "root" / JOBS_DIR
+    assert [n for n in jobs if n.startswith("wave")] == ["wave0_batch_000", "wave1_batch_000", "wave2_batch_000"]
+    assert [r[0] for r in _triples(d / "wave0_batch_000_triples.csv")][::2] == ["2", "1"]
+    assert [(r[0], r[3]) for r in _triples(d / "wave2_batch_000_triples.csv")][::2] == [("5", "2"), ("6", "3")]
+    assert jobs["wave2_batch_000"]["after"] == ["wave1_batch_000"]
+
+
+def test_resume_redoes_a_hop1_output_older_than_its_neighbours(tmp_path) -> None:
+    import os
+
+    cfg = fx.make_fixture(tmp_path)
+    _write_grid(tmp_path, [(1, 0, 1.0, (0.0, 0.0, 1.0, 1.0)), (4, 1, 1.0, (0.9, 0.0, 1.9, 1.0))])
+    mo = tmp_path / "root" / "model_outputs"
+    for tid, mtime in ((1, 1_000_000.0), (4, 1_000_005.0)):  # tile 4 solved after tile 1
+        (mo / str(tid) / "results").mkdir(parents=True, exist_ok=True)
+        for n in ("SLR_0", "SLR_500"):
+            path = mo / str(tid) / "results" / f"waterdepth_RP100_{n}.tif"
+            path.write_bytes(b"x")
+            os.utime(path, (mtime, mtime))
+    # Tile 1's SLR_0 solved again afterwards: tile 4's SLR_0 was seeded from the old one.
+    os.utime(mo / "1" / "results" / "waterdepth_RP100_SLR_0.tif", (1_000_010.0, 1_000_010.0))
+    jobs = _chain(tmp_path, sim.generate(cfg, resume=True))
+    items = [i for n in jobs if n.startswith("resume_wave")
+             for i in _triples(tmp_path / "root" / JOBS_DIR / f"{n}_triples.csv")]
+    assert items == [("4", "RP100", "SLR_0", "1")]
 
 
 def test_wave_packing_sizes_jobs_from_solve_count() -> None:

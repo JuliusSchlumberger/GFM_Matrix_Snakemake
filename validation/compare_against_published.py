@@ -155,7 +155,7 @@ def main(config_path: str | Path | None = None, out_csv: str | Path | None = Non
     england_fz2_band = england_fz2_band_path(validation_dir, slr)
     sf_bay_csv = sf_bay_results_path(validation_dir, slr)
     if out_csv is None:
-        out_csv = Path(__file__).resolve().parent / "comparison_vs_published.csv"
+        out_csv = validation_dir / "comparison_vs_published.csv"
 
     df = pd.DataFrame(_csi_rows(gbr_metrics, can_metrics, fz3_df, england_fz2_band) + _sf_bay_rows(sf_bay_csv))
     df["ratio_ours_over_published"] = df["ours"] / df["published"]
@@ -171,6 +171,6 @@ def main(config_path: str | Path | None = None, out_csv: str | Path | None = Non
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--out", default=str(Path(__file__).resolve().parent / "comparison_vs_published.csv"))
+    parser.add_argument("--out", default=None, help="default: <validation.output_dir>/comparison_vs_published.csv")
     args = parser.parse_args()
     main(config_path=args.config, out_csv=args.out)

@@ -87,8 +87,8 @@ def run(config: dict, return_periods: list[str], waterlevel_name: str, batch: in
         for cid in mine:
             bounds, tiles = plan[cid]
             wd = chunk_path(native_dir, "waterdepth", event, cid)
-            merge_native_chunk(tiles, bounds, wd, chunk_path(native_dir, "provenance", event, cid),
-                               post["block_size"], config["raster_format"])
+            provenance = chunk_path(native_dir, "provenance", event, cid) if post["write_provenance"] else None
+            merge_native_chunk(tiles, bounds, wd, provenance, post["block_size"], config["raster_format"])
             print(f"  {cid}: {len(tiles)} tile(s) -> {wd.name}", flush=True)
             written.append(wd)
     return written

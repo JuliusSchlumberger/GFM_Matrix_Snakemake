@@ -137,6 +137,8 @@ decode_waterdepth_cm = decode_waterdepth_array  # int16 cm -> float32 m, sentine
 # Boundary water levels (COAST-RP + SLR) in boundaries.gpkg use the same int16-cm
 # precision as the DEM they are compared against when seeding.
 WATERLEVEL_SCALE = 100  # cm per metre
+# A station without a level in one scenario's column of boundaries.gpkg.
+WATERLEVEL_NODATA_INT16 = np.iinfo(np.int16).min
 
 
 def encode_waterlevel_cm(waterlevel_m: np.ndarray) -> np.ndarray:
@@ -146,10 +148,14 @@ def encode_waterlevel_cm(waterlevel_m: np.ndarray) -> np.ndarray:
     """
     if waterlevel_m.size == 0:
         return waterlevel_m.astype(np.int16)
-    return _encode_int16(
+    encoded = _encode_int16(
         waterlevel_m, WATERLEVEL_SCALE, "Boundary water level",
         "within COAST-RP storm-tide + SLR fingerprint's realistic range",
     )
+    if (encoded == WATERLEVEL_NODATA_INT16).any():
+        raise ValueError(f"Boundary water level reaches {WATERLEVEL_NODATA_INT16 / WATERLEVEL_SCALE} m, "
+                         "colliding with the int16 'no level' sentinel")
+    return encoded
 
 
 def decode_waterlevel_cm(waterlevel_int16: np.ndarray) -> np.ndarray:
