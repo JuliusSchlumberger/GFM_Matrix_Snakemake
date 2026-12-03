@@ -565,28 +565,6 @@ mdt_cnes_cls22:
       Earth Syst. Sci. Data 18, 2285-2303.
     paper_doi: 10.24400/527896/a01-2023.003 (product); 10.5194/essd-18-2285-2026 (paper)
 
-mss_cnes_cls22:
-  data_type: GeoDataset
-  driver: netcdf
-  path: inputs/Aviso/mss_cnes_cls_2022.nc
-  crs: 4326
-  filesystem: local
-  meta:
-    category: ocean
-    description: >
-      Mean sea surface CNES-CLS22, mean 1993-2012, 1 arcmin, the sea surface mdt_cnes_cls22 was made from.
-      Only input_analysis/vertical_datum_check.py reads it.
-    variable_mssh_units: m
-    conventions: >
-      Height above the TOPEX/Poseidon ellipsoid (6378136.3 m, 1/298.257, in the file's `crs` variable).
-    source_author: P. Schaeffer et al., CNES / CLS (AVISO+)
-    source_url: https://www.aviso.altimetry.fr/en/data/products/auxiliary-products/mss.html
-    source_access: free registration (AVISO+ account)
-    source_notes: >
-      Download `mss_cnes_cls_2022.nc` (412,579,956 bytes) into `inputs/Aviso/`. Not needed by the pipeline.
-    source_version: CNES-CLS22
-    source_license: AVISO+ licence agreement, standard product (free, registration required)
-
 fes2014_ocean_tide:
   data_type: GeoDataset
   driver: netcdf

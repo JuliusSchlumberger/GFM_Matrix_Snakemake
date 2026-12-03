@@ -121,8 +121,10 @@ steps:
     destructive: true
     run: |
       # Production reads Copernicus LC100, not ESA WorldCover; the tile cache is refetched on demand;
-      # both zips sit next to their extracted copies.
-      gone inputs/ESA_worldcover inputs/validation/England/_tile_cache inputs/fes2014.zip inputs/XGM2019e_2159.zip
+      # both zips sit next to their extracted copies; the CNES-CLS22 mean sea surface had one reader,
+      # the closed vertical datum check (the MDTs beside it stay).
+      gone inputs/ESA_worldcover inputs/validation/England/_tile_cache inputs/fes2014.zip inputs/XGM2019e_2159.zip \
+           inputs/Aviso/mss_cnes_cls_2022.nc
 
   - id: references
     after: [delete_outputs]
