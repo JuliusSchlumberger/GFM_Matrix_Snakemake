@@ -282,9 +282,9 @@ def test_exposure_standalone(tmp_path) -> None:
 def test_sfincs_stage2_lpt_and_post(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_stage2(tmp_path)
-    args = Namespace(config=str(cfg), base_dir_name=base.name, n_jobs=2, boundary_mode="coast",
-                     overhead_min=35.0, sfincs_min_per_mcell=12.5, eikonal_min_per_mcell=10.0,
-                     time_margin=1.5, post=True, submit=False, profile_set=["sfincs_post.mem=120G"], post_shards=4)
+    args = Namespace(config=str(cfg), base_dir_name=base.name, n_jobs=2, max_lanes=1, time_margin=1.5, post=True,
+                     submit=False, profile_set=["sfincs_post.mem=120G"], post_shards=4,
+                     uniform_rates_m_per_km=None, friction_scale_factors=None)
     jobs = _chain(tmp_path, sfincs.cmd_stage2(args))
     shards = [f"cal_post_sweep_shard{k}" for k in range(4)]
     assert list(jobs) == ["cal_final_000", "cal_final_001", *shards, "cal_post_sweep"]

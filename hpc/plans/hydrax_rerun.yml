@@ -1,5 +1,5 @@
 # Hydrax rerun under one 144-core budget: storm-tide product -> production inputs -> SFINCS
-# calibration (1,500 tiles, both groups) -> decision: flood model -> validation runs and scores
+# calibration (every hop-0 tile, both groups) -> decision: flood model -> validation runs and scores
 # (hpc/plans/local_validation.yml) -> decision: production -> production run with postprocessing,
 # exposure and flood totals, which keeps the global-input runs' tile results.
 # Step order is also release priority. Steps marked destructive delete old outputs on <data_root>;
@@ -20,7 +20,7 @@ preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   R=$(gfm_hpc config production --hpc --key paths.root)
-  # SFINCS post jobs: 4 shards of the tile characteristics (and rescoring) and the
+  # SFINCS post jobs: 8 shards of the tile characteristics (and rescoring) and the
   # analysis, on the profile's default cores; 1-day limit.
   SFINCS_POST="--profile-set sfincs_post.time=1-00:00:00"
 
@@ -39,7 +39,7 @@ steps:
     after: [materialize]
     run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
 
-  # ── SFINCS calibration, 1,500 tiles: stage 1 -> selection -> sweep (+ post job) ──
+  # ── SFINCS calibration, every hop-0 tile: tile selection -> sweep (+ post job) ──
   # Empties the calibration but for its _archive/ (earlier sweeps), its variant_selection.json
   # included, so nothing downstream can read an old selection.
   - id: reset_sfincs
@@ -52,7 +52,7 @@ steps:
 
   - id: sfincs_sweep
     after: [production_preprocess, reset_sfincs]
-    run: gfm_hpc sfincs stage1 --n-tiles 1500 $SFINCS_POST --submit
+    run: gfm_hpc sfincs stage2 $SFINCS_POST --submit
 
   # ── decision: flood model, from the SFINCS calibration ──
   - id: choose_parameters

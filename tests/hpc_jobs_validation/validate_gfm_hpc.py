@@ -1,5 +1,6 @@
 """hpc/gfm_hpc.py and hpc_common: profiles, packers, scenario names, the dispatch gate, rerun, validate, plan."""
 
+import math
 import os
 import sys
 import time
@@ -248,28 +249,63 @@ def test_subgrid_estimate_before_the_build_runs_small_tiles_side_by_side(tmp_pat
 
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_stage2(tmp_path)
-    (base / "_analysis").mkdir()
     # Tiles 1 and 2 ~0.1 x 0.1 deg (~0.1 Mcells at 30 m), tile 3 10 x 10 deg (~1 Gcells): none built yet.
-    gpd.GeoDataFrame({"tile_id": [1, 2, 3, 4], "category": ["selected"] * 3 + ["eligible"]},
-                     geometry=[box(0, 50, 0.1, 50.1), box(1, 50, 1.1, 50.1), box(2, 40, 12, 50), box(4, 50, 5, 51)],
+    gpd.GeoDataFrame({"tile_id": [1, 2, 3]},
+                     geometry=[box(0, 50, 0.1, 50.1), box(1, 50, 1.1, 50.1), box(2, 40, 12, 50)],
                      crs="EPSG:4326").to_file(base / "_analysis" / "tile_selection.gpkg", layer="tiles")
     cells = sfincs.estimated_subgrid_cells(base)
     assert sorted(cells) == ["1", "2", "3"]
     area = gpd.GeoSeries([box(0, 50, 0.1, 50.1)], crs="EPSG:4326").to_crs("EPSG:6933").area.iloc[0]
     assert 0 <= cells["1"] - area / 900.0 * sfincs.GRID_OVERHANG < 1  # 30 m cells, rounded up
-    args = Namespace(config=str(cfg), base_dir_name=base.name, n_jobs=1, boundary_mode="coast", overhead_min=35.0,
-                     sfincs_min_per_mcell=29.0, eikonal_min_per_mcell=10.0, time_margin=1.5, post=False,
-                     submit=False, profile_set=[], post_shards=4)
+    args = Namespace(config=str(cfg), base_dir_name=base.name, n_jobs=1, time_margin=1.5, post=False,
+                     submit=False, profile_set=[], post_shards=4, uniform_rates_m_per_km=None,
+                     friction_scale_factors=None)
     sfincs.cmd_stage2(args)  # --max-lanes: the job's 4 cores
     jobs = base / "_jobs" / "stage2"
     assert sorted(p.name for p in jobs.glob("tiles_000*.txt")) == [
         "tiles_000_x1_0.txt", "tiles_000_x4_0.txt", "tiles_000_x4_1.txt"]
     body = (jobs / "final_000.sbatch").read_text()
     assert "GFM_CPUS=1 GFM_MEM_MB=7680 SFINCS_THREADS=1" in body
-    # A tile in one of 4 lanes costs the job a quarter of its 35 min overhead but all of its SFINCS run
-    # and solves (pre-flight Mcells x (29 + 10 x 4 solves)): 501 min, x1.5 -> 13 h.
-    minutes = (35 / 4 + 2.0 * 69) + (35 / 4 + 0.5 * 69) + (35 + 4.0 * 69)
-    assert minutes == 501.0 and "--time=0-13:00:00" in body
+    # --time: the tiles' costs (1 and 2 in 4 lanes, 3 alone on the job's 4 cores) x the 1.5 margin.
+    solves = sfincs.solves_per_family(sfincs.SweepGrid())
+    minutes = sum(sfincs.tile_cost(cells[t] / 1e6, lanes, 4, solves, sfincs.TileWork())
+                  for t, lanes in (("1", 4), ("2", 4), ("3", 1)))
+    hours = math.ceil(minutes * 1.5 / 60)
+    assert f"--time={hours // 24}-{hours % 24:02d}:00:00" in body
+
+
+def test_tile_cost_spreads_serial_steps_over_lanes_and_core_minutes_over_cores() -> None:
+    solves = {"bathtub": 2, "straight_line": 20, "eikonal": 40}
+    serial = (sfincs.BUILD_MIN_PER_MCELL + sfincs.SCORE_MIN_PER_MCELL) * 10.0
+    core = (sfincs.SFINCS_CORE_MIN_PER_MCELL + sum(sfincs.SOLVE_CORE_MIN_PER_MCELL[f] * n
+                                                    for f, n in solves.items())) * 10.0
+    assert sfincs.tile_cost(10.0, 1, 4, solves, sfincs.TileWork()) == pytest.approx(serial + core / 4)
+    assert sfincs.tile_cost(10.0, 4, 4, solves, sfincs.TileWork()) == pytest.approx(serial / 4 + core / 4)
+    eikonal_rerun = sfincs.TileWork(build=False, sfincs=False, families=("eikonal",))
+    assert sfincs.tile_cost(10.0, 1, 4, solves, eikonal_rerun) == pytest.approx(
+        sfincs.SCORE_MIN_PER_MCELL * 10.0 + sfincs.SOLVE_CORE_MIN_PER_MCELL["eikonal"] * 40 * 10.0 / 4)
+
+
+def test_tile_cost_reproduces_the_fitted_runs_median_tile() -> None:
+    # The fit's run: 36 subgrid Mcells median, 8 uniform rates and 10 friction scale factors, one tile
+    # at a time on 4 cores; a tile took 36 min (median) in its step timestamps.
+    grid = sfincs.SweepGrid(uniform_rates_m_per_km=tuple(0.05 * i for i in range(1, 9)),
+                            friction_scale_factors=tuple(0.05 * i for i in range(2, 12)))
+    minutes = sfincs.tile_cost(36.0, 1, 4, sfincs.solves_per_family(grid), sfincs.TileWork())
+    assert 33.0 < minutes < 42.0
+
+
+def test_solves_per_family_counts_the_calibration_runs_own_solves() -> None:
+    from collections import Counter
+
+    from flood_variants import base_variant
+    from run_calibration_models import calibration_runs
+
+    grid = sfincs.SweepGrid(uniform_rates_m_per_km=(0.1, 0.2, 0.3), friction_scale_factors=(0.2, 0.4))
+    solves = {(base_variant(v), p) for v, p in calibration_runs(grid)}
+    family = {"bathtub": "bathtub", "bathtub_connected": "bathtub", "straight_line": "straight_line",
+              "eikonal_uniform": "eikonal", "eikonal_landcover": "eikonal"}
+    assert Counter(family[v] for v, _ in solves) == sfincs.solves_per_family(grid)
 
 
 def test_rerun_records_the_sweep_grid_and_sweep_changes_only_it(tmp_path, submitted) -> None:
@@ -313,31 +349,36 @@ def test_rerun_sfincs_part_with_reset_runs_redoes_the_model_runs_too(tmp_path, s
     sfincs.run("rerun", _rerun_args(cfg, base, part="sfincs", reset_runs=True, no_post=True))
     assert not (base / "3" / "outputs" / "stamps" / "build.json").exists()
     assert sorted(p.name for p in (base / "2" / "outputs").iterdir()) == ["stamps"]
-    assert "SFINCS_BOUNDARY_MODE=coast" in (base / "_jobs" / "stage2" / "final_000.sbatch").read_text()
 
 
-@pytest.mark.parametrize("mode", ["coast", "line"])
-def test_stage1_coast_mode_screens_only_and_selects_for_its_boundary(tmp_path, monkeypatch, submitted, mode) -> None:
+def test_stage2_starts_a_calibration_on_every_hop0_tile(tmp_path, submitted) -> None:
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import box
+
     cfg = fx.make_fixture(tmp_path)
-    base_name = "cal_stage1"
-
-    def fake_pool(cmd, check):  # select_calibration_tiles.py pool needs the global tile grid
-        shards = sfincs.read_root(cfg) / base_name / "_selection" / "candidates"
-        shards.mkdir(parents=True, exist_ok=True)
-        (shards / "shard_000.txt").write_text("1\n2\n")
-
-    monkeypatch.setattr(sfincs.subprocess, "run", fake_pool)
-    parser = gfm_hpc.build_parser()
-    args = parser.parse_args(["sfincs", "stage1", "--config", str(cfg), "--base-dir-name", base_name, "--n-jobs", "1",
-                              "--boundary-mode", mode])
-    sfincs.run("stage1", args)
-    jobs = sfincs.read_root(cfg) / base_name / "_jobs" / "stage1"
-    stage1, bridge = (jobs / "stage1_000.sbatch").read_text(), (jobs / "bridge.sbatch").read_text()
-    assert "select_calibration_tiles.py screen" in stage1
-    assert ("build_station_boundary_lines.py" in stage1) == (mode == "line")
-    assert ("preflight_sfincs_mask.py" in stage1) == (mode == "line")
-    assert "select_calibration_tiles.py select --config" in bridge
-    assert bridge.count(f"--boundary-mode {mode}") == 2  # select and the stage-2 call
+    grid_path = tmp_path / "root" / fx.TILE_GRID
+    tiles = gpd.read_file(grid_path)
+    across = gpd.GeoDataFrame({"tile_id": [6], "hop_distance": [0]}, geometry=[box(179.5, 0.0, 180.5, 1.0)],
+                              crs="EPSG:4326")
+    pd.concat([tiles, across], ignore_index=True).to_file(grid_path, driver="GPKG")
+    argv = ["sfincs", "stage2", "--config", str(cfg), "--base-dir-name", "cal", "--n-jobs", "2"]
+    parse = gfm_hpc.build_parser().parse_args
+    sfincs.run("stage2", parse([*argv, "--friction-scale-factors", "0.3"]))
+    base = sfincs.read_root(cfg) / "cal"
+    assert (base / "tile_ids.txt").read_text().split() == ["1", "2", "3"]  # hop 0, not across the antimeridian
+    assert sorted(gpd.read_file(base / "_analysis" / "tile_selection.gpkg")["tile_id"]) == [1, 2, 3]
+    centres = pd.read_csv(base / "_analysis" / "tile_selection_metadata.csv").set_index("tile_id")
+    assert centres.loc[1, "lon"] == pytest.approx(0.5) and centres.loc[2, "lat"] == pytest.approx(1.5)
+    figure = sfincs.read_figures_root(cfg) / "sfincs_runs" / "cal" / "tile_selection_map.png"
+    assert figure.exists() and figure.with_suffix(".txt").exists()
+    sweep = yaml.safe_load((base / "resolved_config.yml").read_text())["calibration_sweep"]
+    assert sweep["friction_scale_factors"] == [0.3] and len(sweep["uniform_rates_m_per_km"]) == 20
+    assert len(list((base / "_jobs" / "stage2").glob("final_*.sbatch"))) == 2
+    with pytest.raises(SystemExit, match="sweep"):
+        sfincs.run("stage2", parse([*argv, "--friction-scale-factors", "0.4"]))
+    sfincs.run("stage2", parse(argv))  # writes the unfinished tiles' jobs again
+    assert (base / "tile_ids.txt").read_text().split() == ["1", "2", "3"]
 
 
 def test_rerun_dry_run_and_guards(tmp_path, submitted, capsys) -> None:
@@ -360,7 +401,7 @@ def test_rerun_needs_synced_code(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(sfincs, "_HERE", code)
     with pytest.raises(SystemExit, match="sync the code"):
         sfincs.run("rerun", _rerun_args(cfg, base, part="models"))
-    with pytest.raises(SystemExit, match="connected_forcing.py missing"):
+    with pytest.raises(SystemExit, match="has no coast boundary"):
         sfincs.run("rerun", _rerun_args(cfg, base, part="sfincs"))
 
 

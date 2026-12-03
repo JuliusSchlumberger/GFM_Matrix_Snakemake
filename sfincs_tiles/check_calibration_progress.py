@@ -7,13 +7,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import BASE_DIR_NAME, JOBS_DIR, SELECTION_DIR  # noqa: E402
+from calibration_paths import BASE_DIR_NAME, JOBS_DIR  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 
 
@@ -21,40 +20,10 @@ def _ids(p: Path) -> list[str]:
     return [t.strip() for t in p.read_text().split() if t.strip()] if p.exists() else []
 
 
-def _json(p: Path) -> dict | None:
-    try:
-        return json.loads(p.read_text())
-    except (OSError, ValueError):
-        return None
-
-
-def stage1(base: Path) -> None:
-    """Print stage-1 counts per candidate shard."""
-    stage1_dir = base / SELECTION_DIR
-    shards = sorted((stage1_dir / "candidates").glob("shard_*.txt"))
-    if not shards:
-        print("stage 1: no candidate shards yet")
-        return
-    tot = [0] * 7
-    print("stage 1   candidates  screened  passed  lines  suitable  preflight  ok")
-    for s in shards:
-        ids = _ids(s)
-        scr = [_json(stage1_dir / "candidates" / "screen" / f"{t}.json") for t in ids]
-        passed = [t for t, r in zip(ids, scr) if r and r.get("ok")]
-        st = [_json(stage1_dir / "boundary_lines" / "status" / f"{t}.json") for t in passed]
-        pf = [_json(stage1_dir / "boundary_lines" / "preflight" / f"{t}.json") for t in passed]
-        row = [len(ids), sum(r is not None for r in scr), len(passed), sum(r is not None for r in st),
-               sum(bool(r and r.get("suitable")) for r in st), sum(r is not None for r in pf)]
-        row.append(sum(bool(r and r.get("ok")) for r in pf))
-        tot = [a + b for a, b in zip(tot, row)]
-        print(f"{s.stem:9s} {row[0]:10d} {row[1]:9d} {row[2]:7d} {row[3]:6d} {row[4]:9d} {row[5]:10d} {row[6]:3d}")
-    print(f"{'total':9s} {tot[0]:10d} {tot[1]:9d} {tot[2]:7d} {tot[3]:6d} {tot[4]:9d} {tot[5]:10d} {tot[6]:3d}")
-
-
 def stage2(base: Path, list_failed: bool) -> None:
     """Print stage-2 done/failed/running/pending counts per job file."""
     jobs = sorted((base / JOBS_DIR / "stage2").glob("tiles_*.txt"))
-    print(f"\nbridge: tile_ids.txt {'present (' + str(len(_ids(base / 'tile_ids.txt'))) + ' tiles)' if (base / 'tile_ids.txt').exists() else 'not yet'}, "
+    print(f"tile_ids.txt {'present (' + str(len(_ids(base / 'tile_ids.txt'))) + ' tiles)' if (base / 'tile_ids.txt').exists() else 'not yet'}, "
           f"stage-2 jobs {'written (' + str(len(jobs)) + ')' if jobs else 'not yet'}")
     if not jobs:
         return
@@ -101,7 +70,6 @@ def main() -> None:
     base = read_root(Path(args.config)) / args.base_dir_name
     while True:
         print(time.strftime("%Y-%m-%d %H:%M:%S"))
-        stage1(base)
         stage2(base, args.list_failed)
         if not args.watch:
             break

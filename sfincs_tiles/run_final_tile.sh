@@ -8,9 +8,8 @@
 # settings) and runs again when that changes; the SFINCS run rebuilds the model on scratch first.
 # A failure appends to outputs/calibration_run.failed (cleared on success) and exits 0 so the job's
 # tile loop continues. calibration_run.done skips the tile; calibration_run.step holds the running step.
-# SFINCS_BOUNDARY_MODE coast (default): forced SFINCS_COAST_OFFSET_CELLS (default 3) cells seaward of
-# the eikonal's coastline with its seed levels (docs/findings/sfincs_coast_boundary.md); line: along the station
-# boundary line.
+# SFINCS is forced SFINCS_COAST_OFFSET_CELLS (default 3) cells seaward of the eikonal's coastline with
+# its seed levels (docs/findings/sfincs_coast_boundary.md).
 # Site values come from the exports of the stage-2 job header (generate_calibration_jobs.py).
 # Usage: BASE_DIR_NAME=sfincs_comparison [SFINCS_THREADS=4] bash run_final_tile.sh <tile_id>
 set -uo pipefail
@@ -19,9 +18,7 @@ unset PROJ_LIB PROJ_DATA GDAL_DATA
 TILE_ID="${1:?usage: run_final_tile.sh <tile_id>}"
 BASE_DIR_NAME="${BASE_DIR_NAME:-sfincs_comparison}"
 SFINCS_THREADS="${SFINCS_THREADS:-${SLURM_CPUS_PER_TASK:-4}}"
-BOUNDARY_MODE="${SFINCS_BOUNDARY_MODE:-coast}"
 COAST_OFFSET_CELLS="${SFINCS_COAST_OFFSET_CELLS:-3}"
-case "$BOUNDARY_MODE" in coast|line) ;; *) echo "run_final_tile.sh: SFINCS_BOUNDARY_MODE must be coast or line" >&2; exit 1;; esac
 
 for var in GFM_PY SFINCS_PY GFM_DATA_ROOT GFM_CODE_ROOT CONTAINER_CMD SFINCS_IMAGE SFINCS_TIMEOUT_S; do
   [ -n "${!var:-}" ] || { echo "run_final_tile.sh: $var is not set (exported by the stage-2 job header)" >&2; exit 1; }
@@ -32,8 +29,6 @@ TILE_DIR="$BASE/$TILE_ID"
 IN="$TILE_DIR/inputs"
 SM="$TILE_DIR/sfincs_model"
 OUT="$TILE_DIR/outputs"
-LINES_SRC="$BASE/_selection/boundary_lines/$TILE_ID.gpkg"
-LINES="$TILE_DIR/boundary_line_$TILE_ID.gpkg"
 DONE="$OUT/calibration_run.done"
 FAILED="$OUT/calibration_run.failed"
 STEP="$OUT/calibration_run.step"
@@ -51,7 +46,7 @@ fail() {
 step() { echo "$1" > "$STEP"; echo "--- tile $TILE_ID: $1 $(date '+%H:%M:%S')"; }
 tile_steps() { "$GFM_PY" tile_steps.py "$@"; }
 # The settings a step's stamp records beside its inputs and config entries (tile_steps.py).
-BUILD_SETTINGS=(--setting "boundary_mode=$BOUNDARY_MODE" --setting "coast_offset_cells=$COAST_OFFSET_CELLS")
+BUILD_SETTINGS=(--setting "coast_offset_cells=$COAST_OFFSET_CELLS")
 RUN_SETTINGS=("${BUILD_SETTINGS[@]}" --setting "sfincs_image=$SFINCS_IMAGE")
 current() {  # current STEP [--setting K=V ...]: whether the step's outputs and stamp are up to date
   local state
@@ -65,7 +60,6 @@ if [ -f "$DONE" ]; then
   echo "tile $TILE_ID: already done ($(cat "$DONE")) - skipping"
   exit 0
 fi
-[ "$BOUNDARY_MODE" = coast ] || [ -f "$LINES_SRC" ] || fail "no boundary line ($LINES_SRC)"
 mkdir -p "$IN" "$SM" "$OUT" || fail "cannot create $TILE_DIR"
 cd "$GFM_CODE_ROOT/sfincs_tiles" || fail "cannot cd to $GFM_CODE_ROOT/sfincs_tiles"
 
@@ -75,9 +69,6 @@ for f in tile_geometry.gpkg dem.tif mask.tif friction.tif boundaries.gpkg; do
   [ -f "$SRC/$f" ] || fail "missing $SRC/$f"
   tile_steps link "$SRC/$f" "$IN/$f" || fail "linking $f failed"
 done
-if [ "$BOUNDARY_MODE" = line ]; then
-  tile_steps link "$LINES_SRC" "$LINES" || fail "linking the boundary line failed"
-fi
 
 build_model() {  # build the model in $WORK (scratch), then put its kept files into $SM
   rm -rf "$WORK"; mkdir -p "$WORK" || fail "cannot create $WORK"
@@ -87,19 +78,9 @@ build_model() {  # build the model in $WORK (scratch), then put its kept files i
   step "build_roughness"
   "$SFINCS_PY" build_roughness.py --tile-id "$TILE_ID" --config "$CONFIG" --base-dir-name "$BASE_DIR_NAME" \
     --out "$WORK/manning_n.tif" || fail "build_roughness.py failed"
-  if [ "$BOUNDARY_MODE" = line ]; then
-    step "build_line_forcing"
-    "$SFINCS_PY" build_line_forcing.py --tile-id "$TILE_ID" --base-dir-name "$BASE_DIR_NAME" \
-      --lines-gpkg "$LINES" --out-dir "$WORK" --config "$CONFIG" || fail "build_line_forcing.py failed"
-    step "build_sfincs_tile"
-    "$SFINCS_PY" build_sfincs_tile.py --tile-id "$TILE_ID" --base-dir-name "$BASE_DIR_NAME" --model-dir "$WORK" \
-      --boundary-lines-gpkg "$LINES" --config "$CONFIG" || fail "build_sfincs_tile.py failed"
-  else
-    step "build_sfincs_tile"
-    "$SFINCS_PY" build_sfincs_tile.py --tile-id "$TILE_ID" --base-dir-name "$BASE_DIR_NAME" --model-dir "$WORK" \
-      --boundary-mode coast --coast-offset-cells "$COAST_OFFSET_CELLS" --config "$CONFIG" \
-      || fail "build_sfincs_tile.py failed"
-  fi
+  step "build_sfincs_tile"
+  "$SFINCS_PY" build_sfincs_tile.py --tile-id "$TILE_ID" --base-dir-name "$BASE_DIR_NAME" --model-dir "$WORK" \
+    --coast-offset-cells "$COAST_OFFSET_CELLS" --config "$CONFIG" || fail "build_sfincs_tile.py failed"
   step "install_model"
   tile_steps install "$WORK" "$SM" || fail "installing the model's kept files failed"
 }

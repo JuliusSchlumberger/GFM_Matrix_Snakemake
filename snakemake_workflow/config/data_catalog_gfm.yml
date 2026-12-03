@@ -60,15 +60,15 @@ coast_hg:
       894 time steps at 10 min (~6.2 days). Two variables:
       hydrograph_average_tide_signal and hydrograph_spring_tide_signal (same RP100
       surge, two tidal phases); water level in m. Forcing shape for the SFINCS
-      tiles (sfincs_tiles/build_line_forcing.py).
-    vertical_reference: Local mean sea level (no MDT). build_line_forcing shifts
+      tiles (sfincs_tiles/build_coast_forcing.py).
+    vertical_reference: Local mean sea level (no MDT). build_coast_forcing shifts
       each hydrograph by boundary_value - hydrograph_max, using the MDT-corrected
       coast_rp RP100 level, so only the shape is taken from COAST-HG.
     known_caveats: >
       (1) RP100 only: one hydrograph shape per station, no return-period axis.
       (2) The time axis starts at an arbitrary 2000-01-01; only elapsed time is
       meaningful. (3) Rows are not aligned with coast_rp's station rows; stations
-      are matched by distance (build_line_forcing.MAX_MATCH_DIST_DEG), not by index.
+      are matched by distance (build_coast_forcing.MAX_MATCH_KM), not by index.
     source_author: J.C.M. Dullaart, S. Muis, D. Eilander, J.C.J.H. Aerts, H. de Moel,
       P.J. Ward - IVM, Vrije Universiteit Amsterdam
     source_url: https://doi.org/10.4121/21270948.v2

@@ -22,8 +22,8 @@ adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
   Scope is ONLY Scotland, Wales, England, New Brunswick and California/SF Bay (+ subregions);
   SF Bay and England FZ2/FZ3 run via standalone scripts in `validation/`. Do not add
   other countries back without asking.
-- `sfincs_tiles/generate_calibration_jobs.py stage1|stage2` (via `hpc/gfm_hpc.py sfincs`):
-  eikonal vs SFINCS calibration, HPC only. `run_final_tile.sh` is the per-tile worker;
+- `sfincs_tiles/generate_calibration_jobs.py stage2` (via `hpc/gfm_hpc.py sfincs`):
+  eikonal vs SFINCS calibration on every hop-0 tile, HPC only. `run_final_tile.sh` is the per-tile worker;
   `tile_steps.py` stamps each step's inputs and settings, and a step reruns when they change.
 - `src/`: shared library, flat layout; scripts add it via `sys.path.insert`. Follow the
   sibling file's pattern; do not introduce packaging/relative imports.

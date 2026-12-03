@@ -146,7 +146,7 @@ def test_a_step_is_redone_when_its_inputs_or_settings_change(tmp_path) -> None:
     for name in ts.INPUT_NAMES:
         (tile / "inputs" / name).write_bytes(b"input")
     ts.install_model(_build_dir(tmp_path / "scratch"), tile / ts.MODEL_DIR)
-    settings = {"boundary_mode": "coast", "coast_offset_cells": "3"}
+    settings = {"coast_offset_cells": "3"}
     assert not ts.is_current("build", tile, config, settings)  # no stamp yet
     ts.record("build", tile, config, settings)
     assert ts.is_current("build", tile, config, settings)

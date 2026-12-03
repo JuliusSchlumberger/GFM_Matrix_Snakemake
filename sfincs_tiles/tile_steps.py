@@ -216,8 +216,7 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
     inputs, model = tile_dir / "inputs", tile_dir / MODEL_DIR
     root = read_root(config_path)
     msl_stations = msl_inputs(config_path)[0]
-    build_inputs = [*(inputs / n for n in INPUT_NAMES), tile_dir / f"boundary_line_{tile_dir.name}.gpkg",
-                    resolve_catalog_path(CATALOG, root, "gebco"), msl_stations,
+    build_inputs = [*(inputs / n for n in INPUT_NAMES), resolve_catalog_path(CATALOG, root, "gebco"), msl_stations,
                     storm_tide_hydrograph_path(config_path)]
     build_files = [model / n for n in KEPT_BUILD_FILES]
     grid = [model / n for n in ("sfincs.inp", "sfincs.msk", "sfincs.ind")]

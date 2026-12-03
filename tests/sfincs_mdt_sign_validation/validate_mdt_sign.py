@@ -1,8 +1,6 @@
-"""Pin the MDT (Mean Dynamic Topography) sign in the SFINCS elevation and forcing.
+"""Pin the MDT (Mean Dynamic Topography) sign in the SFINCS elevation.
 
-Elevation: H_geoid = H_MSL (GEBCO) + MDT. Forcing: mdt_offset =
-boundary_value_m - hydrograph_max_m (COAST-RP levels carry MDT, raw COAST-HG
-does not). A flipped sign doubles the error yet still looks plausible.
+H_geoid = H_MSL (GEBCO) + MDT. A flipped sign doubles the error yet still looks plausible.
 """
 
 import shutil
@@ -10,17 +8,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-import geopandas as gpd
 import numpy as np
-import pandas as pd
 import rasterio
-import xarray as xr
-from shapely.geometry import Point
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
-from build_line_forcing import attach_hydrographs  # noqa: E402
 from build_elevation import build_combined_elevation  # noqa: E402
 
 
@@ -85,57 +78,8 @@ def test_elevation_mdt_is_added_not_subtracted() -> None:
     print()
 
 
-def test_hydrograph_mdt_offset_recovers_known_boundary_value() -> None:
-    """The offset must be added to the series, so its peak equals the boundary value."""
-    print("=== attach_hydrographs: mdt_offset correctly recovers the boundary value ===")
-    tmpdir = Path(tempfile.mkdtemp(prefix="mdt_sign_hydrograph_test_"))
-    try:
-        station_lon, station_lat = 10.0, 50.0
-        n_time = 5
-        hg_raw = np.array([0.1, 0.3, 0.9, 0.4, 0.1])  # local MSL, no MDT
-
-        ds = xr.Dataset(
-            {
-                "hydrograph_average_tide_signal": (("station", "time"), hg_raw[None, :]),
-            },
-            coords={
-                "station_x_coordinate": ("station", [station_lon]),
-                "station_y_coordinate": ("station", [station_lat]),
-                "time": pd.date_range("2026-01-01", periods=n_time, freq="h"),
-            },
-        )
-        coast_hg_path = tmpdir / "coast_hg.nc"
-        ds.to_netcdf(coast_hg_path)
-
-        known_boundary_val_m = 1.35
-        point = gpd.GeoDataFrame(
-            {"rp100_level_m": [known_boundary_val_m]},
-            geometry=[Point(station_lon + 0.01, station_lat)],
-            crs="EPSG:4326",
-        )
-        points, hydro = attach_hydrographs(point, coast_hg_path)
-
-        assert len(points) == 1, points
-        offset = float(points["mdt_offset_m"].iloc[0])
-        expected_offset = known_boundary_val_m - hg_raw.max()
-        assert np.isclose(offset, expected_offset, atol=1e-4), (
-            f"offset {offset:.4f} != expected {expected_offset:.4f} (boundary_val - hg_max)"
-        )
-        corrected_peak = hydro[0].max()
-        assert np.isclose(corrected_peak, known_boundary_val_m, atol=1e-6), (
-            f"corrected hydrograph peak {corrected_peak:.4f} != known boundary value {known_boundary_val_m} - "
-            "offset must be ADDED to the whole series, not subtracted."
-        )
-        print(f"PASS: offset={offset:+.4f} m correctly recovers boundary value "
-              f"{known_boundary_val_m} m as the corrected hydrograph's own peak")
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
-    print()
-
-
 def main() -> None:
     test_elevation_mdt_is_added_not_subtracted()
-    test_hydrograph_mdt_offset_recovers_known_boundary_value()
     print("All MDT sign-convention validation checks passed.")
 
 

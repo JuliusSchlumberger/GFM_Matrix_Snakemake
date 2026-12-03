@@ -45,7 +45,7 @@ def site(state_root: str, tiers: bool = False) -> dict:
         "profiles": {
             "default": {"partition": "1vcpu", "mem": "7G"},
             "flood_totals": {"partition": "24vcpu", "cpus_per_task": 24, "mem": "32G"},
-            "sfincs_stage1": dict(four), "sfincs_bridge": dict(four), "sfincs_tile": dict(four),
+            "sfincs_tile": dict(four),
             "sfincs_post": {**four, "time": "0-12:00:00"},
             "validation": {**four, "time": "2-00:00:00"},
             "simulate_packed": {**four, "time": "0-08:00:00"},
@@ -97,13 +97,14 @@ def add_sim_results(base: Path) -> None:
 
 
 def add_sfincs_stage2(base: Path, base_dir_name: str = "sfincs_comparison") -> Path:
-    """Tiles 1, 2, 3, 5 selected; 1-3 with pre-flight cell counts, 5 done. Return the base dir."""
+    """Tiles 1, 2, 3, 5 selected, 5 done; footprints of 0.5, 0.2 and 1 deg. Return the base dir."""
     b = base / "root" / base_dir_name
-    preflight = b / "_selection" / "boundary_lines" / "preflight"
-    preflight.mkdir(parents=True, exist_ok=True)
+    (b / "_analysis").mkdir(parents=True, exist_ok=True)
     (b / "tile_ids.txt").write_text("1\n2\n3\n5\n")
-    for tid, n in ((1, 2_000_000), (2, 500_000), (3, 4_000_000)):
-        (preflight / f"{tid}.json").write_text(json.dumps({"n_active": n}))
+    gpd.GeoDataFrame({"tile_id": [1, 2, 3, 5]},
+                     geometry=[box(0.1, 0.1, 0.6, 0.6), box(1.0, 1.0, 1.2, 1.2), box(6.0, 1.0, 7.0, 2.0),
+                               box(1.0, 6.0, 2.0, 7.0)],
+                     crs="EPSG:4326").to_file(b / "_analysis" / "tile_selection.gpkg", layer="tiles")
     (b / "5" / "outputs").mkdir(parents=True, exist_ok=True)
     (b / "5" / "outputs" / "calibration_run.done").write_text("x")
     return b

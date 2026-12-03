@@ -23,12 +23,9 @@ twins are local_validation.yml's).
 
 ## Decisions from the review
 
-- [ ] Drop `sfincs.msk` / `sfincs.ind` from the SFINCS tile folders (~13 GB over 1,500 tiles)? SFINCS
-  itself reads them only on node scratch, where every run rebuilds the model. On `<data_root>` the
-  downscale and the scoring read them through SfincsModel (`tile_steps.py:41`,
-  `compute_calibration_result.py`), the plots through `sfincs_grid.read_sfincs_mask`, the step stamps at
-  `tile_steps.py:223`. The kept `sfincs_map.nc` holds the same mask cell for cell (tiles 10 and 2264);
-  dropping them means those readers take it from there, with a scoring parity check.
+- [ ] Drop `model_total_wet_km2` from the validation tables (`validate_country.py:58-75,184,233-234,397`,
+  `validation.flood_totals_dir`, `src/flood_variants.py:70`)? Country-wide, read by nothing; empty for every
+  `merge_only` run (local inputs and twins); `model_wet_km2` already gives the region's wet area.
 
 ## Review leftovers
 
@@ -43,8 +40,8 @@ twins are local_validation.yml's).
   case_studies/{bangkok,deltas}/) and the CLI naming pass.
 - [ ] SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
   under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
-- [ ] `sfincs_tiles/boundary_lines_geometry.py:33` `MASK_VRT` is a literal path equal to the catalog's
-  `deltadtm_mask`; read it from the catalog.
+- [ ] The removed SFINCS line mode is still named in the other session's files (`docs/storm_tide_hydrographs.md:267`,
+  `boundary_test/INPUT_ANALYSIS.md:1126`) and in `handoff_tide_corrected_duration_boundary.md:9-10,112,208`.
 - [ ] `preparation/build_tile_subset_by_id.py` has no caller and no doc mention: keep as a CLI tool or delete.
 - [ ] `review_critiques/calibration_experiments.py` stays until `boundary_test/fes_tide_stats.py:35,65-80`
   stops importing its `load_tile`.
@@ -74,7 +71,6 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] `snakemake_workflow/config/england_local_input.yml:81` `exposure_table` has no SF Bay row (`exposure_validation_report.py --local-vs-global sf_bay ...`) although both SF Bay runs exist.
 - [ ] `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
 - [ ] All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8,192 px blocks over a VRT of ~300 chunks; runtime unmeasured (validation profile: 2 days).
-- [ ] After the rerun: count per tile the forcing points that `sfincs_tiles/build_line_forcing.py:42` (`MAX_MATCH_KM` 55) drops (tile 1082: 19 of 264; SFINCS fills those cells from the neighbouring points).
 - [ ] After the rerun: tile 891 seeds 19.10 m RP100 at the Cobequid Bay head (-63.8..-63.6 E, 45.3-45.4 N) and fed an eikonal-only patch at -64.46 E, 45.12 N over 6 km of land from an 8.87 m seed; check the station and node levels there (`docs/findings/sfincs_coast_boundary.md`, stage 1; FES head rule under Boundary forcing).
 - [ ] PROJ: `proj_create_from_database: Open of .../envs/gfm/share/proj failed` after `unset PROJ_LIB PROJ_DATA GDAL_DATA` (SFINCS post job `cal_post_sweep_298174.err`; hydrax_rerun `production_preprocess`); find the script and whether a reprojection silently fell back.
 - [ ] Harness (`hpc/harness.py`): `retry_on_timeout` for steps whose jobs hit their wall-clock limit (resubmit once with the step's resume command), and `status` showing each step's progress from the matching `gfm_hpc.py progress` monitor.
@@ -97,12 +93,14 @@ Not yet checked systematically; report first, fix on approval.
 
 ## SFINCS calibration
 
+- [ ] No test covers SFINCS forcing near +-180 deg: the calibration leaves out tiles crossing it (`select_calibration_tiles.touches_antimeridian`), not those ending just short of it. A synthetic coast-mode case in `tests/sfincs_*`.
+- [ ] No test checks that a coast boundary cell's series peaks at its seed level (MDT added, not subtracted) and that a two-station blend lies between its stations (`build_coast_forcing.blended_shapes`, `production_seed_levels`).
 - [ ] Calibration runs have no static (two-component) level (`sfincs_tiles/run_calibration_models.py:9-10`); at SLR_0 it is MDT + 0.049 m. docs/methods_04a_SFINCSvalidation.md does not say so.
 - [ ] SFINCS builds stand on `filled` (`build_elevation.py` default), the calibration's flood-model runs on production's monotone ground (`production_water_surface`, run_calibration_models.py:117): should SFINCS use `--lake-river-surface monotone`? A calibration base dir's `resolved_config.yml` needs `simulation.flooding.lake_river_surface`.
 - [ ] Volume-cap ground in lake/river cells: the calibration passes the SFINCS subgrid bed (`run_calibration_models.py:344`), production the tile dem.tif (`src/flood_model.py:511`), so the `_cap` runs depend on SFINCS's channel bed.
 - [ ] `run_tables` (`sfincs_tiles/calibration_results.py:92`) pools tiles whatever `settings.wet_threshold_m` they were scored with; fail with the offending tiles when it differs.
-- [ ] 150 of the 1,500 calibration tiles blend +-72 h and +-120 h stations and simulate only +-72 h (`common_window`, sfincs_tiles/build_line_forcing.py:69); a seam-free +-120 h needs the product to build +-120 h series for the neighbours of long-surge stations.
-- [ ] Forcing points take the eikonal seed level of their nearest coastline cell (`level_at_nearest_seed`, build_line_forcing.py:112); an offshore point can pick another stretch of coast (up to 6 cm below the nearest station; 2 % of 739 stations > 2 cm low in tiles 796/927/1248/1972/2862). Small; consider the stations' IDW at the point.
+- [ ] 150 of the 1,500 calibration tiles blend +-72 h and +-120 h stations and simulate only +-72 h (`common_window`, sfincs_tiles/build_coast_forcing.py:157); a seam-free +-120 h needs the product to build +-120 h series for the neighbours of long-surge stations.
+- [ ] Forcing points take the eikonal seed level of their nearest coastline cell (`level_at_nearest_seed`, build_coast_forcing.py:195); an offshore point can pick another stretch of coast (up to 6 cm below the nearest station; 2 % of 739 stations > 2 cm low in tiles 796/927/1248/1972/2862). Small; consider the stations' IDW at the point.
 - [ ] 20-31 % of the waterlevel-boundary cells (msk 2) touch the active domain only diagonally, so their zs stays at zsini all run (tiles 796/927/1248/1972/2862); no effect on the solution, but `plot_sfincs_tile_diagnostics._zsmax_lonlat` can read one as a false 2 m dip.
 - [ ] `constrained_layout not applied because axes sizes collapsed to zero` during `run_calibration_sweep_analysis.py` (raised at the savefig of `analysis/_figure_style.py:149`): identify the figure and fix its layout.
 - [ ] `docs/drafts/methods_sfincs_setup.md:14,60`: settle the open question with the channel test: the surface is the lowest land within ~250 m, not bank-full, and the river-network overestimate rests on the missing discharge only (docs/findings/lake_river_surface.md).
@@ -157,6 +155,7 @@ Not yet checked systematically; report first, fix on approval.
 
 ## Docs
 
+- [ ] After the SFINCS rerun: `docs/methods_04a_SFINCSvalidation.md:26,50,53` give per-tile statistics of the 1,500-tile run (boundary cells, nearest-shape share, hydrograph windows); recount them on the 2,860 tiles.
 - [ ] `docs/methods_02_flood_depth.md`: §4.1 (:262) seeds by IDW-squared of the 15 nearest stations, config has `knn: 5`, `idw_power: 3`; §4.5 (:417) says permanent open water is excluded, the code excludes only ocean (src/flood_model.py:560), lakes and rivers count.
 - [ ] `docs/methods_01_tile_processing_and_waterlevels.md`: §3 (:103) seeds hop>=1 tiles "along their shared edge" (the code uses the whole overlap); §4 lacks the coastline nodes and the 2020 baseline offset.
 - [ ] `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.

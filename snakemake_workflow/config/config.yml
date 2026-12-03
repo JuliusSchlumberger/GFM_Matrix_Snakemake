@@ -335,8 +335,6 @@ hpc:
     exposure: {}
     dispatch: {cpus_per_task: 1}                      # jobs that only generate and submit further jobs
     flood_totals: {}
-    sfincs_stage1: {}                                 # --time from --stage1-hours
-    sfincs_bridge: {}
     sfincs_tile: {}                                   # --time computed per job
     sfincs_post: {}
     validation: {}

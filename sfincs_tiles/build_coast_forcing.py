@@ -4,10 +4,9 @@ Boundary cells (msk 2) are the coastline cells of the native mask coarsened to t
 ocean next to land or river in sea reaching the domain edge (subgrid_coast.subgrid_coastline_mask),
 or, with an offset of k cells, the open-sea cells k cells (8-connected) seaward of them, the sea in
 between active. The rest of that sea is inactive, everything else active. Each boundary cell's series peaks at
-production's seed level (build_line_forcing.production_seed_levels, nearest seed) with the
-blended hydrograph shape (build_line_forcing.blended_shapes). The forcing points are thinned, then
-densified until SFINCS's own two-point interpolation reproduces every boundary cell's series within
-INTERP_TOL_M. Used by build_sfincs_tile.py --boundary-mode coast.
+production's seed level (`production_seed_levels`, nearest seed) with the blended hydrograph shape
+(`blended_shapes`). The forcing points are thinned, then densified until SFINCS's own two-point
+interpolation reproduces every boundary cell's series within INTERP_TOL_M. Used by build_sfincs_tile.py.
 """
 
 from __future__ import annotations
@@ -18,16 +17,19 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import rasterio
+import xarray as xr
 from pyproj import Transformer
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_line_forcing import (  # noqa: E402
-    blended_shapes, common_window, level_at_nearest_seed, peak_relative_shapes, production_seed_levels,
-    read_hydrographs, stations_used,
-)
+from calibration_paths import BOUNDARIES_FILENAME, WATERLEVEL_NAME, read_calibration_boundaries  # noqa: E402
+from retry_io import retry_transient_io  # noqa: E402
 from subgrid_coast import NODATA_CODE, OCEAN_CODE, subgrid_coastline_mask  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from flood_model import coastline_mask, idw_seed_values_at  # noqa: E402
 
 OCEAN_FRACTION_MIN = 0.5
 MSK_INACTIVE, MSK_ACTIVE, MSK_BOUNDARY = 0, 1, 2
@@ -35,6 +37,11 @@ THIN_BLOCK_CELLS = 4  # first guess: one forcing point per 4 x 4 block of SFINCS
 INTERP_TOL_M = 0.05   # max |SFINCS-interpolated - own series| over the window, per boundary cell
 MAX_DENSIFY_ROUNDS = 50
 BLEND_CHUNK = 2000    # boundary cells per blending chunk (memory: chunk x knn x time steps)
+HYDROGRAPH_VARIABLE = "hydrograph_average_tide_signal"
+PRODUCT_VARIABLE = "storm_tide_hydrograph"
+FORCING_RP = 100
+MAX_MATCH_KM = 55.0  # ~0.5 deg of latitude; the hydrograph stations are dense along real coastline
+KM_PER_DEG = 111.2
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
 
 
@@ -129,6 +136,109 @@ def choose_points(cell_xy: np.ndarray, rows: np.ndarray, cols: np.ndarray, serie
             return idx, rounds, float(err.max())
         chosen |= bad
     raise RuntimeError(f"forcing points did not converge in {MAX_DENSIFY_ROUNDS} rounds")
+
+
+def read_hydrographs(nc_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return (lon, lat, series (n, t) m above local MSL, hours from the storm peak (t,)).
+
+    Product: RP FORCING_RP, NaN outside a station's own window (+-72 h, or +-120 h where the
+    surge lasts long). COAST-HG: 149 h, every station's peak at the same step.
+    """
+    with retry_transient_io(xr.open_dataset, nc_path) as ds:
+        lon, lat = ds.station_x_coordinate.values, ds.station_y_coordinate.values
+        if PRODUCT_VARIABLE not in ds:
+            series, times = ds[HYDROGRAPH_VARIABLE].values, ds.time.values
+            times = times - times[int(np.nanargmax(np.nanmean(series, axis=0)))]
+        else:
+            series = ds[PRODUCT_VARIABLE].sel(return_period=FORCING_RP).values.astype(np.float64)
+            times = ds.time.values.astype("timedelta64[m]")  # xarray versions differ in decoding it
+    return lon, lat, series, times / np.timedelta64(1, "h")
+
+def common_window(series: np.ndarray) -> slice:
+    """Return the time steps in which every row of `series` has data.
+
+    A shorter series has no levels outside its window: holding its end level instead would flood
+    the land below it for days.
+    """
+    steps = np.flatnonzero(np.isfinite(series).all(axis=0))
+    if steps.size < 2 or steps[-1] - steps[0] + 1 != steps.size:
+        raise ValueError("the hydrograph stations have no unbroken common window")
+    return slice(int(steps[0]), int(steps[-1]) + 1)
+
+def production_seed_levels(tile_dir: Path, seed_rule: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Return ((n, 2) lon/lat, (n,) level_m) of production's eikonal seeds on the tile's native mask.
+
+    As flood_model.flood_depth_dense seeds a production tile: coastline_mask cells, each the IDW
+    (k = seed_rule["knn"], weights distance^-seed_rule["idw_power"]) of every RP100_SLR_0 row of
+    the tile's boundaries.gpkg (stations and coastline nodes) in its own ocean component.
+    """
+    with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
+        mask, transform = src.read(1), src.transform
+    rows, cols = np.nonzero(coastline_mask(mask, ocean_code=OCEAN_CODE, river_code=int(seed_rule["river_code"])))
+    if not len(rows):
+        raise ValueError(f"{tile_dir}: no coastline cell in inputs/mask.tif - nothing to take the forcing from")
+    stations_gpkg = tile_dir / "inputs" / BOUNDARIES_FILENAME
+    st = read_calibration_boundaries(stations_gpkg)
+    if st.empty:
+        raise ValueError(f"{stations_gpkg}: no RP100_SLR_0 station")
+    # cell centres, as rasterio.transform.xy
+    c, r = cols + 0.5, rows + 0.5
+    cells = np.column_stack([transform.c + transform.a * c + transform.b * r,
+                             transform.f + transform.d * c + transform.e * r])
+    # int16 cm -> float32 m as rasters.decode_waterlevel_cm (rasters needs the gfm env's hydromt)
+    station_levels = st[WATERLEVEL_NAME].to_numpy().astype(np.float32) / np.float32(100.0)
+    levels = idw_seed_values_at(cells, rows, cols, np.column_stack([st.geometry.x, st.geometry.y]),
+                                station_levels, int(seed_rule["knn"]), mask, OCEAN_CODE,
+                                float(seed_rule["idw_power"]))
+    return cells, levels
+
+def level_at_nearest_seed(points_lonlat: np.ndarray, seed_lonlat: np.ndarray,
+                          seed_levels: np.ndarray) -> np.ndarray:
+    """Return the level of each point's nearest seed (longitude scaled by cos(latitude))."""
+    scale = np.array([np.cos(np.radians(np.mean(seed_lonlat[:, 1]))), 1.0])
+    _, j = cKDTree(seed_lonlat * scale).query(points_lonlat * scale)
+    return seed_levels[j]
+
+def peak_relative_shapes(hg: np.ndarray) -> np.ndarray:
+    """Return each hydrograph (n, t) minus its own peak (float64, max 0; NaN where it has no data)."""
+    hg = hg.astype(np.float64)
+    return hg - np.fmax.reduce(hg, axis=1, keepdims=True)
+
+def _sphere_xyz_km(lonlat: np.ndarray) -> np.ndarray:
+    lon, lat = np.radians(lonlat).T
+    return KM_PER_DEG * np.degrees(1.0) * np.column_stack(
+        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
+
+def _neighbours(lonlat: np.ndarray, hg_lonlat: np.ndarray, knn: int) -> tuple[np.ndarray, np.ndarray]:
+    # Straight-line distance on the sphere, so a position has the same neighbours in any batch.
+    k = min(knn, len(hg_lonlat))
+    d, j = cKDTree(_sphere_xyz_km(hg_lonlat)).query(_sphere_xyz_km(lonlat), k=k)
+    return d.reshape(len(lonlat), k), j.reshape(len(lonlat), k)
+
+def stations_used(lonlat: np.ndarray, hg_lonlat: np.ndarray, knn: int) -> np.ndarray:
+    """Return the stations blended at any position; a position with none near counts its nearest."""
+    d, j = _neighbours(lonlat, hg_lonlat, knn)
+    near = d <= MAX_MATCH_KM
+    near[:, 0] = True
+    return np.unique(j[near])
+
+def blended_shapes(lonlat: np.ndarray, hg_lonlat: np.ndarray, shapes: np.ndarray, knn: int,
+                   idw_power: float) -> dict[str, np.ndarray]:
+    """IDW-blend the peak-relative `shapes` of each position's `knn` nearest stations.
+
+    Weights distance^-idw_power over the stations within MAX_MATCH_KM. Returns "shape" (n, t; maximum 0 also where the blended stations peak at
+    different times), "nearest" station index, "nearest_km" and "n_used"; a position with n_used
+    0 has an all-zero shape. `shapes` is finite for every station used (`common_window`).
+    """
+    d, j = _neighbours(lonlat, hg_lonlat, knn)
+    near = d <= MAX_MATCH_KM
+    w = np.where(near, np.maximum(d, 1e-6) ** -idw_power, 0.0)
+    has = near.any(axis=1)
+    w[has] /= w[has].sum(axis=1, keepdims=True)
+    # Stations beyond MAX_MATCH_KM may have no data in the window: weight 0, not 0 x NaN.
+    shape = np.einsum("pk,pkt->pt", w, np.where(near[:, :, None], shapes[j], 0.0))
+    return {"shape": shape - shape.max(axis=1, keepdims=True), "nearest": j[:, 0],
+            "nearest_km": np.round(d[:, 0], 1), "n_used": near.sum(axis=1)}
 
 
 def _cell_shapes(lonlat: np.ndarray, hg_lonlat: np.ndarray, shapes: np.ndarray, knn: int,

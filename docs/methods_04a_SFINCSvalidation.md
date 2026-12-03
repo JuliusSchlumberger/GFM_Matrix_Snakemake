@@ -2,18 +2,18 @@
 
 ## Purpose
 
-The GFM production pipeline estimates coastal inundation with an eikonal-equation solver: a friction-cost attenuation model that propagates storm-tide water levels inland from the coast, trading physical completeness for global-scale runtime. This pipeline compares it against SFINCS, a hydrodynamic (shallow-water) model, on 1,500 tiles of the production tile grid. It does two things at once:
+The GFM production pipeline estimates coastal inundation with an eikonal-equation solver: a friction-cost attenuation model that propagates storm-tide water levels inland from the coast, trading physical completeness for global-scale runtime. This pipeline compares it against SFINCS, a hydrodynamic (shallow-water) model, on every hop-0 tile of the production tile grid (2,860). It does two things at once:
 
 - **calibrates** each flood-model variant's parameter (friction factor, uniform rate) picking the value with the best area CSI against SFINCS pooled over all tiles;
 - **scores** every variant at its selected value over the same tiles. These are in-sample fits; a spatially blocked cross-validation gives their out-of-sample counterpart, and the regional hazard maps (`methods_04b_MapsValidation.md`) are the independent test.
 
 The variants (bathtub, connected bathtub, straight-line attenuation, eikonal with a uniform or a land-cover rate; all but the plain bathtub with or without the storm-volume cap) are listed under [Flood-model variants](#flood-model-variants). All run directly on SFINCS's own subgrid DEM/roughness to isolate physics/numerics differences from any grid/projection/elevation-source difference; SFINCS itself is the reference.
 
-The run lives in `{root}/sfincs_comparison`: one folder per tile, beside `_jobs/` (job scripts and logs), `_selection/` (stage-1 screening and boundary lines), `_analysis/` (tile selection, run tables, `variant_selection.json`, exposure/depth) and `_archive/` (earlier sweeps); `tile_ids.txt` and `resolved_config.yml` sit at its top. All scripts are in `sfincs_tiles/`.
+The run lives in `{root}/sfincs_comparison`: one folder per tile, beside `_jobs/` (job scripts and logs), `_analysis/` (tile selection, run tables, `variant_selection.json`, exposure/depth) and `_archive/` (earlier sweeps); `tile_ids.txt` and `resolved_config.yml` sit at its top. All scripts are in `sfincs_tiles/`.
 
 ## SFINCS boundary: the coast boundary
 
-SFINCS is forced close to the coast, on cells that follow the eikonal model's own coastline (`build_coast_forcing.py`, `build_sfincs_tile.py --boundary-mode coast`). Forcing along the open-sea tile edge instead amplifies the tide on its way to the coast: offshore bathymetry is floored at -10 m (`build_elevation.py`'s `MIN_BATHYMETRY_M`), and over such a shallow, flat sea quarter-wavelength resonance raises SFINCS water levels at the coast well above the forcing.
+SFINCS is forced close to the coast, on cells that follow the eikonal model's own coastline (`build_coast_forcing.py`, `build_sfincs_tile.py`). Forcing along the open-sea tile edge instead amplifies the tide on its way to the coast: offshore bathymetry is floored at -10 m (`build_elevation.py`'s `MIN_BATHYMETRY_M`), and over such a shallow, flat sea quarter-wavelength resonance raises SFINCS water levels at the coast well above the forcing.
 
 **Placement** (`coast_msk`), on the 120 m SFINCS grid:
 1. The native mask is reprojected (nearest) onto the 30 m subgrid and coarsened: a cell is ocean where at least half of its subgrid pixels are, otherwise it takes their most frequent other class.
@@ -25,19 +25,9 @@ SFINCS is forced close to the coast, on cells that follow the eikonal model's ow
 
 Over the 1,500 tiles a tile has a median of 3,198 boundary cells and 800 forcing points; the mean distance of the boundary cells to the nearest land cell is 0.55 km for the median tile (5-95 % of tiles: 0.51-0.62 km; a few tiles much farther, up to 21 km).
 
-**Alternative.** `--boundary-mode line` forces SFINCS along a line ~1 km offshore through the tile's COAST-RP stations (`build_station_boundary_lines.py`, `build_line_forcing.py`). It needs a suitable line per tile, which restricts the eligible tiles, and is not used by this run.
-
 ## Tile selection
 
-Selection runs on the HPC as stage 1 of the pipeline (`select_calibration_tiles.py`), as a funnel:
-
-| step | criterion | tiles |
-|---|---|---|
-| pool | production grid tiles with `hop_distance == 0` (an own ocean boundary), not crossing the antimeridian | 3,748 of 4,504 |
-| screen | production inputs present (`simulation.preprocessing_inputs_dir`, else `model_outputs/`: `mask.tif`, `tile_geometry.gpkg`, `boundaries.gpkg`) and ≥ 1 RP100_SLR_0 station | 3,741 |
-| sample | spatially stratified: round-robin over shuffled 15° lon/lat bins, seed 0 | **1,500** |
-
-Every screened tile is eligible: the coast boundary needs no station line and no pre-flight. No size, river-fraction, ocean-fraction or latitude filter is applied. Selected tiles may overlap: the buffered tiles overlap their neighbours by a median 26 % of their area. The overlap correction (Comparison) scores each place once instead. The funnel is recorded per candidate in `_selection/candidates/candidate_funnel.csv`; the selection in `tile_ids.txt`, `_analysis/tile_selection_metadata.csv` and `_analysis/tile_selection.gpkg`; `{figures_root}/sfincs_runs/<base_dir_name>/tile_selection_map.png` maps every candidate by funnel stage and the sibling `tile_selection_histograms.png` compares the selected, eligible and screened populations.
+The calibration runs every production tile with `hop_distance == 0` (an own ocean boundary) but those crossing the antimeridian, whose SFINCS domain reprojected to EPSG:4326 spans the globe: 2,860 of the grid's 3,354 tiles (2,873 hop-0, 13 of them crossing). `select_calibration_tiles.py` writes the selection when stage 2 starts a calibration. No size, river-fraction, ocean-fraction or latitude filter is applied and no sample is drawn; a tile without production inputs or without an RP100_SLR_0 station fails in its own job and is listed as failed. Tiles overlap: the buffered tiles overlap their neighbours by a median 26 % of their area. The overlap correction (Comparison) scores each place once instead. The selection is recorded in `tile_ids.txt`, `_analysis/tile_selection.gpkg` (footprints) and `_analysis/tile_selection_metadata.csv` (tile centres); `{figures_root}/sfincs_runs/<base_dir_name>/tile_selection_map.png` maps it.
 
 ## Building each tile's SFINCS model
 
@@ -131,15 +121,11 @@ The analysis writes its CSVs and tables into `_analysis/` and its figures under 
 
 ## HPC pipeline
 
-Two stages, chained on Slurm (`gfm_hpc.py sfincs`, [hpc.md](hpc.md#sfincs-calibration-and-solver-studies)), with the resources of the `sfincs_*` profiles in `config_hpc.yml`:
+One stage on Slurm (`gfm_hpc.py sfincs stage2`, [hpc.md](hpc.md#sfincs-calibration-and-solver-studies)), with the resources of the `sfincs_*` profiles in `config_hpc.yml`: 50 jobs over the tiles, balanced by estimated runtime (`generate_calibration_jobs.tile_cost`: minutes per million subgrid cells for the build, the SFINCS run, each flood-model solve and the scores, fitted on the step timestamps of a full run; before a tile's build its subgrid is estimated from its area), plus the post jobs. A job runs up to one tile per core side by side (`--max-lanes`), each on its share of the cores (SFINCS threads too) and memory, as far as the tile's subgrid fits. Per tile, `run_final_tile.sh`: link inputs → elevation, roughness and SFINCS model build on scratch (mask and forcing included), kept files into the tile folder → flood-model runs → SFINCS run on scratch → downscaling → `calibration_result.json`.
 
-- **Stage 1** - 10 jobs, each screening one interleaved shard of the candidate pool.
-- **Bridge** - one job that starts when every stage-1 job has ended: runs the tile selection (+ maps) and submits stage 2.
-- **Stage 2** - 20 jobs over the 1,500 tiles, balanced by estimated runtime; without a mask pre-flight (line mode only) every tile counts with the same default cell number. A job runs up to one tile per core side by side (`--max-lanes`), each on its share of the cores (SFINCS threads too) and memory, as far as the tile's subgrid fits; before a tile's build its subgrid is estimated from its area. Per tile, `run_final_tile.sh`: link inputs → elevation, roughness and SFINCS model build on scratch (mask and forcing included), kept files into the tile folder → flood-model runs → SFINCS run on scratch → downscaling → `calibration_result.json`.
+Each step records what it was made from in `outputs/stamps/<step>.json` (its inputs' sizes and modification times, its settings and config entries) and runs again when that changes, so a resubmitted tile resumes where it stopped and a changed input or setting is never silently kept; a step that needs the whole model (the SFINCS run) rebuilds it on scratch first. A tile records its current step in `outputs/calibration_run.step`, its success in `calibration_run.done` and failures in `calibration_run.failed`; `check_calibration_progress.py` reports the tiles per job.
 
-Each step records what it was made from in `outputs/stamps/<step>.json` (its inputs' sizes and modification times, its settings and config entries) and runs again when that changes, so a resubmitted tile resumes where it stopped and a changed input or setting is never silently kept; a step that needs the whole model (the SFINCS run) rebuilds it on scratch first. A tile records its current step in `outputs/calibration_run.step`, its success in `calibration_run.done` and failures in `calibration_run.failed`; `check_calibration_progress.py` reports both stages per job.
-
-`gfm_hpc.py sfincs rerun` redoes part of the run in place after a code change: per selected tile it deletes the done/failed/step markers (which re-queues the tile; within it each step reruns where its inputs or settings changed) plus the artefacts to be redone, then write and submit the stage-2 jobs via `generate_calibration_jobs.py stage2`. `--part models` (model-side changes) redoes the flood-model runs; existing runs are kept unless `--reset-runs` deletes every `*_waterdepth_RP100_SLR_0*.tif`, `model_runs.json` and `calibration_result.json` first; a post job (after all stage-2 jobs) then computes the tile characteristics and runs the analysis (`post --rescore` first rewrites every tile's `calibration_result.json` from the saved rasters). `--part sfincs` (forcing/mask changes) deletes the stamps of the SFINCS steps, so SFINCS model build (mask and forcing included) → SFINCS run → downscaling → `calibration_result.json` are redone, the flood-model runs where the rebuilt model changed their inputs, followed by the post job. Two conda environments are called by full interpreter path: `gfm` (flood models, selection) and `hydromt-sfincs-dev` (SFINCS build/postprocessing, comparison); their specs are `environment.yml` and `environment_sfincs.yml`.
+`gfm_hpc.py sfincs rerun` redoes part of the run in place after a code change: per selected tile it deletes the done/failed/step markers (which re-queues the tile; within it each step reruns where its inputs or settings changed) plus the artefacts to be redone, then writes and submits the stage-2 jobs (`generate_calibration_jobs.py`). `--part models` (model-side changes) redoes the flood-model runs; existing runs are kept unless `--reset-runs` deletes every `*_waterdepth_RP100_SLR_0*.tif`, `model_runs.json` and `calibration_result.json` first; a post job (after all stage-2 jobs) then computes the tile characteristics and runs the analysis (`post --rescore` first rewrites every tile's `calibration_result.json` from the saved rasters). `--part sfincs` (forcing/mask changes) deletes the stamps of the SFINCS steps, so SFINCS model build (mask and forcing included) → SFINCS run → downscaling → `calibration_result.json` are redone, the flood-model runs where the rebuilt model changed their inputs, followed by the post job. Two conda environments are called by full interpreter path: `gfm` (flood models, selection) and `hydromt-sfincs-dev` (SFINCS build/postprocessing, comparison); their specs are `environment.yml` and `environment_sfincs.yml`.
 
 ## Structural limitations (not bugs)
 

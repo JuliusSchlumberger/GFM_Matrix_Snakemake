@@ -352,8 +352,8 @@ def relabel_small_isolated_ocean_patches(
 ) -> tuple[np.ndarray, dict]:
     """Relabel ocean components smaller than `min_cells` (4-connected) to `lake_code`.
 
-    deltadtm_mask sometimes codes small inland water bodies as ocean, which SFINCS
-    then seeds with a nonzero initial water level (`_compute_zsini_array`).
+    deltadtm_mask sometimes codes small inland water bodies as ocean; as lakes they stand on the
+    lake/river surface, not on the sea's local MSL.
     Returns the mask and ``{"n_relabeled", "n_components_relabeled"}``.
     """
     ocean = mask_vals == ocean_code

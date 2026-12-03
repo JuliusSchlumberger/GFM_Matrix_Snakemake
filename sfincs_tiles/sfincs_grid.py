@@ -78,12 +78,11 @@ _SEGMENT_DEG = 0.01  # densify lon/lat edges before projecting, so they stay tru
 
 
 def load_footprints(tile_selection_gpkg: Path) -> gpd.GeoDataFrame:
-    """Return the selected tiles' polygons (EPSG:4326) by tile id (str).
+    """Return the calibration tiles' polygons (EPSG:4326) by tile id (str).
 
-    Uses ALL selected tiles, so a tile without a usable result still shares its overlaps.
+    Uses ALL calibration tiles, so a tile without a usable result still shares its overlaps.
     """
-    gdf = gpd.read_file(tile_selection_gpkg)
-    sel = gdf[gdf["category"] == "selected"].to_crs("EPSG:4326")
+    sel = gpd.read_file(tile_selection_gpkg).to_crs("EPSG:4326")
     sel = sel.assign(tile_id=sel["tile_id"].astype(int).astype(str))
     return sel.set_index("tile_id")[["geometry"]]
 

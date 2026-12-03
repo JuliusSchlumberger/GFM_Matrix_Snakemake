@@ -14,8 +14,7 @@ from typing import NamedTuple
 
 BASE_DIR_NAME = "sfincs_comparison"  # the calibration under paths.root; tile folders directly inside
 # Non-tile entries of the base dir. tile_ids.txt and resolved_config.yml stay at its top level.
-JOBS_DIR = "_jobs"  # HPC job scripts, tile lists and logs: stage1/, stage2/
-SELECTION_DIR = "_selection"  # stage-1 screening (candidates/) and boundary lines (boundary_lines/)
+JOBS_DIR = "_jobs"  # HPC job scripts, tile lists and logs: stage2/
 ANALYSIS_DIR = "_analysis"  # tile selection, run tables, variant_selection.json, drivers, exposure_depth/
 ARCHIVE_DIR = "_archive"  # earlier sweeps' tables, one folder per --archive suffix
 RETURN_PERIOD = "RP100"

@@ -63,7 +63,7 @@ FIGURES = ["mask", "boundary_forcing", "biggest_disagreement", "coastrp_forcing"
 # Profile panels. COAST-RP stations sit up to ~6 km off the DeltaDTM coastline on mudflat coasts.
 NEAREST_MAX_KM = 10.0  # max station -> nearest coastline cell (the comparison point)
 SAME_POINT_MAX_KM = 1.5  # SFINCS cells within this of the comparison point; 0.5 km missed mangrove/river-mouth cells
-STATION_OCEAN_TOL_M = 2000.0  # same as build_station_boundary_lines.py
+STATION_OCEAN_TOL_M = 2000.0  # max station -> nearest ocean pixel of the native mask
 PREFIXED_FIGURE_NAMES = {"coastrp_forcing": "forcing_comparison"}  # --out-prefix file names
 
 

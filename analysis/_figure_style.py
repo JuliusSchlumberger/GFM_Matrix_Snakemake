@@ -14,9 +14,8 @@ import matplotlib.pyplot as plt
 LAND_COLOR = "#cfcfcf"
 WATER_COLOR = "#aec6d8"
 
-# SFINCS boundary/forcing diagnostics (sfincs_tiles/boundary_lines_plot.py,
-# plot_sfincs_tile_diagnostics.py): a waterlevel-boundary cell/conflict marker (red) and
-# a SFINCS-sourced series/point marker (blue), each one colour shared across both scripts.
+# SFINCS boundary/forcing diagnostics (sfincs_tiles/plot_sfincs_tile_diagnostics.py): a
+# waterlevel-boundary cell marker (red) and a SFINCS-sourced series/point marker (blue).
 BOUNDARY_CELL_COLOR = "#d62728"
 SFINCS_COLOR = "#1f4e8c"
 

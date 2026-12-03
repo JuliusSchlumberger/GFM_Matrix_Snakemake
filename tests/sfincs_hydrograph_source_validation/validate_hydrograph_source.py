@@ -4,19 +4,16 @@ import sys
 import tempfile
 from pathlib import Path
 
-import geopandas as gpd
 import numpy as np
 import pytest
 import xarray as xr
 import yaml
-from shapely.geometry import Point
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
-from boundary_lines_geometry import NODE_LEVEL_SOURCE, TILE_STATIONS_GPKG, _tile_stations  # noqa: E402
-from build_line_forcing import (  # noqa: E402
-    attach_hydrographs, blended_shapes, common_window, peak_relative_shapes, read_hydrographs, stations_used,
+from build_coast_forcing import (  # noqa: E402
+    blended_shapes, common_window, peak_relative_shapes, read_hydrographs, stations_used,
 )
 from gfm_config import storm_tide_hydrograph_path, storm_tide_product_levels_path  # noqa: E402
 
@@ -35,10 +32,6 @@ def _product(path: Path, half_window_steps: int = 432) -> np.ndarray:
                coords={"station_x_coordinate": ("stations", [LON]), "station_y_coordinate": ("stations", [LAT]),
                        "return_period": [10, 100], "time": t * STEP}).to_netcdf(path)
     return series[0, 1]
-
-
-def _point(level_m: float) -> gpd.GeoDataFrame:
-    return gpd.GeoDataFrame({"rp100_level_m": [level_m]}, geometry=[Point(LON + 0.01, LAT)], crs="EPSG:4326")
 
 
 def test_product_rp100_keeps_its_whole_window_and_peaks_at_zero_hours() -> None:
@@ -74,17 +67,6 @@ def test_blend_peaks_at_zero_where_its_stations_peak_at_different_times() -> Non
     assert np.isfinite(out).all() and np.allclose(out.max(axis=1), 0.0)
 
 
-def test_product_forcing_peak_equals_the_boundary_level() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        nc = Path(tmp) / "product.nc"
-        _product(nc)
-        points, hydro = attach_hydrographs(_point(2.35), nc)
-        assert np.isclose(hydro[0].max(), 2.35)
-        assert np.isclose(float(points.mdt_offset_m.iloc[0]), 2.35 - 1.2, atol=1e-4)
-        assert hydro.elapsed_hr.iloc[int(np.argmax(hydro[0].to_numpy()))] == 72.0
-        assert hydro.elapsed_hr.iloc[-1] == 144.0
-
-
 def test_config_picks_the_hydrograph_file_of_the_storm_tide_source() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         cfg = {"paths": {"root": "/data", "processed_inputs_dir": "{root}/processed_inputs"},
@@ -101,24 +83,3 @@ def test_config_picks_the_hydrograph_file_of_the_storm_tide_source() -> None:
         path.write_text(yaml.safe_dump(cfg))
         assert storm_tide_hydrograph_path(path) == Path("/data/inputs/COAST_HG/COAST-HG_RP100.nc")
         assert storm_tide_product_levels_path(path) is None
-
-
-def test_boundary_line_stations_leave_out_the_coastline_nodes() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        lon, lat = np.array([10.0, 10.1, 10.2]), np.array([50.0, 50.0, 50.0])
-        levels = Path(tmp) / "levels.nc"
-        xr.Dataset({"level_source": ("stations", np.array(["gtsm_era5", NODE_LEVEL_SOURCE, "coast_rp"]))},
-                   coords={"station_x_coordinate": ("stations", lon),
-                           "station_y_coordinate": ("stations", lat)}).to_netcdf(levels)
-        tile = Path(tmp) / "1"
-        (tile / TILE_STATIONS_GPKG).parent.mkdir(parents=True)
-        # A fourth station holds levels of another scenario only: not a RP100_SLR_0 station.
-        gpd.GeoDataFrame({"station_index": np.array([0, 1, 2, 3], dtype=np.int32),
-                          "RP100_SLR_0": np.array([120, 130, 140, -32768], dtype=np.int16),
-                          "RP10_SLR_0": np.array([100, 110, 120, 90], dtype=np.int16)},
-                         geometry=gpd.points_from_xy([*lon, 10.3], [*lat, 50.0]), crs="EPSG:4326",
-                         ).to_file(tile / TILE_STATIONS_GPKG)
-        st = _tile_stations(tile, levels)
-        assert st.station_index.tolist() == [0, 2]
-        assert np.allclose(st.rp100_level_m, [1.2, 1.4])
-        assert len(_tile_stations(tile)) == 3

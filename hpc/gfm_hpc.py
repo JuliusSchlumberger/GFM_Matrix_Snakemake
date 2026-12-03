@@ -7,7 +7,7 @@ jobs.json, and print the submit script; `--submit` also runs it. See docs/hpc.md
 Usage (on the cluster login node, with the gfm env's python):
     python hpc/gfm_hpc.py run preprocess|simulate|postprocess|exposure|flood-totals --scenario NAME [--submit]
     python hpc/gfm_hpc.py product [--build-dir DIR] [--submit]
-    python hpc/gfm_hpc.py sfincs stage1|stage2|post|rerun [...] [--submit]
+    python hpc/gfm_hpc.py sfincs stage2|post|rerun|sweep [...] [--submit]
     python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
     python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch S]
     python hpc/gfm_hpc.py failures --scenario NAME

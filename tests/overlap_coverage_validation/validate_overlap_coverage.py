@@ -19,9 +19,8 @@ TRANSFORM = from_origin(450_000, 5_560_000, 500, 500)
 
 def _footprints(tmp_path):
     tiles = gpd.GeoDataFrame(
-        {"tile_id": [1, 2, 3, 4], "category": ["selected", "selected", "selected", "eligible"]},
-        geometry=[box(2.4, 49.0, 3.4, 50.0), box(3.2, 49.2, 3.8, 49.8), box(3.7, 49.3, 4.0, 49.6),
-                  box(2.4, 49.0, 4.0, 50.0)],
+        {"tile_id": [1, 2, 3]},
+        geometry=[box(2.4, 49.0, 3.4, 50.0), box(3.2, 49.2, 3.8, 49.8), box(3.7, 49.3, 4.0, 49.6)],
         crs="EPSG:4326",
     )
     path = tmp_path / "tile_selection.gpkg"
@@ -36,9 +35,9 @@ def _mask(geom) -> np.ndarray:
 
 def test_weights_sum_to_one_on_every_covered_cell(tmp_path) -> None:
     tiles, footprints = _footprints(tmp_path)
-    assert sorted(footprints.index) == ["1", "2", "3"]  # the eligible tile takes no part
+    assert sorted(footprints.index) == ["1", "2", "3"]
     total = np.sum([coverage_weight(SHAPE, TRANSFORM, CRS, t, footprints) for t in footprints.index], axis=0)
-    covered = np.any([_mask(g) for g in tiles[tiles.category == "selected"].geometry], axis=0)
+    covered = np.any([_mask(g) for g in tiles.geometry], axis=0)
     assert np.allclose(total[covered], 1.0) and not total[~covered].any()
 
 
