@@ -1,4 +1,4 @@
-"""Production tiles under a local-input footprint, closed over hop seeding."""
+"""Production tiles under a local-input footprint, closed over hop seeding; where the subsets go."""
 
 import sys
 from pathlib import Path
@@ -6,7 +6,8 @@ from pathlib import Path
 import geopandas as gpd
 from shapely.geometry import box
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preparation"))
+REPO = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(REPO / "preparation"), str(REPO / "src")]
 from select_country_tiles import _hop_distance_closure, core_tile_ids_under_footprint  # noqa: E402
 
 
@@ -30,3 +31,37 @@ def test_footprint_in_another_crs_selects_the_same_tiles() -> None:
 
 def test_closure_adds_the_seeding_tile() -> None:
     assert _hop_distance_closure(_grid(), {3}) == {2, 3}
+
+
+def _scenario(name: str) -> dict:
+    # A scenario's config (production: config.yml) on a stand-in data root, expanded.
+    from config_utils import _expand_paths, materialize_config, path_substitutions
+
+    config_dir = REPO / "snakemake_workflow" / "config"
+    config = materialize_config(config_dir / "config.yml", [] if name == "production" else [config_dir / f"{name}.yml"])
+    config["paths"]["root"] = "/r"
+    return _expand_paths(config, path_substitutions(config["paths"]))
+
+
+def test_case_study_tile_grids_lie_where_their_builders_write_them() -> None:
+    import build_delta_tile_subset
+    import build_england_fine_tiles
+    import build_sf_bay_fine_tiles
+    import build_wales_fine_tiles
+    from tiles import tiling_subsets_dir
+
+    production = _scenario("production")
+    subsets = tiling_subsets_dir(production["tile_grid"]["path"])
+    for name in ("deltas_ssp126", "deltas_ssp245"):
+        assert Path(_scenario(name)["tile_grid"]["path"]) == subsets / f"{build_delta_tile_subset.SUBSET_NAME}.gpkg"
+    # select_country_tiles.py --benchmark-key scotland_sepa_coastal_m --region firth_of_forth
+    assert Path(_scenario("scotland_local_input")["tile_grid"]["path"]) == (
+        subsets / "calibration" / "scotland_sepa_coastal_m_firth_of_forth.gpkg")
+    # select_country_tiles.py --footprint, named after the scenario's own tile_grid.path
+    for name in ("bangkok_chao_phraya", "england_global_input", "wales_global_input", "sf_bay_global_input"):
+        assert Path(_scenario(name)["tile_grid"]["path"]).parent == subsets
+    for name, paths in (("england_local_input", build_england_fine_tiles.output_paths(production)),
+                        ("wales_local_input", build_wales_fine_tiles.output_paths(production, "wales")),
+                        ("sf_bay_local_input", build_sf_bay_fine_tiles.output_paths(production, "alameda"))):
+        config = _scenario(name)
+        assert (Path(config["tile_grid"]["path"]), Path(config["simulation"]["dem_source_manifest"])) == paths

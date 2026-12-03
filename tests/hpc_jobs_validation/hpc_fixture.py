@@ -14,6 +14,9 @@ from shapely.geometry import box
 REPO = Path(__file__).resolve().parents[2]
 LINUX_ROOT = "/p/fx/root"
 LINUX_CODE = "/u/fx/code"
+# Below the data root, as config.yml sets them: the tile grid and the production run root.
+TILE_GRID = "processed_inputs/tiling/tile_grid.gpkg"
+RUN_ROOT = "main_production"
 GFM_PY = "/envs/gfm/bin/python"
 SFINCS_PY = "/envs/sfincs/bin/python"
 JOB_ENV = ["unset PROJ_LIB PROJ_DATA GDAL_DATA", "export HDF5_USE_FILE_LOCKING=FALSE"]
@@ -76,18 +79,18 @@ def make_fixture(base: Path, *, n_nodes: int = 2, all_hop0: bool = False, tiers:
     (cfg_dir / "config_local.yml").write_text(yaml.safe_dump(local), encoding="utf-8")
     (cfg_dir / "config_hpc.yml").write_text(yaml.safe_dump(site((base / "state").as_posix(), tiers)),
                                             encoding="utf-8")
-    (root / "processed_inputs" / "mask").mkdir(parents=True)
+    (root / TILE_GRID).parent.mkdir(parents=True)
     gpd.GeoDataFrame(
         {"tile_id": [t for t, _, _ in TILES], "hop_distance": [0 if all_hop0 else h for _, h, _ in TILES]},
         geometry=[box(*b) for _, _, b in TILES], crs="EPSG:4326",
-    ).to_file(root / "processed_inputs" / "mask" / "domain_tiles_global.gpkg", driver="GPKG")
+    ).to_file(root / TILE_GRID, driver="GPKG")
     return cfg_dir / "config.yml"
 
 
 def add_sim_results(base: Path) -> None:
     """Tiles 1 and 4 done, tile 2 half done."""
     for tid, names in ((1, ["SLR_0", "SLR_500"]), (4, ["SLR_0", "SLR_500"]), (2, ["SLR_0"])):
-        d = base / "root" / "model_outputs" / str(tid) / "results"
+        d = base / "root" / RUN_ROOT / "model_outputs" / str(tid) / "results"
         d.mkdir(parents=True, exist_ok=True)
         for n in names:
             (d / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")

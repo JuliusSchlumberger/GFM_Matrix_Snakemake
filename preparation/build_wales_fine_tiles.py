@@ -34,7 +34,7 @@ from shapely.geometry import box as shapely_box
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import atomic_write, get_data_catalog, load_config, retry_transient_io  # noqa: E402
 from connectivity_tiling import ConnectivityConfig, Domain, assign_tile_id, compute_hop_distances  # noqa: E402
-from tiles import _scan_mask_dir  # noqa: E402
+from tiles import _scan_mask_dir, fine_tiling_paths  # noqa: E402
 import validation as v  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +117,15 @@ def _real_wales_cells(
     return kept
 
 
+def output_paths(config: dict, region: str) -> tuple[Path, Path]:
+    """Return the tile grid and DEM-source manifest of `region`'s fine tiling.
+
+    The whole country (region `wales`) is domain all_wales, as England's all_england.
+    """
+    domain = "all_wales" if region == "wales" else region
+    return fine_tiling_paths(config["paths"]["processed_inputs_dir"], "wales", domain)
+
+
 def run(config: dict, region: str) -> None:
     root = Path(config["paths"]["root"])
     cog_path = root / "inputs" / "validation" / "Wales" / "new_inputs" / "lidar_dem" / "wales_dtm_32bit_cog.tif"
@@ -166,13 +175,10 @@ def run(config: dict, region: str) -> None:
     final_hop = [h for i, h in enumerate(hop) if i not in unreachable_set]
     final_gdf = assign_tile_id(final_domains, final_hop)
 
-    out_dir = Path(config["paths"]["processed_inputs_dir"]) / "mask" / "validation"
-    retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
-    tiles_out = out_dir / f"wales_fine_tiles_{region}.gpkg"
+    tiles_out, manifest_path = output_paths(config, region)
+    retry_transient_io(tiles_out.parent.mkdir, parents=True, exist_ok=True)
     retry_transient_io(final_gdf.to_file, tiles_out, driver="GPKG")
     print(f"wrote {tiles_out} ({len(final_gdf)} tiles)")
-
-    manifest_path = out_dir / f"wales_fine_dem_source_manifest_{region}.csv"
 
     def _write_manifest(f) -> None:
         f.write("tile_id,dem_source\n")

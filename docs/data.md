@@ -7,7 +7,9 @@ the script instead of editing this file.
 - `snakemake_workflow/config/data_catalog_validation.yml`: paths resolve relative to
   `validation.benchmark_root` (`<benchmark_root>`, default `<data_root>/inputs/validation`).
 
-The data root layout follows the catalogs' `path:` entries (the Path column). Authors, papers,
+The downloads sit where the catalogs' `path:` entries say (the Path column), mostly under
+`<data_root>/inputs/`; derived inputs, run outputs and figures follow
+[output_restructure_plan.md](output_restructure_plan.md). Authors, papers,
 vertical references and field descriptions are in each entry's `meta` block.
 Override `validation.benchmark_root` (like any key) in `config_local.yml`.
 
@@ -85,5 +87,6 @@ From each entry's `source_notes`; paths are relative to the Path column's root.
 | Global delta polygons | `paths.deltas_shapefile` (`<data_root>/inputs/DeltasGlobal/all_deltas.shp`) | 49 polygons with fields `Id`, `Area`, EPSG:4326; needed only for the global-deltas runs (`build_delta_tile_subset.py`, `compute_delta_flood_extent.py`). Source and licence: obtain from the project maintainers (`<issue_tracker>`). |
 | CoSMoS SF Bay depth rasters | `<benchmark_root>/California/flooding/v2.1/county_<county>_flddepth_slr000_w100.tif` | USGS CoSMoS v2.1, RP100 without SLR, one raster per county (san_francisco, alameda, contra_costa, marin, napa, san_mateo, santa_clara, solano, sonoma), taken from the per-county `*_flooding_slr000.zip` downloads. `python validation/build_sf_bay_benchmark_mosaic.py` mosaics them into `sf_bay_flddepth_slr000_w100_mosaic.tif` next to `v2.1/`. Source URL and licence: obtain from the project maintainers (`<issue_tracker>`). |
 | SF Bay scoring domain | `<benchmark_root>/California/flooding/sf_bay_county_bbox_union.gpkg` | Union of the nine county rasters' rectangular extents, read by `validate_sf_bay.py`; no script in the repo writes it, so obtain it from the project maintainers (`<issue_tracker>`). |
+| Bangkok case polygon | `<data_root>/case_studies/bangkok/chao_phraya/global_input/bangkok_chao_phraya_domain.gpkg` (the Bangkok run root) | One polygon, layer `bangkok_tile`, EPSG:4326 (lon 99.79-101.23, lat 13.03-14.77); the Bangkok tile subset (`select_country_tiles.py --footprint`), case exposure and flood map read it. No script in the repo writes it; obtain it from the project maintainers (`<issue_tracker>`). |
 | GEBCO VRT | `<data_root>/inputs/gebco_2026_geotiff/gebco.vrt` | `python sfincs_tiles/build_gebco_vrt.py [--config <config.yml>]` after downloading the 8 quadrant GeoTIFFs (entry `gebco`). |
 | DeltaDTM tiles and VRTs | `<data_root>/inputs/DeltaDTM/`, `<data_root>/inputs/DeltaDTM_masks/` | `python preparation/run_preparation.py sync_deltadtm fix_ocean_mask build_deltadtm_vrt`: download all continents, recode ocean cells inside OSM land (needs `land_polygons`), build `deltadtm.vrt` and `deltadtm_mask.vrt` ([running.md](running.md#1-preparation)). |

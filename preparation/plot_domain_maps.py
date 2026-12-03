@@ -6,7 +6,7 @@ simulation skipped for no COAST-RP station (eikonal_runner.NO_STATIONS_REASON).
 
 Usage:
     python plot_domain_maps.py
-    python plot_domain_maps.py --tile-grid path/to/domain_tiles_global.gpkg --out-dir DIR
+    python plot_domain_maps.py --tile-grid path/to/tile_grid.gpkg --out-dir DIR
     python plot_domain_maps.py --mark-no-stations [--skipped-dir <model_outputs>/skipped_tiles]
 """
 
@@ -26,6 +26,7 @@ import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config  # noqa: E402
+from tiles import tiling_build_dir  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -117,7 +118,7 @@ def main() -> None:
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--tile-grid", default=None, help="defaults to tile_grid.path from --config")
     parser.add_argument("--out-dir", default=None,
-                        help="defaults to <processed_inputs_dir>/mask from --config")
+                        help="defaults to the build/ folder next to tile_grid.path from --config")
     parser.add_argument("--mark-no-stations", action="store_true",
                         help="write domains_final_no_stations.png: domains skipped for having no COAST-RP "
                              "station in light red (needs the simulation's skipped_tiles markers)")
@@ -128,7 +129,7 @@ def main() -> None:
 
     cfg = load_config(args.config)
     tile_grid = args.tile_grid or cfg["tile_grid"]["path"]
-    out_dir = args.out_dir or str(Path(cfg["paths"]["processed_inputs_dir"]) / "mask")
+    out_dir = args.out_dir or str(tiling_build_dir(cfg["tile_grid"]["path"]))
     skipped_dir = args.skipped_dir or str(Path(cfg["simulation"]["model_outputs"]) / "skipped_tiles")
 
     final_gdf = gpd.read_file(tile_grid)

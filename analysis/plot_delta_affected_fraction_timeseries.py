@@ -27,6 +27,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import delta_study_dirs  # noqa: E402
 from config_utils import load_config  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -99,18 +101,20 @@ def plot_affected_fraction_timeseries(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--csv", default=None, help="default: {root}/deltas_floodmaps/delta_flood_extent.csv")
+    parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "deltas_ssp126_materialized.yml"),
+                        help="a deltas scenario config")
+    parser.add_argument("--csv", default=None, help="default: delta_flood_extent.csv one level above the deltas run roots")
     parser.add_argument("--slr-trajectories-csv", default=None, help="default: visualization.slr_trajectories_csv from config")
-    parser.add_argument("--out", default=None, help="default: {root}/deltas_floodmaps/figures/delta_affected_fraction_timeseries.png")
+    parser.add_argument("--out", default=None, help="default: delta_affected_fraction_timeseries.png one level above "
+                                                    "the deltas runs' figure folders")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    root = Path(cfg["paths"]["root"])
     viz = cfg["visualization"]
-    csv_path = Path(args.csv) if args.csv else root / "deltas_floodmaps" / "delta_flood_extent.csv"
+    table_dir, figure_dir = delta_study_dirs(cfg)
+    csv_path = Path(args.csv) if args.csv else table_dir / "delta_flood_extent.csv"
     traj_path = Path(args.slr_trajectories_csv) if args.slr_trajectories_csv else Path(viz["slr_trajectories_csv"])
-    out_path = Path(args.out) if args.out else root / "deltas_floodmaps" / "figures" / "delta_affected_fraction_timeseries.png"
+    out_path = Path(args.out) if args.out else figure_dir / "delta_affected_fraction_timeseries.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     df = pd.read_csv(csv_path)

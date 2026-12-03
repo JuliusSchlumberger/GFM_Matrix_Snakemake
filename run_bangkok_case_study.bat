@@ -24,16 +24,21 @@ if not defined GFM_ENV (
 set PYEXE=%GFM_ENV%\python.exe
 set SNAKEMAKE=%GFM_ENV%\Scripts\snakemake.exe
 set MATERIALIZED=%REPO%snakemake_workflow\config\bangkok_chao_phraya_materialized.yml
-REM Study data lives at {paths.root}/bangkok_chao_phraya, paths.root read from the
-REM materialized config. Override by setting STUDY_ROOT before running this file.
+set CONFIG_VALUE="%PYEXE%" "%REPO%hpc\gfm_hpc.py" config bangkok_chao_phraya --key
+REM Study data lives in the run root (paths.run_root of the materialized config); merged results
+REM and figures where that config puts them. Override STUDY_ROOT before running this file.
 if not defined STUDY_ROOT (
-  for /f "usebackq delims=" %%R in (`call "%PYEXE%" -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1], encoding='utf-8'))['paths']['root'])" "%MATERIALIZED%"`) do set "STUDY_ROOT=%%R/bangkok_chao_phraya"
+  for /f "usebackq delims=" %%R in (`call %CONFIG_VALUE% paths.run_root`) do set "STUDY_ROOT=%%R"
 )
-if not defined STUDY_ROOT (
-  echo FAILED to read paths.root from %MATERIALIZED% - materialize it or set STUDY_ROOT.
+for /f "usebackq delims=" %%R in (`call %CONFIG_VALUE% postprocessing.merged_outputs`) do set "MERGED=%%R"
+for /f "usebackq delims=" %%R in (`call %CONFIG_VALUE% visualization.output_dir`) do set "FIGURES=%%R"
+if not defined FIGURES (
+  echo FAILED to read the study folders from %MATERIALIZED% - materialize it.
   exit /b 1
 )
 set "STUDY_ROOT=%STUDY_ROOT:/=\%"
+set "MERGED=%MERGED:/=\%"
+set "FIGURES=%FIGURES:/=\%"
 set CASE_GPKG=%STUDY_ROOT%\bangkok_chao_phraya_domain.gpkg
 set RESOLVED=%STUDY_ROOT%\resolved_config.yml
 
@@ -82,12 +87,12 @@ if %ERRORLEVEL% NEQ 0 (
   exit /b 1
 )
 
-set EXPOSURE_CSV=%STUDY_ROOT%\merged_results\exposure\bangkok_case_exposure.csv
+set EXPOSURE_CSV=%MERGED%\exposure\bangkok_case_exposure.csv
 
 echo.
 echo === Step 6a: exposure vs RP plot ===
 "%PYEXE%" "%REPO%analysis\plot_bangkok_exposure_vs_rp.py" ^
-  --exposure-csv "%EXPOSURE_CSV%" --out-dir "%STUDY_ROOT%\figures"
+  --exposure-csv "%EXPOSURE_CSV%" --out-dir "%FIGURES%"
 if %ERRORLEVEL% NEQ 0 (echo FAILED at plot_bangkok_exposure_vs_rp.py. & exit /b 1)
 
 echo.
@@ -105,5 +110,5 @@ echo === Step 6c: EAI time series (SSP1/SSP2/SSP5) ===
 if %ERRORLEVEL% NEQ 0 (echo FAILED at plot_bangkok_eai_timeseries.py. & exit /b 1)
 
 echo.
-echo === Done. Figures written to %STUDY_ROOT%\figures ===
+echo === Done. Figures written to %FIGURES% ===
 endlocal

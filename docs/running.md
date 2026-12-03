@@ -42,7 +42,7 @@ export GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialize
 Without arguments it rebuilds every known scenario (`bangkok_chao_phraya`, `deltas_ssp126`, `deltas_ssp245`).
 `*_materialized.yml` are generated: rerun the script after editing `config.yml`, `config_local.yml` or the override, never hand-edit them.
 Only Snakemake reads `GFM_CONFIG_PATH`; without it, Snakemake uses `config.yml` + `config_local.yml`, and the Python scripts take the config as `--config <config.yml>`.
-A scenario writes its outputs where its override sets `simulation.model_outputs`, `postprocessing.merged_outputs` and `visualization.output_dir`.
+A scenario writes its outputs below its run root `<data_root>/<paths.run>` and its figures to `<data_root>/figures/<paths.run>`; its override sets `paths.run` and `tile_grid.path` ([layout](output_restructure_plan.md)).
 
 ## 3. Snakemake DAG
 
@@ -81,9 +81,9 @@ Each tile's `hop_distance` is a column of the tile grid (`tile_grid.path`):
 snakemake --cores <N> <model_outputs>/{<tile_id>,...}/results/waterdepth_RP{<years>,...}_SLR_{<mm>,...}.tif
 ```
 ```
-MO=<data_root>/bangkok_chao_phraya/model_outputs
-snakemake --cores 3 $MO/{1026,1048,1092,1194,1195,1199}/results/waterdepth_RP{2,5,10,25,50,100,250,500,1000}_SLR_{0,500,1000,1500,2000}.tif
-snakemake --cores 3 $MO/{3930,3933,3943}/results/waterdepth_RP{2,5,10,25,50,100,250,500,1000}_SLR_{0,500,1000,1500,2000}.tif
+MO=<data_root>/case_studies/bangkok/chao_phraya/global_input/model_outputs
+snakemake --cores 3 $MO/{730,752,796,898,899,903}/results/waterdepth_RP{2,5,10,25,50,100,250,500,1000}_SLR_{0,500,1000,1500,2000}.tif
+snakemake --cores 3 $MO/{3024,3027,3037}/results/waterdepth_RP{2,5,10,25,50,100,250,500,1000}_SLR_{0,500,1000,1500,2000}.tif
 ```
 
 ### Dry runs
@@ -107,22 +107,18 @@ python sfincs_tiles/check_calibration_progress.py [--list-failed] [--watch SECON
 
 ## 4. Bangkok / Chao Phraya case study
 
-Nine tiles: core tiles 1026, 1048, 1195 (hop 0) and 3930, 3933, 3943 (hop 1), plus hop-0 seeding neighbours 1092, 1194, 1199; 9 return periods x 5 SLR levels each.
-Outputs go to `<data_root>/bangkok_chao_phraya/`.
+Nine tiles on the current grid: core tiles 730, 752, 899 (hop 0) and 3024, 3027, 3037 (hop 1), plus hop-0 seeding neighbours 796, 898, 903; 9 return periods x 5 SLR levels each.
+Outputs go to its run root `<run_root>` = `<data_root>/case_studies/bangkok/chao_phraya/global_input` (`python hpc/gfm_hpc.py config bangkok_chao_phraya --key paths.run_root`), figures to `<data_root>/figures/case_studies/bangkok/chao_phraya/global_input`.
 Runtime, memory and disk figures for this case are not documented; ask the project maintainers (`<issue_tracker>`, see [data.md](data.md)).
 
 1. Run the preparation once with the default config (no `--config`): its steps are global, and Bangkok overrides none of their settings.
    ```
    python preparation/run_preparation.py
    ```
-2. Build the tile subset from the global tile grid (`tile_grid.path` of `config.yml` + `config_local.yml`), at the `tile_grid.path` that `bangkok_chao_phraya.yml` sets:
+2. Build the tile subset from the global tile grid (`tile_grid.path` of `config.yml` + `config_local.yml`): the tiles covering the case polygon plus their lower-hop seeding neighbours, written to the `tile_grid.path` that `bangkok_chao_phraya.yml` sets:
    ```
-   printf '%s\n' 1026 1048 1092 1194 1195 1199 3930 3933 3943 > bangkok_tile_ids.txt
-   python preparation/build_tile_subset_by_id.py --tile-ids-file bangkok_tile_ids.txt \
-       --out <data_root>/processed_inputs/mask/bangkok_chao_phraya_tiles.gpkg
+   python preparation/select_country_tiles.py --footprint <run_root>/bangkok_chao_phraya_domain.gpkg --name bangkok_chao_phraya
    ```
-   Tile IDs are assigned after sorting the domains by `hop_distance` and connected component, so they match when the global grid is built from the same DeltaDTM v1.1 tiles, OSM land polygons and `tile_generation` settings.
-   If your grid differs, take the tiles covering the case polygon plus their lower-hop closure (`_hop_distance_closure` in `preparation/select_country_tiles.py`; there is no command for it).
 3. Materialize the config and preprocess:
    ```
    python snakemake_workflow/scripts/materialize_configs.py bangkok_chao_phraya
@@ -135,18 +131,18 @@ Runtime, memory and disk figures for this case are not documented; ask the proje
    ```
    snakemake postprocess --cores 3
    python analysis/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH \
-       --case-polygon-gpkg <data_root>/bangkok_chao_phraya/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile
+       --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile
    python analysis/plot_bangkok_exposure_vs_rp.py \
-       --exposure-csv <data_root>/bangkok_chao_phraya/merged_results/exposure/bangkok_case_exposure.csv \
-       --out-dir <data_root>/bangkok_chao_phraya/figures
+       --exposure-csv <run_root>/merged_results/exposure/bangkok_case_exposure.csv \
+       --out-dir <data_root>/figures/case_studies/bangkok/chao_phraya/global_input
    python analysis/plot_bangkok_case_flood_map.py --config $GFM_CONFIG_PATH \
-       --case-polygon-gpkg <data_root>/bangkok_chao_phraya/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile \
+       --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile \
        --return-period RP100
    python analysis/plot_bangkok_eai_timeseries.py --config $GFM_CONFIG_PATH \
-       --exposure-csv <data_root>/bangkok_chao_phraya/merged_results/exposure/bangkok_case_exposure.csv
+       --exposure-csv <run_root>/merged_results/exposure/bangkok_case_exposure.csv
    ```
 
-No step writes the case polygon `bangkok_chao_phraya_domain.gpkg` (layer `bangkok_tile`, one polygon in EPSG:4326 spanning lon 99.79-101.23, lat 13.03-14.77); obtain it from the project maintainers or supply your own single-polygon layer.
+No step writes the case polygon `<run_root>/bangkok_chao_phraya_domain.gpkg` (layer `bangkok_tile`, one polygon in EPSG:4326 spanning lon 99.79-101.23, lat 13.03-14.77); obtain it from the project maintainers or supply your own single-polygon layer.
 
 On Windows, `run_bangkok_case_study.bat` runs steps 4-5 in one go, stopping at the first failure:
 
@@ -160,7 +156,7 @@ run_bangkok_case_study.bat
 ```
 
 `GFM_ENV` is the env directory holding `python.exe` and `Scripts\snakemake.exe`.
-The batch file simulates with `run_simulation_batch.py` and expects, besides the materialized config, `<data_root>/bangkok_chao_phraya/resolved_config.yml` (the fully path-expanded config) and `dispatch/wave0_triples.csv` / `wave1_triples.csv` (one `tile_id,return_period,waterlevel_name` per line, no header) there; set `STUDY_ROOT` to use another study directory.
+The batch file simulates with `run_simulation_batch.py` and expects, besides the materialized config, `<run_root>/resolved_config.yml` (the fully path-expanded config) and `dispatch/wave0_triples.csv` / `wave1_triples.csv` (one `tile_id,return_period,waterlevel_name` per line, no header) there; set `STUDY_ROOT` to use another study directory.
 No command in the repo writes these three files; without them, use steps 4-5 above.
 
 ## 5. Analysis
@@ -212,9 +208,11 @@ python analysis/plot_delta_affected_fraction_timeseries.py [--csv <csv>] [--out 
 python analysis/plot_delta_flood_map.py [--csv <csv>] [--out-dir <dir>]
 ```
 
-| Script | Writes (default under `<data_root>/deltas_floodmaps/`) |
+The runs' roots are `<data_root>/case_studies/global_deltas/ssp126` and `.../ssp245`; by default the table goes one level above them and the figures to `<data_root>/figures/case_studies/global_deltas/`:
+
+| Script | Writes |
 |---|---|
-| `compute_delta_flood_extent.py` | `delta_flood_extent.csv`: `flooded_area_km2` (merged depth > 0 inside the delta polygon) and `pct_flooded_of_modeled_area` (of the tile-covered part of the polygon, `delta_area_km2_modeled`) |
+| `compute_delta_flood_extent.py` | `<data_root>/case_studies/global_deltas/delta_flood_extent.csv`: `flooded_area_km2` (merged depth > 0 inside the delta polygon) and `pct_flooded_of_modeled_area` (of the tile-covered part of the polygon, `delta_area_km2_modeled`) |
 | `add_slr_year_column.py` | adds `year_slr_reached_median` to the CSV in place (NaN beyond 2150) |
-| `plot_delta_affected_fraction_timeseries.py` | `figures/delta_affected_fraction_timeseries.png`: % flooded over time on the median AR6 SLR trajectory |
-| `plot_delta_flood_map.py` | `figures/delta_flood_pct_<ssp>.png`: world maps of % flooded per SLR level |
+| `plot_delta_affected_fraction_timeseries.py` | `delta_affected_fraction_timeseries.png`: % flooded over time on the median AR6 SLR trajectory |
+| `plot_delta_flood_map.py` | `delta_flood_pct_<ssp>.png`: world maps of % flooded per SLR level |

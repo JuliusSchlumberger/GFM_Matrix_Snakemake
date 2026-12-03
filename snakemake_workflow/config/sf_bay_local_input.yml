@@ -8,13 +8,14 @@
 # The global side is sf_bay_global_input.yml. Scenario override layer on config.yml +
 # config_local.yml (config_utils.materialize_config).
 
-tile_grid:
-  path: "{processed_inputs_dir}/mask/validation/sf_bay_fine_tiles_alameda.gpkg"
-
 paths:
+  run: "case_studies/san_francisco_bay/alameda/local_input"
   hydromt_data_catalog:
     - "snakemake_workflow/config/data_catalog_gfm.yml"
     - "snakemake_workflow/config/data_catalog_local_input.yml"
+
+tile_grid:
+  path: "{processed_inputs_dir}/tilings_fine/san_francisco_bay_alameda/tile_grid.gpkg"
 
 # validate_sf_bay.py scores exactly one scenario against the CoSMoS Alameda benchmark
 # (RP100, SLR000 - its own module docstring/OUTPUT_TAG) - restrict to that single
@@ -31,31 +32,25 @@ adaptation:
   slr_intensities: []
 
 simulation:
-  dem_source_manifest: "{processed_inputs_dir}/mask/validation/sf_bay_fine_dem_source_manifest_alameda.csv"
-  model_outputs: "{root}/sf_bay_local_input/model_outputs"
+  dem_source_manifest: "{processed_inputs_dir}/tilings_fine/san_francisco_bay_alameda/dem_source_manifest.csv"
   preprocessing_inputs_dir: null  # own per-tile inputs under model_outputs
 postprocessing:
   merge_only: true  # validation run: the HPC postprocess chain merges only, no exposure / flood totals
-  merged_outputs: "{root}/sf_bay_local_input/merged_results"
   # 20 km chunks at 10 m are small: one merge job.
   native_chunk_m: 20000
   native_merge_jobs: 1
-visualization:
-  output_dir: "{root}/sf_bay_local_input/figures"
 validation:
-  output_dir: "{root}/sf_bay_local_input/validation"
   # hpc/gfm_hpc.py validate: per group, scripts run in order with {config} = this scenario's
-  # HPC-view config and {config:NAME} = scenario NAME's; {variant} is "" here and "__<variant>" in
-  # a flood-model variant's config (flood_variants.variant_config), after each output root it moves.
+  # HPC-view config and {config:NAME} = scenario NAME's; {run_root} and {variant} follow a
+  # flood-model variant (flood_variants.variant_config): {variant} is "" here, "__<variant>" there.
   runs:
     scores:
       # Scored against the 9-county CoSMoS mosaic (the script's default): the bbox also holds the
       # San Mateo shore, where a county extract has no data and would count as dry.
       - ["validation/validate_sf_bay.py", "--config", "{config}", "--bbox", "-122.355", "37.45", "-121.99", "37.91",
-         "--native-merged-path", "{root}/sf_bay_local_input/merged_results{variant}/local_native/waterdepth_RP100_SLR_0.vrt",
-         "--out-dir", "{root}/sf_bay_local_input/validation{variant}/USA_alameda_sample"]
+         "--native-merged-path", "{run_root}/merged_results/local_native/waterdepth_RP100_SLR_0.vrt",
+         "--out-dir", "{run_root}/validation/USA_alameda_sample"]
 hpc:
-  jobs_dir: "{root}/sf_bay_local_input/model_outputs/hpc_jobs"
   single_preprocess_job: true  # 54 tiles
   # 10 m tiles (~0.5M cells): seconds per solve in earlier runs.
   wave_packing: {solve_minutes: 0.5, target_hours: 1.0, profile: simulate_packed}

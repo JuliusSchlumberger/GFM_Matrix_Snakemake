@@ -4,8 +4,7 @@ Standalone diagnostic (not in the DAG). EAI is the formula output at one severit
 level per SLR step (no RP integration); the whole grid is one "country".
 
 Usage:
-    python analysis/validate_adaptation_measures.py
-        [--out-dir <figures>/validation]
+    python analysis/validate_adaptation_measures.py [--config <config.yml>] [--out-dir <dir>]
 """
 
 import argparse
@@ -19,7 +18,7 @@ import numpy as np
 from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import retry_transient_io  # noqa: E402
+from config_utils import load_config, retry_transient_io  # noqa: E402
 from exposure_analysis import (  # noqa: E402
     compute_avoid,
     compute_avoid_redirected,
@@ -205,10 +204,13 @@ def plot_conceptual_grid(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out-dir", default=None, help="output directory (default: <repo>/adaptation_validation_output)")
+    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1] / "snakemake_workflow" / "config" / "config.yml"))
+    parser.add_argument("--out-dir", default=None,
+                        help="output directory (default: {investigations_root}/adaptation_measures)")
     args = parser.parse_args()
 
-    out_dir = Path(args.out_dir) if args.out_dir else Path(__file__).resolve().parents[1] / "adaptation_validation_output"
+    out_dir = (Path(args.out_dir) if args.out_dir
+               else Path(load_config(args.config)["paths"]["investigations_root"]) / "adaptation_measures")
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
 
     rng = np.random.default_rng(SEED)
