@@ -6,6 +6,8 @@ Tiles are exact rectangles, so clipping with `bbox=...` needs no extra geometry 
 from __future__ import annotations
 
 import math
+import os
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -899,10 +901,22 @@ VERTICAL_DATUM_TAG = "VERTICAL_DATUM"
 
 
 def tag_vertical_datum(dem_path: str | Path, native_datum: str) -> None:
-    """Record in a DEM the datum `native_datum`'s bridge leads to (or that it was kept in its own)."""
+    """Record in a DEM the datum `native_datum`'s bridge leads to (or that it was kept in its own).
+
+    Tags a copy and renames it over the DEM, so the DEM is replaced, not edited in place (the SFINCS
+    calibration hardlinks it).
+    """
     tag = {"native": NATIVE_DATUM_TAG, "egm2008": GLOBAL_VERTICAL_DATUM}.get(native_datum, HYBRID_BRIDGE_DATUM)
-    with retry_transient_io(rasterio.open, dem_path, "r+") as dst:
-        dst.update_tags(**{VERTICAL_DATUM_TAG: tag})
+    dem_path = Path(dem_path)
+    tmp_path = dem_path.with_name(f"{dem_path.name}.tmp{os.getpid()}")
+    try:
+        retry_transient_io(shutil.copyfile, dem_path, tmp_path)
+        with retry_transient_io(rasterio.open, tmp_path, "r+") as dst:
+            dst.update_tags(**{VERTICAL_DATUM_TAG: tag})
+        retry_transient_io(os.replace, tmp_path, dem_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def check_vertical_datum(dem_path: str | Path, levels_datum: str) -> None:
