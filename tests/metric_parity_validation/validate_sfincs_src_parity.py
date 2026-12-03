@@ -12,6 +12,7 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import rasterio
+import yaml
 from affine import Affine
 
 REPO = Path(__file__).resolve().parents[2]
@@ -22,6 +23,7 @@ import boundaries as src_boundaries  # noqa: E402
 import calibration_paths as sf_paths  # noqa: E402
 import config_utils  # noqa: E402
 import flood_agreement as sf_agree  # noqa: E402
+import gfm_config as sf_config  # noqa: E402
 import rasters  # noqa: E402
 import retry_io as sf_retry  # noqa: E402
 import validation as src_val  # noqa: E402
@@ -85,6 +87,31 @@ def test_calibration_boundaries_read_the_rp100_slr0_scenario_as_src_does(tmp_pat
     print("PASS: the RP100_SLR_0 stations of boundaries.gpkg read alike (rows with a level, int16 cm)")
 
 
+def test_sfincs_config_paths_expand_as_src_does(tmp_path: Path) -> None:
+    paths = {"root": "/data", "code_root": "/code", "run": "case_studies/x/y/global", "processed_inputs_dir":
+             "{root}/processed_inputs", "figures_root": "{root}/figures", "investigations_root": "{root}/inv",
+             "run_root": "{root}/{run}{variant}"}
+    assert sf_config.path_substitutions(paths) == config_utils.path_substitutions(paths)
+    cfg = {"paths": paths, "tile_grid": {"path": "{processed_inputs_dir}/tiling/tile_grid.gpkg"},
+           "simulation": {"model_outputs": "{run_root}/model_outputs",
+                          "preprocessing_inputs_dir": "{processed_inputs_dir}/tiling/tile_inputs"},
+           "boundary_conditions": {"storm_tide_source": "gfm_product",
+                                   "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
+                                   "coast_hg_path": "{root}/inputs/COAST-HG.nc"}}
+    for preprocessing_inputs_dir in ("{processed_inputs_dir}/tiling/tile_inputs", None):
+        cfg["simulation"]["preprocessing_inputs_dir"] = preprocessing_inputs_dir
+        path = tmp_path / "config.yml"
+        path.write_text(yaml.safe_dump(cfg))
+        src = config_utils.load_config(path)
+        assert sf_config.tile_inputs_root(path) == Path(src["simulation"]["preprocessing_inputs_dir"]
+                                                        or src["simulation"]["model_outputs"])
+        assert sf_config.tile_grid_path(path) == Path(src["tile_grid"]["path"])
+        assert sf_config.read_figures_root(path) == Path(src["paths"]["figures_root"])
+        assert sf_config.storm_tide_product_levels_path(path).parent == Path(
+            src["boundary_conditions"]["storm_tide_product_dir"])
+    print("PASS: sfincs_tiles expands the config's path placeholders as config_utils.load_config")
+
+
 def test_retry_semantics_match() -> None:
     for impl in (sf_retry.retry_transient_io, config_utils.retry_transient_io):
         calls = []
@@ -112,6 +139,8 @@ def main() -> None:
     test_waterdepth_decoding_matches()
     with tempfile.TemporaryDirectory() as td:
         test_calibration_boundaries_read_the_rp100_slr0_scenario_as_src_does(Path(td))
+    with tempfile.TemporaryDirectory() as td:
+        test_sfincs_config_paths_expand_as_src_does(Path(td))
     test_retry_semantics_match()
     print("\nAll sfincs_tiles/src parity checks passed.")
 

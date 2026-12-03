@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
 from calibration_paths import (  # noqa: E402
     ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, SELECTION_DIR, read_calibration_boundaries,
 )
-from gfm_config import read_figures_root, read_root, tile_inputs_root  # noqa: E402
+from gfm_config import read_figures_root, read_root, tile_grid_path, tile_inputs_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 from _figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, LAND_COLOR, MM_PER_INCH, apply_style, panel_letters, save_figure, write_caption,
@@ -43,7 +43,6 @@ from _figure_style import (  # noqa: E402
 
 FIG_WIDTH_IN = DOUBLE_COLUMN_MM / MM_PER_INCH
 
-TILE_GRID = "processed_inputs/mask/domain_tiles_global.gpkg"
 OCEAN_CODE, RIVER_CODE = 1, 3  # config tile_generation.ocean_code / river_code
 GRID_DEG = 15.0  # lon/lat bin size for the stratified sample
 ANTIMERIDIAN_WIDTH_DEG = 60.0  # wider than any real tile's bbox
@@ -103,7 +102,7 @@ def _ids(path: Path) -> list[str]:
 
 def cmd_pool(args, root: Path, base: Path) -> None:
     """Write the candidate tile pool and its interleaved shards under base/_selection/candidates/."""
-    tiles = gpd.read_file(root / TILE_GRID)
+    tiles = gpd.read_file(tile_grid_path(Path(args.config)))
     n_all = len(tiles)
     tiles = tiles[tiles["hop_distance"] == 0]
     tiles = tiles[~touches_antimeridian(tiles.geometry.bounds)]
@@ -288,7 +287,7 @@ def cmd_select(args, root: Path, base: Path) -> None:
     selected.to_csv(analysis / "tile_selection_metadata.csv", index=False)
     (base / "tile_ids.txt").write_text("".join(f"{t}\n" for t in selected["tile_id"]), newline="\n")
 
-    all_tiles = gpd.read_file(root / TILE_GRID)
+    all_tiles = gpd.read_file(tile_grid_path(Path(args.config)))
     all_tiles["tile_id"] = all_tiles["tile_id"].astype(int)
     gdf = all_tiles[["tile_id", "geometry"]].merge(funnel[["tile_id", "category"]], on="tile_id")
     gdf.to_file(analysis / "tile_selection.gpkg", layer="tiles", driver="GPKG")
