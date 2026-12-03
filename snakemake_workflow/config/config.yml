@@ -432,7 +432,7 @@ population_growth: # Used by: analysis/compute_exposure_analysis.py
 analysis: # Used by: analysis/run_analysis.py
   compute_exposure:      true   # baseline / protect / retreat / avoid / protect_avoid EAI CSVs
   compute_flood_totals:  true   # per-country flooded area/exposed population per (RP, SLR), no
-  # protection/adaptation; read by validate_country.py (validation.flood_totals_dir)
+  # protection/adaptation
   plot_burning_ember:    true   # impact-matrix (SLR × growth) figures
   plot_timeseries:       false  # EAI along SSP SLR trajectories to 2100;
                                 # superseded by plot_extended_pathways' continent time series
@@ -609,9 +609,6 @@ validation:
   # only by validate_country_national_coverage to clip a region bbox to the country's own cells, so
   # neighbouring-country flooding is not scored as false positive
   iso_lookup_source: "flopros_protection_standards" # data_catalog_gfm.yml key - geogunit_107-ID-indexed, "ISO" column
-  flood_totals_dir: "{run_root}/merged_results/exposure/flood_totals" # flood_totals_{ISO}.csv from
-  # analysis/compute_flood_totals.py, read for model_total_wet_km2. Must match run_analysis.py's
-  # exposure output dir + "/flood_totals" if its --out-dir is overridden
   plots:
     resolution_m: 200
     dpi: 300

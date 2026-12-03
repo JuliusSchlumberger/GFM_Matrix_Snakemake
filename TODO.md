@@ -21,12 +21,6 @@ twins are local_validation.yml's).
   `lake_river_surface_production`, `wide_lakes`, `hop_static`); most of the rest is the boundary-forcing
   working data (Boundary forcing, below); keep `dryrun_bangkok/` and the dry-run baselines.
 
-## Decisions from the review
-
-- [ ] Drop `model_total_wet_km2` from the validation tables (`validate_country.py:58-75,184,233-234,397`,
-  `validation.flood_totals_dir`, `src/flood_variants.py:70`)? Country-wide, read by nothing; empty for every
-  `merge_only` run (local inputs and twins); `model_wet_km2` already gives the region's wet area.
-
 ## Review leftovers
 
 - [ ] Smoke tests of `analysis/compute_exposure_analysis.py` (needs a fixture of merged chunks and

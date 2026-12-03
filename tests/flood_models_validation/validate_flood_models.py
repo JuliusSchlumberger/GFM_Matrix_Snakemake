@@ -127,8 +127,7 @@ def _run_config(model_outputs: str, preprocessing_inputs_dir: str | None) -> dic
             "boundary_conditions": {"stations_cache_dir": "{run_root}/processed_inputs/WL_scenarios_cache"},
             "postprocessing": {"merged_outputs": "{run_root}/merged_results"},
             "visualization": {"output_dir": "{figures_root}/{run}"},
-            "validation": {"output_dir": "{run_root}/validation",
-                           "flood_totals_dir": "{run_root}/merged_results/exposure/flood_totals"},
+            "validation": {"output_dir": "{run_root}/validation"},
             "hpc": {"jobs_dir": "{run_root}/hpc_jobs"}}
 
 
@@ -147,7 +146,6 @@ def test_variant_config_moves_the_run_root_and_keeps_the_inputs() -> None:
     assert (v["simulation"]["model_outputs"], v["postprocessing"]["merged_outputs"], v["hpc"]["jobs_dir"]) == (
         f"{run_root}/model_outputs", f"{run_root}/merged_results", f"{run_root}/hpc_jobs")
     assert v["validation"]["output_dir"] == f"{run_root}/validation"
-    assert v["validation"]["flood_totals_dir"] == f"{run_root}/merged_results/exposure/flood_totals"
     assert v["visualization"]["output_dir"] == "/r/figures/case/local_input__straight_line"
     # The base run's per-tile inputs and station caches.
     assert v["simulation"]["preprocessing_inputs_dir"] == "/r/case/local_input/model_outputs"

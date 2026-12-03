@@ -66,8 +66,7 @@ def run_key(name: str, parameter: float | None = None) -> str:
 # The outputs a variant run writes its own copy of, under its own run root; with validation.runs,
 # the only keys whose {run} and {run_root} follow the variant.
 OUTPUT_KEYS = (("simulation", "model_outputs"), ("postprocessing", "merged_outputs"),
-               ("visualization", "output_dir"), ("validation", "output_dir"),
-               ("validation", "flood_totals_dir"), ("hpc", "jobs_dir"))
+               ("visualization", "output_dir"), ("validation", "output_dir"), ("hpc", "jobs_dir"))
 
 
 def _replace_tokens(obj, values: dict[str, str]):

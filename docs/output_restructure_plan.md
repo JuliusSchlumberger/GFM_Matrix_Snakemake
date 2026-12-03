@@ -33,7 +33,7 @@ A run writes below its run root `paths.run_root` = `<data_root>/<paths.run>`:
 ├── model_outputs/<tid>/results/     simulation.model_outputs; run_timings/, skipped_tiles/, oom_tiles/
 ├── model_outputs/<tid>/inputs/      runs that build their own inputs (simulation.preprocessing_inputs_dir: null)
 ├── merged_results/                  postprocessing.merged_outputs: chunks/, exposure/flood_totals/, local_native/, plots/
-├── validation/                      validation.output_dir; validation.flood_totals_dir reads merged_results/exposure/flood_totals
+├── validation/                      validation.output_dir
 ├── hpc_jobs/                        hpc.jobs_dir: job scripts, resolved_config.yml, logs/
 └── processed_inputs/                the run's own water levels and station caches
 ```

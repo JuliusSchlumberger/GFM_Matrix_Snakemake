@@ -55,33 +55,12 @@ _CAT_OVER = 3
 _AGREEMENT_RASTER_MAX_DIM_PX = 2500
 
 
-def _read_flood_totals(flood_totals_dir: Path, country_iso: str, rp: str, slr: str) -> tuple[float, float]:
-    """Country-wide flooded km2 and exposed population from flood_totals_{ISO}.csv.
-
-    Uses analysis/compute_flood_totals.py output at exposure.exceedance_threshold_m.
-    Returns (NaN, NaN) if the CSV or the (rp, slr) row is missing.
-    """
-    csv_path = flood_totals_dir / f"flood_totals_{country_iso}.csv"
-    if not csv_path.exists():
-        return float("nan"), float("nan")
-    df = pd.read_csv(csv_path)
-    # An int column would match no "RP100" row and silently give NaN.
-    if not df["return_period"].astype(str).str.startswith("RP").all():
-        raise ValueError(f'{csv_path}: return_period must be "RP<years>"; regenerate it with analysis/compute_flood_totals.py')
-    row = df[(df["return_period"] == rp) & (df["waterlevel_name"] == slr)]
-    if row.empty:
-        return float("nan"), float("nan")
-    r = row.iloc[0]
-    return float(r["total_wet_km2"]), float(r["total_exposed_pop"])
-
-
 def _round_row(row: dict) -> dict:
     # Areas: integers (precision beyond the ~30m grid is spurious), but 2 decimals
     # below 1 so small nonzero values do not read as 0. Ratios: 3 decimals.
     int_cols = (
         "tp_km2", "fp_km2", "fn_km2", "tn_km2",
         "benchmark_wet_km2", "model_wet_km2", "benchmark_wet_outside_model_domain_km2",
-        "model_total_wet_km2",
         "tp_tol_km2", "fp_tol_km2", "fn_tol_km2", "tn_tol_km2",
         "fp_forgiven_km2", "fn_forgiven_km2", *v.MAJORITY_COUNTS,
     )
@@ -181,7 +160,6 @@ def _blend_regions(rows: list[dict], regions_spec: dict[str, list[float]] | None
             r.get("benchmark_wet_outside_model_domain_km2", 0.0) for r in rows
         ),
         "benchmark_wet_outside_model_domain_pct": float("nan"),
-        "model_total_wet_km2": first.get("model_total_wet_km2", float("nan")),  # already country-wide
         "HR": metrics["HR"], "FAR": metrics["FAR"], "CSI": metrics["CSI"],
         "EB": metrics["EB"], "EB_ratio": metrics["EB_ratio"], "bias": metrics["bias"],
         "tp_tol_km2": tp_tol, "fp_tol_km2": fp_tol, "fn_tol_km2": fn_tol, "tn_tol_km2": tn_tol,
@@ -230,8 +208,6 @@ def validate_country_national_coverage(
     permanent_water_codes = val_cfg["permanent_water_codes"]
     geogunit_source = val_cfg["geogunit_source"]
     iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
-    flood_totals_dir = Path(val_cfg["flood_totals_dir"])
-    model_total_wet_km2, _ = _read_flood_totals(flood_totals_dir, country_iso, rp, slr)
     model_outputs = cfg["simulation"]["model_outputs"]
     tile_grid = load_tile_grid(cfg["tile_grid"]["path"]) if read_tiles_directly else None
 
@@ -394,7 +370,6 @@ def validate_country_national_coverage(
                 "model_wet_km2": model_wet_km2[region],
                 "benchmark_wet_outside_model_domain_km2": bm_outside,
                 "benchmark_wet_outside_model_domain_pct": bm_wet_pct,
-                "model_total_wet_km2": model_total_wet_km2,
                 "HR": metrics["HR"], "FAR": metrics["FAR"], "CSI": metrics["CSI"],
                 "EB": metrics["EB"], "EB_ratio": metrics["EB_ratio"], "bias": metrics["bias"],
                 "tp_tol_km2": a["tp_tol_km2"], "fp_tol_km2": a["fp_tol_km2"],
