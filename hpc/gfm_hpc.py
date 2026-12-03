@@ -202,13 +202,11 @@ def validation_runs(config: dict, only: list[str] | None) -> list[list[str]]:
 def expand_run(cmd: list[str], own_config: Path) -> list[str]:
     """Replace {config} (this scenario) and {config:NAME} with HPC-view config paths.
 
-    A {variant} token left in (a base config; flood_variants.variant_config fills it) is dropped.
+    `cmd` comes from a loaded config, so its {variant} is already filled: empty in a base config,
+    "__<variant>" in a variant's (flood_variants.variant_config).
     """
-    from flood_variants import VARIANT_TOKEN
-
     out = []
     for arg in cmd:
-        arg = arg.replace(VARIANT_TOKEN, "")
         if arg == "{config}":
             arg = str(hpc_view(own_config))
         elif arg.startswith("{config:") and arg.endswith("}"):

@@ -1,0 +1,146 @@
+# The case studies run again on the current tile grid, each behind its own gate: the global deltas
+# (ssp126, ssp245), Bangkok / Chao Phraya, and the global-input twins of England, Wales and SF Bay.
+# Per case study: materialize -> its tile subset from the current tiling/tile_grid.gpkg, written
+# where its config reads it -> preprocess, simulate and postprocess (one gfm_hpc chain) -> check-run
+# -> its analysis scripts. The twins' runs and scores are hpc/plans/local_validation.yml (or
+# local_rerun.yml); this plan rebuilds their subsets and stops at that gate. Nothing is deleted:
+# every run writes into its own run root (paths.run_root).
+#   python hpc/harness.py run --plan hpc/plans/case_studies_rerun.yml
+#   python hpc/harness.py mark-done --plan hpc/plans/case_studies_rerun.yml deltas   # start a case study
+name: case_studies_rerun
+max_cores: 200
+partition_cores: {}
+state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/case_studies_rerun
+cwd: /u/schlumbe/gfm_code
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+  # One value of a scenario's config as the compute nodes see it.
+  key() { gfm_hpc config "$1" --hpc --key "$2"; }
+  DELTAS="deltas_ssp126 deltas_ssp245"
+  LOCAL="england_local_input wales_local_input sf_bay_local_input"
+  GLOBAL="england_global_input wales_global_input sf_bay_global_input"
+
+steps:
+  # ── global deltas: RP100 x 5 SLR levels per SSP, on the production tiles near the 49 deltas ──
+  - id: deltas
+    gate: >-
+      start the global-deltas case study (ssp126 and ssp245): subset, water levels, both runs, then
+      the cross-SSP table and figures (compute_delta_flood_extent.py and the three after it).
+
+  - id: deltas_materialize
+    after: [deltas]
+    run: |
+      "$PY" snakemake_workflow/scripts/materialize_configs.py $DELTAS
+
+  # One subset for both SSPs.
+  - id: deltas_subset
+    after: [deltas_materialize]
+    run: |
+      "$PY" preparation/build_delta_tile_subset.py --config "$(gfm_hpc config production --hpc)" \
+        --out "$(key deltas_ssp126 tile_grid.path)"
+
+  # Each SSP's own water levels and station caches (boundary_conditions.waterlevel_nc_dir).
+  - id: deltas_boundary_conditions
+    after: [deltas_materialize]
+    job: {partition: 16vcpu, cpus_per_task: 16, mem: 120G, time: "1-00:00:00"}
+    run: |
+      for s in $DELTAS; do
+        "$PY" preparation/run_preparation.py boundary_conditions --config "$(gfm_hpc config "$s" --hpc)"
+      done
+
+  - id: deltas_run
+    after: [deltas_subset, deltas_boundary_conditions]
+    run: |
+      for s in $DELTAS; do gfm_hpc run preprocess --scenario "$s" --submit; done
+
+  - id: deltas_check
+    after: [deltas_run]
+    run: |
+      for s in $DELTAS; do gfm_hpc check-run --scenario "$s"; done
+
+  # The table and figures sit one level above the two run roots (analysis/_common.delta_study_dirs).
+  - id: deltas_analysis
+    after: [deltas_check]
+    job: {partition: 4vcpu, cpus_per_task: 4, mem: 30G, time: "1-00:00:00"}
+    run: |
+      "$PY" analysis/compute_delta_flood_extent.py --scenarios ssp126 ssp245
+      "$PY" analysis/add_slr_year_column.py
+      "$PY" analysis/plot_delta_flood_map.py
+      "$PY" analysis/plot_delta_affected_fraction_timeseries.py
+
+  # ── Bangkok / Chao Phraya: every RP x SLR level on the tiles covering the case polygon ──
+  - id: bangkok
+    gate: >-
+      start the Bangkok / Chao Phraya case study: the case polygon bangkok_chao_phraya_domain.gpkg
+      (layer bangkok_tile) must lie in its run root (gfm_hpc.py config bangkok_chao_phraya --key
+      paths.run_root).
+
+  - id: bangkok_materialize
+    after: [bangkok]
+    run: |
+      "$PY" snakemake_workflow/scripts/materialize_configs.py bangkok_chao_phraya
+
+  # The production tiles under the case polygon, closed over hop seeding.
+  - id: bangkok_subset
+    after: [bangkok_materialize]
+    run: |
+      SUBSET=$(key bangkok_chao_phraya tile_grid.path)
+      "$PY" preparation/select_country_tiles.py --config "$(gfm_hpc config production --hpc)" \
+        --footprint "$(key bangkok_chao_phraya paths.run_root)/bangkok_chao_phraya_domain.gpkg" \
+        --name "$(basename "$SUBSET" .gpkg)" --out-dir "$(dirname "$SUBSET")"
+
+  - id: bangkok_run
+    after: [bangkok_subset]
+    run: gfm_hpc run preprocess --scenario bangkok_chao_phraya --submit
+
+  - id: bangkok_check
+    after: [bangkok_run]
+    run: gfm_hpc check-run --scenario bangkok_chao_phraya
+
+  # run_bangkok_case_study.bat's steps 5b-6c.
+  - id: bangkok_analysis
+    after: [bangkok_check]
+    job: {partition: 4vcpu, cpus_per_task: 4, mem: 30G, time: "0-12:00:00"}
+    run: |
+      CFG=$(gfm_hpc config bangkok_chao_phraya --hpc)
+      CASE="$(key bangkok_chao_phraya paths.run_root)/bangkok_chao_phraya_domain.gpkg"
+      EXPOSURE="$(key bangkok_chao_phraya postprocessing.merged_outputs)/exposure/bangkok_case_exposure.csv"
+      "$PY" analysis/compute_bangkok_case_exposure.py --config "$CFG" \
+        --case-polygon-gpkg "$CASE" --case-polygon-layer bangkok_tile
+      "$PY" analysis/plot_bangkok_exposure_vs_rp.py --exposure-csv "$EXPOSURE" \
+        --out-dir "$(key bangkok_chao_phraya visualization.output_dir)"
+      "$PY" analysis/plot_bangkok_case_flood_map.py --config "$CFG" \
+        --case-polygon-gpkg "$CASE" --case-polygon-layer bangkok_tile --return-period RP100
+      "$PY" analysis/plot_bangkok_eai_timeseries.py --config "$CFG" --exposure-csv "$EXPOSURE"
+
+  # ── global-input twins: the production tiles under England's, Wales's and SF Bay's fine tiles ──
+  - id: global_input_twins
+    gate: >-
+      rebuild the global-input twins' subsets: the fine tilings of the local-input scenarios
+      (their tile_grid.path under processed_inputs/tilings_fine/) must exist.
+
+  - id: twins_materialize
+    after: [global_input_twins]
+    run: |
+      "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL
+
+  - id: twins_subsets
+    after: [twins_materialize]
+    run: |
+      for c in england wales sf_bay; do
+        SUBSET=$(key ${c}_global_input tile_grid.path)
+        "$PY" preparation/select_country_tiles.py --config "$(gfm_hpc config production --hpc)" \
+          --footprint "$(key ${c}_local_input tile_grid.path)" \
+          --name "$(basename "$SUBSET" .gpkg)" --out-dir "$(dirname "$SUBSET")"
+      done
+
+  - id: twins_runs_and_scores
+    after: [twins_subsets]
+    gate: >-
+      run hpc/plans/local_validation.yml (local and global input, base and variants, scores and the
+      local-vs-global exposure table), or hpc/plans/local_rerun.yml for the local runs alone; this
+      plan ends here.

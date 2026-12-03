@@ -7,19 +7,20 @@
 # Datum of the DEM and the water levels (the other scenarios': XGM2019e); rasters.check_vertical_datum.
 vertical_datum: NAVD88
 
-tile_grid:
-  path: "{processed_inputs_dir}/mask/validation/sf_bay_fine_tiles_alameda.gpkg"
-
 paths:
+  run: "case_studies/san_francisco_bay/alameda/local_input__cosmos"
   hydromt_data_catalog:
     - "snakemake_workflow/config/data_catalog_gfm.yml"
     - "snakemake_workflow/config/data_catalog_local_input.yml"
+
+tile_grid:
+  path: "{processed_inputs_dir}/tilings_fine/san_francisco_bay_alameda/tile_grid.gpkg"
 
 boundary_conditions:
   # validate_sf_bay.py scores RP100, SLR000 only (CoSMoS).
   return_periods: [100]
   waterlevel_names: ["SLR_0"]
-  stations_cache_dir: "{root}/sf_bay_local_cosmos/processed_inputs/WL_scenarios_cache"
+  stations_cache_dir: "{run_root}/processed_inputs/WL_scenarios_cache"
   stations_cache_prebuilt: true
   # Mean sea level 2005-2024 in NAVD88 at NOAA gauges 9414290, 9414750 and 9414523 (1.002, 1.000,
   # 1.011 m): the static level.
@@ -28,24 +29,18 @@ adaptation:
   slr_intensities: []
 
 simulation:
-  dem_source_manifest: "{root}/sf_bay_local_cosmos/processed_inputs/dem_source_manifest.csv"
-  model_outputs: "{root}/sf_bay_local_cosmos/model_outputs"
+  dem_source_manifest: "{run_root}/processed_inputs/dem_source_manifest.csv"
   preprocessing_inputs_dir: null  # own per-tile inputs under model_outputs
 postprocessing:
   merge_only: true  # validation run: merges only, no exposure / flood totals
-  merged_outputs: "{root}/sf_bay_local_cosmos/merged_results"
   native_chunk_m: 20000
   native_merge_jobs: 1
-visualization:
-  output_dir: "{root}/sf_bay_local_cosmos/figures"
 validation:
-  output_dir: "{root}/sf_bay_local_cosmos/validation"
   runs:
     scores:
       - ["validation/validate_sf_bay.py", "--config", "{config}", "--bbox", "-122.355", "37.45", "-121.99", "37.91",
-         "--native-merged-path", "{root}/sf_bay_local_cosmos/merged_results{variant}/local_native/waterdepth_RP100_SLR_0.vrt",
-         "--out-dir", "{root}/sf_bay_local_cosmos/validation{variant}/USA_alameda_sample"]
+         "--native-merged-path", "{run_root}/merged_results/local_native/waterdepth_RP100_SLR_0.vrt",
+         "--out-dir", "{run_root}/validation/USA_alameda_sample"]
 hpc:
-  jobs_dir: "{root}/sf_bay_local_cosmos/model_outputs/hpc_jobs"
   single_preprocess_job: true  # 54 tiles
   wave_packing: {solve_minutes: 0.5, target_hours: 1.0, profile: simulate_packed}

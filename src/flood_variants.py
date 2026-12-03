@@ -63,39 +63,45 @@ def run_key(name: str, parameter: float | None = None) -> str:
     return key
 
 
-VARIANT_TOKEN = "{variant}"
-
-# Scenario output locations a variant run gets its own copy of; tile inputs stay shared.
-# validation.flood_totals_dir is derived from a run's merged outputs, so it moves only from
-# under them.
+# The outputs a variant run writes its own copy of, under its own run root; with validation.runs,
+# the only keys whose {run} and {run_root} follow the variant.
 OUTPUT_KEYS = (("simulation", "model_outputs"), ("postprocessing", "merged_outputs"),
-               ("visualization", "output_dir"), ("validation", "output_dir"), ("hpc", "jobs_dir"))
-DERIVED_KEYS = (("validation", "flood_totals_dir"),)
+               ("visualization", "output_dir"), ("validation", "output_dir"),
+               ("validation", "flood_totals_dir"), ("hpc", "jobs_dir"))
+
+
+def _replace_tokens(obj, values: dict[str, str]):
+    if isinstance(obj, str):
+        for key, value in values.items():
+            obj = obj.replace(f"{{{key}}}", value)
+        return obj
+    if isinstance(obj, dict):
+        return {k: _replace_tokens(v, values) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_replace_tokens(v, values) for v in obj]
+    return obj
 
 
 def variant_config(config: dict, name: str, parameter: float | None = None) -> dict:
     """Return a copy of a (materialized) scenario config running variant `name`.
 
-    Outputs move to "<dir>__<name>" (a path under the scenario's model_outputs or
-    merged_outputs moves with it); the per-tile inputs stay where the scenario keeps them.
-    The "{variant}" token in validation.runs becomes "__<name>", so the scored paths and
-    {config:NAME{variant}} follow this variant (hpc/gfm_hpc.py expands it to "" otherwise).
+    The run root moves to "<paths.run>__<name>" and OUTPUT_KEYS and validation.runs move with it;
+    every other path keeps the base run's location, the per-tile inputs among them. The
+    "{variant}" token becomes "__<name>", so {config:NAME{variant}} and the paths of other runs
+    written with it follow this variant (in a base config it is empty, config_utils.path_substitutions).
     """
-    out = copy.deepcopy(config)
+    run = config["paths"]["run"]
+    base_run = {"run_root": config["paths"]["run_root"].replace("{run}", run), "run": run, "variant": ""}
+    moving = {(s, k): config[s][k] for s, k in (*OUTPUT_KEYS, ("paths", "run_root")) if (config.get(s) or {}).get(k)}
+    runs = (config.get("validation") or {}).get("runs")
+    out = _replace_tokens(config, base_run)
+    for (section, key), value in moving.items():
+        out[section][key] = value
+    if runs:
+        out["validation"]["runs"] = copy.deepcopy(runs)
+    out["paths"]["run"] = f"{run}__{name}"
     sim = out["simulation"]
-    sim["preprocessing_inputs_dir"] = sim.get("preprocessing_inputs_dir") or sim["model_outputs"]
+    sim["preprocessing_inputs_dir"] = (sim.get("preprocessing_inputs_dir")
+                                       or _replace_tokens(config["simulation"]["model_outputs"], base_run))
     sim["flooding"] = variant_flooding(sim["flooding"], name, parameter)
-    roots = [config["simulation"]["model_outputs"], config["postprocessing"]["merged_outputs"]]
-    for section, key in OUTPUT_KEYS + DERIVED_KEYS:
-        value = (config.get(section) or {}).get(key)
-        if not value:
-            continue
-        root = next((r for r in roots if value == r or value.startswith(r + "/")), None)
-        if root:
-            out[section][key] = f"{root}__{name}{value[len(root):]}"
-        elif (section, key) in OUTPUT_KEYS:
-            out[section][key] = f"{value}__{name}"
-    runs = (out.get("validation") or {}).get("runs") or {}
-    for group, cmds in runs.items():
-        runs[group] = [[str(a).replace(VARIANT_TOKEN, f"__{name}") for a in cmd] for cmd in cmds]
-    return out
+    return _replace_tokens(out, {"variant": f"__{name}"})

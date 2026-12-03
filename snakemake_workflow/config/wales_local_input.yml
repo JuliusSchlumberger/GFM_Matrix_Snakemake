@@ -2,10 +2,8 @@
 # their native ODN datum (native_datum=native, data_catalog_local_input.yml - TODO.md: no
 # GOCO06s bridge needed, same reasoning as England - confirmed via LiDAR_Guidance_2018.pdf),
 # over a fine tile grid of all of Wales (preparation/build_wales_fine_tiles.py --region wales).
-# Outputs sit under all_wales/: the Severn Estuary sample's outputs directly under
-# {root}/wales_local_input/ reuse tile_ids for other tiles. Compared against wales_global_input.yml,
-# the production tiles under this grid. Scenario override layer on config.yml + config_local.yml
-# (config_utils.materialize_config).
+# Compared against wales_global_input.yml, the production tiles under this grid. Scenario
+# override layer on config.yml + config_local.yml (config_utils.materialize_config).
 
 # Two-component SLR propagation adds the static level MDT + 2020 offset (boundaries.static_station_levels)
 # in the GOCO06s frame to this ODN scenario's sea; it is kept, so a systematic overestimation here
@@ -14,13 +12,14 @@
 # Datum of the DEM and the water levels (the other scenarios': XGM2019e); rasters.check_vertical_datum.
 vertical_datum: ODN
 
-tile_grid:
-  path: "{processed_inputs_dir}/mask/validation/wales_fine_tiles_wales.gpkg"
-
 paths:
+  run: "case_studies/wales/all_wales/local_input"
   hydromt_data_catalog:
     - "snakemake_workflow/config/data_catalog_gfm.yml"
     - "snakemake_workflow/config/data_catalog_local_input.yml"
+
+tile_grid:
+  path: "{processed_inputs_dir}/tilings_fine/wales_all_wales/tile_grid.gpkg"
 
 boundary_conditions:
   mdt_correction:
@@ -32,7 +31,7 @@ boundary_conditions:
   waterlevel_names: ["SLR_0"]
   # Isolated from the shared global COAST-RP cache - see england_local_input.yml's matching
   # override and its own comment for why sharing the default directory is unsafe.
-  stations_cache_dir: "{root}/wales_local_input/all_wales/processed_inputs/WL_scenarios_cache"
+  stations_cache_dir: "{run_root}/processed_inputs/WL_scenarios_cache"
   stations_cache_prebuilt: true  # preparation/cache_local_waterlevel_stations.py
 
 adaptation:
@@ -41,23 +40,17 @@ adaptation:
   slr_intensities: []
 
 simulation:
-  dem_source_manifest: "{processed_inputs_dir}/mask/validation/wales_fine_dem_source_manifest_wales.csv"
-  model_outputs: "{root}/wales_local_input/all_wales/model_outputs"
+  dem_source_manifest: "{processed_inputs_dir}/tilings_fine/wales_all_wales/dem_source_manifest.csv"
   preprocessing_inputs_dir: null  # own per-tile inputs under model_outputs
 postprocessing:
   merge_only: true  # validation run: the HPC postprocess chain merges only, no exposure / flood totals
-  merged_outputs: "{root}/wales_local_input/all_wales/merged_results"
   # 20 km chunks at 1 m (72 for the 346 tiles), packed over 3 one-core jobs per event.
   native_chunk_m: 20000
   native_merge_jobs: 3
-visualization:
-  output_dir: "{root}/wales_local_input/all_wales/figures"
 validation:
-  # Isolated from the shared default - see england_local_input.yml's matching override.
-  output_dir: "{root}/wales_local_input/all_wales/validation"
   # hpc/gfm_hpc.py validate: per group, scripts run in order with {config} = this scenario's
-  # HPC-view config and {config:NAME} = scenario NAME's; {variant} is "" here and "__<variant>" in
-  # a flood-model variant's config (flood_variants.variant_config), after each output root it moves.
+  # HPC-view config and {config:NAME} = scenario NAME's; {run_root} and {variant} follow a
+  # flood-model variant (flood_variants.variant_config): {variant} is "" here, "__<variant>" there.
   # Wales global input is scored here too. Scores cover all of Wales; the agreement maps zoom on
   # the Severn Estuary (a 1 m map of the whole country is too large to draw).
   runs:
@@ -71,16 +64,15 @@ validation:
       - ["validation/plot_local_vs_global_agreement.py", "--local-config", "{config}",
          "--global-config", "{config:wales_global_input{variant}}", "--benchmark-key", "wales_nrw_floodzone_seas",
          "--region", "severn_estuary", "--return-period", "RP100",
-         "--out", "{root}/wales_local_input/all_wales/validation{variant}/agreement_severn_RP100_SLR_0.png"]
+         "--out", "{run_root}/validation/agreement_severn_RP100_SLR_0.png"]
       - ["validation/validate_country.py", "--config", "{config:wales_global_input{variant}}", "--country", "GBR",
          "--rp", "RP250", "--slr", "SLR_0"]
       - ["validation/plot_local_vs_global_agreement.py", "--local-config", "{config}",
          "--global-config", "{config:wales_global_input{variant}}", "--benchmark-key", "wales_nrw_floodzone_seas",
          "--region", "severn_estuary", "--return-period", "RP250",
-         "--out", "{root}/wales_local_input/all_wales/validation{variant}/agreement_severn_RP250_SLR_0.png"]
+         "--out", "{run_root}/validation/agreement_severn_RP250_SLR_0.png"]
       - ["validation/rescore_1km_fp_buffer.py", "--config", "{config:wales_global_input{variant}}"]
 hpc:
-  jobs_dir: "{root}/wales_local_input/all_wales/model_outputs/hpc_jobs"
   n_nodes: 6  # preprocess: 346 tiles, ~58 per 4-core job as England
   wave_packing: {solve_minutes: 2.0, target_hours: 2.0, profile: simulate_packed}
   # Fine tiles as large as England's largest (tiles 10, 731) solve in over 20 min.

@@ -445,25 +445,55 @@ def test_local_validation_plan_covers_every_case_and_group() -> None:
     assert "variants_england_global" in steps["variants_wales_global"]["after"]
 
 
+def test_case_studies_plan_runs_each_case_study_behind_its_gate() -> None:
+    import re
+
+    path = fx.REPO / "hpc" / "plans" / "case_studies_rerun.yml"
+    steps = {s["id"]: s for s in harness.load_plan(path)["steps"]}
+    assert [s for s in steps if "gate" in steps[s]] == ["deltas", "bangkok", "global_input_twins",
+                                                        "twins_runs_and_scores"]
+    assert not any(s.get("destructive") for s in steps.values())
+
+    def gate_of(sid: str) -> str:
+        while "gate" not in steps[sid]:
+            sid = steps[sid]["after"][0]
+        return sid
+
+    for gate, prefix in (("deltas", "deltas_"), ("bangkok", "bangkok_"), ("global_input_twins", "twins_")):
+        assert {gate_of(s) for s in steps if s.startswith(prefix) and "gate" not in steps[s]} == {gate}
+    for case in ("deltas", "bangkok"):
+        chain = [f"{case}_{step}" for step in ("materialize", "subset", "run", "check", "analysis")]
+        assert all(a in steps[b]["after"] for a, b in zip(chain, chain[1:]))
+    scripts = re.findall(r"(?:analysis|preparation|snakemake_workflow/scripts)/\w+\.py", path.read_text())
+    assert {"analysis/compute_delta_flood_extent.py", "analysis/plot_bangkok_case_flood_map.py"} <= set(scripts)
+    assert all((fx.REPO / s).exists() for s in scripts)
+
+
 def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
+    from config_utils import load_config
     from flood_variants import variant_config
 
     runs = {"scores": [["validation/x.py", "--global-config", "{config:other{variant}}",
-                        "--out", "{root}/case/validation{variant}/map.png"]]}
-    base = {"simulation": {"model_outputs": "{root}/case/model_outputs", "flooding": {
+                        "--out", "{run_root}/validation/map.png", "--twin", "{root}/twin{variant}/validation"]]}
+    base = {"paths": {"root": "/r", "run": "case/local_input", "run_root": "{root}/{run}"},
+            "simulation": {"model_outputs": "{run_root}/model_outputs", "flooding": {
                 "model": "eikonal", "friction_source": "landcover", "friction_scale_factor": 0.35,
                 "volume_cap": {"enabled": False}}},
-            "postprocessing": {"merged_outputs": "{root}/case/merged_results"},
-            "validation": {"output_dir": "{root}/case/validation", "runs": runs}}
+            "validation": {"output_dir": "{run_root}/validation", "runs": runs}}
     v = variant_config(base, "eikonal_uniform_cap")
     assert v["validation"]["runs"]["scores"][0][2:] == [
-        "{config:other__eikonal_uniform_cap}", "--out", "{root}/case/validation__eikonal_uniform_cap/map.png"]
-    assert v["validation"]["output_dir"] == "{root}/case/validation__eikonal_uniform_cap"
+        "{config:other__eikonal_uniform_cap}", "--out", "{run_root}/validation/map.png",
+        "--twin", "{root}/twin__eikonal_uniform_cap/validation"]
     assert base["validation"]["runs"] is runs and "{variant}" in runs["scores"][0][2]  # base untouched
     monkeypatch.setattr(gfm_hpc, "scenario_config", lambda name, variant=None: tmp_path / f"{name}.yml")
     monkeypatch.setattr(gfm_hpc, "hpc_view", lambda path: f"/view/{Path(path).name}")
-    assert gfm_hpc.expand_run(runs["scores"][0], tmp_path / "own.yml")[2:] == [
-        "/view/other.yml", "--out", "{root}/case/validation/map.png"]
+    for config, suffix in ((base, ""), (v, "__eikonal_uniform_cap")):
+        path = tmp_path / f"own{suffix}.yml"
+        path.write_text(yaml.safe_dump(config))
+        cmd, = gfm_hpc.validation_runs(load_config(path), None)
+        assert gfm_hpc.expand_run(cmd, path)[2:] == [
+            f"/view/other{suffix}.yml", "--out", f"/r/case/local_input{suffix}/validation/map.png",
+            "--twin", f"/r/twin{suffix}/validation"]
 
 
 def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
@@ -473,7 +503,8 @@ def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
         gfm_hpc.main(["check-run", "--config", str(cfg)])
     err = capsys.readouterr().err
     assert "5 of 10 waterdepth output(s) missing" in err and "merged chunk" in err
-    mo, merged = tmp_path / "root" / "model_outputs", tmp_path / "root" / "merged_results" / "chunks"
+    run_root = tmp_path / "root" / fx.RUN_ROOT
+    mo, merged = run_root / "model_outputs", run_root / "merged_results" / "chunks"
     for tid in (2, 3, 5):
         for n in ("SLR_0", "SLR_500"):
             (mo / str(tid) / "results").mkdir(parents=True, exist_ok=True)

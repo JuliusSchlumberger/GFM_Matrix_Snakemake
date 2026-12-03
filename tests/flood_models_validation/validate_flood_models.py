@@ -117,24 +117,52 @@ def test_variant_flooding_sets_model_parameter_and_cap() -> None:
     assert variant_flooding(flooding, "bathtub_connected_cap")["volume_cap"]["enabled"]
 
 
-def test_variant_config_moves_outputs_and_keeps_inputs() -> None:
+def _run_config(model_outputs: str, preprocessing_inputs_dir: str | None) -> dict:
+    return {"paths": {"root": "/r", "figures_root": "{root}/figures", "run": "case/local_input",
+                      "run_root": "{root}/{run}"},
+            "simulation": {"model_outputs": model_outputs, "preprocessing_inputs_dir": preprocessing_inputs_dir,
+                           "flooding": {"model": "eikonal", "friction_source": "landcover",
+                                        "friction_scale_factor": 0.25, "uniform_attenuation_m_per_km": 0.2,
+                                        "volume_cap": {"enabled": False}}},
+            "boundary_conditions": {"stations_cache_dir": "{run_root}/processed_inputs/WL_scenarios_cache"},
+            "postprocessing": {"merged_outputs": "{run_root}/merged_results"},
+            "visualization": {"output_dir": "{figures_root}/{run}"},
+            "validation": {"output_dir": "{run_root}/validation",
+                           "flood_totals_dir": "{run_root}/merged_results/exposure/flood_totals"},
+            "hpc": {"jobs_dir": "{run_root}/hpc_jobs"}}
+
+
+def _expanded(config: dict) -> dict:
+    from config_utils import _expand_paths, path_substitutions
+
+    return _expand_paths(config, path_substitutions(config["paths"]))
+
+
+def test_variant_config_moves_the_run_root_and_keeps_the_inputs() -> None:
     from flood_variants import variant_config
 
-    config = {"simulation": {"model_outputs": "{root}/x/model_outputs", "preprocessing_inputs_dir": None,
-                             "flooding": {"model": "eikonal", "friction_source": "landcover",
-                                          "friction_scale_factor": 0.25, "uniform_attenuation_m_per_km": 0.2,
-                                          "volume_cap": {"enabled": False}}},
-              "postprocessing": {"merged_outputs": "{root}/x/merged"},
-              "visualization": {"output_dir": "{root}/x/figures"},
-              "validation": {"output_dir": "{root}/x/validation", "flood_totals_dir": "{root}/global/flood_totals"},
-              "hpc": {"jobs_dir": "{root}/x/model_outputs/hpc_jobs"}}
-    v = variant_config(config, "straight_line", 0.15)
-    assert v["simulation"]["model_outputs"] == "{root}/x/model_outputs__straight_line"
-    assert v["simulation"]["preprocessing_inputs_dir"] == "{root}/x/model_outputs"
-    assert v["hpc"]["jobs_dir"] == "{root}/x/model_outputs__straight_line/hpc_jobs"
-    assert v["postprocessing"]["merged_outputs"] == "{root}/x/merged__straight_line"
-    assert v["validation"]["output_dir"] == "{root}/x/validation__straight_line"
-    assert v["validation"]["flood_totals_dir"] == "{root}/global/flood_totals"
+    config = _run_config("{run_root}/model_outputs", None)
+    v = _expanded(variant_config(config, "straight_line", 0.15))
+    run_root = "/r/case/local_input__straight_line"
+    assert (v["simulation"]["model_outputs"], v["postprocessing"]["merged_outputs"], v["hpc"]["jobs_dir"]) == (
+        f"{run_root}/model_outputs", f"{run_root}/merged_results", f"{run_root}/hpc_jobs")
+    assert v["validation"]["output_dir"] == f"{run_root}/validation"
+    assert v["validation"]["flood_totals_dir"] == f"{run_root}/merged_results/exposure/flood_totals"
+    assert v["visualization"]["output_dir"] == "/r/figures/case/local_input__straight_line"
+    # The base run's per-tile inputs and station caches.
+    assert v["simulation"]["preprocessing_inputs_dir"] == "/r/case/local_input/model_outputs"
+    assert v["boundary_conditions"]["stations_cache_dir"] == "/r/case/local_input/processed_inputs/WL_scenarios_cache"
     assert v["simulation"]["flooding"]["model"] == "straight_line"
     assert v["simulation"]["flooding"]["uniform_attenuation_m_per_km"] == 0.15
-    assert config["simulation"]["model_outputs"] == "{root}/x/model_outputs"
+    assert config["paths"]["run"] == "case/local_input"
+
+
+def test_variant_of_a_run_on_production_tiles_writes_production_variant_results() -> None:
+    from flood_variants import variant_config
+
+    config = _run_config("{root}/main_production{variant}/model_outputs", "{root}/tiles")
+    assert _expanded(config)["simulation"]["model_outputs"] == "/r/main_production/model_outputs"
+    v = _expanded(variant_config(config, "bathtub"))
+    assert v["simulation"]["model_outputs"] == "/r/main_production__bathtub/model_outputs"
+    assert v["simulation"]["preprocessing_inputs_dir"] == "/r/tiles"
+    assert v["hpc"]["jobs_dir"] == "/r/case/local_input__bathtub/hpc_jobs"

@@ -42,6 +42,22 @@ def load_tile_grid(tile_grid_path: str | Path) -> gpd.GeoDataFrame:
     return tile_grid
 
 
+def tiling_build_dir(tile_grid_path: str | Path) -> Path:
+    """Return the folder of the grid's build files: per-phase GeoPackages, checkpoint, maps."""
+    return Path(tile_grid_path).parent / "build"
+
+
+def tiling_subsets_dir(tile_grid_path: str | Path) -> Path:
+    """Return the folder of the grid's tile subsets, one `<name>.gpkg` per case study."""
+    return Path(tile_grid_path).parent / "subsets"
+
+
+def fine_tiling_paths(processed_inputs_dir: str | Path, case: str, domain: str) -> tuple[Path, Path]:
+    """Return the tile grid and DEM-source manifest of the local-input fine tiling `<case>_<domain>`."""
+    tiling = Path(processed_inputs_dir) / "tilings_fine" / f"{case}_{domain}"
+    return tiling / "tile_grid.gpkg", tiling / "dem_source_manifest.csv"
+
+
 def lower_hop_neighbours(tile_grid: gpd.GeoDataFrame) -> dict[int, list[int]]:
     """Map every tile_id to the sorted ids of the tiles of lower hop_distance intersecting it.
 

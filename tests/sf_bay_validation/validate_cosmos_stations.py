@@ -42,9 +42,11 @@ def test_scenario_is_native_and_sets_the_static_level() -> None:
     cfg = materialize_config(CONFIG_DIR / "config.yml", [CONFIG_DIR / f"{name}.yml"])
     assert boundaries.static_level_inputs(cfg)["static_level_m"] == 1.0
     assert cfg["boundary_conditions"]["stations_cache_prebuilt"] and cfg["vertical_datum"] == "NAVD88"
+    local = materialize_config(CONFIG_DIR / "config.yml", [CONFIG_DIR / "sf_bay_local_input.yml"])
+    assert cfg["paths"]["run"] != local["paths"]["run"]
     for path in (cfg["simulation"]["model_outputs"], cfg["postprocessing"]["merged_outputs"],
                  cfg["boundary_conditions"]["stations_cache_dir"], cfg["hpc"]["jobs_dir"]):
-        assert f"/{name}/" in path
+        assert path.startswith("{run_root}/")
 
 
 def test_static_level_is_the_scenario_value_when_set(tmp_path) -> None:

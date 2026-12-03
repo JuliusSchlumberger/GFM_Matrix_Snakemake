@@ -14,7 +14,6 @@ env:
 preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
-  R=$(gfm_hpc config production --hpc --key paths.root)
   LOCAL="england_local_input wales_local_input"
   GLOBAL="england_global_input wales_global_input"
   VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
@@ -36,8 +35,9 @@ steps:
     run: |
       "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS
 
-  # Results, markers, merges, scores and job dirs of the local scenarios and their variants. Each
-  # path must hold the scenario's name; production's model_outputs is never one of them.
+  # Results, markers, merges, scores (England's with the local-vs-global exposure table) and job dirs
+  # of the local scenarios and their variants. Each path must lie under the run's own run root;
+  # production's model_outputs is never one of them.
   - id: reset_local
     after: [materialize]
     destructive: true
@@ -46,17 +46,17 @@ steps:
       for s in $LOCAL; do
         for v in "" $VARIANTS; do
           key() { gfm_hpc config "$s" ${v:+--variant "$v"} --hpc --key "$1"; }
+          RUN=$(key paths.run_root)
           MO=$(key simulation.model_outputs)
           OWN=("$(key postprocessing.merged_outputs)" "$(key validation.output_dir)" "$(key hpc.jobs_dir)")
           for p in "$MO" "${OWN[@]}"; do
-            case "$p" in *"/$s/"*) ;; *) echo "refusing to clear $p (not $s's own)"; exit 1 ;; esac
+            case "$p" in "${RUN:?}"/*) ;; *) echo "refusing to clear $p (not under $s's run root $RUN)"; exit 1 ;; esac
           done
           [ "$MO" != "$PROD_MO" ] || { echo "refusing to clear production's $MO"; exit 1; }
           rm -rf "${MO:?}"/*/results "${MO:?}"/oom_tiles "${MO:?}"/skipped_tiles "${MO:?}"/run_timings
           rm -rf "${OWN[0]:?}" "${OWN[1]:?}" "${OWN[2]:?}"
         done
       done
-      rm -rf "${R:?}"/local_vs_global_exposure "${R:?}"/local_vs_global_exposure__*
 
   # The tile inputs exist, so base and variants need nothing of each other.
   - id: run_england

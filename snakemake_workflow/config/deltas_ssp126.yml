@@ -1,29 +1,28 @@
-# Global-deltas flood hazard maps, ssp126, RP100, all 5 SLR levels: 203 tiles covering 48 of 49
-# deltas (preparation/build_delta_tile_subset.py). Volga (Id=44) has no tile: the Caspian is not
-# ocean in DeltaDTM's mask, so there is no COAST-RP forcing. Fully isolated outputs and its own
-# WL_scenarios (not shared with production or deltas_ssp245).
+# Global-deltas flood hazard maps, ssp126, RP100, all 5 SLR levels, on the production tiles near
+# the 49 deltas (preparation/build_delta_tile_subset.py). Volga (Id=44) has no tile: the Caspian is
+# not ocean in DeltaDTM's mask, so there is no COAST-RP forcing. Its own per-tile inputs and
+# WL_scenarios (not shared with production or deltas_ssp245); the cross-SSP table and figures sit
+# one level above the run roots (analysis/compute_delta_flood_extent.py).
+
+paths:
+  run: "case_studies/global_deltas/ssp126"
 
 tile_grid:
-  path: "{processed_inputs_dir}/mask/deltas_global_tiles.gpkg"
+  path: "{processed_inputs_dir}/tiling/subsets/deltas_global.gpkg"
 
 simulation:
-  model_outputs: "{root}/deltas_floodmaps/ssp126/model_outputs"
   preprocessing_inputs_dir: null  # own per-tile inputs under model_outputs
 
-postprocessing:
-  merged_outputs: "{root}/deltas_floodmaps/ssp126/merged_results"
-
 visualization:
-  output_dir: "{root}/deltas_floodmaps/ssp126/figures"
   growth_rates: {max: 1.5, min: -0.5}
   slr_interp: {max_mm: 1500, n_points: 100}
 
 boundary_conditions:
   slr_projection: "ssp126"
-  waterlevel_nc_dir: "{root}/deltas_floodmaps/ssp126/WL_scenarios"
+  waterlevel_nc_dir: "{run_root}/processed_inputs/WL_scenarios"
   # Own station caches: the shared {processed_inputs_dir}/WL_scenarios_cache holds production's
   # levels under the same file names.
-  stations_cache_dir: "{root}/deltas_floodmaps/ssp126/WL_scenarios_cache"
+  stations_cache_dir: "{run_root}/processed_inputs/WL_scenarios_cache"
   return_periods: [100]
   waterlevel_names: ["SLR_0", "SLR_500", "SLR_1000", "SLR_1500", "SLR_2000"]
 
@@ -32,12 +31,9 @@ boundary_conditions:
 adaptation:
   slr_intensities: []
 
-# Generate with generate_hpc_preprocess_job.py --calibration (the default path's wave dispatch
-# uses production's base config), NOT --fuse: the tiles span several hop_distance waves.
+# Not with --fuse: the tiles span several hop_distance waves.
 hpc:
   n_nodes: 8
-  # jobs_dir defaults to production's model_outputs/hpc_jobs; isolate it.
-  jobs_dir: "{root}/deltas_floodmaps/ssp126/model_outputs/hpc_jobs"
 
 # Deliverable scope (figures and the population years reported).
 analysis: {plot_timeseries: true}

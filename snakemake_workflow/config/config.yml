@@ -8,12 +8,16 @@ paths:
 
   hydromt_data_catalog: "snakemake_workflow/config/data_catalog_gfm.yml" # relative to the code root
 
-  processed_inputs_dir: "{root}/processed_inputs" # intermediate files of prepare_boundary_conditions.py
+  processed_inputs_dir: "{root}/processed_inputs" # derived inputs shared by runs: water levels, tiling
   deltas_shapefile: "{root}/inputs/DeltasGlobal/all_deltas.shp" # global delta polygons (deltas deliverable)
-  # Single figures root: every pipeline writes its figures under one of this directory's own
-  # subdirectories (main_production, validation, sfincs_runs/<base_dir_name>, 500_tiles,
-  # input_forcing_qa), rather than scattering them across each run's own output directory.
+  # Deliverable figures; a run's go to {figures_root}/{run} (visualization.output_dir).
   figures_root: "{root}/figures"
+  investigations_root: "{root}/investigations" # study data and figures, one folder per topic
+  # Run root relative to root: every output of a run sits below it (model_outputs, merged_results,
+  # validation, hpc_jobs). A scenario override sets its own, case_studies/<case>/<domain>/<input>;
+  # a flood-model variant appends "__<variant>" (src/flood_variants.py).
+  run: "main_production"
+  run_root: "{root}/{run}"
 # ── SYNC DELTADTM ──────────────────────────────────────────────────────────────
 sync_deltadtm:  # Used by: preparation/sync_deltadtm.py.
   zip_download_dir: "{root}/inputs/DeltaDTM/_zips" # temp directory for the downloaded .zip archives
@@ -83,12 +87,14 @@ tile_generation:
   coastal_buffer_km: 20 # outward bbox pad per side, guaranteeing a minimum ocean margin
 
   # Per-phase GeoPackages (00_raw_tile_index.gpkg .. 04_tile_grid_final.gpkg) and the Phase 3
-  # resume checkpoint (tile_generation_phase3_checkpoint.jsonl) are always written next to
-  # tile_grid.path; the checkpoint is required for resuming, so there is no flag to disable them.
+  # resume checkpoint (tile_generation_phase3_checkpoint.jsonl) are always written to build/ next
+  # to tile_grid.path; the checkpoint is required for resuming, so there is no flag to disable them.
 
 # ── TILE GRID (final manifest; read by run_preparation.py and everything downstream) ──
+# Its folder also holds build/ (tile_generation's files), subsets/ (the case-study tile subsets,
+# preparation/select_country_tiles.py, build_delta_tile_subset.py) and the production tile inputs.
 tile_grid:
-  path: "{processed_inputs_dir}/mask/domain_tiles_global.gpkg" # output of preparation, input of simulation
+  path: "{processed_inputs_dir}/tiling/tile_grid.gpkg" # output of preparation, input of simulation
 
 
 # ── BOUNDARY CONDITIONS ───────────────────────────────────────────────────────
@@ -196,10 +202,11 @@ raster_format:
 
 # ── FLOOD SIMULATION ──────────────────────────────────────────────────────────
 simulation: # Used by: preprocessing rules
-  # Per-tile inputs and results; the global-input validation scenarios write their results here too,
-  # and the production run keeps them.
-  model_outputs: "{root}/model_outputs"  # per-tile "{tile_id}/results"
-  preprocessing_inputs_dir: "{root}/model_outputs" # when set, per-tile preprocessing inputs are read/written there instead of model_outputs
+  # Per-tile results "{tile_id}/results"; the global-input validation scenarios write their results
+  # here too, and the production run keeps them.
+  model_outputs: "{run_root}/model_outputs"
+  # Per-tile inputs "{tile_id}/inputs", shared by every run on the global tiles; null: under model_outputs.
+  preprocessing_inputs_dir: "{processed_inputs_dir}/tiling/tile_inputs"
   dem_source_manifest: null # optional per-tile dem_source override CSV (tile_id,dem_source); local-input validation (TODO.md)
 
   # Solver: src/flood_model.py flood_depth_dense (fast marching, src/eikonal.py).
@@ -297,7 +304,7 @@ simulation: # Used by: preprocessing rules
 hpc:
   n_nodes: 40                                        # shared budget across
   # every batch per wave, split evenly by tile count
-  jobs_dir: "{root}/model_outputs/hpc_jobs"           # generated sbatch scripts, resolved_config.yml, submit_waves.sh, logs/
+  jobs_dir: "{run_root}/hpc_jobs"                     # generated sbatch scripts, resolved_config.yml, submit_waves.sh, logs/
   single_preprocess_job: false # true: generate_hpc_preprocess_job.py writes one job for all tiles instead of node batches
   # Site values (account, python, container, state_root, job_env, profile resources, wave_tiers)
   # are left empty here: they come from config_hpc.yml (copy config_hpc.example.yml), which the
@@ -354,7 +361,7 @@ hpc:
 
 postprocessing:
   # Root directory for combined (multi-tile) rasters, VRTs and plots.
-  merged_outputs: "{root}/merged_results"
+  merged_outputs: "{run_root}/merged_results"
   chunk_size_deg: 5 # spatial chunk size (degrees) for merging
   block_size: 2048 # side length (pixels) of the write blocks inside each chunk
   # Also write each merge's provenance raster (winning tile_id per cell, int16), a debugging aid.
@@ -441,7 +448,7 @@ analysis: # Used by: analysis/run_analysis.py
 
 # ── VISUALISATION ─────────────────────────────────────────────────────────────
 visualization:
-  output_dir: "{figures_root}/main_production"
+  output_dir: "{figures_root}/{run}"
 
   # ── Burning-ember ────────────────────────────────────────
   # The growth matrices span a wider space than the ember figures show, so pathways can be
@@ -580,7 +587,7 @@ visualization:
 validation:
   benchmark_catalog: "snakemake_workflow/config/data_catalog_validation.yml"
   benchmark_root: "{root}/inputs/validation" # NOT the GFM catalog's own {root}
-  output_dir: "{figures_root}/validation"
+  output_dir: "{run_root}/validation"
   return_period: "RP100" # scalar RP: "RP100" wildcard form (see boundary_conditions.return_periods)
   waterlevel_name: "SLR_0"
   primary_threshold_m: 0.01 # model wet-cell depth threshold for scoring. Deliberately not
@@ -604,7 +611,7 @@ validation:
   # only by validate_country_national_coverage to clip a region bbox to the country's own cells, so
   # neighbouring-country flooding is not scored as false positive
   iso_lookup_source: "flopros_protection_standards" # data_catalog_gfm.yml key - geogunit_107-ID-indexed, "ISO" column
-  flood_totals_dir: "{root}/merged_results/exposure/flood_totals" # flood_totals_{ISO}.csv from
+  flood_totals_dir: "{run_root}/merged_results/exposure/flood_totals" # flood_totals_{ISO}.csv from
   # analysis/compute_flood_totals.py, read for model_total_wet_km2. Must match run_analysis.py's
   # exposure output dir + "/flood_totals" if its --out-dir is overridden
   plots:

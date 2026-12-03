@@ -1,18 +1,21 @@
-"""Build hop_distance-closed tile subsets for country-scoped validation runs.
+"""Build hop_distance-closed subsets of the production tile grid for case-study runs.
 
 Core = tiles intersecting each named benchmark region SEPARATELY (multi-region
-countries span the globe, so a bbox union is wrong). Core is closed over lower-
-hop neighbours with the same intersects query as run_eikonal at runtime;
+countries span the globe, so a bbox union is wrong), or the tiles under a footprint
+(a local-input scenario's fine tiles, a case polygon; its first layer). Core is closed
+over lower-hop neighbours with the same intersects query as run_eikonal at runtime;
 missing neighbours would silently underflood hop>=1 tiles. hop_distance and
 tile_id are copied from the production grid, never recomputed on the subset.
+Writes <name>.gpkg to the grid's subsets/ folder (benchmark regions: subsets/calibration/).
 Review the printed core-vs-closure report before using the output.
 
 Usage:
     python select_country_tiles.py --config <config.yml> [--out-dir <dir>]
     python select_country_tiles.py --config <config.yml> \\
         --benchmark-key scotland_sepa_coastal_m --region firth_of_forth
-    python select_country_tiles.py --config <config.yml> --footprint <fine_tiles.gpkg> \\
-        --name england_global_input --out-dir <dir>
+    python select_country_tiles.py --config <config.yml> --footprint <fine_tiles.gpkg> --name england_global_input
+    python select_country_tiles.py --config <config.yml> \\
+        --footprint <run_root>/bangkok_chao_phraya_domain.gpkg --name bangkok_chao_phraya
 """
 
 import argparse
@@ -24,7 +27,7 @@ from shapely.geometry import box as shapely_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import get_data_catalog, load_config  # noqa: E402
-from tiles import load_tile_grid  # noqa: E402
+from tiles import load_tile_grid, tiling_subsets_dir  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -126,7 +129,7 @@ def _build_and_write(group_name: str, core_ids: set[int], tile_grid: gpd.GeoData
     subset = tile_grid.loc[
         tile_grid["tile_id"].isin(closure_ids), ["tile_id", "hop_distance", "geometry"]
     ].copy()
-    out_path = out_dir / f"{group_name}_tiles.gpkg"
+    out_path = out_dir / f"{group_name}.gpkg"
     subset.to_file(out_path, driver="GPKG")
     print(f"  wrote {out_path} ({len(subset)} tiles)\n")
 
@@ -137,8 +140,8 @@ def main() -> None:
     parser.add_argument("--config", default=str(default_config))
     parser.add_argument(
         "--out-dir", default=None,
-        help="output directory for the subset GeoPackages "
-             "(default: {processed_inputs_dir}/mask/calibration/)",
+        help="output directory for the subset GeoPackages (default: the grid's subsets/ folder "
+             "with --footprint, else subsets/calibration/)",
     )
     parser.add_argument(
         "--groups", nargs="+", default=None, choices=list(GROUPS),
@@ -158,10 +161,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--footprint", default=None,
-        help="tile GeoPackage (e.g. a local-input scenario's fine tiles) whose area is the core; "
-             "requires --name, ignores --groups and --benchmark-key",
+        help="GeoPackage whose first layer's area is the core (a local-input scenario's fine tiles, "
+             "a case polygon); requires --name, ignores --groups and --benchmark-key",
     )
-    parser.add_argument("--name", default=None, help="output <name>_tiles.gpkg (with --footprint)")
+    parser.add_argument("--name", default=None, help="output <name>.gpkg (with --footprint)")
     args = parser.parse_args()
     if args.benchmark_key is not None and args.region is None:
         parser.error("--benchmark-key requires --region")
@@ -176,7 +179,8 @@ def main() -> None:
     tile_grid["tile_id"] = tile_grid["tile_id"].astype(int)
     print(f"Production tile grid: {len(tile_grid)} tiles\n")
 
-    out_dir = Path(args.out_dir) if args.out_dir else Path(cfg["paths"]["processed_inputs_dir"]) / "mask" / "calibration"
+    subsets = tiling_subsets_dir(cfg["tile_grid"]["path"])
+    out_dir = Path(args.out_dir) if args.out_dir else subsets if args.footprint else subsets / "calibration"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if args.footprint is not None:

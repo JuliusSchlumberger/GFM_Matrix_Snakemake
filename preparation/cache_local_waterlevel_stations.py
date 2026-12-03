@@ -34,8 +34,10 @@ import sys
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from boundaries import STATION_INDEX  # noqa: E402
 from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
 from vertical_datum import compute_vertical_datum_offset_at_points  # noqa: E402
 
@@ -107,7 +109,8 @@ def run(
         waterlevel_m = stations[column].to_numpy() + offset_m  # native ODN, unchanged, when native_datum=native
 
         out = gpd.GeoDataFrame(
-            {WATERLEVEL_NAME: waterlevel_m}, geometry=stations_4326.geometry, crs="EPSG:4326",
+            {WATERLEVEL_NAME: waterlevel_m, STATION_INDEX: np.arange(len(waterlevel_m), dtype=np.int32)},
+            geometry=stations_4326.geometry, crs="EPSG:4326",
         )
         out_path = out_dir / f"stations_RP{rp}_{WATERLEVEL_NAME}.gpkg"
         retry_transient_io(out.to_file, out_path, driver="GPKG")

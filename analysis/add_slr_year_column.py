@@ -21,6 +21,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import delta_study_dirs  # noqa: E402
 from config_utils import load_config, retry_transient_io  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -55,15 +57,15 @@ def add_year_column(df: pd.DataFrame, traj_df: pd.DataFrame, ssp_rcp_codes: dict
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--csv", default=None, help="default: {root}/deltas_floodmaps/delta_flood_extent.csv")
+    parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "deltas_ssp126_materialized.yml"),
+                        help="a deltas scenario config")
+    parser.add_argument("--csv", default=None, help="default: delta_flood_extent.csv one level above the deltas run roots")
     parser.add_argument("--slr-trajectories-csv", default=None,
                          help="default: visualization.slr_trajectories_csv from config")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    root = Path(cfg["paths"]["root"])
-    csv_path = Path(args.csv) if args.csv else root / "deltas_floodmaps" / "delta_flood_extent.csv"
+    csv_path = Path(args.csv) if args.csv else delta_study_dirs(cfg)[0] / "delta_flood_extent.csv"
     viz = cfg["visualization"]
     traj_path = Path(args.slr_trajectories_csv) if args.slr_trajectories_csv else Path(viz["slr_trajectories_csv"])
     ssp_rcp_codes = viz["ssp_rcp_codes"]

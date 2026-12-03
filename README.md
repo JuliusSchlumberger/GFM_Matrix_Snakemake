@@ -12,13 +12,13 @@ friction against the hydrodynamic model SFINCS.
 
 ## What it produces
 
-| Output | Resolution | Location (`<data_root>` = `paths.root`) |
+| Output | Resolution | Location (`<run_root>` = `<data_root>/main_production`; all: [layout](docs/output_restructure_plan.md)) |
 |---|---|---|
-| Flood depth per tile and per 5° chunk | ~30 m (1 arcsec, DeltaDTM grid) | `<data_root>/model_outputs/`, `<data_root>/merged_results/chunks/` |
-| Flood fraction on the population grid | ~1 km (30 arcsec) | `<data_root>/merged_results/chunks/flood_fraction/` |
-| Exposed population and expected annual impact | country / WRI geographic unit | `<data_root>/merged_results/exposure/` |
-| Adaptation pathways, tipping points, figures | country / continent / global | `<data_root>/figures/` |
-| Validation scores (HR, FAR, CSI, bias) | per benchmark region | `<data_root>/validation/` |
+| Flood depth per tile and per 5° chunk | ~30 m (1 arcsec, DeltaDTM grid) | `<run_root>/model_outputs/`, `<run_root>/merged_results/chunks/` |
+| Flood fraction on the population grid | ~1 km (30 arcsec) | `<run_root>/merged_results/chunks/flood_fraction/` |
+| Exposed population and expected annual impact | country / WRI geographic unit | `<run_root>/merged_results/exposure/` |
+| Adaptation pathways, tipping points, figures | country / continent / global | `<data_root>/figures/main_production/` |
+| Validation scores (HR, FAR, CSI, bias) | per benchmark region | `<run_root>/validation/` |
 
 Flood depth rasters store int16 centimetres (nodata 32767, band scale 0.01, so GIS shows metres);
 in code, read them in metres with `merge.open_depth`.
@@ -52,16 +52,14 @@ simulate commands and the exposure and plot scripts, is
 
 ```
 python preparation/run_preparation.py        # global inputs, once
-printf '%s\n' 1026 1048 1092 1194 1195 1199 3930 3933 3943 > bangkok_tile_ids.txt
-python preparation/build_tile_subset_by_id.py --tile-ids-file bangkok_tile_ids.txt \
-    --out <data_root>/processed_inputs/mask/bangkok_chao_phraya_tiles.gpkg
 python snakemake_workflow/scripts/materialize_configs.py bangkok_chao_phraya
 export GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialized.yml
+CASE=<data_root>/case_studies/bangkok/chao_phraya/global_input/bangkok_chao_phraya_domain.gpkg
+python preparation/select_country_tiles.py --footprint $CASE --name bangkok_chao_phraya   # tile subset
 snakemake preprocess --cores 3 --resources mem_mb=8000
 snakemake simulate --cores 3                 # hop-0 tiles must finish first: rerun until complete
 snakemake postprocess --cores 3
-python analysis/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH \
-    --case-polygon-gpkg <data_root>/bangkok_chao_phraya/bangkok_chao_phraya_domain.gpkg
+python analysis/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH --case-polygon-gpkg $CASE
 ```
 
 The full global grid runs on a SLURM cluster: [docs/hpc.md](docs/hpc.md).
@@ -103,6 +101,7 @@ software environment change, not when a script is edited.
 
 - [docs/install.md](docs/install.md): environments (`gfm`, `hydromt-sfincs-dev`) and tests
 - [docs/data.md](docs/data.md): input datasets, versions, sources, licences and access
+- [docs/output_restructure_plan.md](docs/output_restructure_plan.md): the data root layout, run roots and tile subsets
 - [docs/running.md](docs/running.md): preparation, the Snakemake DAG, analysis, validation
 - [docs/hpc.md](docs/hpc.md): running on a SLURM cluster
 - Methods: [tile processing and water levels](docs/methods_01_tile_processing_and_waterlevels.md),

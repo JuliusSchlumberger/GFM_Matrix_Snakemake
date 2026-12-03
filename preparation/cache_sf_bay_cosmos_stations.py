@@ -25,6 +25,7 @@ from rasterio.vrt import WarpedVRT
 from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from boundaries import STATION_INDEX  # noqa: E402
 from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -85,7 +86,8 @@ def cosmos_stations(cosmos_dir: Path, dem_path: Path, bounds_4326, flat_water_m:
         level = np.where(np.isnan(level) & (value != -9999.0), value, level)
     levels = shoreline_levels(level, ground, flat_water_m, transform)
     lon, lat = rasterio.warp.transform(crs, "EPSG:4326", levels[:, 0], levels[:, 1])
-    return gpd.GeoDataFrame({WATERLEVEL_NAME: levels[:, 2]}, geometry=gpd.points_from_xy(lon, lat), crs="EPSG:4326")
+    return gpd.GeoDataFrame({WATERLEVEL_NAME: levels[:, 2], STATION_INDEX: np.arange(len(levels), dtype=np.int32)},
+                            geometry=gpd.points_from_xy(lon, lat), crs="EPSG:4326")
 
 
 def run(config: dict) -> None:

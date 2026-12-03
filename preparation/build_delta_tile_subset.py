@@ -17,9 +17,11 @@ from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import load_config, retry_transient_io  # noqa: E402
+from tiles import tiling_subsets_dir  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_BUFFER_DEG = 0.5
+SUBSET_NAME = "deltas_global"  # the deltas scenario configs' tile_grid.path
 
 
 def build_delta_tile_subset(
@@ -68,11 +70,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--buffer-deg", type=float, default=DEFAULT_BUFFER_DEG)
-    parser.add_argument("--out", default=None, help="defaults to <tile_grid.path's dir>/deltas_global_tiles.gpkg")
+    parser.add_argument("--out", default=None, help=f"defaults to the grid's subsets/{SUBSET_NAME}.gpkg")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    default_out = Path(cfg["tile_grid"]["path"]).parent / "deltas_global_tiles.gpkg"
+    default_out = tiling_subsets_dir(cfg["tile_grid"]["path"]) / f"{SUBSET_NAME}.gpkg"
     out_path = Path(args.out) if args.out else default_out
 
     build_delta_tile_subset(args.config, buffer_deg=args.buffer_deg, out_path=out_path)

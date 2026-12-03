@@ -3,7 +3,8 @@
 Each output is config.yml + config_local.yml + the override, deep-merged like load_config. Point GFM_CONFIG_PATH at it. --variants adds, per scenario,
 `<name>__<variant>_materialized.yml`: the scenario running a flood-model variant
 (flood_variants.variant_config) at its run in the SFINCS calibration's variant_selection.json
-(--selection), else at config.yml's parameters, with its own outputs and the scenario's tile inputs.
+(--selection), else at config.yml's parameters, in its own run root `<paths.run>__<variant>` on the
+scenario's tile inputs.
 
 Usage:
     python snakemake_workflow/scripts/materialize_configs.py              # every known scenario

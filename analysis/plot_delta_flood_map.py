@@ -29,6 +29,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_utils import load_config  # noqa: E402
+from _common import delta_study_dirs  # noqa: E402
 from _figure_style import LAND_COLOR  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -83,15 +84,16 @@ def plot_delta_flood_map(df: pd.DataFrame, ssp_scenario: str, out_path: Path) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "deltas_ssp126_materialized.yml"))
-    parser.add_argument("--csv", default=None, help="default: {root}/deltas_floodmaps/delta_flood_extent.csv")
-    parser.add_argument("--out-dir", default=None, help="default: {root}/deltas_floodmaps/figures")
+    parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "deltas_ssp126_materialized.yml"),
+                        help="a deltas scenario config")
+    parser.add_argument("--csv", default=None, help="default: delta_flood_extent.csv one level above the deltas run roots")
+    parser.add_argument("--out-dir", default=None, help="default: one level above the deltas runs' figure folders")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    root = Path(cfg["paths"]["root"])
-    csv_path = Path(args.csv) if args.csv else root / "deltas_floodmaps" / "delta_flood_extent.csv"
-    out_dir = Path(args.out_dir) if args.out_dir else root / "deltas_floodmaps" / "figures"
+    table_dir, figure_dir = delta_study_dirs(cfg)
+    csv_path = Path(args.csv) if args.csv else table_dir / "delta_flood_extent.csv"
+    out_dir = Path(args.out_dir) if args.out_dir else figure_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
     df = pd.read_csv(csv_path)
