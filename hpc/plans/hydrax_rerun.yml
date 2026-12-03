@@ -1,4 +1,4 @@
-# Hydrax rerun under one 144-core budget: storm-tide product -> production inputs -> SFINCS
+# Hydrax rerun under one 200-core budget: storm-tide product -> production inputs -> SFINCS
 # calibration (every hop-0 tile, both groups) -> decision: flood model -> validation runs and scores
 # (hpc/plans/local_validation.yml) -> decision: production -> production run with postprocessing,
 # exposure and flood totals, which keeps the global-input runs' tile results.
@@ -8,7 +8,7 @@
 # the gfm env's python.
 #   python hpc/harness.py run --plan hpc/plans/hydrax_rerun.yml --allow-destructive
 name: hydrax_rerun
-max_cores: 144
+max_cores: 200
 partition_cores: {}
 state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/hydrax_rerun
 cwd: /u/schlumbe/gfm_code
