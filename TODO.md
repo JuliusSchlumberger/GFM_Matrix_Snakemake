@@ -11,7 +11,6 @@ runs, closed studies and superseded copies), then `hpc/plans/hydrax_rerun.yml` f
 (product -> production inputs -> SFINCS sweep -> choose_parameters -> local_validation.yml at its
 gate -> production_run), then `hpc/plans/case_studies_rerun.yml` (deltas, Bangkok; the global-input
 twins are local_validation.yml's).
-- [ ] Before the cleanup: ask IT whether deleted data stays in snapshots (and is billed) until they expire.
 - [ ] After production_preprocess: every tile under `processed_inputs/tiling/tile_inputs/` has
   `lake_river_surface.tif` and `boundaries.gpkg` (the moved inputs of 2026-11-30 have neither).
 - [ ] After the product rebuild: delete the extracted GTSM copies (74 GB; the 94 zips stay). After the
@@ -24,17 +23,12 @@ twins are local_validation.yml's).
 
 ## Decisions from the review
 
-- [ ] Drop `sfincs.msk` / `sfincs.ind` from the SFINCS tile folders (~13 GB over 1,500 tiles) and read
-  the mask from `sfincs_map.nc`? Needs its own scoring parity check (`sfincs_tiles/tile_steps.py`).
-- [ ] `sfincs_comparison/_selection/` (stage-1 screening, boundary lines) and `tile_ids.txt` /
-  `resolved_config.yml` at the top of `sfincs_comparison/`: keep this layout?
-- [ ] Exposure/depth step of the SFINCS post job on the stratified subset (~95 tiles) or `--all-tiles`
-  (1,500; risks the post job's 12 h limit)? `sfincs_tiles/generate_calibration_jobs.py:214`
-- [ ] Before the sweep: zsmax with `dtmapout` = run span + 1 h on one HPC tile with the v2.4.0 container
-  (checked with a local SFINCS v2.3.0 only).
-- [ ] `validation.flood_totals_dir` is per run and the global-input twins write no flood totals, so their
-  `validate_country.py` rows get NaN `model_total_wet_km2` (Wales global input): read production's flood
-  totals for the twins, or leave the column empty there.
+- [ ] Drop `sfincs.msk` / `sfincs.ind` from the SFINCS tile folders (~13 GB over 1,500 tiles)? SFINCS
+  itself reads them only on node scratch, where every run rebuilds the model. On `<data_root>` the
+  downscale and the scoring read them through SfincsModel (`tile_steps.py:41`,
+  `compute_calibration_result.py`), the plots through `sfincs_grid.read_sfincs_mask`, the step stamps at
+  `tile_steps.py:223`. The kept `sfincs_map.nc` holds the same mask cell for cell (tiles 10 and 2264);
+  dropping them means those readers take it from there, with a scoring parity check.
 
 ## Review leftovers
 
@@ -74,7 +68,6 @@ Not yet checked systematically; report first, fix on approval.
 
 ## Before and around the HPC rerun
 
-- [ ] Sweep grid of the rerun: the last sweep (`sfincs_comparison/_archive/before_cleanup`) ran 8 uniform rates (0.05-0.45 m/km) and 10 friction factors (0.1-0.8); `sfincs_tiles/calibration_paths.py:20-21` holds 0.05-1.0 in steps of 0.05 (40 eikonal solves per tile instead of 18). Full grid or a subset (`rerun --uniform-rates-m-per-km ... --friction-scale-factors ...`)?
 - [ ] choose_parameters (`hpc/plans/hydrax_rerun.yml:58`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
 - [ ] Local validation variants (`hpc/plans/local_validation.yml:29,45`): materialize with `--selection <variant_selection.json>` (`materialize_configs.py:50`) so each variant runs at its own calibrated parameter, not config.yml's.
 - [ ] Scotland and New Brunswick are scored from the production run (`validate_country.py --country GBR|CAN`); no step of `hpc/plans/hydrax_rerun.yml` does it after `production_run` (:80).

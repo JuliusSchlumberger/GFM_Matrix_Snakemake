@@ -294,8 +294,9 @@ def test_sfincs_stage2_lpt_and_post(tmp_path) -> None:
     assert jobs["cal_post_sweep"]["after"] == shards
     assert jobs["cal_post_sweep"]["mem"] == "120G"
     analysis = (out / "post_models_sweep.sbatch").read_text()
-    steps = ["run_calibration_sweep_analysis.py", "exposure_depth_pass.py select", "exposure_depth_pass.py stage1",
-             "exposure_depth.py report", "exposure_depth.py cdf"]
+    steps = ["run_calibration_sweep_analysis.py", "exposure_depth_pass.py select --config",
+             "exposure_depth_pass.py stage1 --all-tiles", "exposure_depth.py report --all-tiles",
+             "exposure_depth.py cdf --all-tiles"]
     assert [analysis.index(s) for s in steps] == sorted(analysis.index(s) for s in steps)
     assert "--fsf" not in analysis
     shard2 = (out / "post_sweep_shard2.sbatch").read_text()

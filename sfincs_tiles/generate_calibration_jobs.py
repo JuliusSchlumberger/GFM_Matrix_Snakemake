@@ -190,8 +190,8 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
 
     n_shards jobs each compute their share of the tile drivers. Then, after all shards, one job
     writes the progress report, the analysis (variant_selection.json, figures; it merges the
-    driver parts) and the exposure/depth assessment of the best variant's run. `rescore` first
-    rewrites every tile's calibration result from its rasters (each shard its share).
+    driver parts) and the exposure/depth assessment of the best variant's run on every tile.
+    `rescore` first rewrites every tile's calibration result from its rasters (each shard its share).
     """
     root = linux_config["paths"]["root"]
     cfg = f"{root}/{base_dir_name}/resolved_config.yml"
@@ -211,10 +211,11 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
         cd,
         f'"$GFM_PY" check_calibration_progress.py --config {cfg} --base-dir-name {base_dir_name}',
         f'"$GFM_PY" run_calibration_sweep_analysis.py --config {cfg} --base-dir-name {base_dir_name}',
-        "# exposure/depth assessment of the best variant's run -> _analysis/exposure_depth/",
+        "# exposure/depth assessment of the best variant's run -> _analysis/exposure_depth/ (pooled: full/);",
+        "# select writes every tile's population density (tile_density.csv), which the report reads",
         *(f'"$GFM_PY" {step} --config {cfg} --base-dir-name {base_dir_name} || exit 1'
-          for step in ("exposure_depth_pass.py select", "exposure_depth_pass.py stage1", "exposure_depth.py report",
-                       "exposure_depth.py cdf")),
+          for step in ("exposure_depth_pass.py select", "exposure_depth_pass.py stage1 --all-tiles",
+                       "exposure_depth.py report --all-tiles", "exposure_depth.py cdf --all-tiles")),
     ], after=shards, filename="post_models_sweep.sbatch", errexit=False)
     return [*shards, raw]
 
