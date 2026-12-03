@@ -1,17 +1,25 @@
 """Shared config-parsing and data-catalog helpers used across the workflow."""
 
+from __future__ import annotations
+
 import csv
 import os
 import time
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
-import hydromt
 import yaml
-from hydromt.log import setuplog
+
+if TYPE_CHECKING:
+    import hydromt
 
 _T = TypeVar("_T")
+
+# Pause between attempts of `retry_transient_io`.
+RETRY_DELAY_S = 5.0
+# Pauses of `path_ready` while no parent directory of the path answers (the share is down).
+UNREACHABLE_BACKOFF_S = (5.0, 10.0, 20.0, 40.0, 60.0, 60.0, 60.0, 60.0)
 
 # RasterioIOError is an OSError, but fiona DriverError and pyogrio
 # DataSourceError are not, though both are raised for transient blips on the shared data root.
@@ -29,13 +37,14 @@ except ImportError:
 _TRANSIENT_IO_EXCEPTIONS = tuple(_TRANSIENT_IO_EXCEPTION_TYPES)
 
 
-def retry_transient_io(fn: Callable[..., _T], *args, retries: int = 4, delay_s: float = 5.0, **kwargs) -> _T:
+def retry_transient_io(fn: Callable[..., _T], *args, retries: int = 4, delay_s: float | None = None, **kwargs) -> _T:
     """Call ``fn(*args, **kwargs)``, retrying on transient I/O errors.
 
     SMB blips on the shared data root (``paths.root``) raise errors for files that exist; none of
     rasterio/fiona/geopandas/xarray retry. A truly missing file still raises
-    after `retries` attempts (`delay_s` seconds apart).
+    after `retries` attempts (`delay_s` seconds apart, default RETRY_DELAY_S).
     """
+    delay_s = RETRY_DELAY_S if delay_s is None else delay_s
     last_err = None
     for attempt in range(1, retries + 1):
         try:
@@ -78,17 +87,57 @@ def atomic_write(
         raise
 
 
-def path_ready(path: str | Path) -> bool:
-    """Check whether `path` exists, retrying transient I/O errors first.
+def _nearest_parent_lists(path: Path) -> bool:
+    # True if the nearest existing parent directory of `path` can be listed: the share is up.
+    for parent in path.parents:
+        try:
+            os.stat(parent)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        try:
+            with os.scandir(parent) as entries:
+                next(entries, None)
+            return True
+        except OSError:
+            return False
+    return False
 
-    ``os.path.exists()`` swallows OSError, so a shared-mount blip would read as
-    missing; for hop>=1 neighbour seeding that writes a false all-dry result.
+
+def path_ready(path: str | Path) -> bool:
+    """Return whether `path` exists, telling a missing file from an unreachable share.
+
+    "Not found" is believed only when the nearest existing parent directory lists: the share
+    is up, so the file is missing and the answer comes without waiting. While no parent
+    answers, or the stat fails with another OSError, the check waits (UNREACHABLE_BACKOFF_S)
+    and then raises the last error, so a mount blip never reads as a missing file.
+    ``os.path.exists()`` swallows OSError and cannot tell the two apart.
     """
-    try:
-        retry_transient_io(os.stat, path)
-        return True
-    except _TRANSIENT_IO_EXCEPTIONS:
-        return False
+    path = Path(path)
+    last_err: OSError | None = None
+    for pause_s in (*UNREACHABLE_BACKOFF_S, None):
+        try:
+            os.stat(path)
+            return True
+        except FileNotFoundError as e:
+            last_err = e
+            if _nearest_parent_lists(path):
+                # A blip may have ended between the two calls.
+                try:
+                    os.stat(path)
+                    return True
+                except FileNotFoundError:
+                    return False
+                except OSError as e2:
+                    last_err = e2
+        except OSError as e:
+            last_err = e
+        if pause_s is None:
+            break
+        print(f"[retry] {path}: {last_err} - shared data root unreachable? retrying in {pause_s:.0f}s", flush=True)
+        time.sleep(pause_s)
+    raise OSError(f"{path}: no parent directory answers ({last_err}); is the shared data root mounted?") from last_err
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -232,6 +281,9 @@ def get_data_catalog(
     path in the list. The three get_* read methods are wrapped with
     `retry_transient_io` on this instance only.
     """
+    import hydromt
+    from hydromt.log import setuplog
+
     logger = setuplog(logger_name, log_level=10)
     catalog = hydromt.DataCatalog(logger=logger)
     paths = [catalog_path] if isinstance(catalog_path, (str, Path)) else catalog_path

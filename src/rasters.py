@@ -3,17 +3,17 @@
 Tiles are exact rectangles, so clipping with `bbox=...` needs no extra geometry mask.
 """
 
+from __future__ import annotations
+
 import math
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
-import hydromt
 import numpy as np
 import rasterio
 import rasterio.transform
 import xarray as xr
-from hydromt.exceptions import NoDataException
 from affine import Affine
 from pyproj import Geod
 from rasterio.features import rasterize
@@ -26,6 +26,9 @@ from config_utils import atomic_write, retry_transient_io
 from lake_river_surface import SURFACE_TAG_PREFIX, surface_tags
 
 from merge import WATERDEPTH_NODATA_INT16, WATERDEPTH_SCALE, decode_waterdepth_array
+
+if TYPE_CHECKING:
+    import hydromt
 
 # DeltaDTM is valid up to 30 m, so int16 cm (+-327.67 m) has ample headroom; the
 # 99 m gap-fill sentinel sits above any real value and inside int16's range.
@@ -156,6 +159,7 @@ def decode_waterlevel_cm(waterlevel_int16: np.ndarray) -> np.ndarray:
 
 def load_raster(path: str | Path) -> xr.DataArray:
     """Load a single-band GeoTIFF as a DataArray with the `band` dim squeezed out."""
+    import hydromt  # noqa: F401 - registers the `.raster` accessor callers use on the result
     import rioxarray  # noqa: F401 - registers the rasterio xarray backend and spatial metadata
     return retry_transient_io(xr.open_dataarray, path, engine="rasterio").squeeze("band", drop=True)
 
@@ -173,6 +177,7 @@ def dem_bounds_4326(dem: xr.DataArray) -> list[float]:
     DEM source in a projected CRS (e.g. England's EPSG:27700 LIDAR), where
     `dem.raster.bounds` on its own is in the wrong units entirely.
     """
+    import hydromt  # noqa: F401 - registers the `.raster` accessor
     return list(transform_bounds(dem.raster.crs, "EPSG:4326", *dem.raster.bounds))
 
 
@@ -622,6 +627,8 @@ def compute_friction(
     correction the eikonal solver needs is applied at runtime via
     `simulation.flooding.friction_scale_factor`, not here.
     """
+    from hydromt.exceptions import NoDataException
+
     _MISSING = np.float32(-9999.0)  # internal sentinel for unclassified cells
 
     # Copernicus land use stops near 80N: HydroMT either raises NoDataException or

@@ -8,11 +8,19 @@ marker is only for selection (`-m "not needs_data"`).
 from __future__ import annotations
 
 import importlib.metadata
+import sys
 from pathlib import Path
 
 import pytest
 
 _TESTS_DIR = Path(__file__).resolve().parent
+
+# Shared-mount retry pauses, zeroed in every test: a missing test file must not cost seconds.
+_RETRY_PAUSES = {
+    "config_utils": {"RETRY_DELAY_S": 0.0, "UNREACHABLE_BACKOFF_S": ()},
+    "retry_io": {"RETRY_DELAY_S": 0.0},
+    "tiles": {"_RASTER_OPEN_RETRY_DELAY_S": 0.0},
+}
 
 
 def _hydromt_sfincs_major() -> int:
@@ -48,6 +56,15 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     except ValueError:  # outside tests/
         pass
     return None
+
+
+@pytest.fixture(autouse=True)
+def _no_retry_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+    for module_name, values in _RETRY_PAUSES.items():
+        module = sys.modules.get(module_name)
+        for attr, value in values.items():
+            if module is not None and hasattr(module, attr):
+                monkeypatch.setattr(module, attr, value)
 
 
 @pytest.fixture

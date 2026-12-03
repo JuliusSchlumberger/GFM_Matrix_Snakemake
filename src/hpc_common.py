@@ -133,19 +133,33 @@ def lpt_pack(costs: dict, n: int) -> list[list]:
     return buckets
 
 
-def missing_paths(paths, limit: int = 5) -> tuple[int, list[str]]:
-    """Return how many of `paths` do not exist and the first `limit` of them.
-
-    A path os.path.exists() misses is checked again with retries: a shared-mount blip must not
-    read as a missing output.
-    """
+def _listing(directory: str) -> set[str]:
     import os
 
     from config_utils import path_ready
 
+    try:
+        return set(os.listdir(directory))
+    except OSError:
+        # Missing folder: nothing in it. Unreachable share: path_ready raises.
+        return set(os.listdir(directory)) if path_ready(directory) else set()
+
+
+def missing_paths(paths, limit: int = 5) -> tuple[int, list[str]]:
+    """Return how many of `paths` do not exist and the first `limit` of them.
+
+    One directory listing per folder; a folder that does not list goes through `path_ready`,
+    so a shared-mount blip raises instead of reading as missing outputs.
+    """
+    import os
+
+    listings: dict[str, set[str]] = {}
     n, first = 0, []
     for p in paths:
-        if os.path.exists(p) or path_ready(p):
+        directory, name = os.path.split(str(p))
+        if directory not in listings:
+            listings[directory] = _listing(directory)
+        if name in listings[directory]:
             continue
         n += 1
         if len(first) < limit:
