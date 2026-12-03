@@ -12,9 +12,9 @@ scenario. Rather than solving the full time-dependent shallow-water equations
 at every grid cell, the model treats inland flood propagation as a
 **static, boundary-value problem governed by the eikonal equation**, with the
 land-cover-indexed attenuation rate acting as a spatially varying
-propagation cost. This formulation is solved numerically with the Fast Sweeping
-Method (Zhao, 2005), giving a flood water level (and
-hence depth) at every cell in a single, non-iterative-in-time pass per
+propagation cost. This formulation is solved numerically by fast marching
+(Sethian, 1996) in which water stops at the first dry cell, giving a flood
+water level (and hence depth) at every cell in a single pass over the grid per
 scenario. Simpler models from the same seeds - a bathtub, a connected
 bathtub and a straight-line attenuation - and a uniform instead of a
 land-cover rate are selectable for comparison (`simulation.flooding.model`,
@@ -89,13 +89,19 @@ reported for comparable land cover by Vafeidis et al. (2019).
 ### 2.3 Two-component sea-level propagation
 
 `simulation.flooding.slr_propagation: two_component` (default). A static sea level
-$S$ = MDT + SLR fingerprint (no tide) is not attenuated: every land cell below $S$
-that connects to the coastline (or the hop>=1 seeds) through such cells is
-permanently inundated and becomes part of the sea. Each gets the seed value
-max($S$, level of its nearest original coastline seed), so only the storm tide on
-top of $S$ attenuates inland of the new shoreline, and a coast keeps its own
-storm tide instead of spreading the highest coastal level over the new sea. Rivers
-and lakes do not carry $S$ inland. `attenuated` attenuates the total level
+$S$ = MDT + SLR fingerprint (no tide) is not attenuated: every land, lake and
+river cell below $S$ that connects to the coastline (or the hop>=1 seeds) through
+such cells is permanently inundated and becomes part of the sea. Lakes and rivers
+are compared on their surface (§4.1), which rises upstream from the local mean
+sea level at a mouth, so $S$ runs up a channel as far as that surface stays below
+it, and from there over the land below $S$ beside it. Each such cell gets the
+seed value max($S$, level of its nearest original coastline seed), so only the
+storm tide on top of $S$ attenuates inland of the new shoreline, and a coast
+keeps its own storm tide instead of spreading the highest coastal level over the
+new sea. For the eikonal solve the new sea is sea whatever its land cover: like
+the open sea it passes no water between seeds, and its shoreline cells cost as
+their roughest neighbour inland. Flood depth is still reported there, so the
+exposure analysis counts it over the original land use. `attenuated` attenuates the total level
 (storm tide + MDT + SLR) from the present coastline, as Aqueduct.
 Implementation: `flood_model.static_inundation`, `flood_depth_dense(static_level=)`,
 station values from `boundaries.static_station_levels`.
@@ -205,8 +211,8 @@ attenuate by differs:
 
 Panel (h) reruns `eikonal` with (c)'s land-cover-derived rate instead of the uniform
 one, everything else unchanged. Because grassland (the background, 81% of land cells)
-attenuates less than the uniform rate, (h) wets *more* cells overall than (g) (5,010 vs
-4,408) and comes out wetter at the "near" sample point too (0.43 m, up from (g)'s
+attenuates less than the uniform rate, (h) wets *more* cells overall than (g) (5,006 vs
+4,405) and comes out wetter at the "near" sample point too (0.43 m, up from (g)'s
 0.14 m) - the shrubland and forest patches raise the cost locally, but don't cover
 enough of the domain to outweigh the lower-friction background and tidal fringe.
 
@@ -214,8 +220,8 @@ Panel (i) applies the storm-volume cap on top of (h): the one coast-connected we
 (h) produces holds more water than it can store at any time of the synthetic 24 h storm
 (`build_hydrograph`) at `VOLUME_CAP_VELOCITY_M_S`, so the cap keeps only the
 highest-level cells, at their full depth, until that budget (set by ring 6) is spent and
-dries the rest - 1,829 of (h)'s 5,010 wet cells survive (3,584 of 5,945 m³, a 40% volume
-and 63% area reduction: the dried inland cells are the shallow ones), visibly pulling the flooded area back toward the coast; (i)'s
+dries the rest - 1,821 of (h)'s 5,006 wet cells survive (3,584 of 5,959 m³, a 40% volume
+and 64% area reduction: the dried inland cells are the shallow ones), visibly pulling the flooded area back toward the coast; (i)'s
 depth is never more than (h)'s anywhere. `VOLUME_CAP_VELOCITY_M_S` is tuned for this
 ~1 m/cell synthetic domain, not production's default (config.yml's 1.0 m/s, tried first
 and found to swamp this tiny domain's entire storage from a single entry cell, capping
@@ -228,7 +234,7 @@ nothing at any ring count) - see that constant's own comment.
 | Symbol | Description | Source |
 |---|---|---|
 | $z(x)$ | Land surface elevation | DEM, land cells only (see §4.1) |
-| $\mathrm{mask}(x)$ | Land / ocean / lake classification | Land-water mask raster |
+| $\mathrm{mask}(x)$ | Land / ocean / lake / river classification | Land-water mask raster |
 | $v(x)$ | Land-cover-indexed attenuation rate (water-level loss per metre) | Copernicus LC100 land cover; class values from a land-cover roughness table, scaled by calibration |
 | $\{(p_i, H_i)\}$ | Discrete boundary water levels at offshore/coastal points $p_i$, for the scenario (return period × SLR) being run | Offshore/coastal boundary-condition model output |
 
@@ -236,8 +242,21 @@ nothing at any ring count) - see that constant's own comment.
 
 ### 4.1 Pre-processing
 
-- **Effective elevation**: elevation at non-land cells (ocean, permanent
-  water) is set to $0$ (a common reference datum), which does not matter for the solver.
+- **Effective elevation**: non-land cells stand on a water surface instead of
+  the DEM. Ocean cells sit at the 2020 local mean sea level. Lake and river
+  cells sit on their own surface (`src/lake_river_surface.py`, config
+  `simulation.flooding.lake_river_surface`, written per tile by the rule
+  `compute_lake_river_surface`): land elevation interpolated into the water
+  and its minimum over a 500 m window, then fitted by least squares so it
+  never falls going upstream along channels connected to the sea, with the
+  mouth at the local mean sea level. A channel of a `hop_distance >= 1` tile
+  connects to the sea through its lower-hop neighbours: where it crosses into the
+  tile from their sea-connected lakes/rivers it starts on their surface, and is
+  fitted by the tile itself from there (the neighbour's fit near its own tile
+  edge lacks the banks beyond it). A
+  storm tide thus runs up a channel only as far as the channel surface stays
+  below it. Lakes and rivers connected to the sea neither within the tile nor
+  through a lower-hop neighbour keep the interpolated surface.
 - **Coastline seed set** $\Gamma$: ocean cells directly adjacent (3×3
   dilation of the land mask) to land — i.e. the immediate offshore fringe
   from which inland propagation is seeded using inverse-distance-squared weighting of the 15 nearest Coast-RP stations.
@@ -257,8 +276,8 @@ $$
 T(x_c) = -H_0(x_c), \qquad x_c \in \Gamma
 $$
 
-solved over the **entire** raster domain $\Omega$ (land, ocean, and lake
-cells alike — see §4.6 on why ocean is not excluded).
+solved over the **entire** raster domain $\Omega$ (land, ocean, lake and river
+cells alike — see §4.6 for how the open sea is treated).
 
 The viscosity solution of this equation is not a plain distance transform
 from $\Gamma$ (which would be zero on $\Gamma$ itself); each seed point
@@ -287,26 +306,41 @@ path of least resistance, and in which land-cover-driven resistance
 attenuates inland water levels with (friction-weighted) distance from the
 coast.
 
-### 4.4 Numerical solution: the Fast Sweeping Method
+Water cannot travel over ground it does not cover, so the admissible paths
+are restricted to wet ones: every cell a path passes through before $x$ must
+have a water level above its own effective elevation $z$,
 
-The eikonal equation is solved on the raster grid using the Fast Sweeping
-Method (Zhao, 2005), a Gauss–Seidel-type scheme that avoids
-the need for a priority queue (as in Fast Marching) at the cost of
-repeated grid sweeps.
+$$
+H(x) = \max_{\gamma \in \mathcal{W}(x)} \left[ H_0\big(\gamma(0)\big) -
+\int_{\gamma} v(s)\, ds \right], \qquad
+\mathcal{W}(x) = \{\gamma:\, \Gamma \to x \;\mid\; H(\gamma(s)) > z(\gamma(s))
+\ \text{for every cell before } x\}.
+$$
 
-**Grid staggering.** $T$ is defined on the grid *vertices*, one larger in
-each dimension than the friction/elevation *cell* grid (an $(m+1)\times
-(n+1)$ vertex array for an $m \times n$ cell array) — each vertex update
-draws on exactly one corner cell's friction value and its two orthogonal
-vertex neighbours.
+Without this restriction a friction-cheap route across terrain higher than
+the attenuated water level (a paved dyke crest, a road on an embankment)
+would carry a spuriously high level to the land behind it - the structural
+weakness of cost-distance flood models identified by Kasmalkar et al. (2024).
+With it, the model is their wet-only "Flow-tub" propagation with least-cost
+(eikonal) instead of step-count ordering.
 
-**Local update.** Write $t := T$ at the vertex currently being updated, and
-$t_a$, $t_b$ for $T$ at its two "upwind" neighbouring vertices (already
-updated earlier in the current sweep): $t_a$ the row-neighbour, a cell height
-$\Delta y$ away, and $t_b$ the column-neighbour, a cell width $\Delta x$ away
-(see "Grid staggering" above). With local friction $f$ (per metre) at the one
-corner cell this update draws on, the first-order upwind discretisation of
-the eikonal equation is
+### 4.4 Numerical solution: fast marching with dry cells stopping the water
+
+The constrained problem of §4.2 is solved in one pass by the fast marching
+method (Sethian, 1996): cells are finalised ("accepted") in order of
+decreasing water level, so every cell's level is final before any cell it
+can feed is accepted (`src/eikonal.py`, `solve_eikonal`).
+
+**Grid.** $T = -H$ lives on cell centres, the same grid as elevation and
+friction; a cell is $\Delta x$ wide (along a row) and $\Delta y$ tall (along a
+column), the tile means of §2.2.
+
+**Local update.** A cell's tentative $T$ is computed from its accepted wet
+4-neighbours: $t_a$, the smaller of the two along its column ($\Delta y$
+away), and $t_b$, the smaller of the two along its row ($\Delta x$ away), or
+$+\infty$ where neither neighbour on that axis is accepted and wet. With the
+cell's own friction $f$ (per metre), the first-order upwind (Godunov)
+discretisation of the eikonal equation is
 
 $$
 \left(\frac{t - t_a}{\Delta y}\right)^2 + \left(\frac{t - t_b}{\Delta x}\right)^2 = f^2 .
@@ -319,249 +353,63 @@ t = \frac{t_a + r^2 t_b + \sqrt{(1 + r^2)\,v^2 - r^2 (t_a - t_b)^2}}{1 + r^2},
 $$
 
 accepted only when the discriminant is non-negative and $t > \max(t_a, t_b)$;
-otherwise the scheme falls back to the one-sided update
+otherwise the update falls back to the one-sided
 $t = \min(t_a + f\,\Delta y,\; t_b + f\,\Delta x)$. On square cells ($r = 1$)
 this is the familiar $t = \tfrac12\big(t_a + t_b + \sqrt{2v^2 - (t_a - t_b)^2}\big)$.
 The discriminant is written as a difference of two small terms rather than of
-two large squares, which keeps the float32 solve accurate. The vertex value is
-updated only if the computed candidate improves on (is smaller than) its
-current value — i.e., a standard Gauss–Seidel relaxation toward the eikonal
-solution of §4.3.
+two large squares, which keeps the float32 solve accurate.
 
-**Sweep ordering.** Each full iteration visits the grid in all four
-combinations of ascending/descending row and column traversal order ("the
-four orthants" of the 2-D Gray-code sweep sequence), so that information
-can propagate in every direction regardless of raster storage order —
-each direction uses the correspondingly-oriented pair of neighbours and
-corner cell.
+**Marching.** All seed cells start in a binary min-heap keyed on $T$ (the
+highest level first); where several seeds share a cell the highest level
+counts. The solver repeatedly takes the cell with the smallest tentative $T$
+from the heap and accepts it:
 
-**Convergence.** Sweeps are grouped into **rounds** of 4 (one full pass in
-each of the four sweep directions); a round stops the solve early once the
-maximum per-cell water-level change across that round falls below a fixed
-tolerance $\varepsilon = 0.03\,\mathrm{m}$ (`waterlevel_epsilon_m`,
-configurable), a value chosen to sit well below the $0.10\,\mathrm{m}$
-threshold at which a cell's flooded/dry classification is actually decided
-(§4.5), rather than chasing numerical precision beyond what is
-decision-relevant.
+1. If it is a seed, or its level $-T$ exceeds its effective elevation, it is
+   **wet**: each 4-neighbour not yet accepted gets the local update above,
+   and is pushed onto the heap whenever its tentative $T$ improves (a stale,
+   superseded heap entry is skipped when popped).
+2. Otherwise it is **dry**: it keeps the level the water arrived with but
+   updates none of its neighbours. A dry cell can never become wet later,
+   since every level still on the heap is lower.
 
-The solve is capped at `max_rounds` if convergence is not reached first. A
-fixed, uniform sweep count (e.g. 3) was found to under-converge on larger/geometrically complex
-tiles, so a round-based, convergence-checked scheme is the production
-default instead, with the original fixed-count mode retained as an optional
-non-default configuration. The round cap itself was set empirically: a
-calibration exercise across a representative sample of 556 wet real coastal
-domains found that with land-cover friction every domain fully converges
-(every cell's potential change drops to/below $\varepsilon$) within 80
-rounds - median 5, 90th percentile 19, one domain beyond 40 - and with
-uniform attenuation within 10 (median 2, 90th percentile 3). With obstacle
-coupling the solves need more rounds: on the SFINCS calibration's 1,500
-tiles only 52-70% of the uniform runs' last inner solves converged within
-10 rounds. Production therefore caps the solve at `max_rounds = 80` for
-both friction sources. See
-`methods_03_calibration_sensitivity.md` §2 for the full calibration
-methodology.
+Every cell is accepted at most once, so a solve costs $O(N \log N)$ for $N$
+cells, with no convergence tolerance and no iteration cap: the result is
+exact for the discrete equations. Cells the water never reaches keep
+$T = 99$ (water level $-99$ m), below any real ground, so they are never
+counted as flooded - an unreached cell at $T = 0$ would read as flooded
+wherever the ground lies below the datum.
 
-**Illustrative example.** Figure 2 is generated directly from the
-production solver code (`docs/figure_scripts/generate_eikonal_solver_examples.py`).
-Panel (a) shows the four sweeps that make up one round, run individually
-from a single seed at the centre of a small (deliberately coarse, for
-legibility) grid: each mini-panel is the real output of one sweep (one
-call to `_dense_sweep`) started fresh from that seed, so the shaded
-quadrant (yellow, to avoid the "blue = flooded" association panel (b)
-uses) is exactly the set of cells that one sweep alone can reach - not
-an illustration. A single seed is used only for this panel's clarity; a
-real solve seeds every coastline cell at once, and by the second sweep
-onward a cell can also be updated from another cell a previous sweep just
-set, not only from the original seed. The arrow points from the seed
-toward one highlighted example cell $t$ (solid box), giving the sweep's
-general direction; its two "upwind" neighbours (one row-, one column-
-neighbour) are outlined too (dashed boxes) and are what that cell's own
-update actually reads from, consistent with the local update rule in
-the "Local update" section
-above - every vertex, including ones on the domain's outer edge, always
-has both such neighbours available, since the padded $(m{+}1)\times(n{+}1)$
-$t$-grid is sized precisely so row/column indices never run out of bounds;
-a neighbour the relaxation hasn't reached yet simply still holds its
-placeholder value and is naturally outcompeted in the update, not treated
-as a special case. The sweep order itself is a fixed row/column scan per
-direction (see the table above), not an expanding wavefront that visits
-"easy" (fewer-neighbour) cells first. Panel (b) applies all four sweeps,
-round after round, to a harder synthetic case (not a real tile) designed
-to need several rounds: a single source point seeded outside a
-nested-square-ring maze with alternating gaps, forcing the true shortest
-path to spiral inward, reversing direction repeatedly - a known slow case
-for a fixed sweep order, since each round only relays information once
-along each direction. The colour scale is the cumulative attenuation from
-the seed, rescaled to a 0-2m display range for readability (darker =
-closer/less attenuated) - the maze's own friction units are otherwise
-arbitrary, so this mirrors, rather than reproduces, a real flood depth
-scale, in the same sense as a flood water level decaying with distance
-from its source. After
-1 round only the outer ring is filled in; the solution keeps improving
-through round ~9, after which the per-round maximum change drops to zero
-(full convergence, panel (c)).
+Only 4-neighbours exchange water, so two wet cells touching at a corner do
+not pass water through a one-cell-wide diagonal barrier.
 
-![Inner loop: rounds relax the solution toward convergence](eikonal_example_rounds.png)
+**Seeds stay local.** The open sea (ocean components that reach the tile edge
+or hold a seed) is given a prohibitive friction, so water does not travel
+along the sea: at the water class's low friction a basin's highest seed would
+otherwise cross the sea and raise the lower coast and the land behind it (Bay
+of Fundy: 19 m seeds reached the 4.5 m shore 60-80 km away at 12 m).
+Coastline (seed) cells stay passable at the friction of their roughest
+land/river neighbour, so a seed enters land, and travels along the coast, at
+land cost.
 
-Each of the 4 sweeps making up a round is diagonal, not cardinal: it visits
-every cell in a fixed row/column order and updates it from one already-
-visited row-neighbour and one already-visited column-neighbour, so a single
-sweep can relay information efficiently along any path that doesn't reverse
-direction relative to that sweep's own diagonal (e.g. simultaneously moving
-up and to the left). This is why, after just 1 round, values already reach
-some cells far from the source (the annulus running alongside the maze's
-outer wall, reached along a single up-and-sideways diagonal from the gate)
-while a cell directly next to the gate can still be unresolved: the local
-update rule only ever looks at 2 specific neighbours per sweep, not a true
-shortest-path search, so it does not update every cell along even a short
-path uniformly within one round - ironing out that unevenness is exactly
-what the remaining rounds do.
+**Validation against SFINCS.** On the 24 SFINCS calibration tiles at the
+selected parameters, this solver's pooled CSI lies within $\pm$0.008 of a
+Fast Sweeping solve (Zhao, 2005) with an outer loop that blocked cells whose
+level fell below their ground and re-solved (paired bootstrap 90% intervals
+include zero), with 0-3% less flooded area: the dry-cell stop reproduces that
+loop's blocking in a single pass.
 
-**Computational implementation.** Two implementation choices make the solver
-substantially faster without changing its result in any way: every vertex
-value is bit-for-bit identical to a plain implementation of the sweeps
-described above (`tests/eikonal_kernel_validation`).
+**Illustrative example.** Figure 2 is generated by the production solver
+(`docs/figure_scripts/generate_fast_marching_example.py`) on a synthetic coast
+(not a real tile) with a 3 m dyke whose paved crest has almost zero friction -
+the cheapest route inland, but above every water level - breached in one
+place, a 2.5 m hill in front of it, and a rough patch behind it. Panels (a)-(c)
+show the march: the front (cells queued next to a wet cell) advances highest
+level first, parts around the hill, and stops at the dyke, whose seaward cells
+are reached but stay dry. Water enters the basin behind the dyke only through
+the breach (d); along a transect across the dyke (e) the level behind it is
+the one that arrived around it, lower than it would have been over the crest.
 
-1. *Memory-order traversal and skipped no-op updates.* Within one sweep, a
-   vertex reads only its two upwind neighbours, so any traversal order that
-   visits both of them first produces exactly the same values. The sweeps
-   therefore run row by row, matching the row-major layout of the raster
-   arrays. In addition, the local
-   update is skipped whenever $\min(t_a, t_b)$ is already no smaller than the
-   vertex's current value: every candidate the update can produce is at
-   least $\min(t_a, t_b)$, so no improvement is possible. This avoids the
-   square root for every unreached, blocked or already-settled vertex.
-2. *Block skipping.* The vertex grid is divided into $64 \times 64$ blocks,
-   and the solver records, for each block, the last sweep in which any of its
-   values changed and, per sweep direction, the last sweep that processed it.
-   One sweep direction is idempotent: repeating it with unchanged inputs
-   changes nothing. A block's inputs in a given direction are its own values
-   plus its upwind neighbour block in the row direction and in the column
-   direction (e.g. the blocks above and to the left for the top-left to
-   bottom-right sweep), and friction is fixed within a solve. A block is
-   therefore skipped if none of those three blocks has changed since it was
-   last processed in the same direction. Blocks are visited in the sweep's
-   own direction, so every vertex's upwind neighbours are still updated
-   before the vertex itself. Because most of a domain settles within the
-   first few rounds, and later rounds only move a narrow front through
-   winding channels, most block visits are skipped (Figure 3).
-
-On ten real calibration tiles (2–72 million cells), the first change alone
-made the complete obstacle-coupled flood solve (§4.4a) 2–7 times faster, and
-block skipping made it a further 1.2–5.8 times faster. Typically only 4–30% of
-block visits are processed. The gain is largest on tiles that need many
-rounds: one tile needing 100 rounds in its first outer iteration went from
-354 s to about 9 s. Both changes alter only how much work the solver does,
-not what it computes, so neither affects the convergence criterion, the round
-cap or any calibration result.
-
-Figure 3 is generated from the production `_block_sweep` code
-(`docs/figure_scripts/generate_eikonal_solver_examples.py`) on a synthetic domain (not a real
-tile): uniform open land seeded along its top edge (the "coastline"), with
-one spiral maze of impassable walls in the lower right, the same construction
-as Figure 2b, built at a larger size. A block size of 16 is used for legibility
-(production uses 64 on grids roughly 30 times larger in each dimension).
-The figure shows only the block grid, not the solution itself: each square
-is one block, coloured if it is re-swept in at least one of that round's four
-sweeps (because it or an upwind neighbour block changed) and grey if it is
-skipped for the whole round (nothing it depends on changed). The titles give
-the share of individual block visits (blocks × 4 sweeps) that are processed.
-Most of the open land settles after the first round, and by round 8 only the
-blocks in and around the maze are still re-swept, while the front keeps
-winding through it for 26 rounds. Over the whole solve, 19% of the plain
-sweep's block visits are processed, and the script asserts that the result is
-identical both to the production solver and to plain dense sweeps.
-
-![Block skipping: only blocks whose inputs changed are re-swept](eikonal_example_block_sweep.png)
-
-### 4.4a Structural correction: obstacle coupling
-
-The Fast Sweeping scheme in §4.4 shares a known structural weakness with
-cost-distance flood models generally (identified by Kasmalkar et al., 2024): unlike a strictly
-monotonic, elevation-aware front-tracking method (e.g. Dijkstra/breadth-first
-search on a cost graph), Gauss–Seidel relaxation gives no per-step guarantee
-that a cell's value, once updated, respects elevation along the path that
-produced it. A friction-cheap route that happens to cross terrain higher
-than the water level realistically attenuated to at that point can still
-propagate an illegitimately high potential value to cells beyond it — there
-is no safe intermediate point during the sweeping process to check elevation
-against the still-converging solution.
-
-**Mitigation: an outer iterative loop, enabled by default in production.**
-Rather than accepting this risk, the solver optionally (default: on) wraps
-the single solve of §4.4 in an outer loop that identifies and blocks cells
-that cannot legitimately be on a real flood path, then re-solves:
-
-1. **Static pre-filter** (exact, no iteration cost): any cell whose
-   effective ground elevation exceeds the highest prescribed boundary water
-   level anywhere in the tile can never legitimately flood, under any
-   friction field or path — friction only ever attenuates the propagated
-   water level, it never amplifies it above its source value. Such cells are
-   assigned a prohibitively high friction value from the start. The open sea
-   (ocean components reaching the tile edge or holding a seed) is blocked in
-   every solve regardless, so seeds stay local: at the water class's low
-   friction a basin's highest seed would otherwise cross the sea and raise the
-   lower seeds (they are not frozen) and the land behind them (Bay of Fundy:
-   19 m seeds reached the 4.5 m shore 60-80 km away at 12 m). Coastline cells
-   stay passable at the friction of their roughest land/river neighbour, so a
-   seed enters land, and travels along the coast, at land cost.
-2. **Iterative dynamic filter**: solve (§4.4, to the same convergence
-   criterion), then additionally block any cell whose resulting
-   (locally-attenuated) water level does not exceed its own elevation — such
-   a cell cannot legitimately be part of a real flood path either, since a
-   real flood path by definition floods every cell along it — and re-solve
-   with the newly-blocked cells' friction also raised. This repeats until
-   the number of newly-blocked cells in an iteration falls below a small
-   tolerance (percent of tile cells), or a maximum iteration count is
-   reached.
-
-Because raising a cell's friction can only lower or hold every eikonal
-solution value elsewhere in the tile (never raise one), the set of blocked
-cells is designed to only grow from one outer iteration to the next,
-guaranteeing termination in a finite number of iterations. This correction
-changes only which friction values the solver sees; it never changes which
-cells participate in the solve.
-
-That monotonicity guarantee must be enforced explicitly, not merely
-assumed: an implementation that recomputes the blocked-cell set from
-scratch each outer iteration (rather than accumulating it as the union with
-every previous iteration's own blocked set) can let a cell blocked in one
-iteration appear "unblocked" in the next, once other cells' fresh blocking
-reroutes the flow around it - production accumulates the blocked-cell set
-as a running union across iterations for exactly this reason. Without that
-accumulation, calibration runs on real domains showed that most domains
-that failed to converge were instead caught in a
-stable, undamped two-state oscillation between alternating blocked-cell
-configurations, never settling regardless of how many outer iterations were
-allowed.
-
-With the accumulation in place, every one of the 500 calibration domains
-converges, the large majority within a handful of outer iterations: the
-single largest group (land cover 254, 50.8%; uniform 250, 50.0%) reaches
-convergence at the earliest mathematically possible outer iteration
-(iteration 2 - the stopping check needs a previous iteration to compare
-against, so it cannot fire any earlier), most of the remainder at
-iteration 3 (182 and 192), fewer at iteration 4 (60 and 56) and a handful
-at iteration 5 (4 and 2) - no domain in this calibration needed more than
-that. Production caps the outer loop at `max_outer_iterations = 10` for both
-friction sources, twice what any domain in the calibration needed.
-See
-`methods_03_calibration_sensitivity.md` §3 for the full calibration
-methodology and exact per-tile breakdown.
-
-**Illustrative example.** Figure 4 shows this on a small synthetic case (not
-a real tile): a ridge that is too tall to ever legitimately flood, but
-whose low friction makes it numerically the cheapest inland route for the
-rows directly behind it - cheaper than the honest detour around it via the
-open flanks above and below. Without obstacle coupling, this inflates
-reported depth in a band directly behind the ridge (up to ~0.25 m in this
-example) relative to the flank rows, which have no such shortcut available;
-with obstacle coupling, the ridge is detected and blocked, and depth in
-that band drops to what the honest detour alone would produce. Generated
-directly from the production solver code
-(`docs/figure_scripts/generate_eikonal_solver_examples.py`).
-
-![Outer loop: obstacle coupling removes a friction-cheap shortcut's spurious depth inflation](eikonal_example_obstacle_coupling.png)
+![Fast marching: water spreads highest level first and stops at the first dry cell](eikonal_example_fast_marching.png)
 
 ### 4.5 Flood classification and depth
 
@@ -588,31 +436,32 @@ $$
 
 ### 4.6 Domain completeness
 
-The eikonal equation is solved over the entire tile — land, ocean, and
-lake cells together — rather than a restricted candidate subset. Ocean
-cells (uniformly low friction) provide legitimate hydraulic shortcuts
-connecting otherwise-separated stretches of coastline (e.g. around a
-headland or across a bay); excluding them from the solve domain would
-sever these connections and understate inland water levels near such
-features.
+The eikonal equation is solved over the entire tile - land, ocean, lake and
+river cells together - rather than a restricted candidate subset. Ocean, lake
+and river cells stand on their water surface (§4.1), so they pass water on
+wherever the propagated level is above that surface; only the open sea is
+blocked (§4.4), so a coast does not take its level from a distant stretch of
+coastline across the sea, while each coastline seed still enters the land at
+land cost.
 
 ## 5. Implementation and validation **[optional section — include if a reproducibility/provenance statement is wanted]**
 
 The solver is covered by unit tests on synthetic grids
-(`tests/eikonal_kernel_validation`): from a point source with uniform
-friction on cells half as wide as tall, the solution equals $f$ times the
-metric distance along both axes and is within the first-order scheme's few
-percent of it off-axis; on square cells the update reduces to the classic
-two-sided formula; the block-skipping solver is bit-for-bit identical to plain
-dense sweeps for square and rectangular cells. The round-based convergence
-scheme and the §4.4a obstacle-coupling correction rest on the
-convergence/monotonicity arguments given in §4.4/§4.4a and the real-tile
-comparisons cited there.
+(`tests/eikonal_validation`): from a point source with uniform friction on
+cells half as wide as tall, the solution equals $f$ times the metric distance
+along both axes and is within the first-order scheme's few percent of it
+off-axis; on square cells the update reduces to the classic two-sided formula
+and stays accurate in float32; a ridge above the water level stops the water
+and a gap in it lets the water through; a zero-friction route over a dry hill
+carries no water; cells touching only at a corner pass none; unreached cells
+keep the never-flooded sentinel.
 
 ---
 
 *
 Kasmalkar, I., Wagenaar, D., Bill-Weilandt, A., Choong, J., Manimaran, S., Lim, T. N., ... & Lallemant, D. (2024). Flow-tub model: A modified bathtub flood model with hydraulic connectivity and path-based attenuation. MethodsX, 12, 102524. https://doi.org/10.1016/j.mex.2023.102524
+
+Sethian, J. A. (1996). A fast marching level set method for monotonically advancing fronts. Proceedings of the National Academy of Sciences, 93(4), 1591-1595. https://doi.org/10.1073/pnas.93.4.1591
 
 Vafeidis, Athanasios T., Mark Schuerch, Claudia Wolff, Tom Spencer, Jan L. Merkens, Jochen Hinkel, Daniel Lincke, Sally Brown, and Robert J. Nicholls. "Water-level attenuation in global-scale assessments of exposure to coastal flooding: a sensitivity analysis." Natural Hazards and Earth System Sciences 19, no. 5 (2019): 973-984. https://doi.org/10.5194/nhess-19-973-2019
 

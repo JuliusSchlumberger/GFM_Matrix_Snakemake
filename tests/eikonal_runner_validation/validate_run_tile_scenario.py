@@ -13,6 +13,7 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import pytest
 import rasterio
 import xarray as xr
 from affine import Affine
@@ -24,19 +25,31 @@ from eikonal_runner import (  # noqa: E402
     NO_STATIONS_REASON,
     NO_UPSTREAM_FLOODING_REASON,
     TileOutOfMemoryError,
+    compute_tile_lake_river_surface,
     mark_tile_oom,
     run_tile_scenario,
 )
-from rasters import encode_dem_cm, encode_friction_int16, encode_waterlevel_cm  # noqa: E402
+from rasters import encode_dem_cm, encode_friction_int16, encode_waterlevel_cm, save_lake_river_surface  # noqa: E402
 
 D, M, N = 0.0003, 10, 12
 SCN, SLR = "RP100_SLR_0", "SLR_0"
-FLOODING = {"knn": 5, "idw_power": 2.0, "eikonal_solver": "one_pass", "max_rounds": {"landcover": 40, "uniform": 10}, "waterlevel_epsilon_m": 0.03,
+FLOODING = {"knn": 5, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,
             "friction_scale_factor": 1.0, "model": "eikonal", "friction_source": "landcover",
             "uniform_attenuation_m_per_km": 0.2,
-            "obstacle_coupling": {"enabled": False, "max_outer_iterations": 3, "outer_convergence_pct": 0.01},
             "slr_propagation": "attenuated",
-            "volume_cap": {"enabled": False}}
+            "volume_cap": {"enabled": False},
+            "lake_river_surface": {"method": "monotone", "bank_search_px": 200, "smooth_window_m": 500.0,
+                                   "mouth_efold_m": 2000.0}}
+ZERO_MSL = (np.zeros((1, 2)), np.zeros(1))
+
+
+def _write_surface(d: Path) -> None:
+    # As rule compute_lake_river_surface, on the local MSL at the DEM datum zero.
+    settings = FLOODING["lake_river_surface"]
+    surface, sea_distance, _ = compute_tile_lake_river_surface(d / "dem.tif", d / "mask.tif", ZERO_MSL, k=1,
+                                                               idw_power=2.0, settings=settings)
+    save_lake_river_surface(d / "dem.tif", surface, sea_distance, d / "lake_river_surface.tif",
+                            {"driver": "GTiff", "compression": "zstd", "predictor": 3}, settings)
 
 
 def _write_tile(root: Path, tid: int, x0: float, dem_m, mask, stations) -> box:
@@ -48,6 +61,7 @@ def _write_tile(root: Path, tid: int, x0: float, dem_m, mask, stations) -> box:
         with rasterio.open(d / name, "w", driver="GTiff", dtype="int16", count=1, height=M, width=N,
                            transform=tr, crs="EPSG:4326") as dst:
             dst.write(np.asarray(arr).astype(np.int16), 1)
+    _write_surface(d)
     gpd.GeoDataFrame({SLR: encode_waterlevel_cm(np.array([s[2] for s in stations], dtype=float))},
                      geometry=[Point(s[0], s[1]) for s in stations], crs="EPSG:4326",
                      ).to_file(d / f"boundaries_{SCN}.gpkg", driver="GPKG")
@@ -80,13 +94,14 @@ def _run(root: Path, tid: int, **kw) -> tuple[dict, np.ndarray]:
                    coords={"station_x_coordinate": ("stations", [0.0]),
                            "station_y_coordinate": ("stations", [0.0])}).to_netcdf(mdt_path)
     kw.setdefault("static_level_inputs", {"mdt_path": str(mdt_path), "convert_mdt": False})
+    kw.setdefault("flooding_config", FLOODING)
     res = run_tile_scenario(
         str(tid), "RP100", SLR,
         dem_path=str(d / "dem.tif"), mask_path=str(d / "mask.tif"), friction_path=str(d / "friction.tif"),
+        lake_river_surface_path=str(d / "lake_river_surface.tif"),
         boundaries_path=str(d / f"boundaries_{SCN}.gpkg"), output_path=str(out),
         model_outputs=str(root / "mo"), preprocessing_inputs_dir=str(root / "inputs"),
-        tile_grid_path=str(root / "tile_grid.gpkg"), flooding_config=FLOODING,
-        ocean_code=1, river_code=3, **kw,
+        tile_grid_path=str(root / "tile_grid.gpkg"), ocean_code=1, river_code=3, **kw,
     )
     with rasterio.open(out) as src:
         return res, src.read(1)
@@ -183,6 +198,13 @@ if __name__ == "__main__":
     main()
 
 
+def test_surface_computed_with_other_settings_is_refused(tmp_path) -> None:
+    _setup(tmp_path)
+    other = {**FLOODING, "lake_river_surface": {**FLOODING["lake_river_surface"], "method": "filled"}}
+    with pytest.raises(ValueError, match="rerun compute_lake_river_surface"):
+        _run(tmp_path, 1, flooding_config=other)
+
+
 def test_degree_grid_spacing_shrinks_east_west_with_latitude() -> None:
     from affine import Affine
     from rasters import grid_spacing_m
@@ -230,6 +252,7 @@ def test_projected_tile_is_seeded_at_the_nearest_station_level(tmp_path) -> None
         with rasterio.open(d / name, "w", driver="GTiff", dtype="int16", count=1, height=M, width=N, transform=tr,
                            crs="EPSG:26910") as dst:
             dst.write(np.asarray(arr).astype(np.int16), 1)
+    _write_surface(d)
     lon, lat = warp_transform("EPSG:26910", "EPSG:4326", [560010.0, 630000.0], [4149950.0, 4210000.0])
     gpd.GeoDataFrame({SLR: encode_waterlevel_cm(np.array([2.5, 9.0]))},
                      geometry=gpd.points_from_xy(lon, lat), crs="EPSG:4326").to_file(

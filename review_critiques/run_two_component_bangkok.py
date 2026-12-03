@@ -43,7 +43,7 @@ def _solve_scenario(config_path: str, out_dir: str, return_period: str, waterlev
         result = run_tile_scenario(
             tile_id, return_period, waterlevel_name,
             dem_path=str(inputs / "dem.tif"), mask_path=str(inputs / "mask.tif"),
-            friction_path=str(inputs / "friction.tif"),
+            friction_path=str(inputs / "friction.tif"), lake_river_surface_path=str(inputs / "lake_river_surface.tif"),
             boundaries_path=str(inputs / f"boundaries_{scen}.gpkg"),
             output_path=str(output_path), model_outputs=out_dir,
             # Neighbour dem/mask come from the scenario's inputs, neighbour depths from out_dir.

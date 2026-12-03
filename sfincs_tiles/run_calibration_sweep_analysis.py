@@ -2,11 +2,10 @@
 
 Steps (subprocesses): 1 compute_variant_metrics.py (run tables, variant_selection.json),
 plot_depth_accuracy.py (depth accuracy per run), for the raw results
-collect_solver_diagnostics.py (sweep rounds, outer iterations and solve time per run),
-plot_solver_convergence.py (the same of the selected runs as a figure),
-plot_runtime_vs_csi.py (runtime against CSI of the selected runs and SFINCS); 2 the best variant's run by pooled area CSI (--select-by); 3 plot_worst_tiles_panel.py; 4
-plot_validation_results.py; 5 compute_tile_drivers.py and plot_tile_plausibility.py (metric
-distributions, sweeps, attenuation requirement against tile characteristics); 6 plot_sfincs_tile_diagnostics.py forcing figures for
+collect_solver_diagnostics.py (wet cells and solve time per run); 2 the best variant's run by pooled
+area CSI (--select-by); 3 plot_worst_tiles_panel.py; 4 plot_validation_results.py; 5
+compute_tile_drivers.py and plot_tile_plausibility.py (metric and core-second distributions, sweeps,
+attenuation requirement against tile characteristics); 6 plot_sfincs_tile_diagnostics.py forcing figures for
 the worst tiles (or all, --forcing-checks-all) into figures/forcing_checks/.
 
 Usage:
@@ -56,7 +55,7 @@ def main() -> None:
     parser.add_argument("--n-panel-tiles", type=int, default=6, help="worst-tile panel size, forwarded to plot_worst_tiles_panel.py")
     parser.add_argument("--min-union-km2", type=float, default=10.0, help="forwarded to plot_worst_tiles_panel.py")
     parser.add_argument("--common-tile-ids-file", default=None,
-                        help="restrict the depth-accuracy, runtime-vs-CSI, validation and plausibility steps "
+                        help="restrict the depth-accuracy, validation and plausibility steps "
                              "(everything except the worst-tiles panel, which stays on the full tile set) to "
                              "these tiles, e.g. the same set across two base dirs for a fair comparison")
     parser.add_argument(
@@ -86,8 +85,6 @@ def main() -> None:
     if (root / args.base_dir_name / "variant_runs_depth_accuracy.csv").exists():
         _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common, *common_subset])
     _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
-    _run([python, str(_THIS_DIR / "plot_solver_convergence.py"), *common])
-    _run([python, str(_THIS_DIR / "plot_runtime_vs_csi.py"), *common, *common_subset])
     best = _best_run(root, args)
     _run([python, str(_THIS_DIR / "plot_worst_tiles_panel.py"), *common,
           "--run-key", best, "--n-panel-tiles", str(args.n_panel_tiles),

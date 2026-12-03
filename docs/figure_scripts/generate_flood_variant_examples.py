@@ -236,7 +236,7 @@ def run_base_variants(
     common = dict(dem=dem, mask=mask, transform=transform,
                   seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
                   k=1, idw_power=1.0, cell_dx_m=1.0, cell_dy_m=1.0)
-    eikonal_kwargs = dict(eikonal_solver="sweeps", obstacle_coupling=True, max_rounds=60, max_outer_iterations=3, waterlevel_epsilon_m=0.03)
+    eikonal_kwargs = dict(waterlevel_epsilon_m=0.03)
     results = {}
     for model in ("bathtub", "bathtub_connected"):
         results[model] = flood_depth_dense(**common, friction=friction, model=model)

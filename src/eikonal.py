@@ -1,33 +1,24 @@
-"""Fast Sweeping Method (Zhao, 2005) for the eikonal equation on a dense rectangular grid.
+"""Eikonal flood propagation by fast marching in which dry cells do not pass water on.
 
-`solve_eikonal_dense` solves |grad t| = f with f the friction (attenuation, m of water level
-per m) on cells of dx by dy metres. Staggered grid: `t` lives on vertices, (m+1, n+1) for an
-(m, n) friction grid; each orthant feeds a vertex from one corner cell (0-indexed):
-
-| orthant | row range | col range | t-neighbors used      | cell used   |
-|---------|-----------|-----------|-----------------------|-------------|
-| 1       | [1, m]    | [1, n]    | (i-1,j), (i,j-1)      | (i-1, j-1)  |
-| 2       | [0, m-1]  | [1, n]    | (i+1,j), (i,j-1)      | (i,   j-1)  |
-| 3       | [0, m-1]  | [0, n-1]  | (i+1,j), (i,j+1)      | (i,   j)    |
-| 4       | [1, m]    | [0, n-1]  | (i-1,j), (i,j+1)      | (i-1, j)    |
-
-Cell (r, c) reads vertex (r+1, c+1), but seeds write at vertex (r, c).
+`solve_eikonal` solves |grad t| = f, t = -water level (m) and f the friction (attenuation, m of
+water level per m of path), on cell centres, like ground and friction. Cells are accepted in
+order of increasing t (highest level first; Sethian 1996 fast marching with a binary heap); an
+accepted cell is wet when its level exceeds its ground (seed cells always are) and only wet
+cells feed their four neighbours, through a first-order Godunov update with the destination
+cell's friction. Water therefore stops at the first dry cell of every path: the wet-only
+propagation of Kasmalkar et al. (2024) "Flow-Tub" with least-cost (eikonal) instead of
+step-count ordering, in one pass over the grid.
 """
 
 from __future__ import annotations
 
-from typing import Callable
-
 import numpy as np
 from numba import njit
 
-# Gray-code orthant order: consecutive sweeps flip one direction.
-_ORTHANT_ORDER = (1, 4, 3, 2)
-
+# t of a cell no water reaches (water level -99 m): below any real ground, so never flooded.
 UNREACHED_T = 99.0
 
-# Any value gives the same result; 64 gave 1.2-5.8x over dense sweeps on calibration tiles.
-SWEEP_BLOCK_SIZE = 64
+_FAR, _QUEUED, _WET, _DRY = 0, 1, 2, 3
 
 
 @njit(cache=True)
@@ -46,240 +37,116 @@ def _update(t_a: float, t_b: float, v: float, r2: float, one_plus_r2: float, inv
     return fallback
 
 
-@njit(cache=True)
-def _dense_sweep(
-    t: np.ndarray, friction: np.ndarray, orthant: int,
-    r2: float, one_plus_r2: float, inv_r: float,
-) -> float:
-    # Reference kernel for _block_sweep. Early-out is exact: _update >= min(t_a, t_b).
-    m, n = friction.shape
-    max_change = 0.0
-    if orthant == 1:
-        for i in range(1, m + 1):
-            for j in range(1, n + 1):
-                t_a = t[i - 1, j]
-                t_b = t[i, j - 1]
-                t_c = t[i, j]
-                if min(t_a, t_b) >= t_c:
-                    continue
-                cand = _update(t_a, t_b, friction[i - 1, j - 1], r2, one_plus_r2, inv_r)
-                if cand < t_c:
-                    d = t_c - cand
-                    if d > max_change:
-                        max_change = d
-                    t[i, j] = cand
-    elif orthant == 2:
-        for i in range(m - 1, -1, -1):
-            for j in range(1, n + 1):
-                t_a = t[i + 1, j]
-                t_b = t[i, j - 1]
-                t_c = t[i, j]
-                if min(t_a, t_b) >= t_c:
-                    continue
-                cand = _update(t_a, t_b, friction[i, j - 1], r2, one_plus_r2, inv_r)
-                if cand < t_c:
-                    d = t_c - cand
-                    if d > max_change:
-                        max_change = d
-                    t[i, j] = cand
-    elif orthant == 3:
-        for i in range(m - 1, -1, -1):
-            for j in range(n - 1, -1, -1):
-                t_a = t[i + 1, j]
-                t_b = t[i, j + 1]
-                t_c = t[i, j]
-                if min(t_a, t_b) >= t_c:
-                    continue
-                cand = _update(t_a, t_b, friction[i, j], r2, one_plus_r2, inv_r)
-                if cand < t_c:
-                    d = t_c - cand
-                    if d > max_change:
-                        max_change = d
-                    t[i, j] = cand
-    else:
-        for i in range(1, m + 1):
-            for j in range(n - 1, -1, -1):
-                t_a = t[i - 1, j]
-                t_b = t[i, j + 1]
-                t_c = t[i, j]
-                if min(t_a, t_b) >= t_c:
-                    continue
-                cand = _update(t_a, t_b, friction[i - 1, j], r2, one_plus_r2, inv_r)
-                if cand < t_c:
-                    d = t_c - cand
-                    if d > max_change:
-                        max_change = d
-                    t[i, j] = cand
-    return max_change
-
-
-@njit(cache=True)
-def _block_sweep(
-    t: np.ndarray, friction: np.ndarray, orthant: int,
-    r2: float, one_plus_r2: float, inv_r: float,
-    block: int, changed_at: np.ndarray, swept_at: np.ndarray, sweep_idx: int,
-) -> tuple[float, int]:
-    # _dense_sweep block by block; bit-identical (tests/eikonal_kernel_validation).
-    # changed_at[b]: last sweep that changed block b; swept_at[o, b]: last
-    # orthant-o sweep that processed b (-1 = never). An orthant sweep is
-    # idempotent and a block depends only on itself plus its upwind vertical and
-    # horizontal neighbours, so it is skipped if none changed since (<=, since
-    # upwind blocks run first).
-    m, n = friction.shape
-    if orthant == 1:
-        di, dj = -1, -1
-    elif orthant == 2:
-        di, dj = 1, -1
-    elif orthant == 3:
-        di, dj = 1, 1
-    else:
-        di, dj = -1, 1
-    fi = -1 if di == -1 else 0
-    fj = -1 if dj == -1 else 0
-    row_min, row_end = (1, m + 1) if di == -1 else (0, m)
-    col_min, col_end = (1, n + 1) if dj == -1 else (0, n)
-    o = orthant - 1
-    nbr, nbc = changed_at.shape
-    max_change = 0.0
-    n_swept = 0
-    for bs in range(nbr):
-        bi = bs if di == -1 else nbr - 1 - bs
-        r_lo = max(bi * block, row_min)
-        r_hi = min((bi + 1) * block, row_end)
-        if r_lo >= r_hi:
-            continue
-        for cs in range(nbc):
-            bj = cs if dj == -1 else nbc - 1 - cs
-            c_lo = max(bj * block, col_min)
-            c_hi = min((bj + 1) * block, col_end)
-            if c_lo >= c_hi:
-                continue
-            last = swept_at[o, bi, bj]
-            if last >= 0:
-                newest = changed_at[bi, bj]
-                ui = bi + di
-                if 0 <= ui < nbr and changed_at[ui, bj] > newest:
-                    newest = changed_at[ui, bj]
-                uj = bj + dj
-                if 0 <= uj < nbc and changed_at[bi, uj] > newest:
-                    newest = changed_at[bi, uj]
-                if newest <= last:
-                    continue
-            swept_at[o, bi, bj] = sweep_idx
-            n_swept += 1
-            block_changed = False
-            for rs in range(r_hi - r_lo):
-                i = r_lo + rs if di == -1 else r_hi - 1 - rs
-                for cs2 in range(c_hi - c_lo):
-                    j = c_lo + cs2 if dj == -1 else c_hi - 1 - cs2
-                    t_a = t[i + di, j]
-                    t_b = t[i, j + dj]
-                    t_c = t[i, j]
-                    if min(t_a, t_b) >= t_c:
-                        continue
-                    cand = _update(t_a, t_b, friction[i + fi, j + fj], r2, one_plus_r2, inv_r)
-                    if cand < t_c:
-                        d = t_c - cand
-                        if d > max_change:
-                            max_change = d
-                        t[i, j] = cand
-                        block_changed = True
-            if block_changed:
-                changed_at[bi, bj] = sweep_idx
-    return max_change, n_swept
-
-
-def sweep_constants(cell_dx_m: float, cell_dy_m: float, dtype) -> tuple[float, float, float]:
-    """Return the kernel constants (r^2, 1 + r^2, 1/r) for r = dy/dx, in `dtype`."""
+def _anisotropy(cell_dx_m: float, cell_dy_m: float, dtype) -> tuple[float, float, float]:
+    # (r^2, 1 + r^2, 1/r) for r = dy/dx, in `dtype`.
     r = cell_dy_m / cell_dx_m
     return dtype.type(r * r), dtype.type(1.0 + r * r), dtype.type(1.0 / r)
 
 
-def solve_eikonal_dense(
-    friction_per_m: np.ndarray,
-    seed_rows: np.ndarray,
-    seed_cols: np.ndarray,
-    seed_values: np.ndarray,
-    epsilon: float,
-    *,
-    cell_dx_m: float,
-    cell_dy_m: float,
-    max_rounds: int = 10_000,
-    sweep_budget: int | None = None,
-    verbose: bool = False,
-    return_diagnostics: bool = False,
-    on_sweep: Callable[[np.ndarray, float], None] | None = None,
-) -> np.ndarray | tuple[np.ndarray, dict]:
-    """Solve the eikonal equation on the full dense grid via Fast Sweeping.
-
-    Returns `t` with shape (m+1, n+1); cell (r, c) is at vertex (r+1, c+1).
-    friction_per_m: cost per metre of path; cells are cell_dx_m (along a row) by
-    cell_dy_m (along a column). seed_values: initial `t` (-water level); seeds are not
-    frozen. epsilon: max per-round change in `t` (m) at which the solve has converged.
-    sweep_budget: run exactly this many sweeps in `_ORTHANT_ORDER`, ignoring
-    epsilon/max_rounds.
-    return_diagnostics: also return n_rounds_used, max_change, converged (None
-    under sweep_budget) and frac_blocks_swept.
-    on_sweep: called after every sweep with the live `t` (do not modify) and that sweep's
-    max change; the calibration studies trace convergence with it.
-    """
-    m, n = friction_per_m.shape
-    dtype = friction_per_m.dtype
-    # Unseeded t=+99 (water level -99 m), not 0: 0 m is MSL, so unreached cells below
-    # 0 m would read as flooded. t only decreases, so any real seed path overwrites it.
-    t = np.full((m + 1, n + 1), UNREACHED_T, dtype=dtype)
-    t[seed_rows, seed_cols] = seed_values
-    friction = (friction_per_m * dtype.type(cell_dy_m)).astype(dtype, copy=False)
-    r2, one_plus_r2, inv_r = sweep_constants(cell_dx_m, cell_dy_m, dtype)
-
-    n_block_rows = -(-(m + 1) // SWEEP_BLOCK_SIZE)
-    n_block_cols = -(-(n + 1) // SWEEP_BLOCK_SIZE)
-    changed_at = np.full((n_block_rows, n_block_cols), -1, dtype=np.int64)
-    swept_at = np.full((4, n_block_rows, n_block_cols), -1, dtype=np.int64)
-    sweep_count = 0
-    blocks_swept = 0
-
-    def sweep(orthant: int) -> float:
-        nonlocal sweep_count, blocks_swept
-        sweep_count += 1
-        change, n_swept = _block_sweep(
-            t, friction, orthant, r2, one_plus_r2, inv_r,
-            SWEEP_BLOCK_SIZE, changed_at, swept_at, sweep_count,
-        )
-        blocks_swept += n_swept
-        if on_sweep is not None:
-            on_sweep(t, change)
-        return change
-
-    def frac_blocks_swept() -> float:
-        return blocks_swept / max(sweep_count * changed_at.size, 1)
-
-    if sweep_budget is not None:
-        for i in range(sweep_budget):
-            sweep(_ORTHANT_ORDER[i % 4])
-        if return_diagnostics:
-            return t, {"n_rounds_used": None, "max_change": None, "converged": None,
-                       "frac_blocks_swept": frac_blocks_swept()}
-        return t
-
-    if verbose:
-        import time
-        start = time.perf_counter()
-
-    n_rounds_used = 0
-    max_change = 0.0
-    for round_idx in range(max_rounds):
-        max_change = 0.0
-        for orthant in _ORTHANT_ORDER:
-            max_change = max(max_change, sweep(orthant))
-        n_rounds_used = round_idx + 1
-        if verbose:
-            print(f"    round {round_idx + 1}: max_change={max_change:.6g}  "
-                  f"epsilon={epsilon:.6g}  elapsed={time.perf_counter() - start:.1f}s",
-                  flush=True)
-        if max_change <= epsilon:
+@njit(cache=True)
+def _push(keys, idx, size, key, item):
+    if size == keys.size:
+        grown_keys = np.empty(2 * keys.size, keys.dtype)
+        grown_keys[:size] = keys
+        grown_idx = np.empty(2 * keys.size, idx.dtype)
+        grown_idx[:size] = idx
+        keys, idx = grown_keys, grown_idx
+    p = size
+    while p > 0:
+        q = (p - 1) >> 1
+        if keys[q] <= key:
             break
-    if return_diagnostics:
-        return t, {"n_rounds_used": n_rounds_used, "max_change": max_change, "converged": max_change <= epsilon,
-                   "frac_blocks_swept": frac_blocks_swept()}
-    return t
+        keys[p], idx[p] = keys[q], idx[q]
+        p = q
+    keys[p], idx[p] = key, item
+    return keys, idx, size + 1
+
+
+@njit(cache=True)
+def _pop(keys, idx, size):
+    top_key, top_item = keys[0], idx[0]
+    size -= 1
+    key, item = keys[size], idx[size]
+    p = 0
+    while True:
+        c = 2 * p + 1
+        if c >= size:
+            break
+        if c + 1 < size and keys[c + 1] < keys[c]:
+            c += 1
+        if keys[c] >= key:
+            break
+        keys[p], idx[p] = keys[c], idx[c]
+        p = c
+    keys[p], idx[p] = key, item
+    return top_key, top_item, size
+
+
+@njit(cache=True)
+def _march(t, state, step, ground, seed, rows, cols, r2, one_plus_r2, inv_r):
+    m, n = t.shape
+    inf = np.float32(np.inf)
+    keys = np.empty(max(1024, 2 * rows.size), np.float32)
+    idx = np.empty(keys.size, np.int64)
+    size = 0
+    for q in range(rows.size):
+        keys, idx, size = _push(keys, idx, size, t[rows[q], cols[q]], rows[q] * n + cols[q])
+        state[rows[q], cols[q]] = _QUEUED
+    n_wet = 0
+    while size:
+        key, item, size = _pop(keys, idx, size)
+        i, j = item // n, item % n
+        # Lazy deletion: a cell is pushed again on every improvement; only its best entry counts.
+        if state[i, j] >= _WET or key > t[i, j]:
+            continue
+        if seed[i, j] or -key > ground[i, j]:
+            state[i, j] = _WET
+            n_wet += 1
+        else:
+            state[i, j] = _DRY
+            continue
+        for s in range(4):
+            a = i + (1 if s == 0 else -1 if s == 1 else 0)
+            b = j + (1 if s == 2 else -1 if s == 3 else 0)
+            if a < 0 or a >= m or b < 0 or b >= n or state[a, b] >= _WET:
+                continue
+            t_row = inf  # neighbours along the column, dy apart
+            if a > 0 and state[a - 1, b] == _WET:
+                t_row = t[a - 1, b]
+            if a < m - 1 and state[a + 1, b] == _WET and t[a + 1, b] < t_row:
+                t_row = t[a + 1, b]
+            t_col = inf  # neighbours along the row, dx apart
+            if b > 0 and state[a, b - 1] == _WET:
+                t_col = t[a, b - 1]
+            if b < n - 1 and state[a, b + 1] == _WET and t[a, b + 1] < t_col:
+                t_col = t[a, b + 1]
+            candidate = np.float32(_update(t_row, t_col, step[a, b], r2, one_plus_r2, inv_r))
+            if candidate < t[a, b]:
+                t[a, b] = candidate
+                state[a, b] = _QUEUED
+                keys, idx, size = _push(keys, idx, size, candidate, a * n + b)
+    return n_wet
+
+
+def solve_eikonal(
+    friction: np.ndarray, ground_m: np.ndarray, seed_rows: np.ndarray, seed_cols: np.ndarray,
+    seed_levels_m: np.ndarray, *, cell_dx_m: float, cell_dy_m: float,
+) -> tuple[np.ndarray, int]:
+    """Return the water level (m; -UNREACHED_T where not reached) and the number of wet cells.
+
+    `friction` is the attenuation (m of water level per m of path) on cells of cell_dx_m (along
+    a row) by cell_dy_m (along a column). Water stops at a cell whose level does not exceed
+    `ground_m`; the level of a dry cell is the one water arrives with, it does not spread on.
+    Where several seeds share a cell the highest level counts.
+    """
+    m, n = friction.shape
+    t = np.full((m, n), np.float32(UNREACHED_T), np.float32)
+    np.minimum.at(t, (seed_rows, seed_cols), (-np.asarray(seed_levels_m)).astype(np.float32))
+    seed = np.zeros((m, n), np.bool_)
+    seed[seed_rows, seed_cols] = True
+    step = (friction * np.float32(cell_dy_m)).astype(np.float32)
+    n_wet = _march(t, np.zeros((m, n), np.int8), step, ground_m.astype(np.float32, copy=False), seed,
+                   np.asarray(seed_rows, np.int64), np.asarray(seed_cols, np.int64),
+                   *_anisotropy(cell_dx_m, cell_dy_m, step.dtype))
+    np.negative(t, out=t)
+    return t, int(n_wet)

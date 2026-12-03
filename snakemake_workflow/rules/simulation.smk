@@ -40,6 +40,7 @@ rule run_eikonal:
         dem=rules.extract_dem.output.dem,
         mask=rules.extract_dem_mask.output.mask,
         friction=rules.compute_friction.output.friction,
+        lake_river_surface=rules.compute_lake_river_surface.output.lake_river_surface,
         boundaries=rules.extract_boundaries.output.boundaries,
         tile_grid=config["tile_grid"]["path"],  # hop_distance and the hop>=1 neighbours
         hydrograph=_hydrograph_input,

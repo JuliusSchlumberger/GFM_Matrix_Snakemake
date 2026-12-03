@@ -133,6 +133,35 @@ rule compute_friction:
         "../scripts/compute_friction.py"
 
 
+def _neighbour_surfaces(wildcards):
+    return expand(rules.compute_lake_river_surface.output.lake_river_surface,
+                  tile_id=LOWER_HOP_NEIGHBOURS[int(wildcards.tile_id)])
+
+
+rule compute_lake_river_surface:
+    """Compute the ground of a tile's lake and river cells (simulation.flooding.lake_river_surface).
+
+    On the DEM grid and the local MSL the solver uses (knn, idw_power, the MDT station file);
+    every scenario of the tile and its hop>=1 neighbours read it. A hop>=1 tile's channels are
+    rooted on its lower-hop neighbours' surfaces, so those are built first.
+    """
+    input:
+        dem=rules.extract_dem.output.dem,
+        mask=rules.extract_dem_mask.output.mask,
+        mdt=static_level_inputs(config)["mdt_path"],
+        neighbour_surfaces=_neighbour_surfaces,
+    output:
+        lake_river_surface=os.path.join(_preprocessing_inputs_dir, "{tile_id}", "inputs", "lake_river_surface.tif"),
+    params:
+        settings=config["simulation"]["flooding"]["lake_river_surface"],
+        knn=config["simulation"]["flooding"]["knn"],
+        idw_power=config["simulation"]["flooding"]["idw_power"],
+        static_level_inputs=static_level_inputs(config),
+        raster_config=config["raster_format"],
+    script:
+        "../scripts/compute_lake_river_surface.py"
+
+
 # Resolved once at parse time: rebuilding a HydroMT catalog per boundaries job
 # (~5 s each, ~45x per tile) only for this static path dominated tile runtime.
 _deltadtm_mask_dir = os.path.dirname(_data_catalog.get_source("deltadtm_mask").path)

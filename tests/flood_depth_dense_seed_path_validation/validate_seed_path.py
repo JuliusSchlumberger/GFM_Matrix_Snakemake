@@ -14,9 +14,8 @@ import flood_model as fm  # noqa: E402
 
 
 def test_seed_propagation_and_pruning() -> None:
-    print("=== explicit seed path: propagation from a seed cell + prune_to_coast_connected drops a disconnected flooded region ===")
-    # Near basin (seed), dem=100 barrier, far basin. Friction propagation ignores
-    # dem, so the far basin's raw level exceeds its dem; pruning must remove it.
+    print("=== explicit seed path: propagation from a seed cell stops at a dry barrier ===")
+    # Near basin (seed), dem=100 barrier, far basin: the dry barrier passes no water on.
     shape = (5, 15)
     dem = np.zeros(shape, dtype=np.float64)
     dem[:, 5:7] = 100.0
@@ -31,9 +30,9 @@ def test_seed_propagation_and_pruning() -> None:
     waterdepth, diagnostics = fm.flood_depth_dense(
         dem, mask, friction, transform,
         seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
-        cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps",
+        cell_dx_m=1.0, cell_dy_m=1.0,
     )
-    assert diagnostics == {"obstacle_coupling": False}, diagnostics
+    assert diagnostics == {"n_wet_cells": 25}, diagnostics
 
     near_basin = waterdepth[:, 0:5]
     barrier = waterdepth[:, 5:7]
@@ -45,12 +44,8 @@ def test_seed_propagation_and_pruning() -> None:
     assert not barrier.any(), "barrier (dem=100m, unreachable) must never flood"
     print("PASS: high-dem barrier correctly never floods")
 
-    assert not far_basin.any(), (
-        "far basin must be pruned by prune_to_coast_connected - its raw solved water level "
-        "exceeds its own (low) dem, but it is not 8-connected back to the seed through the "
-        "boolean flood mask because of the barrier"
-    )
-    print("PASS: far basin (flood-mask-disconnected from the seed) correctly pruned away")
+    assert not far_basin.any(), "far basin behind the dry barrier must stay dry"
+    print("PASS: far basin behind the barrier stays dry")
     print()
 
 
@@ -73,7 +68,7 @@ def test_mutual_exclusivity_validation() -> None:
     seed_rows, seed_cols, seed_values = np.array([1]), np.array([1]), np.array([2.0])
 
     try:
-        fm.flood_depth_dense(dem, mask, friction, transform, cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps")
+        fm.flood_depth_dense(dem, mask, friction, transform, cell_dx_m=1.0, cell_dy_m=1.0)
         raise AssertionError("expected ValueError when neither boundaries nor seeds are given")
     except ValueError:
         print("PASS: neither boundaries nor seeds given -> ValueError")
@@ -82,7 +77,7 @@ def test_mutual_exclusivity_validation() -> None:
         fm.flood_depth_dense(
             dem, mask, friction, transform,
             boundaries=dummy_boundaries,
-            seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values, cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps",
+            seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values, cell_dx_m=1.0, cell_dy_m=1.0,
         )
         raise AssertionError("expected ValueError when both boundaries and seeds are given")
     except ValueError:
@@ -90,75 +85,16 @@ def test_mutual_exclusivity_validation() -> None:
 
     try:
         fm.flood_depth_dense(dem, mask, friction, transform, seed_rows=seed_rows, seed_cols=seed_cols,
-                             cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps")
+                             cell_dx_m=1.0, cell_dy_m=1.0)
         raise AssertionError("expected ValueError for a partial seed triple")
     except ValueError:
         print("PASS: partial seed triple (seed_values missing) -> ValueError")
-
-    waterdepth, diagnostics = fm.flood_depth_dense(
-        dem, mask, friction, transform,
-        seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
-        obstacle_coupling=True, max_outer_iterations=3, cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps",
-    )
-    assert diagnostics["obstacle_coupling"] is True
-    print("PASS: seeds + obstacle_coupling=True runs without error")
     print()
-
-
-def test_seed_path_obstacle_coupling() -> None:
-    print("=== explicit seed path: obstacle_coupling=True matches obstacle_coupling=False ===")
-    shape = (5, 15)
-    dem = np.zeros(shape, dtype=np.float64)
-    dem[:, 5:7] = 100.0
-    mask = np.zeros(shape, dtype=np.int64)
-    friction = np.full(shape, 0.001, dtype=np.float64)
-    transform = Affine.identity()
-
-    seed_rows = np.array([2])
-    seed_cols = np.array([0])
-    seed_values = np.array([5.0])
-
-    wd_off, diag_off = fm.flood_depth_dense(
-        dem, mask, friction, transform,
-        seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
-        cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps", obstacle_coupling=False,
-    )
-    wd_on, diag_on = fm.flood_depth_dense(
-        dem, mask, friction, transform,
-        seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
-        cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps", obstacle_coupling=True, max_outer_iterations=3,
-    )
-    assert diag_on["obstacle_coupling"] is True
-    assert diag_on["outer_converged"] is True, diag_on
-    assert np.allclose(wd_off, wd_on, atol=1e-3), (
-        f"coupled/uncoupled results diverged: max diff {np.abs(wd_off - wd_on).max()}"
-    )
-    print("PASS: obstacle_coupling=True on the seed path matches the uncoupled solve "
-          f"(converged in {diag_on['outer_iterations_used']} outer iteration(s))")
-    print()
-
-
-def test_coupled_diagnostics_have_one_entry_per_outer_iteration() -> None:
-    dem = np.zeros((5, 15), dtype=np.float64)
-    dem[:, 5:7] = 100.0
-    _, diag = fm.flood_depth_dense(
-        dem, np.zeros(dem.shape, dtype=np.int64), np.full(dem.shape, 0.001), Affine.identity(),
-        seed_rows=np.array([2]), seed_cols=np.array([0]), seed_values=np.array([5.0]),
-        cell_dx_m=1.0, cell_dy_m=1.0, eikonal_solver="sweeps", obstacle_coupling=True, max_outer_iterations=3,
-    )
-    n = diag["outer_iterations_used"]
-    for key in ("inner_rounds_per_outer", "inner_converged_per_outer", "newly_blocked_per_outer"):
-        assert len(diag[key]) == n, (key, diag)
-    assert diag["inner_rounds_per_outer"][-1] == diag["inner_rounds_used"]
-    assert diag["newly_blocked_per_outer"][0] > 0  # the ridge is blocked by the static pre-filter
-    assert 1 <= diag["last_blocking_outer"] <= n
 
 
 def main() -> None:
     test_seed_propagation_and_pruning()
     test_mutual_exclusivity_validation()
-    test_seed_path_obstacle_coupling()
-    test_coupled_diagnostics_have_one_entry_per_outer_iteration()
     print("All flood_depth_dense explicit-seed-path validation checks passed.")
 
 

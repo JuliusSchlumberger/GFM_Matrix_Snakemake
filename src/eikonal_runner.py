@@ -18,27 +18,21 @@ import rasterio.crs
 import rasterio.transform
 import rasterio.warp
 
-from boundaries import (
-    collect_neighbor_wave_seeds,
-    msl_stations,
-    static_level_inputs,
-    static_station_levels,
-    storm_tide_hydrograph_path,
-)
+from boundaries import collect_neighbor_wave_seeds, msl_stations, static_station_levels
 from config_utils import path_ready, retry_transient_io
 from event_volume import VolumeCap, load_coast_hg
-from flood_model import (
-    FLOOD_MODELS, WATERLEVEL_EPSILON_M, SolveTrace, flood_depth_dense, local_msl_grid, static_level_grid,
-)
-from flood_variants import max_rounds
+from flood_model import FLOOD_MODELS, WATERLEVEL_EPSILON_M, flood_depth_dense, local_msl_grid, static_level_grid
+from lake_river_surface import lake_river_surface, water_surface
 from rasters import (
     decode_dem_cm,
     decode_friction_int16,
     decode_waterlevel_cm,
     grid_spacing_m,
+    read_lake_river_entry,
+    read_lake_river_surface,
     save_waterdepth_raster,
 )
-from tiles import load_tile_grid
+from tiles import load_tile_grid, lower_hop_neighbours
 
 
 def run_eikonal_python(dem_path: str | Path, mask_path: str | Path, friction_path: str | Path,
@@ -53,50 +47,17 @@ def flooding_solve_settings(flooding_config: dict[str, Any]) -> dict[str, Any]:
     """Return `solve_tile`'s solver settings from `simulation.flooding`."""
     # Indexed, not .get(): every config layers on config.yml, which sets all of these, so a
     # missing key is a broken config, not a reason to default.
-    oc = flooding_config["obstacle_coupling"]
     return {
         "k": flooding_config["knn"],
         "idw_power": flooding_config["idw_power"],
-        "obstacle_coupling": oc["enabled"], "max_outer_iterations": oc["max_outer_iterations"],
-        "max_rounds": max_rounds(flooding_config), "outer_convergence_pct": oc["outer_convergence_pct"],
         "waterlevel_epsilon_m": flooding_config["waterlevel_epsilon_m"],
         "friction_scale_factor": flooding_config["friction_scale_factor"],
         "volume_cap_config": flooding_config["volume_cap"],
-        "model": flooding_config["model"], "eikonal_solver": flooding_config["eikonal_solver"],
+        "model": flooding_config["model"],
         "friction_source": flooding_config["friction_source"],
         "uniform_attenuation_m_per_km": flooding_config["uniform_attenuation_m_per_km"],
+        "lake_river_surface_settings": flooding_config["lake_river_surface"],
     }
-
-
-def solve_wave0_tile(config: dict[str, Any], tile_id: int | str, return_period: str, waterlevel_name: str,
-                     code_root: Path, trace: SolveTrace | None = None,
-                     **overrides) -> tuple[np.ndarray, dict]:
-    """Solve a hop-0 tile from its station boundaries as run_tile_scenario does, without writing.
-
-    Same inputs and settings (two-component static level, volume cap);
-    `overrides` replace `solve_tile` settings (the calibration studies' max_rounds, coupling,
-    friction source). Returns (depth m, diagnostics).
-    """
-    sim = config["simulation"]
-    inputs = Path(sim.get("preprocessing_inputs_dir") or sim["model_outputs"]) / str(tile_id) / "inputs"
-    flooding = sim["flooding"]
-    if flooding["slr_propagation"] not in SLR_PROPAGATION_MODES:
-        raise ValueError(f"simulation.flooding.slr_propagation: {flooding['slr_propagation']!r} "
-                         f"not in {SLR_PROPAGATION_MODES}")
-    static_inputs = static_level_inputs(config)
-    static_stations = None
-    if flooding["slr_propagation"] == "two_component":
-        static_stations = static_station_levels(**static_inputs, return_period=return_period,
-                                                waterlevel_name=waterlevel_name)
-    settings = {
-        **flooding_solve_settings(flooding), "variable": waterlevel_name,
-        "boundaries_path": inputs / f"boundaries_{return_period}_{waterlevel_name}.gpkg",
-        "ocean_code": config["tile_generation"]["ocean_code"], "river_code": config["tile_generation"]["river_code"],
-        "static_stations": static_stations, "msl_stations": msl_stations(static_inputs),
-        "return_period": int(return_period.removeprefix("RP")),
-        "hydrograph_path": str(storm_tide_hydrograph_path(config)), **overrides,
-    }
-    return solve_tile(inputs / "dem.tif", inputs / "mask.tif", inputs / "friction.tif", trace=trace, **settings)
 
 
 def solve_tile(
@@ -108,16 +69,14 @@ def solve_tile(
     *,
     idw_power: float,
     msl_stations: tuple[np.ndarray, np.ndarray],
+    lake_river_surface_path: str | Path,
+    lake_river_surface_settings: dict[str, Any],
     boundaries_path: str | Path | None = None,
     seed_rows: np.ndarray | None = None,
     seed_cols: np.ndarray | None = None,
     seed_values: np.ndarray | None = None,
     ocean_code: int = 1,
     river_code: int | None = None,
-    obstacle_coupling: bool = False,
-    max_outer_iterations: int,
-    max_rounds: int = 40,
-    outer_convergence_pct: float = 0.01,
     waterlevel_epsilon_m: float = WATERLEVEL_EPSILON_M,
     friction_scale_factor: float,
     static_stations: tuple[np.ndarray, np.ndarray] | None = None,
@@ -125,10 +84,8 @@ def solve_tile(
     return_period: int | None = None,
     hydrograph_path: str | Path | None = None,
     model: str = "eikonal",
-    eikonal_solver: str = "one_pass",
     friction_source: str = "landcover",
     uniform_attenuation_m_per_km: float | None = None,
-    trace: SolveTrace | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Run `flood_model.flood_depth_dense` in-process; return (depth m, diagnostics).
 
@@ -138,13 +95,15 @@ def solve_tile(
     takes the DEM grid's tile-mean cell size in metres (`rasters.grid_spacing_m`), so a
     degree grid's cells are cos(latitude) narrower than tall. Raises MemoryError on OOM.
     `k` and `idw_power` set the station interpolation of the coastline seeds, the static level
-    and the local MSL (`msl_stations` from `boundaries.msl_stations`), the ground of water cells.
+    and the local MSL (`msl_stations` from `boundaries.msl_stations`), the ground of ocean cells.
+    Lake and river cells stand on the tile's `lake_river_surface_path` (rule
+    compute_lake_river_surface), which must have been computed with `lake_river_surface_settings`.
     `static_stations` = (lonlat, level) from `boundaries.static_station_levels`
     switches on two-component SLR propagation; `volume_cap_config` (`simulation.flooding.volume_cap`)
     with `enabled` switches on correction C (not "bathtub"), which needs `hydrograph_path`
     (`boundaries.storm_tide_hydrograph_path`); `return_period` (years) picks its hydrograph when
     the file holds one per RP.
-    `model` is a `flood_model.FLOOD_MODELS` entry, `eikonal_solver` an `EIKONAL_SOLVERS` one. `friction_source` "uniform" replaces the
+    `model` is a `flood_model.FLOOD_MODELS` entry. `friction_source` "uniform" replaces the
     land-cover rate by `uniform_attenuation_m_per_km` everywhere (also the straight_line rate).
     """
     if friction_source not in FRICTION_SOURCES:
@@ -175,7 +134,10 @@ def solve_tile(
     static_level = None
     if static_stations is not None:
         static_level = static_level_grid(dem.shape, transform, *static_stations, k=k, idw_power=idw_power, crs=crs)
-    water_surface_m = local_msl_grid(dem.shape, transform, *msl_stations, k=k, idw_power=idw_power, crs=crs)
+    water_surface_m = water_surface(
+        local_msl_grid(dem.shape, transform, *msl_stations, k=k, idw_power=idw_power, crs=crs), mask,
+        read_lake_river_surface(lake_river_surface_path, lake_river_surface_settings, transform=transform,
+                                shape=dem.shape))
 
     volume_cap = None
     if model != "bathtub" and volume_cap_config is not None and volume_cap_config["enabled"]:
@@ -189,21 +151,49 @@ def solve_tile(
         seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
         cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m, k=k, idw_power=idw_power, variable=variable,
         ocean_code=ocean_code, river_code=river_code,
-        obstacle_coupling=obstacle_coupling,
-        max_outer_iterations=max_outer_iterations,
-        max_rounds=max_rounds,
-        outer_convergence_pct=outer_convergence_pct,
         waterlevel_epsilon_m=waterlevel_epsilon_m,
         static_level=static_level,
         volume_cap=volume_cap,
         model=model,
-        eikonal_solver=eikonal_solver,
         attenuation_m_per_m=uniform_m_per_m,
-        trace=trace,
         crs=crs,
         water_surface_m=water_surface_m,
     )
     return waterdepth, diagnostics
+
+
+def compute_tile_lake_river_surface(
+    dem_path: str | Path, mask_path: str | Path, msl_stations: tuple[np.ndarray, np.ndarray], *, k: int,
+    idw_power: float, settings: dict[str, Any], neighbour_surface_paths: list[str | Path] = (),
+) -> tuple[np.ndarray, np.ndarray, dict]:
+    """Compute a tile's lake/river ground and distance from the sea (float32 m, NaN elsewhere).
+
+    From its dem.tif and mask.tif, on the local MSL and cell size `solve_tile` uses; `settings` is
+    simulation.flooding.lake_river_surface (`lake_river_surface.lake_river_surface`).
+    `neighbour_surface_paths` are the lower-hop neighbours' lake_river_surface.tif: a channel crossing
+    into the tile from their sea-connected lakes/rivers starts on their surface. Returns (surface, sea
+    distance, diagnostics).
+    """
+    with retry_transient_io(rasterio.open, dem_path) as src:
+        dem_cm = src.read(1)
+        nodata, transform, crs = src.nodata, src.transform, src.crs
+    dem_m = decode_dem_cm(dem_cm)
+    if nodata is not None:
+        dem_m[dem_cm == nodata] = np.nan
+    del dem_cm
+    with retry_transient_io(rasterio.open, mask_path) as src:
+        mask = src.read(1)
+    if mask.shape != dem_m.shape:
+        raise ValueError(f"{mask_path} {mask.shape} is not on {dem_path}'s grid {dem_m.shape}")
+    entry = {}
+    if neighbour_surface_paths:
+        entry_m, entry_sea_distance_m = read_lake_river_entry(neighbour_surface_paths, settings, transform=transform,
+                                                              shape=dem_m.shape, crs=crs)
+        entry = {"entry_m": entry_m, "entry_sea_distance_m": entry_sea_distance_m}
+    msl_m = local_msl_grid(dem_m.shape, transform, *msl_stations, k=k, idw_power=idw_power, crs=crs)
+    surface, sea_distance, info = lake_river_surface(dem_m, mask, msl_m, *grid_spacing_m(transform, crs, dem_m.shape[0]),
+                                                     **settings, **entry)
+    return surface.astype(np.float32, copy=False), sea_distance, info
 
 
 def _tile_hydrographs(path: str | Path, shape: tuple[int, int], transform, crs, return_period: int | None):
@@ -311,6 +301,7 @@ def run_tile_scenario(
     dem_path: str,
     mask_path: str,
     friction_path: str,
+    lake_river_surface_path: str,
     boundaries_path: str,
     output_path: str,
     model_outputs: str,
@@ -331,8 +322,9 @@ def run_tile_scenario(
     neighbour dem/mask/waterdepth raises FileNotFoundError and writes nothing.
     MemoryError -> OOM marker + TileOutOfMemoryError, no output. `stage_boundaries` copies the
     GeoPackage to node-local scratch first (HPC). `static_level_inputs`
-    (`boundaries.static_level_inputs`) give the local MSL of water cells and, with
-    `flooding_config["slr_propagation"]` "two_component", the static level.
+    (`boundaries.static_level_inputs`) give the local MSL of ocean cells and, with
+    `flooding_config["slr_propagation"]` "two_component", the static level. Lake and river cells
+    stand on `lake_river_surface_path`, a neighbour's on its own in `preprocessing_inputs_dir`.
     Timing is left to callers.
     Returns {"outcome": "skip_no_inundation" | "solved", ...}.
     """
@@ -369,26 +361,22 @@ def run_tile_scenario(
             if boundaries.empty:
                 skip_reason = NO_STATIONS_REASON
         else:
-            this_geom = this_tile.geometry.iloc[0]
-            candidates = tile_grid[
-                (tile_grid["hop_distance"] < hop_distance)
-                & (tile_grid["tile_id"] != int(tile_id))
-                & tile_grid.geometry.intersects(this_geom)
-            ]
             available = []
             missing = []
-            for cand_id in candidates["tile_id"]:
+            for cand_id in lower_hop_neighbours(tile_grid)[int(tile_id)]:
                 cand_dem = os.path.join(preprocessing_inputs_dir, str(int(cand_id)), "inputs", "dem.tif")
                 cand_mask = os.path.join(preprocessing_inputs_dir, str(int(cand_id)), "inputs", "mask.tif")
+                cand_surface = os.path.join(preprocessing_inputs_dir, str(int(cand_id)), "inputs",
+                                            "lake_river_surface.tif")
                 cand_waterdepth = os.path.join(
                     model_outputs, str(int(cand_id)), "results", f"waterdepth_{scenario_name}.tif",
                 )
                 # path_ready: os.path.exists would read a shared-mount blip as "not run yet".
-                cand_missing = [p for p in (cand_dem, cand_mask, cand_waterdepth) if not path_ready(p)]
+                cand_missing = [p for p in (cand_dem, cand_mask, cand_surface, cand_waterdepth) if not path_ready(p)]
                 if cand_missing:
                     missing += cand_missing
                 else:
-                    available.append((cand_dem, cand_mask, cand_waterdepth))
+                    available.append((cand_dem, cand_mask, cand_surface, cand_waterdepth))
             # A neighbour that has not run (or failed) is unknown, not dry: a zero
             # raster here would count as done and never be rerun. Raise without
             # writing output so a resume / rerun picks this triple up again.
@@ -399,7 +387,7 @@ def run_tile_scenario(
                 )
             seed_rows, seed_cols, seed_values = collect_neighbor_wave_seeds(
                 dem_path, available, msl_stations(static_level_inputs), int(flooding_config["knn"]),
-                float(flooding_config["idw_power"]))
+                float(flooding_config["idw_power"]), flooding_config["lake_river_surface"])
             if len(seed_rows) == 0:
                 skip_reason = NO_UPSTREAM_FLOODING_REASON
 
@@ -417,6 +405,7 @@ def run_tile_scenario(
             diagnostics = run_eikonal_python(
                 dem_path, mask_path, friction_path, output_path,
                 **flooding_solve_settings(flooding_config),
+                lake_river_surface_path=lake_river_surface_path,
                 variable=waterlevel_name,
                 boundaries_path=None if hop_distance >= 1 else read_boundaries_path,
                 seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
@@ -465,14 +454,14 @@ def log_run_timing(
     return_period: str,
     waterlevel_name: str,
     elapsed_s: float,
-    obstacle_coupling_diagnostics: dict | None = None,
+    diagnostics: dict | None = None,
 ) -> None:
     """Write one JSON timing/outcome record per (tile, return period, SLR) invocation.
 
     Callers skip the "already done" early return so a trivial time never
     overwrites a real record. `elapsed_s` covers only the solve from
     run_eikonal.py but the whole invocation from run_eikonal_cli.py.
-    `obstacle_coupling_diagnostics` is merged into the record.
+    `diagnostics` (the solve's) is merged into the record.
     """
     log_dir = Path(log_dir)
     retry_transient_io(log_dir.mkdir, parents=True, exist_ok=True)
@@ -481,7 +470,7 @@ def log_run_timing(
         "return_period": return_period,
         "waterlevel_name": waterlevel_name,
         "elapsed_s": elapsed_s,
-        **(obstacle_coupling_diagnostics or {}),
+        **(diagnostics or {}),
     }
     path = log_dir / f"{tile_id}_{return_period}_{waterlevel_name}.json"
     path.write_text(json.dumps(record))

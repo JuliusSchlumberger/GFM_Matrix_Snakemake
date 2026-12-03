@@ -4,8 +4,10 @@ Stages (each writes <dest-dir>/<stage>*.parquet for the figure script):
   cap       the GPD shape: production's 300 km pooled shape against each station's own maximum-
             likelihood shape without a cap and capped at 0.5 / 0.35 / 0.25 / 0.2; at the ratio gauges
             (r and tide factor left out) and RP100 / RP1000 at stations with a heavy own shape
-  despike   GTSM residual jumps per station: largest hourly jump and the number above 1-3 m,
-            i.e. how many stations each (jump, count) threshold sends to COAST-RP
+  despike   GTSM residual jumps per station on the production record: largest hourly jump, the
+            number above 1-3 m (how many stations each (jump, count) threshold sends to COAST-RP),
+            and the hours the despike removes, within the IBTrACS mask hours and outside (with the
+            mask hours of the stations concerned)
   tc_mask   the IBTrACS mask of the ETC fit: none, radius, time window, wind threshold, scored at the
             gauges with a COAST-RP TC part with production's COAST-RP_TC raise; and no mask without it
   fes_rule  FES2022 / FES2014 MHWS at the gauges and at the stations the version rule flags
@@ -54,7 +56,7 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "boundary_test"))
 from config_utils import get_data_catalog, load_config  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
-from gtsm_series import MISSING, load_series, station_series  # noqa: E402
+from gtsm_series import station_series  # noqa: E402
 from level_product_gauges import GAUGE_RPS, PRODUCTION_RECORD, GaugeCheck, breakdown_groups, scores  # noqa: E402
 import skew_surge as ss  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
@@ -75,7 +77,6 @@ TC_MASKS = {f"300 km, +-24 h, 34 kt ({PRODUCTION})": {},
             "300 km, +-24 h, 64 kt": {"min_wind_kt": 64.0}}
 NO_MASK_NO_RAISE = "no mask, no raise of COAST-RP_TC"
 JUMPS_M = (1.0, 2.0, 3.0)
-ROWS_PER_READ = 400
 NOISE_N_GRID = np.unique(np.geomspace(10, 400, 32).round().astype(int))
 NOISE_REPS = 2000
 NOISE_THRESHOLDS = (0.2, 0.35, 0.5)
@@ -126,24 +127,53 @@ def cap(check: GaugeCheck, dest: Path, workers: int) -> None:
     print(pd.concat(gauge_rows).query("rp == 100").to_string(index=False), flush=True)
 
 
-def despike(check: GaugeCheck, dest: Path) -> None:
-    st_tab, _, series = load_series(check.cache / "gtsm_surge_stations")
-    rows = []
-    for i in range(0, len(st_tab), ROWS_PER_READ):
-        block = np.asarray(series[i:i + ROWS_PER_READ]).astype(np.float32)
-        block[block == MISSING] = np.nan
-        jump = np.abs(np.diff(block, axis=1)) / 1000.0
-        row = {"gtsm_index": st_tab.gtsm_index.to_numpy()[i:i + ROWS_PER_READ], "max_jump_m": np.nanmax(jump, axis=1)}
-        for m in JUMPS_M:
-            row[f"jumps_gt_{m:g}m"] = np.sum(jump > m, axis=1)
-        rows.append(pd.DataFrame(row))
-        if i % (20 * ROWS_PER_READ) == 0:
-            print(f"  {i}/{len(st_tab)}", flush=True)
-    jumps = pd.concat(rows).set_index("gtsm_index")
-    out = check.stations[["station_id", "lon", "lat", "gtsm_index"]].join(jumps, on="gtsm_index")
-    out["level_source"] = check.lev.level_source.to_numpy()
+def _despike_task(args) -> tuple[list[dict], list[dict]]:
+    chunk, stores, bases, start = args
+    rows, removed = [], []
+    for st, g, _, _, _ in stp.station_records(chunk, stores, bases, start, nodal=False):
+        jump = np.abs(np.diff(g))
+        med = ss.median_filter(np.nan_to_num(g), 2 * ss.SPIKE_HALF_HR + 1, mode="nearest")
+        dropped = np.flatnonzero(np.isfinite(g) & (np.abs(g - med) > ss.SPIKE_M))
+        near = np.zeros(len(g), bool)
+        near[st["tc_hours"]] = True
+        rows.append({"station": st["station"], "max_jump_m": float(np.nanmax(jump)),
+                     **{f"jumps_gt_{m:g}m": int(np.sum(jump > m)) for m in JUMPS_M},
+                     "removed_hours": len(dropped), "removed_near_track": int(near[dropped].sum())})
+        removed += [{"station": st["station"], "hour": int(i), "surge_m": float(g[i]), "median_m": float(med[i]),
+                     "near_track": bool(near[i])} for i in dropped]
+    return rows, removed
+
+
+def despike(check: GaugeCheck, dest: Path, workers: int) -> None:
+    from concurrent.futures import ProcessPoolExecutor
+
+    lev, stations = check.lev, check.stations
+    stores, bases, start, n_hours = check.records[PRODUCTION_RECORD]
+    tc = np.flatnonzero(lev.station_id.isin(check.tc_levels.index).to_numpy())
+    hours = stp.tc_hours(stations.iloc[tc], n_hours, Path(check.cfg["storm_tide_product"]["ibtracs_path"]), start)
+    empty = np.array([], dtype=int)
+    todo = [{"station": int(st), "gtsm_index": int(stations.gtsm_index.iloc[k]), "atlas": lev.atlas.iloc[k],
+             "hc": check.hc[lev.atlas.iloc[k]][k], "tc_hours": hours.get(st, empty)}
+            for k, st in enumerate(stations.index)]
+    tasks = [(todo[i:i + stp.TASK_SIZE], [str(p) for p in stores], bases, start) for i in range(0, len(todo), stp.TASK_SIZE)]
+    rows, removed = [], []
+    with ProcessPoolExecutor(workers) as pool:
+        for r, h in pool.map(_despike_task, tasks):
+            rows += r
+            removed += h
+    out = stations[["station_id", "lon", "lat"]].join(pd.DataFrame(rows).set_index("station"))
+    out["level_source"] = lev.level_source.to_numpy()
+    out["has_tc"] = lev.station_id.isin(check.tc_levels.index).to_numpy()
     out.to_parquet(dest / "despike.parquet")
-    print(out.describe().round(3).to_string(), flush=True)
+    removed = pd.DataFrame(removed)
+    removed["time"] = start + removed.hour.to_numpy().astype("timedelta64[h]")
+    removed.to_parquet(dest / "despike_removed_hours.parquet")
+    mask = [(st, h) for st in sorted(removed.station.unique()) for h in hours.get(st, empty)]
+    mask = pd.DataFrame(mask, columns=["station", "hour"])
+    mask["time"] = start + mask.hour.to_numpy().astype("timedelta64[h]")
+    mask.to_parquet(dest / "despike_mask_hours.parquet")
+    print(f"{PRODUCTION_RECORD}: {int(out.removed_hours.sum())} hours removed at {int((out.removed_hours > 0).sum())} "
+          f"stations, {int(out.removed_near_track.sum())} near a cyclone track", flush=True)
 
 
 def tc_mask(check: GaugeCheck, dest: Path, workers: int) -> None:
@@ -436,20 +466,22 @@ def tide_correction(check: GaugeCheck, dest: Path, workers: int) -> None:
     g_tree = BallTree(np.radians(g_lonlat[:, ::-1]), metric="haversine")
     same_site = g_tree.query_radius(np.radians(g_lonlat[:, ::-1]), r=DEDUP_KM / stp.EARTH_RADIUS_KM)
     used = np.unique(i)
-    near = dict(zip(used, g_tree.query_radius(np.radians(st_lonlat[used, ::-1]),
-                                              r=tdc.CORRECTION_KM / stp.EARTH_RADIUS_KM)))
-    factor = np.ones(i.shape)
-    for j in range(len(gt)):
-        for m, k in enumerate(i[j]):
-            keep = np.setdiff1d(near[k], same_site[j])
-            keep = keep[np.isfinite(lr[keep])]
-            if len(keep):
-                factor[j, m] = np.exp(tdc.kriged_log_ratio(st_lonlat[k], g_lonlat[keep], lr[keep]))
-    gt["amp_station_idw_corrected_m"] = (amp_station[i] * factor * w).sum(axis=1)
+    for km in TIDE_KM:
+        near = dict(zip(used, g_tree.query_radius(np.radians(st_lonlat[used, ::-1]), r=km / stp.EARTH_RADIUS_KM)))
+        factor = np.ones(i.shape)
+        for j in range(len(gt)):
+            for m, k in enumerate(i[j]):
+                keep = np.setdiff1d(near[k], same_site[j])
+                keep = keep[np.isfinite(lr[keep])]
+                if len(keep):
+                    factor[j, m] = np.exp(tdc.kriged_log_ratio(st_lonlat[k], g_lonlat[keep], lr[keep]))
+        gt[f"amp_station_idw_corrected_{km:g}km_m"] = (amp_station[i] * factor * w).sum(axis=1)
+    gt["amp_station_idw_corrected_m"] = gt[f"amp_station_idw_corrected_{tdc.CORRECTION_KM:g}km_m"]
     gt.to_parquet(root / "gauges.parquet")
     cols = {"FES at the gauge": "amp_fes_m", "station IDW (current forcing)": "amp_station_idw_m",
             "station IDW, stations corrected": "amp_station_idw_corrected_m"} | {
-        f"FES at the gauge, corrected within {km:g} km": f"amp_corrected_{km:g}km_m" for km in TIDE_KM}
+        f"FES at the gauge, corrected within {km:g} km": f"amp_corrected_{km:g}km_m" for km in TIDE_KM} | {
+        f"station IDW, stations corrected within {km:g} km": f"amp_station_idw_corrected_{km:g}km_m" for km in TIDE_KM}
     rows = []
     for label, sel in (("all", np.ones(len(gt), bool)), ("gauge tide > 2 m", gt.amp_gauge_m.to_numpy() > 2),
                        ("> 10 km from a station", gt.near_km.to_numpy() > 10)):
@@ -871,15 +903,15 @@ def main() -> None:
     check = GaugeCheck(out, Path(args.sources_dir), load_config(args.config, args.override))
     for stage in args.stages:
         print(f"== {stage}", flush=True)
-        if stage in ("cap", "tc_mask", "fes_rule", "shape_noise", "r_variants",
+        if stage in ("cap", "despike", "tc_mask", "fes_rule", "shape_noise", "r_variants",
                      "long_record", "pooled_shape", "tide_correction", "tile_interpolation", "coastline_nodes",
                      "ingredients"):
-            {"cap": cap, "tc_mask": tc_mask, "fes_rule": fes_rule, "shape_noise": shape_noise, "ingredients": ingredients,
+            {"cap": cap, "despike": despike, "tc_mask": tc_mask, "fes_rule": fes_rule, "shape_noise": shape_noise, "ingredients": ingredients,
              "r_variants": r_variants, "long_record": long_record,
              "pooled_shape": pooled_shape, "tide_correction": tide_correction,
              "tile_interpolation": tile_interpolation, "coastline_nodes": coastline_nodes}[stage](check, dest, args.workers)
         else:
-            {"despike": despike, "peaks": peaks}[stage](check, dest)
+            {"peaks": peaks}[stage](check, dest)
 
 
 if __name__ == "__main__":

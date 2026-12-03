@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 import rasterio
 from rasterio.transform import from_origin
 
@@ -13,6 +12,7 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 import run_calibration_models as rcm  # noqa: E402
 from calibration_paths import run_path  # noqa: E402
+from subgrid_coast import native_mask_on_grid  # noqa: E402
 from config_utils import materialize_config  # noqa: E402
 from process_pool import process_pool  # noqa: E402
 
@@ -33,6 +33,35 @@ def _tile(out_dir: Path) -> dict:
             "sfincs_dir": out_dir, "out_dir": out_dir, "water_surface_m": np.full(dem.shape, 0.2, np.float32)}
 
 
+def test_production_water_surface_puts_ocean_on_local_msl_and_every_lake_river_cell_on_a_surface(tmp_path) -> None:
+    # Native lon/lat tile: sea in the west, a river through land rising eastwards; SFINCS subgrid in UTM.
+    from rasterio.warp import calculate_default_transform
+
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    shape, native_tr = (200, 300), from_origin(3.0, 51.0, 0.0003, 0.0003)
+    mask = np.zeros(shape, dtype=np.uint8)
+    mask[:, :60] = rcm.OCEAN_CODE
+    mask[100:104, 60:290] = 3
+    dem = np.broadcast_to(0.5 + 0.02 * np.arange(shape[1]), shape).copy()
+    dem[mask != rcm.LAND_CODE] = 0.0
+    for name, arr, dtype in (("dem.tif", np.round(dem * 100), "int16"), ("mask.tif", mask, "uint8")):
+        with rasterio.open(inputs / name, "w", driver="GTiff", dtype=dtype, count=1, height=shape[0], width=shape[1],
+                           transform=native_tr, crs="EPSG:4326") as dst:
+            dst.write(arr.astype(dtype), 1)
+    sub_tr, width, height = calculate_default_transform("EPSG:4326", "EPSG:32631", shape[1], shape[0],
+                                                        3.0, 51.0 - 0.06, 3.09, 51.0, resolution=20.0)
+    sub_mask = native_mask_on_grid(inputs / "mask.tif", sub_tr, "EPSG:32631", (height, width))
+    settings = {"method": "monotone", "bank_search_px": 200, "smooth_window_m": 500.0, "mouth_efold_m": 2000.0}
+    stations = (np.array([[2.9, 50.9], [3.2, 51.1]]), np.full(2, 0.3))
+    ground = rcm.production_water_surface(inputs, sub_tr, "EPSG:32631", sub_mask, stations, 2, 3.0, settings)
+    ocean, river = sub_mask == rcm.OCEAN_CODE, sub_mask == 3
+    np.testing.assert_allclose(ground[ocean], 0.3, atol=1e-5)
+    assert np.isfinite(ground[river]).all() and (ground[river] >= 0.3 - 1e-5).all()
+    rows, cols = np.nonzero(river)
+    assert ground[river][cols > np.percentile(cols, 90)].min() > ground[river][cols < np.percentile(cols, 10)].max()
+
+
 def _depths(out_dir: Path) -> dict[str, np.ndarray]:
     out = {}
     for name, parameter in RUNS:
@@ -42,39 +71,9 @@ def _depths(out_dir: Path) -> dict[str, np.ndarray]:
     return out
 
 
-def test_last_round_change_is_recorded_only_for_solves_stopped_at_the_cap(tmp_path) -> None:
-    for cap, stopped in ((2, True), (80, False)):
-        tile = _tile(tmp_path / str(cap))
-        rng = np.random.default_rng(0)
-        # a serpentine channel: each bend needs a further round
-        tile["dem"][:] = 6.0
-        for c in range(2, 29, 4):
-            tile["dem"][1:19, c] = 0.5
-            tile["dem"][1 if c % 8 == 2 else 18, c:c + 5] = 0.5
-        tile["dem"][18, :3] = 0.5
-        tile["base_friction"] = tile["base_friction"] * rng.uniform(0.5, 1.5, tile["dem"].shape).astype(np.float32)
-        tile["flooding"] = {**tile["flooding"], "eikonal_solver": "sweeps",
-                            "max_rounds": {"landcover": cap, "uniform": cap}}
-        rcm._set_tile(tile)
-        (_, record, _), = rcm._solve("eikonal_landcover", 0.35, ["eikonal_landcover"])
-        solver = record["solver"]
-        assert all(solver["inner_converged_per_outer"]) is not stopped
-        assert len(solver["last_round_per_outer"]) == solver["outer_iterations_used"]
-        for change, converged in zip(solver["last_round_per_outer"], solver["inner_converged_per_outer"]):
-            assert (change is None) == converged
-            if change:
-                assert 0 <= change["n_land_cells"] <= change["n_cells"]
-                assert change["depth_change_sum_m"] >= 0.03 * change["n_cells"]
-        if stopped:
-            assert max(c["n_cells"] for c in solver["last_round_per_outer"] if c) > 0
-
-
-@pytest.mark.parametrize("solver", ["one_pass", "sweeps"])
-def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path, solver) -> None:
+def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path) -> None:
     seq, par = tmp_path / "seq", tmp_path / "par"
     tile_seq, tile_par = _tile(seq), _tile(par)
-    for tile in (tile_seq, tile_par):
-        tile["flooding"] = {**tile["flooding"], "eikonal_solver": solver}
     rcm._set_tile(tile_seq)
     seq_records = {key: rec for run in RUNS for key, rec, _ in rcm._solve(*run, [run[0]])}
     with process_pool(2, initializer=rcm._set_tile, initargs=(tile_par,)) as pool:
@@ -87,7 +86,4 @@ def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path, solver) -> No
     assert any((d > 0).any() for d in a.values())  # something floods
     eik = seq_records[rcm.run_key("eikonal_landcover", 0.35)]
     assert eik["solver"] == par_records[rcm.run_key("eikonal_landcover", 0.35)]["solver"]
-    if solver == "sweeps":
-        assert len(eik["solver"]["inner_rounds_per_outer"]) == eik["solver"]["outer_iterations_used"]
-    else:
-        assert eik["solver"]["eikonal_solver"] == "one_pass" and eik["solve_s"] >= 0
+    assert eik["solver"]["n_wet_cells"] > 0 and eik["solve_s"] >= 0

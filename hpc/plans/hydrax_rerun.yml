@@ -1,6 +1,5 @@
-# Hydrax rerun under one 144-core budget: storm-tide product -> production inputs -> eikonal solver
-# studies (500 tiles, land cover and uniform) and SFINCS calibration (1,500 tiles, both
-# groups) -> decision: solver caps and flood model -> validation runs and scores
+# Hydrax rerun under one 144-core budget: storm-tide product -> production inputs -> SFINCS
+# calibration (1,500 tiles, both groups) -> decision: flood model -> validation runs and scores
 # (hpc/plans/local_validation.yml) -> decision: production -> production run with postprocessing,
 # exposure and flood totals, which keeps the global-input runs' tile results.
 # Step order is also release priority. Steps marked destructive delete old outputs on <data_root>;
@@ -8,8 +7,6 @@
 # `python hpc/harness.py mark-done --plan hpc/plans/hydrax_rerun.yml <gate>`. Run the harness with
 # the gfm env's python.
 #   python hpc/harness.py run --plan hpc/plans/hydrax_rerun.yml --allow-destructive
-# The eikonal solver studies alone (with the product rebuild they read):
-#   python hpc/harness.py run --plan hpc/plans/hydrax_rerun.yml --allow-destructive --only product,materialize,reset_studies,studies_preprocess,sweep_landcover,sweep_uniform,wet_tiles,obstacle_coupling,study_figures
 name: hydrax_rerun
 max_cores: 144
 partition_cores: {}
@@ -38,45 +35,9 @@ steps:
       "$PY" snakemake_workflow/scripts/materialize_configs.py
 
   # ── production tile inputs (SFINCS reads them; the global run simulates them) ──
-  # After studies_preprocess: both build the shared stations_RP100_SLR_0 cache.
   - id: production_preprocess
-    after: [materialize, studies_preprocess]
-    run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
-
-  # ── eikonal solver studies, 500 tiles, per friction source ──
-  - id: reset_studies
-    destructive: true
-    run: |
-      cd "$R/calibration_500_tiles"
-      rm -rf sweep_budget obstacle_coupling sweep_budget_landcover sweep_budget_uniform \
-             obstacle_coupling_landcover obstacle_coupling_uniform
-      rm -rf "$R/figures/500_tiles"
-      rm -f hpc_jobs/calib_*.sbatch hpc_jobs/submit_calib_*.sh hpc_jobs/logs/calib_*
-
-  - id: studies_preprocess
     after: [materialize]
-    run: gfm_hpc run preprocess --scenario calibration_500_tiles --preprocess-only --submit
-
-  - id: sweep_landcover
-    after: [studies_preprocess, reset_studies]
-    run: gfm_hpc studies sweep --source landcover --submit
-
-  - id: sweep_uniform
-    after: [studies_preprocess, reset_studies]
-    run: gfm_hpc studies sweep --source uniform --submit
-
-  # The sweep's jobs end with the step, so the wet-tile lists are written here, after them.
-  - id: wet_tiles
-    after: [sweep_landcover, sweep_uniform]
-    run: gfm_hpc studies wet-tiles --source landcover uniform
-
-  - id: obstacle_coupling
-    after: [wet_tiles]
-    run: gfm_hpc studies obstacle --source landcover uniform --submit
-
-  - id: study_figures
-    after: [obstacle_coupling]
-    run: gfm_hpc studies figures --source landcover uniform --submit
+    run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
 
   # ── SFINCS calibration, 1,500 tiles: stage 1 -> selection -> sweep (+ post job) ──
   # Also removes both variant_selection.json files, so nothing downstream can read an old selection.
@@ -90,12 +51,11 @@ steps:
     after: [production_preprocess, reset_sfincs]
     run: gfm_hpc sfincs stage1 --n-tiles 1500 $SFINCS_POST --submit
 
-  # ── decision: solver caps and flood model, from the studies and the SFINCS calibration ──
+  # ── decision: flood model, from the SFINCS calibration ──
   - id: choose_parameters
-    after: [study_figures, sfincs_sweep]
+    after: [sfincs_sweep]
     gate: >-
-      set simulation.flooding in config.yml: max_rounds and obstacle_coupling.max_outer_iterations
-      per friction source (figures_root/500_tiles/<source>) and the best flood-model variant
+      set simulation.flooding in config.yml to the best flood-model variant
       (calibration_roughness_SFINCS/variant_selection.json); commit, push and git pull here
       (TODO.md, flood-model comparison steps 2 and 6).
 

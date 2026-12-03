@@ -14,16 +14,16 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 from sklearn.neighbors import BallTree
 
-from eikonal import solve_eikonal_dense
-from eikonal_one_pass import solve_eikonal_one_pass
+from eikonal import solve_eikonal
 from event_volume import VolumeCap
+from lake_river_surface import lake_river_cells
 
 
 LAND_CODE = 0
 
 
 def effective_dem(dem: np.ndarray, mask: np.ndarray, water_surface_m: np.ndarray | float) -> np.ndarray:
-    """Set elevation (m) on non-land cells to the water surface, the local MSL (`local_msl_grid`).
+    """Set elevation (m) on non-land cells to the water surface (`lake_river_surface.water_surface`).
 
     Mask codes: 0=land, 1=ocean, 2=lake, 3=river. Needed because
     rasters.extract_dem only fills source nodata, so water cells can keep a
@@ -34,33 +34,15 @@ def effective_dem(dem: np.ndarray, mask: np.ndarray, water_surface_m: np.ndarray
 EARTH_RADIUS_M = 6_371_000.0
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
 
-# Round-based convergence threshold (m); well below the 0.1 m flood/no-flood
-# depth threshold. Config: simulation.flooding.waterlevel_epsilon_m.
+# Level tolerance (m) of the straight_line model's seed binning; well below the 0.1 m
+# flood/no-flood depth threshold. Config: simulation.flooding.waterlevel_epsilon_m.
 WATERLEVEL_EPSILON_M = 0.03
 
 # Prohibitive even in float32 for any path crossing a blocked cell (m/m).
-OBSTACLE_BLOCK_FRICTION = 9999.0
+BLOCKED_FRICTION = 9999.0
 
 # Floor for zero-friction cells (water classes): 1 mm per 30 m, negligible next to any land rate.
 MIN_FRICTION_M_PER_M = 0.001 / 30.0
-
-
-class SolveTrace:
-    """Observe flood_depth_dense's eikonal solves; every hook is a no-op here.
-
-    `outer` is 0 without obstacle coupling, else the outer iteration (1-based). `depth_of` maps a
-    water level grid to the solve's flood depth (coast-connected, 0 where dry).
-    """
-
-    def solve_started(self, outer: int, depth_of) -> None:
-        pass
-
-    def sweep(self, t: np.ndarray, change: float) -> None:
-        pass
-
-    def outer_done(self, outer: int, waterlevel: np.ndarray, blocked: np.ndarray, pct_newly_blocked: float,
-                   inner: dict) -> None:
-        pass
 
 # Grid step (cells) of the coarse grid the static level is interpolated on before bilinear
 # upsampling; the level (MDT + SLR fingerprint) varies over tens of km.
@@ -73,10 +55,6 @@ STATIC_SEED_CHUNK = 1_000_000
 # kept where connected to the sea (bathtub_connected), a uniform attenuation along straight lines
 # from the seeds (straight_line), and the attenuation along the cheapest path (eikonal).
 FLOOD_MODELS = ("bathtub", "bathtub_connected", "straight_line", "eikonal")
-
-# Solvers of the eikonal model: the cell-centred fast marching in which dry cells stop the water
-# (eikonal_one_pass), or Fast Sweeping with the obstacle-coupling outer loop (eikonal, sweeps).
-EIKONAL_SOLVERS = ("one_pass", "sweeps")
 
 
 def require_lonlat(lonlat: np.ndarray, what: str) -> np.ndarray:
@@ -233,14 +211,18 @@ def static_inundation(
     sources: np.ndarray,
     ocean_code: int = 1,
 ) -> np.ndarray:
-    """Mark land cells below the static level that connect to `sources` through such cells.
+    """Mark land, lake and river cells below the static level connected to `sources` through such cells.
 
-    `dem` is the effective DEM (m); `sources` the coastline or hop>=1 seed cells.
-    These cells are permanently inundated: a static sea level does not attenuate.
-    Rivers and lakes are excluded: their effective DEM is the local MSL, so they would carry
-    the sea level (and the coastal storm tide seeded on it) up the whole river network.
+    `dem` is the effective DEM (m): lakes and rivers stand on their surface, which rises upstream from
+    the local MSL at a sea mouth (`lake_river_surface`), so the static level spreads up a channel only
+    as far as that surface stays below it. `sources` are the coastline or hop>=1 seed cells.
+    These cells are permanently inundated: a static sea level does not attenuate. Lake/river
+    surfaces are compared in float32, the precision of the local MSL they never fall below: at
+    SLR_0 the static level is that MSL, and rounding must not flood a channel.
     """
     below = (dem < static_level) & (mask == LAND_CODE)
+    water = lake_river_cells(mask)
+    below[water] = dem[water] < static_level[water].astype(np.float32)
     return prune_to_coast_connected(below, sources)
 
 
@@ -422,26 +404,20 @@ def flood_depth_dense(
     variable: str = "waterlevel",
     ocean_code: int = 1,
     river_code: int | None = None,
-    sweep_budget: int | None = None,
-    obstacle_coupling: bool = False,
-    max_outer_iterations: int | None = None,
-    max_rounds: int = 40,
-    outer_convergence_pct: float = 0.01,
     waterlevel_epsilon_m: float = WATERLEVEL_EPSILON_M,
     static_level: np.ndarray | None = None,
     volume_cap: VolumeCap | None = None,
     model: str = "eikonal",
-    eikonal_solver: str = "one_pass",
     attenuation_m_per_m: float | None = None,
-    trace: SolveTrace | None = None,
     crs=None,
     water_surface_m: np.ndarray | float = 0.0,
 ) -> tuple[np.ndarray, dict]:
     """Solve flood depth (m) on the full dense tile; 0.0 where not flooded.
 
     `crs` is the grid's (None: EPSG:4326); `boundaries` are stations in EPSG:4326.
-    `water_surface_m` is the ground of ocean, lake and river cells: the local MSL grid
-    (`local_msl_grid`) for real tiles; the 0.0 default (DEM datum zero) suits synthetic inputs.
+    `water_surface_m` is the ground of ocean, lake and river cells: for real tiles the local MSL
+    grid (`local_msl_grid`) with lakes and rivers on their surface (`lake_river_surface.water_surface`);
+    the 0.0 default (DEM datum zero) suits synthetic inputs.
 
     Every cell participates; only the post-solve coast-connectivity filter is applied.
     `dem` (m) must be nodata free. `friction` is the attenuation in m of water level per m
@@ -451,26 +427,19 @@ def flood_depth_dense(
     Forcing: either `boundaries` (wave-0: stations IDW-seeded onto
     `coastline_mask` over the k nearest, weights distance^-idw_power) or seed_rows/seed_cols/seed_values (hop>=1: absolute
     water levels from a neighbour's wet cells, bypassing coastline/IDW).
-    `eikonal_solver` (EIKONAL_SOLVERS): "one_pass" (`eikonal_one_pass.solve_eikonal_one_pass`)
-    stops the water at the first dry cell within the solve; the sweep settings (`sweep_budget`,
-    `obstacle_coupling`, `max_outer_iterations`, `max_rounds`, `outer_convergence_pct`,
-    `waterlevel_epsilon_m`) and `trace` apply to "sweeps" only.
-
-    "sweeps": `sweep_budget` (non-coupling only): fixed sweep count instead of converging.
-    `obstacle_coupling` addresses the Fast Sweeping/cost-distance leak through
-    friction-cheap high terrain (Kasmalkar et al. 2024 "Flow-Tub"): statically
-    block cells above the max boundary water level (not ocean), then repeatedly
-    solve and block cells with waterlevel <= elevation until the newly blocked
-    share < `outer_convergence_pct` percent. Terminates because raising
-    friction only lowers eikonal values, so the blocked set only grows.
+    The eikonal model (`eikonal.solve_eikonal`) stops the water at the first dry cell of every
+    path, so friction-cheap routes through terrain above the attenuated level carry no water
+    (Kasmalkar et al. 2024 "Flow-Tub").
 
     `static_level` (m, tile grid, `static_level_grid`) switches on two-component
-    propagation: cells below it and connected to the coastline/seeds are permanently
-    inundated (`static_inundation`) and become seeds, moving the shoreline inland. Each
+    propagation: land, lake and river cells below it and connected to the coastline/seeds are
+    permanently inundated (`static_inundation`) and become seeds, moving the shoreline inland. Each
     gets max(static level, level of its nearest original seed), so the static part does
     not attenuate, the storm tide stays local to its own coast (a zero-friction new sea
     would carry the highest coastal level everywhere), and only the storm tide on top
-    attenuates inland of the new shore.
+    attenuates inland of the new shore. For the eikonal they are sea, whatever their land use:
+    like the open sea they pass no water between seeds, and those on the new shore cost as their
+    roughest neighbour inland. Their depth is still reported, over the original land use.
 
     `volume_cap` (event_volume.VolumeCap) then keeps, in each coast-connected patch holding more
     water above the real ground (`dem` before `effective_dem`) than it can store at any time of the
@@ -480,11 +449,8 @@ def flood_depth_dense(
     `model` (FLOOD_MODELS) other than "eikonal" replaces the solve by a level field from the same
     seeds (static seeds included): "bathtub" and "bathtub_connected" take `seed_level_idw`
     (k, idw_power), the latter kept where connected to the coastline; "straight_line" takes
-    `straight_line_level` at `attenuation_m_per_m`, connected.
-    `friction`, obstacle coupling and the sweep settings are unused there; the volume cap is
-    refused for the unconnected "bathtub".
-
-    `trace` (SolveTrace) observes every eikonal solve: its sweeps and outer iterations.
+    `straight_line_level` at `attenuation_m_per_m` (seed levels binned to `waterlevel_epsilon_m`),
+    connected. `friction` is unused there; the volume cap is refused for the unconnected "bathtub".
     """
     if model not in FLOOD_MODELS:
         raise ValueError(f"flood_depth_dense: model {model!r} not in {FLOOD_MODELS}")
@@ -499,16 +465,9 @@ def flood_depth_dense(
         raise ValueError("flood_depth_dense: pass either boundaries or seed_rows/seed_cols/seed_values")
     if using_seeds and (seed_rows is None or seed_cols is None or seed_values is None):
         raise ValueError("flood_depth_dense: seed_rows/seed_cols/seed_values must all be given together")
-    # No defaults for the config's idw_power / max_outer_iterations: required where used.
+    # No default for the config's idw_power: required where used.
     if idw_power is None and (boundaries is not None or model in ("bathtub", "bathtub_connected")):
         raise ValueError("flood_depth_dense: station IDW and the bathtub models need idw_power")
-    if eikonal_solver not in EIKONAL_SOLVERS:
-        raise ValueError(f"flood_depth_dense: eikonal_solver {eikonal_solver!r} not in {EIKONAL_SOLVERS}")
-    sweeps = eikonal_solver == "sweeps"
-    if not sweeps and model == "eikonal" and (sweep_budget is not None or trace is not None):
-        raise ValueError("flood_depth_dense: sweep_budget and trace need eikonal_solver 'sweeps'")
-    if max_outer_iterations is None and obstacle_coupling and model == "eikonal" and sweeps:
-        raise ValueError("flood_depth_dense: obstacle_coupling needs max_outer_iterations")
 
     mask = mask.astype(np.int8)
     ground = dem
@@ -525,7 +484,7 @@ def flood_depth_dense(
         coastline = coastline_mask(mask, ocean_code=ocean_code, river_code=river_code)
         coastline_rows, coastline_cols = np.nonzero(coastline)
         if not coastline.any():
-            return np.zeros_like(dem), {"obstacle_coupling": obstacle_coupling}
+            return np.zeros_like(dem), {"n_wet_cells": 0}
 
         stations_lonlat = np.column_stack(
             [boundaries.geometry.x.to_numpy(), boundaries.geometry.y.to_numpy()]
@@ -537,14 +496,11 @@ def flood_depth_dense(
         )
 
     static_wet = None
-    max_level = float(np.max(station_values))
     if static_level is not None:
         static_wet = static_inundation(dem, mask, static_level, coastline, ocean_code)
         if static_wet.any():
-            n_seeds = len(initial)
             coastline_rows, coastline_cols, initial = _with_static_seeds(static_wet, static_level, coastline_rows,
                                                                          coastline_cols, initial)
-            max_level = max(max_level, float(initial[n_seeds:].max()))
 
     def capped(depth: np.ndarray, diagnostics: dict) -> np.ndarray:
         depth, cap_diagnostics = apply_volume_cap(depth, ground, mask, coastline_rows, coastline_cols, initial,
@@ -572,103 +528,33 @@ def flood_depth_dense(
             depth = capped(depth, diagnostics)
         return depth, diagnostics
 
-    on_sweep = trace.sweep if trace is not None else None
     # Seeded components too: a frame of no-data turned land (calibration subgrid) cuts the sea off the edge.
-    open_sea = open_sea_mask(mask, ocean_code, seeds=coastline)
-    open_sea_coast = open_sea & coastline
+    sea = open_sea_mask(mask, ocean_code, seeds=coastline)
+    sea_coast = sea & coastline
+    if static_wet is not None and static_wet.any():
+        friction[static_wet] = MIN_FRICTION_M_PER_M  # their land use is water; `friction` is this function's copy
+        sea |= static_wet
+        sea_coast = sea & (coastline | static_wet) & ndimage.binary_dilation(~sea, structure=_STRUCTURE_8)
 
     def keep_seeds_local(friction: np.ndarray) -> np.ndarray:
-        # At the water class's low friction a basin's highest seed would cross the open sea, or
+        # At the water class's low friction a basin's highest seed would cross the sea, or
         # run along the chain of coastline cells, and raise the lower seeds (they are not frozen)
-        # and the land behind them. So the open sea beyond the coastline is blocked, and a
+        # and the land behind them. So the sea beyond the coastline is blocked, and a
         # coastline cell costs as its roughest land/river neighbour.
-        land_max = ndimage.maximum_filter(np.where(open_sea, friction.dtype.type(0), friction), size=3)
-        out = np.where(open_sea, friction.dtype.type(OBSTACLE_BLOCK_FRICTION), friction)
-        out[open_sea_coast] = np.maximum(friction, land_max)[open_sea_coast]
+        land_max = ndimage.maximum_filter(np.where(sea, friction.dtype.type(0), friction), size=3)
+        out = np.where(sea, friction.dtype.type(BLOCKED_FRICTION), friction)
+        out[sea_coast] = np.maximum(friction, land_max)[sea_coast]
         return out
 
-    def solve(friction: np.ndarray) -> tuple[np.ndarray, dict]:
-        friction = keep_seeds_local(friction)
-        if not sweeps:
-            level, n_wet = solve_eikonal_one_pass(friction, dem, coastline_rows, coastline_cols, initial,
-                                                  cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m)
-            return level, {"eikonal_solver": "one_pass", "n_wet_cells": n_wet}
-        if not obstacle_coupling:
-            if trace is not None:
-                trace.solve_started(0, depth_from)
-            t = solve_eikonal_dense(
-                friction, coastline_rows, coastline_cols, -initial, waterlevel_epsilon_m,
-                cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m,
-                max_rounds=max_rounds, sweep_budget=sweep_budget, on_sweep=on_sweep,
-            )
-            return -t[1:, 1:], {"obstacle_coupling": False}
-        dtype = friction.dtype
-        n_cells = dem.size
-        static_blocked = dem > max_level
-
-        friction_b = np.where(static_blocked, dtype.type(OBSTACLE_BLOCK_FRICTION), friction)
-        prev_blocked = None
-        t = None
-        inner_diag: dict = {}
-        n_outer = 0
-        outer_converged = False
-        rounds_per_outer, converged_per_outer, newly_blocked_per_outer = [], [], []
-        for outer in range(max_outer_iterations):
-            n_outer = outer + 1
-            if trace is not None:
-                trace.solve_started(n_outer, depth_from)
-            t, inner_diag = solve_eikonal_dense(
-                friction_b, coastline_rows, coastline_cols, -initial, waterlevel_epsilon_m,
-                cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m,
-                max_rounds=max_rounds, return_diagnostics=True, on_sweep=on_sweep,
-            )
-            waterlevel_b = -t[1:, 1:]
-            blocked = (waterlevel_b <= dem) | static_blocked
-            if prev_blocked is not None:
-                # Union keeps the blocked set monotonic; otherwise rerouted flow
-                # can unblock a cell and prevent convergence.
-                blocked = blocked | prev_blocked
-            blocked[coastline_rows, coastline_cols] = False
-
-            n_newly = int(blocked.sum()) if prev_blocked is None else int((blocked & ~prev_blocked).sum())
-            pct_newly = 100.0 * n_newly / n_cells
-            rounds_per_outer.append(inner_diag["n_rounds_used"])
-            converged_per_outer.append(bool(inner_diag["converged"]))
-            newly_blocked_per_outer.append(n_newly)
-            if trace is not None:
-                trace.outer_done(n_outer, waterlevel_b, blocked, pct_newly, inner_diag)
-            if prev_blocked is not None and pct_newly < outer_convergence_pct:
-                outer_converged = True
-                break
-            friction_b = np.where(blocked, dtype.type(OBSTACLE_BLOCK_FRICTION), friction)
-            prev_blocked = blocked
-        return -t[1:, 1:], {
-            "obstacle_coupling": True,
-            "outer_iterations_used": n_outer,
-            "outer_converged": outer_converged,
-            "inner_rounds_used": inner_diag.get("n_rounds_used"),
-            "inner_converged": inner_diag.get("converged"),
-            "final_max_change": inner_diag.get("max_change"),
-            # Per outer iteration: the inner solve's rounds (= max_rounds when not converged), and
-            # the cells it newly blocked (the first entry counts the static pre-filter too).
-            "inner_rounds_per_outer": rounds_per_outer,
-            "inner_converged_per_outer": converged_per_outer,
-            "newly_blocked_per_outer": newly_blocked_per_outer,
-            "last_blocking_outer": max((k for k, n in enumerate(newly_blocked_per_outer, 1) if n), default=0),
-        }
-
-    def depth_from(waterlevel: np.ndarray) -> np.ndarray:
-        flood = prune_to_coast_connected((waterlevel > dem) & (mask != ocean_code), coastline)
-        depth = np.zeros_like(dem)
-        depth[flood] = waterlevel[flood] - dem[flood]
-        return depth
-
-    waterlevel, diagnostics = solve(friction)
-
+    waterlevel, n_wet = solve_eikonal(keep_seeds_local(friction), dem, coastline_rows, coastline_cols, initial,
+                                      cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m)
+    diagnostics = {"n_wet_cells": n_wet}
     if static_wet is not None:
         diagnostics["n_static_wet_cells"] = int(static_wet.sum())
 
-    depth = depth_from(waterlevel)
+    flood = prune_to_coast_connected((waterlevel > dem) & (mask != ocean_code), coastline)
+    depth = np.zeros_like(dem)
+    depth[flood] = waterlevel[flood] - dem[flood]
     if volume_cap is not None:
         depth = capped(depth, diagnostics)
     return depth, diagnostics

@@ -30,7 +30,8 @@ check_vertical_datum(snakemake.input.dem, snakemake.config.get("vertical_datum")
 result = run_tile_scenario(
     tile_id, return_period, waterlevel_name,
     dem_path=snakemake.input.dem, mask_path=snakemake.input.mask,
-    friction_path=snakemake.input.friction, boundaries_path=snakemake.input.boundaries,
+    friction_path=snakemake.input.friction, lake_river_surface_path=snakemake.input.lake_river_surface,
+    boundaries_path=snakemake.input.boundaries,
     output_path=snakemake.output.waterdepth,
     model_outputs=model_outputs,
     preprocessing_inputs_dir=snakemake.params.preprocessing_inputs_dir,
@@ -46,7 +47,7 @@ if result["outcome"] == "solved":
     log_run_timing(
         os.path.join(model_outputs, "run_timings"), tile_id, return_period, waterlevel_name,
         elapsed_s=result["solve_elapsed_s"],
-        obstacle_coupling_diagnostics=result["diagnostics"],
+        diagnostics=result["diagnostics"],
     )
 
 # Per-tile milestone only, to keep the O(n_tiles) grid scan infrequent.

@@ -170,10 +170,10 @@ def _sweep_results(cfg: Path, base: Path) -> Path:
             (out / f).write_text("x")
         (out / "model_runs.json").write_text(json.dumps({
             "bathtub": {"variant": "bathtub"}, "eikonal_landcover_fsf0.25": {"variant": "eikonal_landcover"}}))
-    (base / "variant_runs_per_tile.csv").write_text("sweeps")
+    (base / "variant_runs_per_tile.csv").write_text("previous")
     figures = sfincs.read_figures_root(cfg) / "sfincs_runs" / base.name
     figures.mkdir(parents=True)
-    (figures / "solver_convergence.png").write_text("x")
+    (figures / "runtime_vs_csi.png").write_text("x")
     return figures
 
 
@@ -182,27 +182,27 @@ def test_rerun_eikonal_archives_the_results_then_resets_only_the_eikonal_runs(tm
 
     cfg, base = _rerun_site(tmp_path)
     figures = _sweep_results(cfg, base)
-    sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="sweeps", no_post=True))
-    kept = base.parent / f"{base.name}_sweeps"
-    assert (kept / "variant_runs_per_tile.csv").read_text() == "sweeps"
+    sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="previous", no_post=True))
+    kept = base.parent / f"{base.name}_previous"
+    assert (kept / "variant_runs_per_tile.csv").read_text() == "previous"
     assert (kept / "tile_ids.txt").exists() and (base / "variant_runs_per_tile.csv").exists()
     assert not figures.exists()
-    assert (figures.parent / f"{base.name}_sweeps" / "solver_convergence.png").exists()
+    assert (figures.parent / f"{base.name}_previous" / "runtime_vs_csi.png").exists()
     out = base / "1" / "outputs"
     assert (out / "bathtub_waterdepth_RP100_SLR_0.tif").exists()
     assert not (out / "eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif").exists()
     assert not (out / "calibration_result.json").exists() and not (out / "calibration_depth_accuracy.npz").exists()
     assert json.loads((out / "model_runs.json").read_text()) == {"bathtub": {"variant": "bathtub"}}
     with pytest.raises(SystemExit, match="archive target"):
-        sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="sweeps", no_post=True))
+        sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="previous", no_post=True))
 
 
 def test_rerun_eikonal_dry_run_touches_nothing(tmp_path, submitted, capsys) -> None:
     cfg, base = _rerun_site(tmp_path)
     figures = _sweep_results(cfg, base)
-    sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="sweeps", dry_run=True))
+    sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="previous", dry_run=True))
     assert "would reset 3 tile(s), 3 model raster(s)" in capsys.readouterr().out
-    assert figures.exists() and not (base.parent / f"{base.name}_sweeps").exists()
+    assert figures.exists() and not (base.parent / f"{base.name}_previous").exists()
     assert (base / "1" / "outputs" / "eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif").exists()
 
 
@@ -256,7 +256,7 @@ def test_rerun_records_the_sweep_grid_and_sweep_changes_only_it(tmp_path, submit
 def test_rerun_takes_the_current_solver_settings(tmp_path, submitted) -> None:
     cfg, base = _rerun_site(tmp_path)
     stale = yaml.safe_load((base / "resolved_config.yml").read_text())
-    stale["simulation"]["flooding"]["obstacle_coupling"]["max_outer_iterations"] = 1
+    stale["simulation"]["flooding"]["waterlevel_epsilon_m"] = 1.0
     (base / "resolved_config.yml").write_text(yaml.safe_dump(stale))
     sfincs.run("rerun", _rerun_args(cfg, base, part="models", no_post=True))
     resolved = yaml.safe_load((base / "resolved_config.yml").read_text())
@@ -368,9 +368,7 @@ def test_hydrax_plan_keeps_its_step_ids() -> None:
     # A running controller's steps.json is keyed by these ids.
     plan = harness.load_plan(fx.REPO / "hpc" / "plans" / "hydrax_rerun.yml")
     assert [s["id"] for s in plan["steps"]] == [
-        "product", "materialize", "production_preprocess", "reset_studies", "studies_preprocess", "sweep_landcover",
-        "sweep_uniform", "wet_tiles", "obstacle_coupling", "study_figures", "reset_sfincs", "sfincs_sweep",
-        "choose_parameters", "rematerialize", "approve_production", "production_run"]
+        "product", "materialize", "production_preprocess", "reset_sfincs", "sfincs_sweep", "choose_parameters", "rematerialize", "approve_production", "production_run"]
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
 
 

@@ -39,7 +39,7 @@ python snakemake_workflow/scripts/materialize_configs.py bangkok_chao_phraya
 export GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialized.yml
 ```
 
-Without arguments it rebuilds every known scenario (`bangkok_chao_phraya`, `calibration_500_tiles`, `deltas_ssp126`, `deltas_ssp245`).
+Without arguments it rebuilds every known scenario (`bangkok_chao_phraya`, `deltas_ssp126`, `deltas_ssp245`).
 `*_materialized.yml` are generated: rerun the script after editing `config.yml`, `config_local.yml` or the override, never hand-edit them.
 Only Snakemake reads `GFM_CONFIG_PATH`; without it, Snakemake uses `config.yml` + `config_local.yml`, and the Python scripts take the config as `--config <config.yml>`.
 A scenario writes its outputs where its override sets `simulation.model_outputs`, `postprocessing.merged_outputs` and `visualization.output_dir`.

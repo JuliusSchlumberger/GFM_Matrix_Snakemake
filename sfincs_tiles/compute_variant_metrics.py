@@ -4,9 +4,11 @@ Scores the runs of the calibration's sweep grid (calibration_paths.sweep_grid of
 Writes {base}/variant_runs_{per_tile,pooled}.csv, {base}/variant_selection.json (per variant the run
 with the best pooled area CSI over all tiles, --select-by, and the best variant: in-sample fits),
 {base}/variant_blocked_cv{,_folds}.csv (the same selection repeated without each spatial fold of
-tiles, scored on the fold held out) and {base}/variant_runs_depth_accuracy.csv (each run's depth
+tiles, scored on the fold held out), {base}/variant_runs_depth_accuracy.csv (each run's depth
 agreement: within 10-50 cm, bias, MAE per SFINCS depth class, area and population; it does not
-enter the selection).
+enter the selection) and {base}/variant_pooled_{global_value,best_per_tile}.csv (each variant
+without volume cap pooled at its selected run and at its best run per tile, with the cap's effect
+on CSI and the depth MAE / RMSE averaged over the SFINCS depth classes: calibration_results.choice_tables).
 
 Usage:
     python compute_variant_metrics.py --base-dir-name calibration_roughness_SFINCS [--select-by CSI]
@@ -22,9 +24,11 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import PER_TILE_NAME, SELECTION_NAME, sweep_grid  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    PER_TILE_NAME, POOLED_BEST_NAME, POOLED_GLOBAL_NAME, SELECTION_NAME, sweep_grid,
+)
 from calibration_results import (  # noqa: E402
-    SELECT_BY, blocked_cv, cv_folds, depth_accuracy_table, load_results, run_tables, select_runs,
+    SELECT_BY, blocked_cv, choice_tables, cv_folds, depth_accuracy_table, load_results, run_tables, select_runs,
 )
 from gfm_config import load_config, read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
@@ -84,6 +88,14 @@ def main() -> None:
     if "best_variant" in selection:
         print(f"best variant: {selection['best_variant']}")
 
+    global_table, best_table = choice_tables(base_dir, per_tile, selection)
+    retry_transient_io(global_table.to_csv, base_dir / POOLED_GLOBAL_NAME, index=False)
+    retry_transient_io(best_table.to_csv, base_dir / POOLED_BEST_NAME, index=False)
+    print("\nPooled over all tiles, selected run -> best run per tile:")
+    for g, b in zip(global_table.itertuples(), best_table.itertuples()):
+        print(f"  {g.variant}: CSI {g.CSI:.4f} -> {b.CSI:.4f}, volume-cap effect {g.volume_cap_effect_CSI:+.4f} -> "
+              f"{b.volume_cap_effect_CSI:+.4f}, MAE {g.MAE_m:.3f} -> {b.MAE_m:.3f} m")
+
     meta_path = base_dir / METADATA_NAME
     if meta_path.exists():
         folds, summary = blocked_cv(per_tile, cv_folds(pd.read_csv(meta_path)), args.select_by)
@@ -95,8 +107,8 @@ def main() -> None:
                   f"{r.share_folds_same_run:.0%} of {r.n_folds} folds pick the all-tile run")
     else:
         print(f"no {meta_path}: no blocked cross-validation")
-    print(f"\nWrote variant_runs_per_tile.csv, variant_runs_pooled.csv, {SELECTION_NAME} and the "
-          f"cross-validation tables in {base_dir}")
+    print(f"\nWrote variant_runs_per_tile.csv, variant_runs_pooled.csv, {SELECTION_NAME}, {POOLED_GLOBAL_NAME}, "
+          f"{POOLED_BEST_NAME} and the cross-validation tables in {base_dir}")
 
 
 if __name__ == "__main__":

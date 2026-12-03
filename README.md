@@ -3,12 +3,12 @@
 GFM maps coastal flood hazard and exposure worldwide. It extends the Aqueduct coastal-flooding
 method (Deltares) to a global tile grid: for each coastal DeltaDTM tile it prepares elevation,
 land/water mask, friction and storm-tide boundary inputs, solves a friction-weighted eikonal
-equation (fast-sweeping method) for flood depth per return period and sea-level-rise level,
-merges the tiles into 5-degree chunks, and derives population exposure, adaptation pathways and
-validation scores against national flood maps. A separate sub-pipeline calibrates the eikonal
+equation (fast marching, water stopping at dry ground) for flood depth per return period and
+sea-level-rise level, merges the tiles into 5-degree chunks, and derives population exposure,
+adaptation pathways and validation scores against national flood maps. A separate sub-pipeline calibrates the eikonal
 friction against the hydrodynamic model SFINCS.
 
-![Fast-sweeping eikonal solver: flood depth after successive sweep rounds](docs/eikonal_example_rounds.png)
+![Fast-marching eikonal solver: water spreads highest level first and stops at the first dry cell](docs/eikonal_example_fast_marching.png)
 
 ## What it produces
 
@@ -76,7 +76,6 @@ The full global grid runs on a SLURM cluster: [docs/hpc.md](docs/hpc.md).
 | `analysis/` | exposure, adaptation pathways, figures, delta case study |
 | `validation/` | comparison with national flood maps and the SF Bay benchmark |
 | `sfincs_tiles/` | SFINCS calibration of the eikonal friction (cluster) |
-| `calibration_studies/` | solver sensitivity studies (sweep budget, obstacle coupling) |
 | `hpc/` | cluster front door `gfm_hpc.py`, core-budget harness and its plans ([docs/hpc.md](docs/hpc.md)) |
 | `tests/` | pytest suites |
 | `docs/` | methods, data, install, running and HPC guides |
@@ -108,7 +107,6 @@ software environment change, not when a script is edited.
 - [docs/hpc.md](docs/hpc.md): running on a SLURM cluster
 - Methods: [tile processing and water levels](docs/methods_01_tile_processing_and_waterlevels.md),
   [flood depth](docs/methods_02_flood_depth.md),
-  [calibration sensitivity](docs/methods_03_calibration_sensitivity.md),
   [SFINCS validation](docs/methods_04a_SFINCSvalidation.md),
   [national map validation](docs/methods_04b_MapsValidation.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md), [CITATION.cff](CITATION.cff), [LICENSE](LICENSE)

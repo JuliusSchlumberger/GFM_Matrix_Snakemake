@@ -51,8 +51,7 @@ def test_decode_friction_int16_preserves_float32_no_silent_promotion() -> None:
 
     assert decoded.dtype == np.float32, (
         f"decode_friction_int16 returned {decoded.dtype}, expected float32 - float64 here "
-        f"doubles peak memory of every flood solve (solve_eikonal_dense inherits "
-        f"this dtype for its dominant array allocation, `t`)."
+        f"doubles the memory of the friction grid, one of the largest arrays of every flood solve."
     )
     expected = friction_int16.astype(np.float64) / 1_000_000.0
     assert np.allclose(decoded, expected, atol=1e-9), decoded

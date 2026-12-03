@@ -45,7 +45,6 @@ def site(state_root: str, tiers: bool = False) -> dict:
             "sfincs_stage1": dict(four), "sfincs_bridge": dict(four), "sfincs_tile": dict(four),
             "sfincs_post": {**four, "time": "0-12:00:00"},
             "validation": {**four, "time": "2-00:00:00"},
-            "study_figures": {**four, "time": "0-04:00:00"},
             "simulate_packed": {**four, "time": "0-08:00:00"},
         },
     }
@@ -104,15 +103,6 @@ def add_sfincs_stage2(base: Path, base_dir_name: str = "calibration_roughness_SF
     (b / "5" / "outputs").mkdir(parents=True, exist_ok=True)
     (b / "5" / "outputs" / "calibration_run.done").write_text("x")
     return b
-
-
-def add_study_inputs(base: Path, study: str = "calibration_500_tiles") -> None:
-    s = base / "root" / study
-    s.mkdir(parents=True, exist_ok=True)
-    (s / "candidate_tiles.txt").write_text("1\n2\n3\n4\n5\n")
-    for src in ("landcover", "uniform"):
-        (s / f"sweep_budget_{src}").mkdir(parents=True, exist_ok=True)
-        (s / f"sweep_budget_{src}" / "wet_tiles_selected.txt").write_text("2\n3\n5\n")
 
 
 def jobs(submit_local: Path) -> dict[str, dict]:

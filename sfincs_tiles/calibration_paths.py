@@ -26,11 +26,9 @@ SWEEP_CONFIG_KEY = "calibration_sweep"  # resolved_config.yml: the part of the g
 RUNS_NAME = "model_runs.json"  # per tile: run key -> variant, parameter, solver diagnostics
 SELECTION_NAME = "variant_selection.json"  # per base dir: the calibrated run of each variant
 PER_TILE_NAME = "variant_runs_per_tile.csv"  # per base dir: every run's scores on every tile
-# per re-solve dir (compute_round_cap_effect.py)
-ROUND_CAP_EFFECT_NAME = "round_cap_effect.csv"
-POOLED_ROUND_CAP_EFFECT_NAME = "pooled_round_cap_effect.csv"
-ROUND_CAP_AT_CAP_NAME = "round_cap_at_cap.csv"  # solver table of the solves repeated at the calibration's cap
-AT_CAP_DIR_NAME = "outputs_at_cap"  # per tile: the runs repeated at the calibration's cap
+# per base dir: each variant pooled at its selected run, and at its best run per tile
+POOLED_GLOBAL_NAME = "variant_pooled_global_value.csv"
+POOLED_BEST_NAME = "variant_pooled_best_per_tile.csv"
 # per tile, beside calibration_result.json: "<run key>__<area|pop>" -> flood_agreement.depth_diff_hists
 # Peak bytes per subgrid cell of one eikonal solve + volume cap in a worker (inputs included), and
 # of the parent's inputs: one-pass solves measured 71-80 and ~15 B/cell (tiles of 20 and 66 Mcells);

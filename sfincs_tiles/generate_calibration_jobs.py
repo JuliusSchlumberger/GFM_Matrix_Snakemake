@@ -25,7 +25,7 @@ Usage (normally through hpc/gfm_hpc.py sfincs ...):
     python generate_calibration_jobs.py stage2 --submit   # what the bridge job runs
     python generate_calibration_jobs.py rerun --part models [--reset-runs] [--dry-run] [--submit]
     python generate_calibration_jobs.py sweep --uniform-rates-m-per-km 0.05 0.1 --friction-scale-factors 0.2 0.3
-    python generate_calibration_jobs.py rerun --part eikonal --archive sweeps --n-jobs 4 --max-lanes 4 --submit
+    python generate_calibration_jobs.py rerun --part eikonal --archive previous --n-jobs 4 --max-lanes 4 --submit
 
 Job resources: the sfincs_* profiles of config_hpc.yml (--profile-set to override).
 """
@@ -428,8 +428,9 @@ def cmd_rerun(args) -> str | None:
     base = root / args.base_dir_name
     if not (base / "tile_ids.txt").exists():
         raise SystemExit(f"no {base / 'tile_ids.txt'}")
-    if args.part == "eikonal" and not (_HERE.parent / "src" / "eikonal_one_pass.py").exists():
-        raise SystemExit("src/eikonal_one_pass.py missing - sync the code first")
+    eikonal_py = _HERE.parent / "src" / "eikonal.py"
+    if args.part == "eikonal" and "def solve_eikonal(" not in eikonal_py.read_text(encoding="utf-8"):
+        raise SystemExit(f"{eikonal_py} has no solve_eikonal - sync the code first")
     if args.part in ("models", "eikonal"):
         if "def calibration_runs" not in (_HERE / "run_calibration_models.py").read_text(encoding="utf-8"):
             raise SystemExit(f"{_HERE / 'run_calibration_models.py'} has no calibration_runs - sync the code first")

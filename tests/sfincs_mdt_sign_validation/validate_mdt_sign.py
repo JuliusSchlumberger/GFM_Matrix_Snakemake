@@ -62,6 +62,8 @@ def test_elevation_mdt_is_added_not_subtracted() -> None:
 
         combined, info = build_combined_elevation(
             dem_path, mask_path, gebco_path, msl_stations, knn=2, idw_power=3.0,
+            surface_settings={"method": "filled", "bank_search_px": 200, "smooth_window_m": 500.0,
+                              "mouth_efold_m": 2000.0},
             min_bathymetry_m=-50.0,
         )
 

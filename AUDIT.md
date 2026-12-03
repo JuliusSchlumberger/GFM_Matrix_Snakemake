@@ -11,7 +11,7 @@ The original audit (map, classification, phased plan) is in git history:
 
 GFM (Global Flood Model): tile-based global coastal flood hazard pipeline. Per
 DeltaDTM tile it prepares DEM/mask/friction/water-level boundaries, runs a Python
-fast-sweeping eikonal solver per (tile, return period, SLR scenario), merges tiles
+fast-marching eikonal solver per (tile, return period, SLR scenario), merges tiles
 into 5 deg chunks, then runs exposure/adaptation analysis and validation against
 national hazard maps. `sfincs_tiles/` calibrates the eikonal friction against SFINCS
 on the HPC cluster.
@@ -26,7 +26,6 @@ Size: ~31,600 lines of Python/Snakemake/shell in 189 tracked files.
 | `analysis/` (28) | Exposure, adaptation pathways, figures, delta case | `run_analysis.py`, `run_delta_floodmaps.py` (top level) |
 | `validation/` (13) | Eikonal vs national maps (GBR, CAN) and SF Bay | `run_validation.py`, standalone `validate_sf_bay.py` + `plot_sf_bay.py`, `rescore_england_fz3.py`, `validate_england_fz2_band.py` |
 | `sfincs_tiles/` (36) | SFINCS calibration, HPC cluster only | `generate_calibration_jobs.py` (via `hpc/gfm_hpc.py sfincs`), `run_final_tile.sh` |
-| `calibration_studies/` (10) | Solver sensitivity (sweep budget, obstacle coupling) | `generate_calibration_batch_jobs.py` |
 | `hpc/` (2) | Cluster front door, core-budget harness, plans | `gfm_hpc.py`, `harness.py` |
 | `tests/` (26) | pytest suites (`validate_*.py`, `test_*.py`) | `pytest` |
 | `docs/` | `methods_01..04b` method write-ups, `figure_scripts/` | - |
@@ -35,7 +34,7 @@ Scenario configs in `snakemake_workflow/config/`: `config.yml` (single source of
 truth), `config_local.yml` (gitignored, machine paths), `config_hpc.yml` (gitignored, HPC site values;
 from `config_hpc.example.yml`),
 `<scenario>.yml` -> generated `<scenario>_materialized.yml`
-(bangkok_chao_phraya, calibration_500_tiles, deltas_ssp126, deltas_ssp245;
+(bangkok_chao_phraya, deltas_ssp126, deltas_ssp245;
 the former deltas_design scenario was removed on 2026-10-21, deltas are flood-hazard only).
 `profiles/default/config.yaml` sets Snakemake rerun triggers (see section 4).
 
@@ -56,7 +55,7 @@ All on branch `cleanup` (~50 commits ahead of `main`, not merged).
   the earlier SFINCS studies (validation_sfincs*, sfincs_calibration*) removed from
   code, comments and docs.
 - `friction_scale_factor` 7.5 documented as production (30 x 0.25); calibration
-  scripts share `flood_model.OBSTACLE_BLOCK_FRICTION`; `build_overview_table.py`
+  scripts share `flood_model.BLOCKED_FRICTION`; `build_overview_table.py`
   reads the published values from `compare_against_published.py`.
 - Data catalogs: one `meta` schema per entry (description, source_author,
   source_url, source_version, source_license, paper_ref/paper_doi), sources and
@@ -115,7 +114,7 @@ Methods that worked for proving a refactor changes nothing:
 
 Decisions for the user, not sweep work: merge `cleanup`; cluster checks after pulling
 (`python hpc/gfm_hpc.py sfincs rerun --part models --dry-run`); re-run the
-delta / bangkok_chao_phraya / calibration_500_tiles outputs that used
+delta / bangkok_chao_phraya outputs that used
 `friction_scale_factor` 9.0 or 30.0; history rewrite for ~1 GB of `.npy` blobs.
 
 Small code issues already logged (fix only with the user's go-ahead):

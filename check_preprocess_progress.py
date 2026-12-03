@@ -21,6 +21,7 @@ def _count_progress(inputs_root: Path, tile_ids: list[int], n_scenarios_per_tile
         "dem.tif": 0,
         "mask.tif": 0,
         "friction.tif": 0,
+        "lake_river_surface.tif": 0,
     }
     total_boundaries = 0
     for tid in tile_ids:

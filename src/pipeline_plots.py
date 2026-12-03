@@ -1,4 +1,4 @@
-"""Functions for plotting merged flood model rasters with contextual coastlines."""
+"""Plot pipeline rasters: merged results with contextual coastlines, per-tile quick-looks."""
 
 from pathlib import Path
 
@@ -208,4 +208,36 @@ def plot_raster_with_coastlines(
 
     fig.colorbar(image, ax=ax, label=label, shrink=0.7)
     fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _block_max(values: np.ndarray, max_side: int) -> np.ndarray:
+    # NaN-aware block maximum so thin channels stay visible after decimation.
+    f = max(1, int(np.ceil(max(values.shape) / max_side)))
+    h, w = (values.shape[0] // f) * f, (values.shape[1] // f) * f
+    blocks = values[:h, :w].reshape(h // f, f, w // f, f)
+    finite = np.isfinite(blocks).any(axis=(1, 3))
+    out = np.full(finite.shape, np.nan, dtype=np.float32)
+    out[finite] = np.nanmax(np.where(np.isfinite(blocks), blocks, -np.inf), axis=(1, 3))[finite]
+    return out
+
+
+def plot_lake_river_surface_quicklook(
+    surface_m: np.ndarray, msl_m: np.ndarray, land: np.ndarray, output_path: str | Path, title: str,
+    max_side: int = 900,
+) -> None:
+    """Render a lake/river ground and its height above the local MSL (block max), land grey.
+
+    Fixed scales: ground -1..5 m, height above the local MSL 0..3 m.
+    """
+    panels = (("Ground (m)", surface_m, -1.0, 5.0), ("Above local MSL (m)", surface_m - msl_m, 0.0, 3.0))
+    land_small = _block_max(np.where(land, 1.0, np.nan), max_side)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 5.5), constrained_layout=True)
+    for ax, (label, values, vmin, vmax) in zip(axes, panels):
+        ax.imshow(land_small, cmap="Greys", vmin=0, vmax=4, interpolation="nearest")
+        image = ax.imshow(_block_max(values, max_side), cmap="viridis", vmin=vmin, vmax=vmax, interpolation="nearest")
+        fig.colorbar(image, ax=ax, label=label, shrink=0.7, extend="both")
+        ax.set_axis_off()
+    fig.suptitle(title)
+    fig.savefig(output_path, dpi=100)
     plt.close(fig)

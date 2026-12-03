@@ -9,9 +9,9 @@ preparation/prepare_boundary_conditions.py in `paths.processed_inputs_dir`.
 The figure goes to --out (default: {paths.figures_root}/500_tiles/).
 
 Usage:
-    python calibration_studies/compare_slr_fingerprint_scenarios.py
-    python calibration_studies/compare_slr_fingerprint_scenarios.py --scenario-a ssp126 --scenario-b ssp245
-    python calibration_studies/compare_slr_fingerprint_scenarios.py --scenario-a ssp245 --scenario-b ssp585
+    python input_analysis/compare_slr_fingerprint_scenarios.py
+    python input_analysis/compare_slr_fingerprint_scenarios.py --scenario-a ssp126 --scenario-b ssp245
+    python input_analysis/compare_slr_fingerprint_scenarios.py --scenario-a ssp245 --scenario-b ssp585
 """
 
 from __future__ import annotations

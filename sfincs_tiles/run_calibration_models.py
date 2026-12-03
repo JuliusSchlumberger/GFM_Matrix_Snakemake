@@ -4,7 +4,8 @@ Every tile runs the bathtubs, straight_line and eikonal_uniform over the uniform
 eikonal_landcover over the friction scale factors of the calibration's sweep grid
 (calibration_paths.sweep_grid of --config; src/flood_variants.py), each capped too.
 Seeds, coastline and solver settings are
-production's (flood_model, config simulation.flooding), water cells at production's local MSL;
+production's (flood_model, config simulation.flooding), water cells on production's ground (the local
+MSL, lakes and rivers on simulation.flooding.lake_river_surface, resampled nearest onto the subgrid);
 the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
 The solves run in parallel, one per core of the job as far as its memory allows (SOLVE_BYTES_PER_CELL).
@@ -32,14 +33,17 @@ import pandas as pd
 import rasterio
 import yaml
 from pyproj import Transformer
+from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from boundaries import msl_stations, static_level_inputs  # noqa: E402
+from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from event_volume import VolumeCap  # noqa: E402
 from flood_model import (  # noqa: E402
-    SolveTrace, apply_volume_cap, flood_depth_dense, idw_seed_values_at, local_msl_grid,
+    apply_volume_cap, flood_depth_dense, idw_seed_values_at, local_msl_grid,
 )
-from flood_variants import VARIANTS, base_variant, max_rounds, run_key, variant_flooding  # noqa: E402
+from flood_variants import VARIANTS, base_variant, run_key, variant_flooding  # noqa: E402
+from lake_river_surface import lake_river_cells, water_surface  # noqa: E402
 from process_pool import process_pool, workers_for_memory  # noqa: E402
 from rasters import WATERDEPTH_NODATA_INT16, decode_waterlevel_cm, encode_waterdepth_cm, grid_spacing_m  # noqa: E402
 
@@ -108,6 +112,37 @@ def solver_inputs(dem: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.nda
     nodata = mask == NODATA_CODE
     return (np.where(nodata, np.float32(99.0), dem).astype(dem.dtype),
             np.where(nodata, np.int8(LAND_CODE), mask).astype(mask.dtype))
+
+
+def production_water_surface(
+    native_inputs: Path, transform, crs, mask: np.ndarray, msl: tuple[np.ndarray, np.ndarray], k: int,
+    idw_power: float, settings: dict,
+) -> np.ndarray:
+    """Return production's ground of non-land cells on the subgrid (float32 m).
+
+    The local MSL (`msl` stations, `k`, `idw_power`), lakes and rivers on the surface production
+    computes on the native grid (`compute_tile_lake_river_surface` with `settings`), resampled nearest
+    as `native_mask_on_grid` resamples the mask.
+    """
+    native, _, _ = compute_tile_lake_river_surface(native_inputs / "dem.tif", native_inputs / "mask.tif", msl, k=k,
+                                                   idw_power=idw_power, settings=settings)
+    with retry_transient_io(rasterio.open, native_inputs / "dem.tif") as src:
+        native_transform, native_crs = src.transform, src.crs
+    on_grid = np.full(mask.shape, np.nan, dtype=np.float32)
+    reproject(source=native, destination=on_grid, src_transform=native_transform, src_crs=native_crs,
+              src_nodata=np.nan, dst_transform=transform, dst_crs=crs, dst_nodata=np.nan,
+              resampling=Resampling.nearest)
+    # Mask and surface are resampled separately: on a few lake/river edge cells (tile 598: 17 of
+    # 5.6M) GDAL's nearest picks a land pixel for the surface; those take the nearest surface value.
+    for r, c in zip(*np.nonzero(lake_river_cells(mask) & ~np.isfinite(on_grid))):
+        r0, c0 = max(r - 2, 0), max(c - 2, 0)
+        window = on_grid[r0:r + 3, c0:c + 3]
+        rows, cols = np.nonzero(np.isfinite(window))
+        if rows.size:
+            nearest = np.argmin((rows + r0 - r) ** 2 + (cols + c0 - c) ** 2)
+            on_grid[r, c] = window[rows[nearest], cols[nearest]]
+    return water_surface(local_msl_grid(mask.shape, transform, *msl, k=k, idw_power=idw_power, crs=crs), mask,
+                         on_grid)
 
 
 def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: int, river_code: int,
@@ -237,8 +272,9 @@ def main() -> None:
     if seeds is None:
         raise SystemExit(f"tile {args.tile_id}: no coastline cell on the subgrid - nothing to seed")
     seed_rows, seed_cols, seed_values = seeds
-    water_surface_m = local_msl_grid(dem.shape, transform, *msl_stations(static_level_inputs(config)),
-                                     k=int(flooding["knn"]), idw_power=float(flooding["idw_power"]), crs=crs)
+    water_surface_m = production_water_surface(
+        tile_dir / "inputs", transform, crs, mask, msl_stations(static_level_inputs(config)), int(flooding["knn"]),
+        float(flooding["idw_power"]), flooding["lake_river_surface"])
     print(f"tile {args.tile_id}: {len(todo)} run(s), {len(seed_rows)} coastline seed cell(s), levels "
           f"{seed_values.min():.2f}-{seed_values.max():.2f} m", flush=True)
 
@@ -270,40 +306,6 @@ def main() -> None:
                       flush=True)
 
 
-class LastRoundTrace(SolveTrace):
-    """Record how much the flood depth changes in the last round of each solve stopped at the cap.
-
-    `per_outer` has one entry per outer iteration: None for a converged solve, else the cells whose
-    depth changes by more than epsilon_m (all and land), their summed and their largest change (m).
-    Depth, not water level: a cell first reached above its ground jumps by ~99 m in level.
-    """
-
-    def __init__(self, mask: np.ndarray, max_rounds: int, epsilon_m: float) -> None:
-        self.land = mask == LAND_CODE
-        self.last_round_start = 4 * (max_rounds - 1)
-        self.epsilon_m = epsilon_m
-        self.per_outer: list[dict | None] = []
-
-    def solve_started(self, outer: int, depth_of) -> None:
-        self.depth_of, self.n_sweeps, self.before = depth_of, 0, None
-
-    def sweep(self, t: np.ndarray, change: float) -> None:
-        # the state before the last round is the one after the sweep that ends the round before it
-        self.n_sweeps += 1
-        if self.n_sweeps == self.last_round_start:
-            self.before = self.depth_of(-t[1:, 1:])
-
-    def outer_done(self, outer, waterlevel, blocked, pct_newly_blocked, inner) -> None:
-        if inner["converged"] or self.before is None:
-            self.per_outer.append(None)
-            return
-        change = np.abs(self.depth_of(waterlevel) - self.before)
-        changed = change > self.epsilon_m
-        self.per_outer.append({"n_cells": int(changed.sum()), "n_land_cells": int((changed & self.land).sum()),
-                               "depth_change_sum_m": float(change[changed].sum(dtype=np.float64)),
-                               "depth_change_max_m": float(change.max())})
-
-
 _TILE: dict = {}
 
 
@@ -314,7 +316,7 @@ def _set_tile(tile: dict) -> None:
 def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple[str, dict, int]]:
     """Solve one base run on the worker's tile, write it and its capped twin; return their records."""
     t = _TILE
-    flooding, oc = t["flooding"], t["flooding"]["obstacle_coupling"]
+    flooding = t["flooding"]
     spec = VARIANTS[name]
     v_flooding = variant_flooding(flooding, name, parameter)
     rate_m_per_m = float(v_flooding["uniform_attenuation_m_per_km"]) / 1000.0
@@ -322,25 +324,16 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
         friction = np.full(t["dem"].shape, rate_m_per_m, dtype=np.float32)
     else:
         friction = t["base_friction"] * np.float32(v_flooding["friction_scale_factor"])
-    solver = flooding["eikonal_solver"]
-    trace = (LastRoundTrace(t["mask"], max_rounds(v_flooding), float(flooding["waterlevel_epsilon_m"]))
-             if spec["model"] == "eikonal" and solver == "sweeps" else None)
     t0 = time.monotonic()
     waterdepth, diagnostics = flood_depth_dense(
         t["dem"], t["mask"], friction, t["transform"],
         seed_rows=t["seed_rows"], seed_cols=t["seed_cols"], seed_values=t["seed_values"],
         cell_dx_m=t["cell_dx_m"], cell_dy_m=t["cell_dy_m"], k=int(flooding["knn"]),
         idw_power=float(flooding["idw_power"]), ocean_code=OCEAN_CODE, river_code=t["river_code"],
-        obstacle_coupling=bool(oc["enabled"]),
-        max_outer_iterations=int(oc["max_outer_iterations"]),
-        outer_convergence_pct=float(oc["outer_convergence_pct"]),
-        max_rounds=max_rounds(v_flooding),
         waterlevel_epsilon_m=float(flooding["waterlevel_epsilon_m"]),
-        model=spec["model"], eikonal_solver=solver, attenuation_m_per_m=rate_m_per_m, trace=trace,
+        model=spec["model"], attenuation_m_per_m=rate_m_per_m,
         water_surface_m=t["water_surface_m"],
     )
-    if trace is not None and trace.per_outer:
-        diagnostics["last_round_per_outer"] = trace.per_outer
     solve_s = time.monotonic() - t0
     records = []
     for output in outputs:

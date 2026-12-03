@@ -46,7 +46,7 @@ from config_utils import (  # noqa: E402
     DELTADTM_PIXEL_SIZE_M, _expand_paths, dem_source_by_tile, dem_source_meta, get_data_catalog,
     merged_waterlevel_names,
 )
-from tiles import build_chunk_grid  # noqa: E402
+from tiles import build_chunk_grid, lower_hop_neighbours  # noqa: E402
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
 
 # GFM_CONFIG_PATH selects a materialized scenario config via the `configfile:`
@@ -78,6 +78,8 @@ config = _expand_paths(config, _PATH_SUBS)
 _tile_gdf = gpd.read_file(config["tile_grid"]["path"])
 _tile_gdf["tile_id"] = _tile_gdf["tile_id"].astype(str)
 TILE_IDS = sorted(_tile_gdf["tile_id"].astype(int).tolist())
+# A hop>=1 tile's channels are rooted on these tiles' lake/river surface (compute_lake_river_surface).
+LOWER_HOP_NEIGHBOURS = lower_hop_neighbours(_tile_gdf)
 RETURN_PERIODS = [f"RP{rp}" for rp in config["boundary_conditions"]["return_periods"]]
 
 # Base SLR scenarios + adaptation design intensities, sorted (np.interp needs
@@ -160,6 +162,7 @@ _PREPROCESS_OUTPUTS = (
     expand(rules.extract_dem.output.dem, tile_id=TILE_IDS)
     + expand(rules.extract_dem_mask.output.mask, tile_id=TILE_IDS)
     + expand(rules.compute_friction.output.friction, tile_id=TILE_IDS)
+    + expand(rules.compute_lake_river_surface.output.lake_river_surface, tile_id=TILE_IDS)
     + expand(
         rules.extract_boundaries.output.boundaries,
         tile_id=TILE_IDS, return_period=RETURN_PERIODS, waterlevel_name=WATERLEVEL_NAMES,

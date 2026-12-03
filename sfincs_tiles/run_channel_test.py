@@ -94,7 +94,7 @@ def build_arm(tile_id: str, arm: str, source: Path, out_root: Path, config_path:
         combined, info = build_combined_elevation(
             inputs / "dem.tif", inputs / "mask.tif", resolve_catalog_path(catalog, read_root(config_path), "gebco"),
             read_msl_stations(*msl_inputs(config_path)), int(flooding["knn"]), float(flooding["idw_power"]),
-            lake_river_surface=surface)
+            {**flooding["lake_river_surface"], "method": surface})
         write_elevation(sfincs_dir / "elevation_combined.tif", combined, info)
         carved = (f", {info['n_lake_river_lowered']} of {info['n_lake_river_sea_connected']} sea-connected px lowered "
                   f"(max {info['lake_river_lowered_max_m']:.2f} m)" if "n_lake_river_sea_connected" in info else "")

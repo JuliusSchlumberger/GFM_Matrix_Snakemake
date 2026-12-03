@@ -27,9 +27,8 @@ Plan only. Nothing under `<data_root>` or in the code has been moved, renamed or
 - **Literals in rules.** The `.smk` rules hard-code everything below each root: `{tile_id}/inputs/...`,
   `{tile_id}/results/...`, `chunks/`, `chunks/flood_fraction/` and `plots/`. No rule has a
   `log:` or `benchmark:` entry, and none uses `temp()`, `directory()` or `protected()`.
-- **SFINCS and calibration studies bypass config.** `sfincs_tiles/` builds paths as
+- **SFINCS calibration bypasses config.** `sfincs_tiles/` builds paths as
   `R/<--base-dir-name>` (24 scripts default to `calibration_roughness_SFINCS`).
-  `calibration_studies/` builds `R/<--study-dir-name>` (default `calibration_500_tiles`).
 - **HPC data root.** On the HPC, the shell drivers take the data root from `GFM_DATA_ROOT` in
   `sfincs_tiles/site_env.sh`.
 
@@ -56,7 +55,7 @@ Status values:
 | `processed_inputs/mask/{bangkok_chao_phraya,thailand_bangkok,deltas_global,gbr_wales_scotland_friction9}_tiles.gpkg`, `calibration/` (5 files) | `build_tile_subset_by_id.py`, `build_delta_tile_subset.py:75`, `select_country_tiles.py:120,166` | overlays' `TG` | overlays | `thailand_bangkok_tiles.gpkg` is **dup?** of the Bangkok grid; `gbr_wales_scotland_friction9` is **orphan?** (no overlay uses it) |
 | `processed_inputs/mask/validation/` (12 files: `*_fine_tiles*.gpkg`, `*_dem_source_manifest*.csv`) | `build_{england,wales,sf_bay}_fine_tiles.py` | overlays' `TG`, `simulation.dem_source_manifest` (`config_utils.py:297`) | overlays | ok |
 | `processed_inputs/mask/tile_generation_debug/` | none | none | none | **empty** |
-| `calibration_500_tiles/{grid.gpkg, candidate_tiles.txt, resolved_config.yml, hpc_jobs/logs (empty), model_outputs/(574, own hpc_jobs, run_timings, skipped_tiles)}` | `generate_calibration_batch_jobs.py:145,175-209`, Snakemake with the C500 overlay | `calibration_studies/*` | `--study-dir-name` default (:104); overlay `calibration_500_tiles.yml:8,11,39` | ok. The C500 overlay does **not** override `MR`, `visualization.output_dir` or `validation.output_dir`, so its postprocess would write into production |
+| `calibration_500_tiles/{grid.gpkg, candidate_tiles.txt, resolved_config.yml, hpc_jobs/logs (empty), model_outputs/(574, own hpc_jobs, run_timings, skipped_tiles)}` | none (solver-study outputs) | – | – | no producer in the code |
 | `calibration_roughness_SFINCS/` (≈1000 `<tid>/{inputs,sfincs_model,outputs}`, `boundary_lines/`, `candidates/`, `hpc_jobs_stage{1,2}/`, CSVs) | `sfincs_tiles/*` (see 1.4) | `sfincs_tiles/*`, tests (3 files), `boundary_test/extract_gtsm_series.py:38` | `--base-dir-name` literal (24 scripts), `run_final_tile.sh:13`, `rerun_calibration.sh:34` | ok. `metrics_overview_table_fsf12.csv` is 2 bytes |
 | `calibration_roughness_SFINCS_dedup/` (`<tid>/outputs/calibration_result.json` + CSVs) | `compute_calibration_result_dedup.py:78-98` | `run_calibration_models.py`, `exposure_depth.py:485`, `rerun_calibration.sh:51` | `<base>_dedup` literal | ok (meant to sit next to its base) |
 | `sfincs_calibration_bline/` (579 tiles, sampled `sfincs_model/` empty) | none | none | none | **orphan** |
@@ -74,7 +73,7 @@ Status values:
 | `figures/validation/{CAN,GBR,USA,*.csv}` | `run_validation.py`, `validate_country.py`, `rescore_*`, `run_multi_rp_summary.py` | `build_overview_table.py:132`, `compare_against_published.py:58` | `validation.output_dir` (:560) | ok, but this is tables/metrics, not figures |
 | `figures/sfincs_runs/calibration_roughness_SFINCS{,_dedup}/` | `sfincs_tiles/gfm_config.read_figures_root` (:36-42) | – | literal `sfincs_runs/<base>` | ok |
 | `figures/input_forcing_qa/` | `input_analysis/make_boundary_forcing_figures.py:2135` | – | literal | ok |
-| `figures/500_tiles/` | `calibration_studies/plot_*` (:129, :158, …), `compare_slr_fingerprint_scenarios.py:65` | – | literal | not on disk now; `hydrax_rerun.yml:68` deletes and rebuilds it |
+| `figures/500_tiles/` | `input_analysis/compare_slr_fingerprint_scenarios.py:65` | – | literal | not on disk now |
 | `hpc_harness/{hydrax_rerun, smoke}/` | `hpc/harness.py:287-323` | harness | `state_dir` in `hpc/plans/*.yml` (hard-coded `/p/…`) | ok; `smoke` is test state |
 | `input_analysis/boundary_forcing/{*.md, figures/}` | manual | – | none | ok (notes) |
 | `inputs/` (27 entries) | downloads and sync scripts; **also generated**: `ICGM/geoid_*.tif` (rule outputs, `preprocessing.smk:12-36`), `deltadtm.vrt`, `DeltaDTM/_zips`; `DeltaDTM_masks` is rewritten in place by `fix_ocean_mask_with_osm_land.py:77,89` | everything | catalog, `config.yml:12-30,173-177,282,559` | ok. Two odd entries: `fes2014.zip` (10.5 GB) sits next to the extracted `fes2014/`, and `Storm-tide` is a 10 KB file with no extension |
@@ -90,8 +89,6 @@ These are the places the migration must keep consistent:
   `generate_hpc_preprocess_job.py:63`.
 - **Per-tile input names**: `preprocessing.smk:46-189` and `generate_hpc_preprocess_job.py:41-44`.
 - **Chunk names**: `postprocessing.smk:9-121` and `generate_hpc_postprocess_job.py:251-262`.
-- **Production tile grid**: `TG` vs the literals in `generate_calibration_batch_jobs.py:159` and
-  `select_study_candidate_tiles.py:84`.
 - **Root pairs that resolve to the same folder**:
   - `jobs_dir` vs `<MO>/hpc_jobs`
   - `flood_totals_dir` vs `<MR>/exposure/flood_totals`
@@ -403,7 +400,6 @@ Recommendation: delete only after the restructure has been verified, and list ea
   `paths.run`. Repoint `tile_grid.path`, `simulation.dem_source_manifest` and
   `boundary_conditions.stations_cache_dir` to `{run_root}/processed_inputs/WL_scenarios_cache`.
   - `bangkok_chao_phraya.yml:9-22`
-  - `calibration_500_tiles.yml:8-39`
   - `deltas_ssp126.yml`, `deltas_ssp245.yml` (also `waterlevel_nc_dir` → `{run_root}/WL_scenarios`)
   - `england_{local,global}_input.yml`, `england_hop_test.yml`
   - `wales_{local,global}_input.yml`, `scotland_local_input.yml`, `sf_bay_local_input.yml`
@@ -438,12 +434,8 @@ All of these move to config-derived values: one constant or config key, no liter
 - `run_final_tile.sh:13`, `rerun_calibration.sh:34`: default `BASE_DIR_NAME`.
 - `plot_sfincs_tile_diagnostics.py:1`: docstring path.
 
-**calibration_studies**
-- `generate_calibration_batch_jobs.py:104,145,159`: study dir and grid from config, not literals.
-- `select_study_candidate_tiles.py:33,84,85`
-- `figures_root/"500_tiles"` in `plot_obstacle_coupling_calibration_bands.py:111,129`,
-  `plot_sweep_calibration_bands.py:141,158`, `plot_sweep_time_vs_size.py:73`,
-  `compare_slr_fingerprint_scenarios.py:9,60,65`.
+**input_analysis**
+- `figures_root/"500_tiles"` in `compare_slr_fingerprint_scenarios.py:9,60,65`.
 
 **analysis**
 - `root/"deltas_floodmaps"` → a `deltas.analysis_dir` key:
@@ -493,7 +485,6 @@ All of these move to config-derived values: one constant or config key, no liter
 - `docs/figure_scripts/plot_*` defaults
 - `AUDIT.md:37,72-84`
 - `TODO.md`: ~25 path mentions, plus the `figures_v2`/`validation_v2` plan at :78
-- `CLAUDE.md` Layout section (`calibration_500_tiles` name)
 
 **HPC-specific**
 - `sfincs_tiles/site_env.sh` and `site_env.example.sh`: add `GFM_TILE_INPUTS`. `GFM_DATA_ROOT`

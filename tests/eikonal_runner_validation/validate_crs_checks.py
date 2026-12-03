@@ -65,7 +65,9 @@ def test_neighbour_in_another_crs_raises(tmp_path) -> None:
     target = _raster(tmp_path / "t.tif", "EPSG:27700")
     other = _raster(tmp_path / "n.tif", "EPSG:26910")
     with pytest.raises(ValueError, match="EPSG:26910"):
-        collect_neighbor_wave_seeds(target, [(other, other, other)], (np.zeros((1, 2)), np.zeros(1)), 1, 3.0)
+        collect_neighbor_wave_seeds(target, [(other, other, other, other)], (np.zeros((1, 2)), np.zeros(1)), 1, 3.0,
+                                    {"method": "msl", "bank_search_px": 200, "smooth_window_m": 500.0,
+                                     "mouth_efold_m": 2000.0})
 
 
 def test_land_pixels_are_counted_on_a_projected_mask(tmp_path) -> None:

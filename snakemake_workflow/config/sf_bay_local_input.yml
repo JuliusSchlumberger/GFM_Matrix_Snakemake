@@ -18,8 +18,7 @@ paths:
 
 # validate_sf_bay.py scores exactly one scenario against the CoSMoS Alameda benchmark
 # (RP100, SLR000 - its own module docstring/OUTPUT_TAG) - restrict to that single
-# combination, same reasoning/pattern as calibration_500_tiles.yml and every other
-# local-input scenario config (wales/england/scotland_local_input.yml): this is a
+# combination, same reasoning/pattern as every other local-input scenario config (wales/england/scotland_local_input.yml): this is a
 # calibration/comparison sample against a local benchmark, not a production hazard run,
 # so it must not fan out across config.yml's full return_periods x waterlevel_names grid.
 boundary_conditions:

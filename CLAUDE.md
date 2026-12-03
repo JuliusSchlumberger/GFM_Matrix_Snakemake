@@ -3,7 +3,7 @@
 ## Project
 GFM (Global Flood Model): tile-based global coastal flood hazard pipeline extending
 Deltares' Aqueduct Coastal Flooding method. Per DeltaDTM tile it prepares DEM/mask/
-friction/water-level boundaries, runs a Python Fast-Sweeping eikonal flood solver per
+friction/water-level boundaries, runs a Python fast-marching eikonal flood solver per
 (tile, return period, SLR scenario), merges to spatial chunks, then runs exposure/
 adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
 (`sfincs_tiles/`) calibrates/validates the eikonal solver against SFINCS on the HPC.
@@ -23,8 +23,6 @@ adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
 - `sfincs_tiles/generate_calibration_jobs.py stage1|stage2`, `rerun_*_calibration.sh`:
   eikonal vs SFINCS friction calibration, HPC only (`run_final_tile.sh` is the
   per-tile SLURM worker).
-- `calibration_studies/generate_calibration_batch_jobs.py sweep_budget|obstacle_coupling`:
-  eikonal solver sensitivity (inner sweep rounds / outer iterations), docs/methods_03.
 - `src/`: shared library, flat layout; scripts add it via `sys.path.insert`. Follow the
   sibling file's pattern; do not introduce packaging/relative imports.
 

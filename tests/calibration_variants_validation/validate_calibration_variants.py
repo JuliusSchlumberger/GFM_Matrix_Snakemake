@@ -74,14 +74,6 @@ def test_blocked_cv_holds_out_whole_blocks_and_finds_a_regional_optimum() -> Non
     assert len(cv_rows) == folds.nunique()
 
 
-def test_study_overrides() -> None:
-    sys.path.insert(0, str(REPO_ROOT / "calibration_studies"))
-    from run_sweep_budget_study import study_overrides
-
-    assert study_overrides(None, None) == {}
-    assert study_overrides("uniform", 0.2) == {"friction_source": "uniform", "uniform_attenuation_m_per_km": 0.2}
-
-
 def test_depth_accuracy_pools_exact_differences(tmp_path) -> None:
     from calibration_paths import DEPTH_ACCURACY_NAME
     from calibration_results import depth_accuracy_table
@@ -167,3 +159,44 @@ def test_sweep_grid_of_the_config_limits_the_runs_made_and_scored() -> None:
         == UNIFORM_RATES_M_PER_KM
     with pytest.raises(ValueError, match="positive"):
         sweep_grid({"calibration_sweep": {"friction_scale_factors": []}})
+
+
+def test_choice_tables_pool_each_variant_at_its_global_and_its_best_run_per_tile(tmp_path) -> None:
+    from calibration_paths import DEPTH_ACCURACY_NAME
+    from calibration_results import best_runs, choice_tables
+    from flood_agreement import DIFF_EDGES
+
+    # Tiles 1-2 prefer rate 0.2, tile 3 (large) 0.1, tile 4 ties; the cap removes tile 1's false alarms at 0.2.
+    counts = {1: ((6, 3, 1), (8, 1, 1)), 2: ((6, 3, 1), (8, 1, 1)), 3: ((80, 1, 1), (60, 1, 21)), 4: ((5, 1, 1), (5, 1, 1))}
+    results = {}
+    for tid, (c1, c2) in counts.items():
+        cap2 = (8, 0, 1) if tid == 1 else c2
+        results[tid] = _result(tid, {"bathtub": ("bathtub", None, 5, 5, 1),
+                                     "eikonal_uniform_rate0.1": ("eikonal_uniform", 0.1, *c1),
+                                     "eikonal_uniform_rate0.2": ("eikonal_uniform", 0.2, *c2),
+                                     "eikonal_uniform_cap_rate0.1": ("eikonal_uniform_cap", 0.1, *c1),
+                                     "eikonal_uniform_cap_rate0.2": ("eikonal_uniform_cap", 0.2, *cap2)})
+        hists = {}
+        for key, diff in (("bathtub", 0.505), ("eikonal_uniform_rate0.1", 0.105), ("eikonal_uniform_rate0.2", 0.305),
+                          ("eikonal_uniform_cap_rate0.1", 0.105), ("eikonal_uniform_cap_rate0.2", 0.305)):
+            h = np.zeros((3, 8, len(DIFF_EDGES) + 1))
+            h[0, 0, np.digitize(diff, DIFF_EDGES)] = 100.0  # every cell both wet, shallowest class
+            hists[f"{key}__area"] = h
+        (tmp_path / str(tid) / "outputs").mkdir(parents=True)
+        np.savez_compressed(tmp_path / str(tid) / "outputs" / DEPTH_ACCURACY_NAME, **hists)
+    per_tile, pooled = run_tables(results, SweepGrid())
+    selection = select_runs(pooled)
+    assert selection["variants"]["eikonal_uniform"]["run_key"] == "eikonal_uniform_rate0.1"
+    one, best = (t.set_index("variant") for t in choice_tables(tmp_path, per_tile, selection))
+    assert list(one.index) == list(best.index) == ["bathtub", "eikonal_uniform"]  # no "_cap" rows
+    assert np.isclose(one.at["eikonal_uniform", "CSI"], 97 / 109) and np.isclose(best.at["eikonal_uniform", "CSI"], 101 / 109)
+    assert best.at["eikonal_uniform", "run_key"] == "eikonal_uniform_best_per_tile"
+    assert np.isclose(one.at["eikonal_uniform", "volume_cap_effect_CSI"], 0.0)
+    assert np.isclose(best.at["eikonal_uniform", "volume_cap_effect_CSI"], 101 / 108 - 101 / 109)
+    assert np.isnan(best.at["bathtub", "volume_cap_effect_CSI"])
+    assert np.isclose(one.at["eikonal_uniform", "MAE_m"], 0.105) and np.isclose(best.at["eikonal_uniform", "MAE_m"], 0.205)
+    assert np.isclose(best.at["bathtub", "MAE_m"], 0.505)
+    assert best_runs(per_tile, "eikonal_uniform", "eikonal_uniform_rate0.1").loc[4] == "eikonal_uniform_rate0.1"  # tie
+    dry = pd.DataFrame({"tile_id": 9, "variant": "v", "parameter": [0.1, 0.2], "run_key": ["a", "b"], "matched_km2": 0.0,
+                        "model_only_km2": [2.0, 0.0], "sfincs_only_km2": 0.0, "CSI": [0.0, np.nan]})
+    assert best_runs(dry, "v", "a").loc[9] == "b"  # neither floods: full agreement

@@ -1,6 +1,7 @@
 """Test the per-tile disagreement drivers and the plausibility figures on synthetic tiles."""
 
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -8,11 +9,14 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
+import compute_tile_drivers  # noqa: E402
 from calibration_paths import shard, threaded_map  # noqa: E402
+from calibration_results import RESULT_NAME  # noqa: E402
 from compute_tile_drivers import DRIVER_COLUMNS, read_drivers, tile_drivers  # noqa: E402
 from plot_tile_plausibility import (  # noqa: E402
-    FEATURES, attenuation_analysis, attenuation_groups, gap_statistic, holm, plot_metric_distributions,
-    plot_sweep_metric, similarity, sweep_table,
+    FEATURES, attenuation_analysis, attenuation_groups, core_seconds, distribution_table, gap_statistic, holm,
+    plot_metric_distributions,
+    plot_sweep_metrics, similarity, sweep_table,
 )
 
 
@@ -128,6 +132,33 @@ def test_read_drivers_joins_shard_parts_and_ignores_outdated_files(tmp_path: Pat
     assert read_drivers(tmp_path / "missing").empty
 
 
+def test_shard_reruns_keep_their_part_and_together_cover_every_scored_tile(tmp_path: Path, monkeypatch) -> None:
+    # Shards starting one after another, then all rerun after one more tile was scored (post --rescore).
+    base = tmp_path / "cal"
+
+    def score(tile_id: int) -> None:
+        (base / str(tile_id) / "outputs").mkdir(parents=True)
+        (base / str(tile_id) / "outputs" / RESULT_NAME).touch()
+
+    def run_shards() -> list[list[int]]:
+        for k in range(2):
+            monkeypatch.setattr(sys, "argv", ["compute_tile_drivers.py", "--config", "c.yml", "--base-dir-name", "cal",
+                                              "--shard", f"{k}/2", "--workers", "1"])
+            compute_tile_drivers.main()
+        return [list(pd.read_csv(base / f"tile_drivers.part{k}of2.csv").tile_id) for k in range(2)]
+
+    monkeypatch.setattr(compute_tile_drivers, "read_root", lambda _: tmp_path)
+    monkeypatch.setattr(compute_tile_drivers, "ProcessPoolExecutor", ThreadPoolExecutor)
+    monkeypatch.setattr(compute_tile_drivers, "_one", lambda d: {"tile_id": int(d.name), **{c: 1.0 for c in DRIVER_COLUMNS}})
+    for t in range(1, 9):
+        score(t)
+    first = run_shards()
+    score(9)
+    second = run_shards()
+    assert sorted(sum(second, [])) == list(range(1, 10))
+    assert all(set(a) <= set(b) for a, b in zip(first, second))
+
+
 def test_threaded_map_keeps_input_order_with_a_small_window() -> None:
     import time
     items = list(range(50))
@@ -157,9 +188,9 @@ def test_sweep_pooled_csi_peaks_at_the_planted_rate_inside_its_interval(tmp_path
     assert csi.loc[csi.pooled.idxmax(), "parameter"] == best
     assert ((csi.tile_p5 <= csi.pooled) & (csi.pooled <= csi.tile_p95)).all()
     assert (csi.tile_p5 <= csi.tile_p50).all() and (csi.tile_p50 <= csi.tile_p95).all()
-    for metric in ("CSI", "bias"):
-        plot_sweep_metric(table, metric, {"eikonal_uniform": best}, 1.0, tmp_path / f"sweep_{metric}.png")
-        assert (tmp_path / f"sweep_{metric}.png").exists()
+    plot_sweep_metrics(table, {"eikonal_uniform": best}, 1.0, "CSI", tmp_path / "sweep_metrics.png")
+    caption = (tmp_path / "sweep_metrics.txt").read_text()
+    assert (tmp_path / "sweep_metrics.png").exists() and "people" not in caption.lower()
 
 
 def test_ramp_tile_land_zone_and_forcing_characteristics() -> None:
@@ -172,12 +203,52 @@ def test_ramp_tile_land_zone_and_forcing_characteristics() -> None:
     assert np.isclose(d["peak_level_m"], 2.0) and np.isclose(d["surge_range_iqr_m"], 0.0)
 
 
-def test_metric_distributions_render(tmp_path: Path) -> None:
-    per_tile, _ = _synthetic_runs()
-    runs = {"bathtub_connected": "bathtub_connected", "eikonal_landcover": "eikonal_landcover_fsf0.3"}
-    labels = {"bathtub_connected": "Connected bathtub", "eikonal_landcover": "Eikonal (fsf 0.3)"}
-    plot_metric_distributions(per_tile, runs, labels, 1.0, tmp_path / "dist.png")
-    assert (tmp_path / "dist.png").exists() and (tmp_path / "dist.txt").exists()
+def _swept_runs(n: int = 40) -> tuple[pd.DataFrame, pd.DataFrame, dict, np.ndarray]:
+    # Each tile's CSI peaks at its own planted value; runtime 100 s per unit parameter, SFINCS 600 s x 4 threads.
+    rng = np.random.default_rng(2)
+    values = (0.05, 0.1, 0.2)
+    sfincs, planted = rng.uniform(5, 50, n), rng.choice(values, n)
+    runs = [("bathtub", "bathtub", np.nan, 3.0 * sfincs)]
+    runs += [(v, f"{v}_{p}", p, sfincs * (1 + 4 * np.abs(p - planted)))
+             for v in ("straight_line", "eikonal_uniform", "eikonal_landcover") for p in values]
+    per_tile, solver = [], []
+    for variant, key, p, model in runs:
+        matched = np.minimum(sfincs, model) * 0.9
+        per_tile.append(pd.DataFrame({"tile_id": np.arange(n), "variant": variant, "parameter": p, "run_key": key,
+                                      "matched_km2": matched, "model_only_km2": model - matched,
+                                      "sfincs_only_km2": sfincs - matched}))
+        solver.append(pd.DataFrame({"tile_id": np.arange(n), "run_key": key,
+                                    "runtime_s": 2.0 if np.isnan(p) else 100 * p,
+                                    "sfincs_s": np.r_[np.nan, np.full(n - 1, 600.0)], "sfincs_threads": 4}))
+    per_tile = pd.concat(per_tile, ignore_index=True)
+    per_tile["CSI"] = per_tile.matched_km2 / (per_tile.matched_km2 + per_tile.model_only_km2 + per_tile.sfincs_only_km2)
+    per_tile["HR"] = per_tile.matched_km2 / (per_tile.matched_km2 + per_tile.sfincs_only_km2)
+    per_tile["FAR"] = per_tile.model_only_km2 / (per_tile.matched_km2 + per_tile.model_only_km2)
+    entries = {"bathtub": {"run_key": "bathtub", "parameter": None},
+               **{v: {"run_key": f"{v}_0.1", "parameter": 0.1}
+                  for v in ("straight_line", "eikonal_uniform", "eikonal_landcover")},
+               "eikonal_landcover_cap": {"run_key": "eikonal_landcover_cap_0.2", "parameter": 0.2}}
+    return per_tile, pd.concat(solver, ignore_index=True), entries, planted
+
+
+def test_metric_distributions_pair_each_swept_variants_global_and_per_tile_best_run(tmp_path: Path) -> None:
+    per_tile, solver, entries, planted = _swept_runs()
+    core, sfincs_core_s = core_seconds(solver)
+    table = distribution_table(per_tile, core, entries, 1.0)
+    assert list(table.variant) == ["bathtub", "straight_line", "straight_line", "eikonal_uniform", "eikonal_uniform",
+                                   "eikonal_landcover", "eikonal_landcover"]  # no capped variant
+    selected = table[table.run == "selected"].set_index("variant").drop("bathtub")
+    best = table[table.run == "best per tile"].set_index("variant")
+    assert (best.n_tiles == selected.n_tiles).all()
+    for p in (5, 50, 95):
+        assert (best[f"CSI_p{p}"] >= selected[f"CSI_p{p}"]).all()
+    assert np.allclose(best[["CSI_p5", "CSI_p95"]], 0.9 / 1.1)  # every tile at its planted value
+    assert np.allclose(best.core_s_mean, 100 * planted.mean()) and np.allclose(selected.core_s_mean, 10.0)
+    plot_metric_distributions(table, sfincs_core_s, 1.0, "CSI", tmp_path / "dist.png")
+    caption = (tmp_path / "dist.txt").read_text()
+    assert (tmp_path / "dist.png").exists() and "2400 core-seconds per tile on average" in caption
+    assert "n = 39 tiles" in caption and "chosen by area CSI" in caption
+    assert "Straight-line attenuation: 0.1 m/km" in caption and "Eikonal, land-cover rate: fsf 0.1" in caption
 
 
 GRID = (0.05, 0.075, 0.1, 0.125, 0.15, 0.2, 0.3, 0.45)
@@ -248,3 +319,6 @@ def test_attenuation_analysis_writes_its_figures_and_tables(tmp_path: Path) -> N
         assert (tmp_path / f"{name}.png").exists() and (tmp_path / f"{name}.txt").exists()
     scores = pd.read_csv(tmp_path / "attenuation_similarity.csv")
     assert len(scores) == 6
+    caption = (tmp_path / "attenuation_curves.txt").read_text()
+    assert caption.count("Interpretation, ") == 2
+    assert caption.count("tiles with a high best value have high bathtub depth in zone") == 2  # the planted driver

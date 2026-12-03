@@ -111,15 +111,18 @@ def run_tables(results: dict[int, dict], grid: SweepGrid) -> tuple[pd.DataFrame,
     per_tile = per_tile.sort_values(["variant", "run_key", "tile_id"]).reset_index(drop=True)
     pooled = []
     for key, g in per_tile.groupby("run_key"):
-        s = g[list(COUNTS)].sum()
-        p = g[list(COUNTS_POP)].sum(min_count=1)
         first = g.iloc[0]
-        pooled.append({"run_key": key, "variant": first.variant, "parameter": first.parameter,
-                       "n_tiles_scored": len(g), **s.to_dict(),
-                       **metrics_from_counts(s["matched_km2"], s["model_only_km2"], s["sfincs_only_km2"]),
-                       "n_tiles_pop": int(g[COUNTS_POP[0]].notna().sum()), **p.to_dict(),
-                       **{f"{m}_pop": val for m, val in metrics_from_counts(*p.to_numpy()).items()}})
+        pooled.append({"run_key": key, "variant": first.variant, "parameter": first.parameter, **_pooled_counts(g)})
     return per_tile, pd.DataFrame(pooled)
+
+
+def _pooled_counts(g: pd.DataFrame) -> dict:
+    s = g[list(COUNTS)].sum()
+    p = g[list(COUNTS_POP)].sum(min_count=1)
+    return {"n_tiles_scored": len(g), **s.to_dict(),
+            **metrics_from_counts(s["matched_km2"], s["model_only_km2"], s["sfincs_only_km2"]),
+            "n_tiles_pop": int(g[COUNTS_POP[0]].notna().sum()), **p.to_dict(),
+            **{f"{m}_pop": val for m, val in metrics_from_counts(*p.to_numpy()).items()}}
 
 
 def _sum_depth_hists(job: tuple[Path, list[tuple[int, dict]]]) -> tuple[dict, dict, dict]:
@@ -216,6 +219,85 @@ def select_runs(pooled: pd.DataFrame, select_by: str = "CSI") -> dict:
         rows = pd.DataFrame({v: e["scores"] for v, e in out["variants"].items()}).T
         out["best_variant"] = _selection_score(rows.astype(float), select_by).idxmax()
     return out
+
+
+BEST_PER_TILE_KEY = "best_per_tile"  # run_key suffix of a variant pooled at its best run per tile
+CHOICE_COLUMNS = ("run_key", "variant", "parameter", "n_tiles_scored", *COUNTS, "HR", "FAR", "CSI", "bias",
+                  "n_tiles_pop", *COUNTS_POP, "HR_pop", "FAR_pop", "CSI_pop", "bias_pop", "volume_cap_effect_CSI",
+                  "MAE_m", "RMSE_m")
+
+
+def best_runs(per_tile: pd.DataFrame, variant: str, global_key: str) -> pd.Series:
+    """Return per tile (index tile_id) the run of `variant` with the highest area CSI.
+
+    Ties, and tiles without a score, keep `global_key`. A run where neither it nor SFINCS floods
+    agrees fully (CSI 1 instead of undefined).
+    """
+    runs = per_tile[per_tile["variant"] == variant]
+    order = runs.drop_duplicates("run_key").sort_values("parameter")["run_key"].tolist()
+    csi = runs.pivot(index="tile_id", columns="run_key", values="CSI").reindex(columns=order)
+    union = runs.assign(union=runs[list(COUNTS)].sum(axis=1)).pivot(
+        index="tile_id", columns="run_key", values="union").reindex(columns=order)
+    score = csi.mask(union == 0, 1.0)
+    filled = score.fillna(-1.0)
+    keep = score.isna().all(axis=1)
+    if global_key in filled:
+        keep |= filled[global_key] >= filled.max(axis=1)
+    return filled.idxmax(axis=1).where(~keep, global_key).rename("run_key")
+
+
+def _class_mean(stats: list[dict], key: str) -> float:
+    vals = [s[key] for s in stats if key in s]
+    return float(np.mean(vals)) if vals else np.nan
+
+
+def choice_tables(base_dir: Path, per_tile: pd.DataFrame, selection: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return each variant pooled over all tiles at its selected run and at its best run per tile.
+
+    One row per variant without volume cap, in DISPLAY_LABEL order (best_runs picks the run per tile),
+    columns CHOICE_COLUMNS:
+    the counts and scores of variant_runs_pooled.csv; volume_cap_effect_CSI, the pooled CSI of the
+    variant's "_cap" twin, chosen the same way, minus its own; MAE_m and RMSE_m of model minus SFINCS
+    depth on every SFINCS-wet cell, area-weighted, per SFINCS depth class from the chosen runs'
+    histograms (DEPTH_ACCURACY_NAME), then averaged over the classes with equal weight.
+    """
+    rank = {v: i for i, v in enumerate(DISPLAY_LABEL)}
+    entries = dict(sorted(selection["variants"].items(), key=lambda item: rank.get(item[0], len(rank))))
+    tiles = pd.Index(np.sort(per_tile["tile_id"].unique()), name="tile_id")
+    choices = {"global": {}, BEST_PER_TILE_KEY: {}}
+    for v, e in entries.items():
+        choices["global"][v] = pd.Series(e["run_key"], index=tiles, name="run_key")
+        choices[BEST_PER_TILE_KEY][v] = (choices["global"][v] if e["parameter"] is None else
+                                         best_runs(per_tile, v, e["run_key"]).reindex(tiles, fill_value=e["run_key"]))
+
+    def read(tid: int) -> dict[str, np.ndarray]:
+        wanted = {f"{c[v][tid]}__area" for c in choices.values() for v in entries}
+        return read_hists(base_dir / str(tid) / "outputs" / DEPTH_ACCURACY_NAME, lambda name: name in wanted) or {}
+
+    sums = {}
+    for tid, hists in zip(tiles, threaded_map(read, tiles)):
+        for case, c in choices.items():
+            for v in entries:
+                h = hists.get(f"{c[v][tid]}__area")
+                if h is not None:
+                    sums[case, v] = sums.get((case, v), 0) + h
+    scored = per_tile.set_index(["tile_id", "run_key"])
+    tables = {}
+    for case, c in choices.items():
+        pooled = {}
+        for v, chosen in c.items():
+            g = scored.reindex(pd.MultiIndex.from_arrays([chosen.index, chosen.to_numpy()])).dropna(subset=[COUNTS[0]])
+            hist = sums.get((case, v))
+            per_class = [diff_stats(h) for h in hist[0] + hist[1]] if hist is not None else []  # reference_wet
+            best = case == BEST_PER_TILE_KEY and entries[v]["parameter"] is not None
+            pooled[v] = {"run_key": f"{v}_{BEST_PER_TILE_KEY}" if best else entries[v]["run_key"], "variant": v,
+                         "parameter": np.nan if case == BEST_PER_TILE_KEY else entries[v]["parameter"],
+                         **_pooled_counts(g), "MAE_m": _class_mean(per_class, "mae_m"),
+                         "RMSE_m": _class_mean(per_class, "rmse_m")}
+        tables[case] = pd.DataFrame(
+            [{**row, "volume_cap_effect_CSI": pooled[f"{v}_cap"]["CSI"] - row["CSI"] if f"{v}_cap" in pooled else np.nan}
+             for v, row in pooled.items() if not v.endswith("_cap")], columns=list(CHOICE_COLUMNS))
+    return tables["global"], tables[BEST_PER_TILE_KEY]
 
 
 def cv_folds(meta: pd.DataFrame, block_deg: float = CV_BLOCK_DEG, n_folds: int = CV_FOLDS,

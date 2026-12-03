@@ -3,9 +3,10 @@
 Run under the gfm env:
     python compute_tile_drivers.py --base-dir-name calibration_roughness_SFINCS [--workers 4]
 Writes tile_drivers.csv. Tiles already in it are kept (their inputs do not change between runs)
-unless the file lacks a driver column, then all are recomputed. With --shard K/N only that share
-of the missing tiles is computed, into part files (tile_drivers.partKofN.csv); a run without
---shard merges the parts into the main file. read_drivers reads main file and parts together.
+unless the file lacks a driver column, then all are recomputed. With --shard K/N only the missing
+tiles of that share of the scored tiles are computed and added to its part file
+(tile_drivers.partKofN.csv); a run without --shard merges the parts into the main file.
+read_drivers reads main file and parts together.
 """
 
 from __future__ import annotations
@@ -192,6 +193,14 @@ def read_drivers(base: Path, name: str = DRIVERS_NAME) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True).drop_duplicates("tile_id").sort_values("tile_id")
 
 
+def _part_with_new_rows(path: Path, new: pd.DataFrame) -> pd.DataFrame:
+    held = _complete(retry_transient_io(pd.read_csv, path)) if path.exists() else new.iloc[:0]
+    frames = [f for f in (held, new) if len(f)]
+    if not frames:
+        return new
+    return pd.concat(frames, ignore_index=True).drop_duplicates("tile_id", keep="last").sort_values("tile_id")
+
+
 def _write_csv(df: pd.DataFrame, path: Path) -> None:
     retry_transient_io(atomic_write, path, lambda f: df.to_csv(f, index=False), newline="")
 
@@ -209,16 +218,19 @@ def main() -> None:
     base = read_root(Path(args.config)) / args.base_dir_name
     done = read_drivers(base)
     kept = set(done["tile_id"].astype(int))
-    scored = sorted({int(p.parent.parent.name) for p in base.glob(f"*/outputs/{RESULT_NAME}")} - kept)
-    todo = [base / str(t) for t in shard(scored, args.shard)]
+    # The share is taken of every scored tile, not of the missing ones: shards starting at different
+    # times then still split the same tiles, and a rerun of a shard adds to its own part.
+    scored = sorted(int(p.parent.parent.name) for p in base.glob(f"*/outputs/{RESULT_NAME}"))
+    todo = [base / str(t) for t in shard(scored, args.shard) if t not in kept]
     print(f"{len(kept)} tile(s) already computed, {len(todo)} to compute"
-          + (f" (shard {args.shard} of {len(scored)} missing)" if args.shard else ""), flush=True)
+          + (f" (shard {args.shard} of {len(scored)} scored)" if args.shard else ""), flush=True)
     with ProcessPoolExecutor(args.workers) as ex:
         rows = list(ex.map(_one, todo, chunksize=4))
     new = pd.DataFrame(rows) if rows else done.iloc[:0]
     if args.shard:
         kk, nn = args.shard.split("/")
-        path, out = base / f"{Path(DRIVERS_NAME).stem}.part{kk}of{nn}.csv", new
+        path = base / f"{Path(DRIVERS_NAME).stem}.part{kk}of{nn}.csv"
+        out = _part_with_new_rows(path, new)
     else:
         path, out = base / DRIVERS_NAME, pd.concat([done, new], ignore_index=True).sort_values("tile_id")
     _write_csv(out, path)

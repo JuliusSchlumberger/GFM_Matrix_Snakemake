@@ -14,9 +14,10 @@ from shapely.geometry import box
 
 from config_utils import retry_transient_io
 from flood_model import effective_dem, local_msl_grid
+from lake_river_surface import water_surface
 from local_msl import MDT_STATIONS_FILENAME, msl_station_levels
 from merge import EIKONAL_NODATA, decode_waterdepth_array
-from rasters import decode_dem_cm, encode_waterlevel_cm
+from rasters import decode_dem_cm, encode_waterlevel_cm, read_lake_river_surface
 from tiles import _scan_mask_dir, mosaic_water_fraction_downsampled
 
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
@@ -306,21 +307,23 @@ def msl_stations(static_level_inputs: dict) -> tuple[np.ndarray, np.ndarray]:
 
 def collect_neighbor_wave_seeds(
     target_dem_path: str | Path,
-    source_paths: list[tuple[str | Path, str | Path, str | Path]],
+    source_paths: list[tuple[str | Path, str | Path, str | Path, str | Path]],
     msl: tuple[np.ndarray, np.ndarray],
     k: int,
     idw_power: float,
+    lake_river_surface_settings: dict,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Collect direct eikonal seeds for a hop>=1 tile from lower-hop neighbour outputs.
 
-    `source_paths` holds `(dem, mask, waterdepth)` per already-simulated neighbour
-    (same scenario). Wet cells (depth > 0, not nodata) give absolute water level
-    `effective_dem(dem, mask, local MSL) + depth` in metres; the raw DEM would double-count
+    `source_paths` holds `(dem, mask, lake_river_surface, waterdepth)` per already-simulated
+    neighbour (same scenario). Wet cells (depth > 0, not nodata) give absolute water level
+    `effective_dem(dem, mask, water surface) + depth` in metres, the water surface being the local
+    MSL and on lakes/rivers the neighbour's lake_river_surface.tif; the raw DEM would double-count
     terrain on non-land cells, since depth is `waterlevel - effective_dem`. `msl` (`msl_stations`),
-    `k` and `idw_power` must be those the neighbours were solved with (`static_level_grid`). Cell
-    centres snap to the target grid with floor; collisions keep the maximum. Seeds
+    `k`, `idw_power` and `lake_river_surface_settings` must be those the neighbours were solved with.
+    Cell centres snap to the target grid with floor; collisions keep the maximum. Seeds
     are used directly, not IDW-interpolated. Returns `(rows, cols, values)`, empty if
-    nothing contributed. Raises ValueError if a source's mask/waterdepth grid differs
+    nothing contributed. Raises ValueError if a source's mask/surface/waterdepth grid differs
     from its DEM.
     """
     with retry_transient_io(rasterio.open, target_dem_path) as target_src:
@@ -331,7 +334,7 @@ def collect_neighbor_wave_seeds(
 
     seed_grid = np.full(target_shape, -np.inf, dtype=np.float32)
 
-    for source_dem_path, source_mask_path, source_waterdepth_path in source_paths:
+    for source_dem_path, source_mask_path, source_surface_path, source_waterdepth_path in source_paths:
         with retry_transient_io(rasterio.open, source_dem_path) as dem_src:
             if dem_src.crs != target_crs:
                 raise ValueError(f"neighbour {source_dem_path} is in {dem_src.crs}, the tile {target_dem_path} in "
@@ -356,9 +359,13 @@ def collect_neighbor_wave_seeds(
                 )
             source_mask = mask_src.read(1, window=window)
         # The neighbour's whole grid, windowed: the surface its depth was solved on.
-        water_surface_m = local_msl_grid(source_shape, source_transform, *msl, k=k, idw_power=idw_power,
-                                         crs=target_crs, window=(row_off, col_off, *source_mask.shape))
-        source_effective_dem = effective_dem(source_dem, source_mask, water_surface_m)
+        source_water_surface = water_surface(
+            local_msl_grid(source_shape, source_transform, *msl, k=k, idw_power=idw_power, crs=target_crs,
+                           window=(row_off, col_off, *source_mask.shape)),
+            source_mask,
+            read_lake_river_surface(source_surface_path, lake_river_surface_settings, transform=source_transform,
+                                    shape=source_shape, window=window))
+        source_effective_dem = effective_dem(source_dem, source_mask, source_water_surface)
 
         with retry_transient_io(rasterio.open, source_waterdepth_path) as wd_src:
             if wd_src.transform != source_transform or (wd_src.height, wd_src.width) != source_shape:

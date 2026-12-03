@@ -27,7 +27,6 @@ _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 # Override files (config/<name>.yml) whose materialized sibling the pipeline/launchers use.
 SCENARIOS = [
     "bangkok_chao_phraya",
-    "calibration_500_tiles",
     "deltas_ssp126",
     "deltas_ssp245",
     "england_local_input",

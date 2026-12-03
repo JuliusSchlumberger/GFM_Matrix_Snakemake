@@ -17,11 +17,12 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 import boundaries as bnd  # noqa: E402
 from merge import WATERDEPTH_NODATA_INT16  # noqa: E402
-from rasters import encode_dem_cm, encode_waterdepth_cm  # noqa: E402
+from rasters import encode_dem_cm, encode_waterdepth_cm, save_lake_river_surface  # noqa: E402
 
 RES = 0.1
 ORIGIN = (0.0, 1.0)  # west, north
 SHAPE = (4, 4)  # height, width
+SURFACE_SETTINGS = {"method": "monotone", "bank_search_px": 200, "smooth_window_m": 500.0, "mouth_efold_m": 2000.0}
 
 
 def _write_dem(path: Path, dem_m: np.ndarray, origin: tuple[float, float] = ORIGIN) -> None:
@@ -65,6 +66,23 @@ def _write_waterdepth(
         dst.write(encoded, indexes=1)
 
 
+def _write_surface(path: Path, dem_path: Path, surface_m: np.ndarray | None = None) -> None:
+    # The neighbour's lake_river_surface.tif on its DEM grid; NaN off lakes and rivers.
+    surface = np.full(SHAPE, np.nan, dtype=np.float32) if surface_m is None else surface_m
+    save_lake_river_surface(dem_path, surface, np.full(SHAPE, np.nan, dtype=np.float32), path,
+                            {"driver": "GTiff", "compression": "zstd", "predictor": 3}, SURFACE_SETTINGS)
+
+
+def _source(tmp_dir: Path, name: str, dem_m: np.ndarray, mask_vals: np.ndarray, depth_m: np.ndarray,
+            origin: tuple[float, float] = ORIGIN, nodata_cells=None, surface_m=None) -> tuple[Path, ...]:
+    paths = tuple(tmp_dir / f"{name}_{kind}.tif" for kind in ("dem", "mask", "surface", "wd"))
+    _write_dem(paths[0], dem_m, origin=origin)
+    _write_mask(paths[1], mask_vals, origin=origin)
+    _write_surface(paths[2], paths[0], surface_m)
+    _write_waterdepth(paths[3], depth_m, nodata_cells=nodata_cells, origin=origin)
+    return paths
+
+
 def _flat_msl(level_m: float) -> tuple[np.ndarray, np.ndarray]:
     return np.array([[0.0, 0.0]]), np.array([level_m])
 
@@ -77,44 +95,24 @@ def test_max_conflict_dry_nodata_and_disjoint_source(tmp_dir: Path) -> None:
     # All land, so effective_dem == dem here.
     all_land = np.zeros(SHAPE, dtype="uint8")
 
-    source1_dem, source1_mask, source1_wd = tmp_dir / "s1_dem.tif", tmp_dir / "s1_mask.tif", tmp_dir / "s1_wd.tif"
-    _write_dem(source1_dem, np.full(SHAPE, 2.0))
-    _write_mask(source1_mask, all_land)
     s1_depth = np.zeros(SHAPE)
     s1_depth[0, 0] = 0.5  # level 2.5, wins
     s1_depth[3, 3] = 0.5  # level 2.5, loses
-    _write_waterdepth(source1_wd, s1_depth, nodata_cells=[(1, 1)])
+    source1 = _source(tmp_dir, "s1", np.full(SHAPE, 2.0), all_land, s1_depth, nodata_cells=[(1, 1)])
 
-    source2_dem, source2_mask, source2_wd = tmp_dir / "s2_dem.tif", tmp_dir / "s2_mask.tif", tmp_dir / "s2_wd.tif"
-    _write_dem(source2_dem, np.full(SHAPE, 1.0))
-    _write_mask(source2_mask, all_land)
     s2_depth = np.zeros(SHAPE)
     s2_depth[0, 0] = 0.3  # level 1.3, loses
     s2_depth[3, 3] = 1.8  # level 2.8, wins
-    _write_waterdepth(source2_wd, s2_depth)
+    source2 = _source(tmp_dir, "s2", np.full(SHAPE, 1.0), all_land, s2_depth)
 
     # All dry: contributes nothing.
-    source3_dem, source3_mask, source3_wd = tmp_dir / "s3_dem.tif", tmp_dir / "s3_mask.tif", tmp_dir / "s3_wd.tif"
-    _write_dem(source3_dem, np.full(SHAPE, 9.0))
-    _write_mask(source3_mask, all_land)
-    _write_waterdepth(source3_wd, np.zeros(SHAPE))
+    source3 = _source(tmp_dir, "s3", np.full(SHAPE, 9.0), all_land, np.zeros(SHAPE))
 
     # Disjoint from the target: skipped, though its values would win every conflict.
-    source4_dem, source4_mask, source4_wd = tmp_dir / "s4_dem.tif", tmp_dir / "s4_mask.tif", tmp_dir / "s4_wd.tif"
-    far_origin = (100.0, 1.0)
-    _write_dem(source4_dem, np.full(SHAPE, 3.0), origin=far_origin)
-    _write_mask(source4_mask, all_land, origin=far_origin)
-    _write_waterdepth(source4_wd, np.full(SHAPE, 9.0), origin=far_origin)
+    source4 = _source(tmp_dir, "s4", np.full(SHAPE, 3.0), all_land, np.full(SHAPE, 9.0), origin=(100.0, 1.0))
 
     seed_rows, seed_cols, seed_values = bnd.collect_neighbor_wave_seeds(
-        target_dem,
-        [
-            (source1_dem, source1_mask, source1_wd),
-            (source2_dem, source2_mask, source2_wd),
-            (source3_dem, source3_mask, source3_wd),
-            (source4_dem, source4_mask, source4_wd),
-        ],
-        _flat_msl(0.0), 1, 3.0,
+        target_dem, [source1, source2, source3, source4], _flat_msl(0.0), 1, 3.0, SURFACE_SETTINGS,
     )
     seeds = {(int(r), int(c)): float(v) for r, c, v in zip(seed_rows, seed_cols, seed_values)}
     expected = {(0, 0): 2.5, (3, 3): 2.8}
@@ -132,41 +130,44 @@ def test_empty_source_paths() -> None:
         tmp_dir = Path(td)
         target_dem = tmp_dir / "target_dem.tif"
         _write_dem(target_dem, np.full(SHAPE, 5.0))
-        seed_rows, seed_cols, seed_values = bnd.collect_neighbor_wave_seeds(target_dem, [], _flat_msl(0.0), 1, 3.0)
+        seed_rows, seed_cols, seed_values = bnd.collect_neighbor_wave_seeds(target_dem, [], _flat_msl(0.0), 1, 3.0,
+                                                                            SURFACE_SETTINGS)
     assert len(seed_rows) == 0 and len(seed_cols) == 0 and len(seed_values) == 0
     print("PASS: empty source_paths produces empty seed arrays")
     print()
 
 
-def test_non_land_source_cell_uses_effective_dem(tmp_dir: Path) -> None:
-    print("=== non-land source cell: seed value uses effective_dem (local MSL), not raw dem ===")
-    # depth = waterlevel - effective_dem, and effective_dem is the local MSL for ocean/lake/river,
-    # so adding the raw dem double-counts terrain (river cell: 35.63 m, not 0.4 + 5.74 m).
+def test_non_land_source_cell_stands_on_the_neighbours_water_surface(tmp_dir: Path) -> None:
+    print("=== non-land source cell: seed value uses the water surface it was solved on, not raw dem ===")
+    # depth = waterlevel - effective_dem: the river cell stands on the neighbour's lake/river surface
+    # (1.2 m), the ocean cell on the local MSL (0.4 m); the raw dem would double-count terrain.
     target_dem = tmp_dir / "target_dem.tif"
     _write_dem(target_dem, np.full(SHAPE, 5.0))
 
-    source_dem, source_mask, source_wd = tmp_dir / "sr_dem.tif", tmp_dir / "sr_mask.tif", tmp_dir / "sr_wd.tif"
     dem_vals = np.full(SHAPE, 2.0)
     dem_vals[1, 1] = 29.89
     mask_vals = np.zeros(SHAPE, dtype="uint8")
     mask_vals[1, 1] = 3  # river
-    _write_dem(source_dem, dem_vals)
-    _write_mask(source_mask, mask_vals)
+    mask_vals[2, 2] = 1  # ocean
+    surface = np.full(SHAPE, np.nan, dtype=np.float32)
+    surface[1, 1] = 1.2
     depth_vals = np.zeros(SHAPE)
     depth_vals[0, 0] = 1.0  # level 2.0 + 1.0
-    depth_vals[1, 1] = 5.74  # level MSL 0.4 + 5.74
-    _write_waterdepth(source_wd, depth_vals)
+    depth_vals[1, 1] = 5.74  # level surface 1.2 + 5.74
+    depth_vals[2, 2] = 0.5  # level MSL 0.4 + 0.5
+    source = _source(tmp_dir, "sr", dem_vals, mask_vals, depth_vals, surface_m=surface)
 
     seed_rows, seed_cols, seed_values = bnd.collect_neighbor_wave_seeds(
-        target_dem, [(source_dem, source_mask, source_wd)], _flat_msl(0.4), 1, 3.0,
+        target_dem, [source], _flat_msl(0.4), 1, 3.0, SURFACE_SETTINGS,
     )
     seeds = {(int(r), int(c)): float(v) for r, c, v in zip(seed_rows, seed_cols, seed_values)}
     assert abs(seeds[(0, 0)] - 3.0) < 0.01, seeds
-    assert abs(seeds[(1, 1)] - 6.14) < 0.01, (
-        f"expected river cell's seed value to use effective_dem=MSL 0.4, got {seeds[(1, 1)]} "
-        f"(would be 35.63 if wrongly using raw dem=29.89)"
+    assert abs(seeds[(1, 1)] - 6.94) < 0.01, (
+        f"expected the river cell's seed on its surface 1.2 m, got {seeds[(1, 1)]} "
+        f"(6.14 on the local MSL, 35.63 on the raw dem)"
     )
-    print("PASS: river-cell seed value correctly uses effective_dem (local MSL), not raw dem")
+    assert abs(seeds[(2, 2)] - 0.9) < 0.01, seeds
+    print("PASS: river and ocean seed values use the water surface the neighbour was solved on")
     print()
 
 
@@ -175,7 +176,7 @@ def main() -> None:
         test_max_conflict_dry_nodata_and_disjoint_source(Path(td))
     test_empty_source_paths()
     with tempfile.TemporaryDirectory() as td:
-        test_non_land_source_cell_uses_effective_dem(Path(td))
+        test_non_land_source_cell_stands_on_the_neighbours_water_surface(Path(td))
     print("All neighbour-wave-seeding validation checks passed.")
 
 

@@ -37,7 +37,7 @@ def _solve(dem, mask, total_level: float, static: float | None, seed_cols=(0, 1)
     depth, diag = flood_depth_dense(
         dem, mask, friction, TRANSFORM,
         seed_rows=rows, seed_cols=cols, seed_values=np.full(rows.size, total_level),
-        obstacle_coupling=True, max_outer_iterations=4, **CELLS, static_level=static_level,
+        **CELLS, static_level=static_level,
     )
     return depth, diag
 
@@ -74,16 +74,49 @@ def test_enclosed_depression_behind_ridge_is_not_statically_inundated() -> None:
     assert not (two_comp[:, 110:] > 0).any()
 
 
-def test_river_channel_does_not_carry_the_static_sea_inland() -> None:
-    # A river (mask 3, effective DEM 0 m) through high ground leads to a low inland basin.
+def _river_to_basin(river_surface_m: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    # A river (mask 3) on `river_surface_m` through high ground leads to a low inland basin.
     land = np.full(N_COLS, 3.0)
     land[600:700] = 0.2
     dem, mask = _transect(land)
     mask[N_ROWS // 2, 2:600] = 3
     coast = np.zeros(dem.shape, dtype=bool)
     coast[:, :2] = True
-    wet = static_inundation(np.where(mask == 0, dem, 0.0), mask, np.full(dem.shape, 1.0), coast)
-    assert not wet.any()
+    effective = dem.copy()
+    effective[N_ROWS // 2, 2:600] = river_surface_m
+    return effective, mask, coast
+
+
+def test_a_channel_below_the_static_level_carries_the_static_sea_to_the_land_beside_it() -> None:
+    effective, mask, coast = _river_to_basin(np.full(598, 0.5, dtype=np.float32))
+    wet = static_inundation(effective, mask, np.full(effective.shape, 1.0), coast)
+    assert wet[N_ROWS // 2, 2:600].all()
+    assert wet[:, 600:700].all() and not wet[:, 700:].any()
+
+
+def test_a_channel_rising_above_the_static_level_stops_it() -> None:
+    surface = np.linspace(0.0, 3.0, 598, dtype=np.float32)
+    effective, mask, coast = _river_to_basin(surface)
+    wet = static_inundation(effective, mask, np.full(effective.shape, 1.0), coast)
+    assert (wet[N_ROWS // 2, 2:600] == (surface < 1.0)).all()
+    assert not wet[:, 600:].any()
+
+
+def test_at_slr_0_no_lake_on_the_local_msl_is_statically_inundated() -> None:
+    # SLR_0: the static level is the local MSL, the floor of every lake/river surface. Compared in
+    # float64, rounding puts about half the lake below it, connected to the coast.
+    stations = np.array([[100.0, 10.0], [100.2, 10.0], [100.0, 9.9], [100.2, 9.9], [100.1, 9.95]])
+    levels = np.array([0.31, 0.72, 0.55, 0.93, 0.47])
+    msl = flood_model.local_msl_grid((N_ROWS, N_COLS), TRANSFORM, stations, levels, k=5, idw_power=2.0)
+    static = static_level_grid((N_ROWS, N_COLS), TRANSFORM, stations, levels, k=5, idw_power=2.0)
+    dem, mask = _transect(np.full(N_COLS, 3.0))
+    mask[:, 2:600] = 2
+    effective = np.where(mask == 2, msl, dem)
+    coast = np.zeros(dem.shape, dtype=bool)
+    coast[:, :2] = True
+    naive = flood_model.prune_to_coast_connected((effective < static) & (mask == 2), coast)
+    assert naive.sum() > 1000
+    assert not static_inundation(effective, mask, static, coast).any()
 
 
 def test_flooded_area_never_decreases_with_slr() -> None:
@@ -108,30 +141,41 @@ def test_split_tile_seeded_from_neighbour_matches_single_solve() -> None:
     right, _ = flood_depth_dense(
         dem[:, r0:], np.zeros((N_ROWS, N_COLS - r0), dtype=np.int8), friction, TRANSFORM,
         seed_rows=rows, seed_cols=cols, seed_values=level_left[rows, cols + r0].astype(np.float64),
-        obstacle_coupling=True, max_outer_iterations=4, **CELLS,
+        **CELLS,
         static_level=np.full((N_ROWS, N_COLS - r0), 1.0),
     )
     assert np.allclose(right, full[:, r0:], atol=0.01)
 
 
-def test_storm_tide_stays_local_across_the_new_sea() -> None:
-    # Two coasts (2.0 m and 4.0 m total level) joined by a plain below the 1.0 m static level:
-    # each side keeps its own coast's level; the high coast's level attenuates from the
-    # midpoint with land friction instead of covering the whole new sea.
+def _two_coasts(plain_friction: float) -> tuple[np.ndarray, np.ndarray]:
+    # Two coasts (2.0 m and 4.0 m total level) joined by a plain below the 1.0 m static level.
     dem, mask = _transect(np.full(N_COLS, 0.3))
     mask[:, -2:] = 1
     rows = np.repeat(np.arange(N_ROWS), 4)
     cols = np.tile(np.array([0, 1, N_COLS - 2, N_COLS - 1]), N_ROWS)
-    values = np.where(cols < 2, 2.0, 4.0)
+    friction = np.full(dem.shape, FRICTION, dtype=np.float32)
+    friction[:, 2:-2] = plain_friction
     depth, _ = flood_depth_dense(
-        dem, mask, np.full(dem.shape, FRICTION, dtype=np.float32), TRANSFORM,
-        seed_rows=rows, seed_cols=cols, seed_values=values,
-        obstacle_coupling=True, max_outer_iterations=4, **CELLS, static_level=np.full(dem.shape, 1.0),
+        dem, mask, friction, TRANSFORM, seed_rows=rows, seed_cols=cols, seed_values=np.where(cols < 2, 2.0, 4.0),
+        **CELLS, static_level=np.full(dem.shape, 1.0),
     )
+    return depth, dem
+
+
+def test_storm_tide_stays_local_across_the_new_sea() -> None:
+    # Each side keeps its own coast's level up to the midpoint: the new sea passes no water
+    # between seeds, so the high coast does not cover it.
+    depth, dem = _two_coasts(FRICTION)
     level = depth + dem
-    assert np.allclose(level[:, 2:20], 2.0, atol=0.1), level[N_ROWS // 2, 2:20].max()
-    assert level[:, 2:200].max() < 3.0
-    assert np.allclose(level[:, -50:-2], 4.0, atol=0.05)
+    half = N_COLS // 2
+    assert np.allclose(level[:, 2:half - 1], 2.0) and np.allclose(level[:, half + 1:-2], 4.0)
+
+
+def test_the_new_seas_land_cover_does_not_change_the_flood_and_its_depth_is_reported() -> None:
+    depth, dem = _two_coasts(FRICTION)
+    rough, _ = _two_coasts(50 * FRICTION)
+    np.testing.assert_array_equal(depth, rough)
+    assert (depth[:, 2:-2] > 1.6).all()
 
 
 def test_static_level_grid_reproduces_station_field() -> None:

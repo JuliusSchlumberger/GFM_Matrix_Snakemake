@@ -1,8 +1,9 @@
-"""Extract, encode and write the per-tile rasters (DEM, mask, friction, water depth).
+"""Extract, encode and write the per-tile rasters (DEM, mask, friction, lake/river surface, water depth).
 
 Tiles are exact rectangles, so clipping with `bbox=...` needs no extra geometry mask.
 """
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import geopandas as gpd
 import hydromt
 import numpy as np
 import rasterio
+import rasterio.transform
 import xarray as xr
 from hydromt.exceptions import NoDataException
 from affine import Affine
@@ -17,15 +19,18 @@ from pyproj import Geod
 from rasterio.features import rasterize
 from rasterio.fill import fillnodata
 from rasterio.warp import Resampling, reproject, transform_bounds
+from rasterio.windows import Window, from_bounds
 from scipy import ndimage
 
 from config_utils import atomic_write, retry_transient_io
+from lake_river_surface import SURFACE_TAG_PREFIX, surface_tags
 
 from merge import WATERDEPTH_NODATA_INT16, WATERDEPTH_SCALE, decode_waterdepth_array
 
 # DeltaDTM is valid up to 30 m, so int16 cm (+-327.67 m) has ample headroom; the
 # 99 m gap-fill sentinel sits above any real value and inside int16's range.
 DEM_SCALE = 100  # cm per metre
+SURFACE_BANDS = 2  # lake_river_surface.tif: ground, distance from the sea
 DEM_NODATA_M = 99.0
 
 # Friction (the land-cover-indexed attenuation rate, m/m = lookup-table n / 100) spans
@@ -736,6 +741,101 @@ def save_waterdepth_raster(
     }
     retry_transient_io(Path(output_path).parent.mkdir, parents=True, exist_ok=True)
     _atomic_raster_write(output_path, profile, lambda dst: dst.write(encoded, indexes=1))
+
+
+def save_lake_river_surface(
+    reference_path: str | Path, surface_m: np.ndarray, sea_distance_m: np.ndarray, output_path: str | Path,
+    raster_config: dict[str, Any], settings: dict[str, Any],
+) -> None:
+    """Write a lake/river ground and distance from the sea (`lake_river_surface`) as float32 bands 1 and 2.
+
+    On `reference_path`'s grid, NaN where undefined, tagged with `settings`.
+    """
+    with retry_transient_io(rasterio.open, reference_path) as ref:
+        transform, crs = ref.transform, ref.crs
+        height, width = ref.height, ref.width
+    for name, band in (("lake/river surface", surface_m), ("sea distance", sea_distance_m)):
+        if band.shape != (height, width):
+            raise ValueError(f"{name} {band.shape} is not on {reference_path}'s grid {(height, width)}")
+    profile = {
+        "driver": raster_config["driver"], "dtype": "float32", "count": SURFACE_BANDS, "nodata": np.nan,
+        "compress": raster_config["compression"], "predictor": raster_config["predictor"],
+        "tiled": True, "blockxsize": 512, "blockysize": 512,
+        "crs": crs, "transform": transform, "width": width, "height": height,
+    }
+
+    def write(dst) -> None:
+        dst.write(surface_m.astype(np.float32), indexes=1)
+        dst.write(sea_distance_m.astype(np.float32), indexes=2)
+        dst.set_band_description(1, "lake_river_surface_m")
+        dst.set_band_description(2, "sea_distance_m")
+        dst.update_tags(**surface_tags(settings))
+
+    retry_transient_io(Path(output_path).parent.mkdir, parents=True, exist_ok=True)
+    _atomic_raster_write(output_path, profile, write)
+
+
+def _check_surface_file(src, path, settings: dict[str, Any]) -> None:
+    found = {k: v for k, v in src.tags().items() if k.startswith(SURFACE_TAG_PREFIX)}
+    expected = surface_tags(settings)
+    if src.count != SURFACE_BANDS or found != expected:
+        raise ValueError(f"{path} was computed with {found or 'no recorded settings'} ({src.count} band(s)), the "
+                         f"config sets {expected} ({SURFACE_BANDS} bands): rerun compute_lake_river_surface")
+
+
+def read_lake_river_surface(
+    path: str | Path, settings: dict[str, Any], *, transform: Affine, shape: tuple[int, int],
+    window: Window | None = None,
+) -> np.ndarray:
+    """Read a tile's lake/river ground (float32 m, NaN elsewhere), optionally a `window` of it.
+
+    Raises ValueError if the file is not on the grid (`transform`, `shape`) of its tile's DEM or was
+    computed with other `settings` (simulation.flooding.lake_river_surface).
+    """
+    with retry_transient_io(rasterio.open, path) as src:
+        if src.transform != transform or src.shape != tuple(shape):
+            raise ValueError(f"{path} is not on its DEM's grid ({src.shape} vs {tuple(shape)})")
+        _check_surface_file(src, path, settings)
+        return src.read(1, window=window)
+
+
+def read_lake_river_entry(
+    paths: list[str | Path], settings: dict[str, Any], *, transform: Affine, shape: tuple[int, int], crs,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return neighbour tiles' sea-connected lake/river ground and sea distance (float32 m) on a tile grid.
+
+    `paths` are the neighbours' lake_river_surface.tif; NaN where none has a sea-connected cell. Cell
+    centres snap to the grid with floor, as in `boundaries.collect_neighbor_wave_seeds`; where
+    neighbours overlap the lowest ground and the shortest distance count.
+    """
+    level = np.full(shape, np.nan, dtype=np.float32)
+    distance = np.full(shape, np.nan, dtype=np.float32)
+    bounds = rasterio.transform.array_bounds(*shape, transform)
+    for path in paths:
+        with retry_transient_io(rasterio.open, path) as src:
+            if src.crs != crs:
+                raise ValueError(f"neighbour {path} is in {src.crs}, the tile in {crs}")
+            _check_surface_file(src, path, settings)
+            raw = from_bounds(*bounds, transform=src.transform).round_offsets().round_lengths()
+            col_off, row_off = max(0, raw.col_off), max(0, raw.row_off)
+            col_end = min(src.width, raw.col_off + raw.width)
+            row_end = min(src.height, raw.row_off + raw.height)
+            if col_end <= col_off or row_end <= row_off:
+                continue
+            window = Window(col_off, row_off, col_end - col_off, row_end - row_off)
+            surface, sea_distance = src.read(1, window=window), src.read(2, window=window)
+            window_transform = src.window_transform(window)
+        rows, cols = np.nonzero(np.isfinite(surface) & np.isfinite(sea_distance))
+        if rows.size == 0:
+            continue
+        xs, ys = rasterio.transform.xy(window_transform, rows, cols)
+        t_rows, t_cols = rasterio.transform.rowcol(transform, xs, ys, op=math.floor)
+        t_rows, t_cols = np.asarray(t_rows), np.asarray(t_cols)
+        inside = (t_rows >= 0) & (t_rows < shape[0]) & (t_cols >= 0) & (t_cols < shape[1])
+        target = (t_rows[inside], t_cols[inside])
+        np.fmin.at(level, target, surface[rows[inside], cols[inside]])
+        np.fmin.at(distance, target, sea_distance[rows[inside], cols[inside]])
+    return level, distance
 
 
 def average_pool_to_grid(

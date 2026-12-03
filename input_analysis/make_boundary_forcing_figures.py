@@ -13,6 +13,7 @@ Usage:
 """
 
 import argparse
+import shutil
 import sys
 import textwrap
 from pathlib import Path
@@ -23,6 +24,7 @@ matplotlib.use("Agg")
 import cartopy.crs as ccrs  # noqa: E402
 import cartopy.feature as cfeature  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import xarray as xr  # noqa: E402
@@ -40,6 +42,7 @@ from _figure_style import (  # noqa: E402
 from config_utils import load_config  # noqa: E402
 from tide_prediction import VERSION_DIFF_M, VERSION_RATIO, version_flag  # noqa: E402
 from regions import ar6_regions  # noqa: E402
+from skew_surge import SPIKE_M  # noqa: E402
 
 BLUE, ORANGE, GREEN = "#2a78d6", "#eb6834", "#1baf7a"
 RP_BINS = (0, 2, 5, 10, 20, 50)
@@ -1400,64 +1403,94 @@ def _guesses(product: Path) -> Path:
     return product / "open_guesses"
 
 
+def _lonlat_label(lon: float, lat: float) -> str:
+    return f"{abs(lon):.1f}° {'E' if lon >= 0 else 'W'}, {abs(lat):.1f}° {'N' if lat >= 0 else 'S'}"
+
+
 def fig19_despike(product: Path, dest: Path) -> None:
     d = pd.read_parquet(_guesses(product) / "despike.parquet")
     d = d[d.lat > PRODUCTION_MIN_LAT]
-    fig = plt.figure(figsize=(12, 9.2))
-    grid = fig.add_gridspec(2, 2, height_ratios=(1, 1.2))
+    removed = pd.read_parquet(_guesses(product) / "despike_removed_hours.parquet")
+    mask = pd.read_parquet(_guesses(product) / "despike_mask_hours.parquet")
+    width = DOUBLE_COLUMN_MM / MM_PER_INCH
+    fig = plt.figure(figsize=(width, 0.95 * width))
+    grid = fig.add_gridspec(2, 2, width_ratios=(1, 1.55), height_ratios=(1, 1.35), hspace=0.32, wspace=0.12)
+
     ax = fig.add_subplot(grid[0, 0])
-    bins = np.logspace(np.log10(0.01), np.log10(20), 60)
+    bins = np.logspace(np.log10(0.01), np.log10(20), 50)
     ax.hist(d.max_jump_m.clip(0.01), bins=bins, color=BLUE)
-    for m in (1, 2, 3):
-        ax.axvline(m, color=MUTED, linestyle=":" if m != 2 else "--", linewidth=1)
-    ax.set(xscale="log", yscale="log", xlabel="largest hourly change of the GTSM surge residual (m)",
+    ax.axvline(SPIKE_M, color=INK, linestyle="--", linewidth=0.8)
+    ax.text(SPIKE_M * 1.1, 0.97, f"{SPIKE_M:g} m", transform=ax.get_xaxis_transform(), va="top", fontsize=7)
+    ax.set(xscale="log", yscale="log", xlabel="largest hourly change of the\nGTSM surge residual (m)",
            ylabel="stations")
     style_axes_muted(ax)
-    panel_letters(ax, "a")
-    ax = fig.add_subplot(grid[0, 1])
-    counts = (1, 2, 3, 5, 10, 20)
-    table = np.array([[int((d[f"jumps_gt_{m:g}m"] >= n).sum()) for n in counts] for m in (1.0, 2.0, 3.0)])
-    ax.imshow(table, cmap="Blues", norm=LogNorm(1, max(table.max(), 2)), aspect="auto")
-    for (r, c), v in np.ndenumerate(table):
-        ax.text(c, r, f"{v:,}", ha="center", va="center", fontsize=9,
-                color="white" if v > np.sqrt(table.max()) else INK, fontweight="bold" if (r, c) == (1, 3) else None)
-    ax.set(xticks=range(len(counts)), xticklabels=[f">= {n}" for n in counts], yticks=range(3),
-           yticklabels=["> 1 m", "> 2 m", "> 3 m"], xlabel="hourly jumps per station (46 years)",
-           ylabel="jump threshold")
-    ax.set_title("stations sent to COAST-RP levels (bold: production)", fontsize=9, color=INK)
-    panel_letters(ax, "b")
-    ax = fig.add_subplot(grid[1, :], projection=MAP_PROJ)
+    panel_letters(ax, "a", fontsize=9)
+
+    ax = fig.add_subplot(grid[0, 1], projection=MAP_PROJ)
     ax.set_global()
     _land(ax)
-    j = d[d.jumps_gt_1m > 0].sort_values("jumps_gt_1m")
-    sc = ax.scatter(j.lon, j.lat, c=j.jumps_gt_1m, s=8, cmap="viridis", norm=LogNorm(1, max(j.jumps_gt_1m.max(), 2)),
-                    transform=PC, zorder=2, linewidths=0)
-    fb = d[d.level_source == "coast_rp"]
-    ax.scatter(fb.lon, fb.lat, s=40, facecolor="none", edgecolor=ORANGE, linewidths=1.2, transform=PC, zorder=3)
+    exposed = d[d.has_tc]
+    ax.scatter(exposed.lon, exposed.lat, s=1, color=ORANGE, alpha=0.4, linewidths=0, transform=PC, zorder=1,
+               rasterized=True)
+    j = d[d.removed_hours > 0]
+    broken = j.level_source == "coast_rp"
+    for sel, marker, size in ((broken, "s", 14), (~broken, "^", 22)):
+        ax.scatter(j.lon[sel], j.lat[sel], s=size, marker=marker, facecolor="none", edgecolor=INK, linewidths=0.7,
+                   transform=PC, zorder=3)
     ax.spines["geo"].set_edgecolor(MUTED)
-    cb = fig.colorbar(sc, ax=ax, orientation="horizontal", fraction=0.04, pad=0.03, shrink=0.5)
-    cb.set_label("hourly jumps > 1 m (orange rings: stations on COAST-RP levels)")
-    panel_letters(ax, "c")
-    fig.tight_layout()
+    ax.spines["geo"].set_linewidth(0.5)
+    ax.legend(handles=[Line2D([], [], color=ORANGE, alpha=0.6, marker="o", linestyle="none", markersize=4,
+                              label=f"station with a cyclone part ({len(exposed):,})"),
+                       Line2D([], [], color=INK, marker="s", markerfacecolor="none", linestyle="none", markersize=5,
+                              label=f"hours removed, broken station ({int(broken.sum())})"),
+                       Line2D([], [], color=INK, marker="^", markerfacecolor="none", linestyle="none", markersize=5,
+                              label=f"hours removed, other station ({int((~broken).sum())})")],
+              frameon=False, fontsize=7, loc="upper left", bbox_to_anchor=(0.0, -0.02), ncol=1, handletextpad=0.3)
+    panel_letters(ax, "b", fontsize=9)
+
+    ax = fig.add_subplot(grid[1, :])
+    order = j.sort_values(["level_source", "lon"]).index
+    row = {st: k for k, st in enumerate(order)}
+    m = mask[mask.station.isin(row)]
+    ax.scatter(m.time, m.station.map(row), marker="|", s=25, color=ORANGE, alpha=0.6, linewidths=0.8, rasterized=True)
+    r = removed[removed.station.isin(row)]
+    ax.scatter(r.time, r.station.map(row), marker="x", s=10, color=INK, linewidths=0.7, zorder=3)
+    ax.set_yticks(range(len(order)), [_lonlat_label(d.lon[st], d.lat[st]) for st in order], fontsize=7)
+    ax.tick_params(axis="x", labelsize=7)
+    ax.set(ylim=(len(order) - 0.5, -0.5))
+    ax.legend(handles=[Line2D([], [], color=ORANGE, marker="|", linestyle="none", markersize=7,
+                              label="hour within 300 km and 24 h of an IBTrACS storm (cyclone mask)"),
+                       Line2D([], [], color=INK, marker="x", linestyle="none", markersize=5,
+                              label="hour removed by the despike")],
+              frameon=False, fontsize=7, loc="upper left", bbox_to_anchor=(0, -0.07), ncol=2)
+    style_axes_muted(ax)
+    panel_letters(ax, "c", fontsize=9)
     save_figure(fig, dest / "fig19_despike.png")
     plt.close(fig)
-    n1 = int((d.jumps_gt_1m > 0).sum())
+    n_broken = int((d.level_source == "coast_rp").sum())
     describe(dest / "fig19_despike.png", f"""
-        Jumps in the GTSM-ERA5 surge residual at the {len(d):,} stations north of 60 S (1979-2024,
-        hourly). (a) Each station's largest change from one hour to the next. (b) How many stations
-        a QA rule "at least N jumps above X m" would send to COAST-RP's levels; production uses 5
-        jumps above 2 m (bold). (c) Stations with any jump above 1 m, coloured by their number,
-        and the stations on COAST-RP levels (orange rings).
+        The despike removes {int(d.removed_hours.sum())} hours in 75 years at {len(d):,} stations:
+        {int(d.removed_hours[d.level_source == "coast_rp"].sum())} at the {n_broken} broken stations on the Arafura
+        coast, whose levels come from COAST-RP, and single hours at {int((~broken).sum())} others; none falls
+        within the cyclone mask.
 
-        Reading: the median station's largest jump is {d.max_jump_m.median() * 100:.0f} cm and
-        {n1:,} stations ever change by more than 1 m within an hour. Above 2 m the jumps are few
-        and clustered on the Arafura coast of New Guinea, where they reach {d.max_jump_m.max():.0f} m,
-        far beyond any storm. With a 2 m threshold, 3 to 5 required jumps pick the same 15
-        stations, so the result does not hang on the exact count; despiking (hours more than 2 m
-        from their 5-h median) cleans the 7 with only one or two. A 1 m threshold would also take
-        real fast surges: outside the Arafura cluster, the stations with 20 or more jumps above 1 m
-        are in the southern North Sea
-        and the German Bight, where storm surges rise by a metre within an hour.
+        GTSM-ERA5 surge residual at the {len(d):,} stations north of 60 S, hourly, 1950-2024 (the
+        production record). The despike drops an hour more than {SPIKE_M:g} m from the median of the 5 hours
+        around it; a station whose residual jumps by more than {SPIKE_M:g} m from one hour to the next at
+        least 5 times is broken and takes COAST-RP's levels. (a) Each station's largest change from one
+        hour to the next; dashed: {SPIKE_M:g} m. (b) Stations with a cyclone part (COAST-RP_TC, orange) and
+        the stations where the despike removes hours: squares, broken stations; triangles, the others
+        (Severn estuary, two; Black Sea coast of Turkey; one next to the broken stations). Equal Earth
+        projection. (c) At those stations, the removed hours (crosses) against the hours of the cyclone
+        mask (orange ticks: within 300 km and 24 h of an IBTrACS storm of at least 34 kt). Stations
+        without ticks never had a storm within 300 km.
+
+        Reading: the median station's largest jump is {d.max_jump_m.median() * 100:.0f} cm. Above
+        {SPIKE_M:g} m the jumps cluster on the Arafura coast of New Guinea, where they reach
+        {d.max_jump_m.max():.0f} m, far beyond any storm, and recur in the same years at most stations
+        there, as a fault of the model run would. The Arafura coast lies in a cyclone basin, but no
+        removed hour falls in a cyclone's hours. The median filter spares fast surges: a surge that
+        rises over several hours carries the 5-hour median with it.
         """)
 
 
@@ -1887,7 +1920,7 @@ def fig27_tide_correction(product: Path, dest: Path) -> None:
     g = _guesses(product) / "tide_correction"
     gt = pd.read_parquet(g / "gauges.parquet")
     sc = pd.read_parquet(g / "scores.parquet")
-    fig, axes = plt.subplots(1, 3, figsize=(16, 5.0))
+    fig, axes = plt.subplots(1, 3, figsize=(16, 7.0))
     lim = (0.02, 12.0)
     for ax, col, letter, label in ((axes[0], "amp_fes_m", "a", "FES at the gauge"),
                                    (axes[1], "amp_corrected_25km_m", "b", "FES at the gauge, corrected within 25 km")):
@@ -1903,34 +1936,76 @@ def fig27_tide_correction(product: Path, dest: Path) -> None:
         style_axes_muted(ax)
         panel_letters(ax, letter)
     ax = axes[2]
-    km = [10, 25, 50, 100, 200]
-    for grp, color in (("all", INK), ("gauge tide > 2 m", ORANGE), ("> 10 km from a station", BLUE)):
-        s = sc[sc.gauges == grp].set_index("tide")
-        ax.plot(km, [s.mae_m[f"FES at the gauge, corrected within {k} km"] for k in km], "o-", color=color, label=grp)
-        ax.axhline(s.mae_m["station IDW (current forcing)"], color=color, linestyle="--", linewidth=0.9)
-        ax.axhline(s.mae_m["FES at the gauge"], color=color, linestyle=":", linewidth=0.9)
-    ax.set(xscale="log", xlabel="correction radius (km)", ylabel="tide amplitude MAE (m)")
+    km = np.array([10, 25, 50, 100, 200])
+    groups = (("all", INK, "all gauges"), ("gauge tide > 2 m", ORANGE, "macrotidal gauges"),
+              ("> 10 km from a station", BLUE, "gauges > 10 km from a station"))
+    paths = (("o", 0, "FES at the gauge", "FES at the gauge, corrected within {} km"),
+             ("D", 1, "station IDW (current forcing)", "station IDW, stations corrected within {} km"))
+    production_km = 25
+    ax.axvline(production_km, color=GRID, linewidth=4, zorder=0)
+    ax.text(production_km, 1.0, "production", transform=ax.get_xaxis_transform(), ha="center", va="bottom",
+            fontsize=7, color=MUTED)
+    for g, (grp, color, _) in enumerate(groups):
+        s = sc[sc.gauges == grp].set_index("tide").mae_m
+        for marker, side, before, after in paths:
+            x = km * 1.055 ** (3 * side + g - 2.5)  # circles left, diamonds right of the radius, by subset
+            y0, y1 = np.full(len(km), s[before]), np.array([s[after.format(k)] for k in km])
+            for xk, a0, a1 in zip(x, y0, y1):
+                ax.annotate("", xy=(xk, a1), xytext=(xk, a0),
+                            arrowprops={"arrowstyle": "-|>", "color": color, "lw": 0.8, "shrinkA": 4, "shrinkB": 4,
+                                        "mutation_scale": 7})
+            ax.plot(x, y0, marker, color=color, markerfacecolor="white", markersize=6, linestyle="none", zorder=3)
+            ax.plot(x, y1, marker, color=color, markersize=6, linestyle="none", zorder=3)
+    ax.set(xscale="log", xlabel="kriging radius (km)", ylabel="tide amplitude MAE (m)")
     ax.set_xticks(km, [str(k) for k in km])
-    ax.legend(frameon=False, fontsize=8, title="solid: corrected; dashed: current forcing;\ndotted: FES uncorrected",
-              title_fontsize=7)
+    ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    n = sc.groupby("gauges").n.first()
+    subsets = [Line2D([], [], color=color, linewidth=2.5, label=f"{label} (n = {n[grp]:,})") for grp, color, label in groups]
+
+    def _pair(marker):
+        return [Line2D([], [], color=MUTED, marker=marker, markerfacecolor=face, linestyle="none", markersize=6,
+                       label=lab) for face, lab in (("white", "uncorrected"), (MUTED, "kriging-corrected"))]
+    for k, (handles, title, x, y) in enumerate((
+            (subsets, "gauge subset", -0.02, -0.15),
+            (_pair("D"), "FES corrected at the stations,\nIDW to the gauge (production)", 0.64, -0.15),
+            (_pair("o"), "FES corrected at the gauge", 0.64, -0.36))):
+        leg = ax.legend(handles=handles, frameon=False, fontsize=8, loc="upper left", bbox_to_anchor=(x, y),
+                        title=title, title_fontsize=8, alignment="left")
+        if k < 2:
+            ax.add_artist(leg)
     style_axes_muted(ax)
     panel_letters(ax, "c")
     fig.tight_layout()
     save_figure(fig, dest / "fig27_tide_correction.png")
     plt.close(fig)
     a = sc[sc.gauges == "all"].set_index("tide").mae_m
+    big = sc[sc.gauges == "gauge tide > 2 m"].set_index("tide").mae_m
     describe(dest / "fig27_tide_correction.png", f"""
-        FES tide against {len(gt)} usable coastal GESLA sites (first two years of each record,
-        least-squares M2, S2, N2, K1, O1 and M4; records that dry at low water, are sparse, or exceed
-        a 20 m range (feet) are left out). Tide amplitude = the sum of the M2, S2, N2, K1 and O1
-        amplitudes. (a) FES (the atlas of the nearest station) at the gauge against the gauge; grey
-        lines at +-25%. (b) The same, scaled by the gauge/FES ratio kriged from the other gauges
-        within 25 km (the gauge and its site left out). (c) MAE against the correction radius; dashed:
-        the current forcing (IDW of the 5 nearest stations' FES tide), dotted: FES at the gauge
-        uncorrected. All gauges: FES at the gauge {a['FES at the gauge']:.3f} m, current forcing
-        {a['station IDW (current forcing)']:.3f} m, stations corrected
-        {a['station IDW, stations corrected']:.3f} m, FES at the gauge corrected within 25 km
-        {a['FES at the gauge, corrected within 25 km']:.3f} m.
+        Scaling the FES tide by the gauge/FES amplitude ratio kriged from nearby gauges cuts the tide
+        error that reaches the coast from {a['station IDW (current forcing)']:.3f} to
+        {a['station IDW, stations corrected']:.3f} m (mean absolute error at {len(gt):,} gauges, each
+        left out), and from {big['station IDW (current forcing)']:.2f} to
+        {big['station IDW, stations corrected']:.2f} m at macrotidal gauges (tide amplitude above 2 m).
+
+        Gauges: usable coastal GESLA sites (first two years of each record, least-squares M2, S2, N2,
+        K1, O1 and M4; records that dry at low water, are sparse, or exceed a 20 m range are left
+        out). Tide amplitude = the sum of the M2, S2, N2, K1 and O1 amplitudes. (a) FES at the gauge
+        (the atlas of the nearest station) against the gauge; grey lines at ±25%; blue: gauges more
+        than 10 km from the nearest station. (b) The same, scaled by the gauge/FES ratio kriged from
+        the other gauges within 25 km (the gauge and its site left out).
+
+        (c) Mean absolute error of the tide amplitude. Colours are gauge subsets: all gauges;
+        macrotidal gauges (tide amplitude above 2 m), where the tide dominates the storm-tide level;
+        and gauges whose nearest station is more than 10 km away, where interpolation adds error.
+        Diamonds: FES at the product's stations, interpolated to the gauge (inverse distance, 5
+        nearest stations), the tide the flood model receives; circles: FES at the gauge itself. Open
+        markers are uncorrected, filled markers kriging-corrected with the gauges within the radius on
+        the x-axis; arrows show the effect of the correction. The filled diamond's distance above the
+        filled circle of the same radius is the error the interpolation from the stations adds.
+        Production corrects within 25 km (grey band). All gauges, 25 km: from the stations
+        {a['station IDW (current forcing)']:.3f} m uncorrected, {a['station IDW, stations corrected']:.3f} m
+        corrected; at the gauge {a['FES at the gauge']:.3f} m uncorrected,
+        {a['FES at the gauge, corrected within 25 km']:.3f} m corrected.
         """)
 
 
@@ -2171,13 +2246,16 @@ PRODUCT_FIGURES = {"fig12": fig12_level_product_maps, "figS2": figS2_surge_ratio
 
 # Figures of the boundary-forcing methods text, written under its numbering; all others go to OTHER_SUBDIR.
 METHODS_TEXT_FIGURES = {"fig14": "fig2_levels_vs_gauges", "figS2": "figS2_surge_ratio_map",
-                        "fig29": "figS3_level_uncertainty", "fig27": "figS5_tide_correction"}
+                        "fig29": "figS3_level_uncertainty", "fig27": "figS5_tide_correction",
+                        "fig19": "figS1b_despike"}
 OTHER_SUBDIR = "other"
 
 
 def _rename_outputs(dest: Path, name: str, stem: str) -> None:
+    # copy, not rename: a viewer holding the old file open blocks a rename on Windows shares, not a write
     for path in sorted(dest.glob(f"{name}_*.*")):
-        path.replace(dest / f"{stem}{path.suffix}")
+        shutil.copyfile(path, dest / f"{stem}{path.suffix}")
+        path.unlink()
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

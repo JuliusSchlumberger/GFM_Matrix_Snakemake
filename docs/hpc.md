@@ -59,8 +59,6 @@ python hpc/gfm_hpc.py run preprocess --scenario NAME [--preprocess-only | --fuse
 python hpc/gfm_hpc.py run simulate|postprocess|exposure --scenario NAME [--resume] [--submit]
 python hpc/gfm_hpc.py run flood-totals --scenario NAME [--submit]
 python hpc/gfm_hpc.py product [--build-dir DIR] [--submit]
-python hpc/gfm_hpc.py studies sweep|obstacle --source landcover [uniform] [--extra-args '...'] [--submit]
-python hpc/gfm_hpc.py studies wet-tiles|figures --source landcover [uniform] [--submit]
 python hpc/gfm_hpc.py sfincs stage1|stage2|post|rerun [...] [--submit]
 python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
 python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch SECONDS]
@@ -71,9 +69,9 @@ python hpc/gfm_hpc.py config NAME [--hpc] [--key dotted.key]
 `--scenario NAME` means `snakemake_workflow/config/<NAME>_materialized.yml` (`production`: `config.yml`), `--variant V` its flood-model variant `<NAME>__<V>_materialized.yml`; `--config PATH` takes any config file.
 A materialized file older than its override, `config.yml` or `config_local.yml` gets a warning: rerun `materialize_configs.py`.
 A generator writes its job scripts, a submit script and `<submit script>.jobs.json` (jobs, resources, dependencies) and prints the submit script; `--submit` also runs it.
-`product`, `validate` and `studies figures` run in place, or with `--submit` as one job.
+`product` and `validate` run in place, or with `--submit` as one job.
 `config --hpc` writes the compute nodes' view to `<hpc.state_root>/configs/` and prints its path, for scripts called directly; `--key` prints one value.
-The generators also run alone (`snakemake_workflow/scripts/generate_hpc_*.py`, `sfincs_tiles/generate_calibration_jobs.py`, `calibration_studies/generate_calibration_batch_jobs.py`), with the same options.
+The generators also run alone (`snakemake_workflow/scripts/generate_hpc_*.py`, `sfincs_tiles/generate_calibration_jobs.py`), with the same options.
 
 ## The pipeline chain
 
@@ -83,8 +81,8 @@ python hpc/gfm_hpc.py run preprocess --scenario production --submit
 
 runs the whole pipeline as one self-continuing chain:
 
-1. The submit script builds the shared inputs on the login node (geoid offset raster, the GOCO06s absolute geoid when a local DEM source bridges through it, one station cache per return period and SLR level unless `boundary_conditions.stations_cache_prebuilt`), then queues the preprocessing batches: tiles split evenly, in tile-id order, over `hpc.n_nodes` (`hpc.single_preprocess_job`: one).
-2. A dispatch job (afterany on every batch) checks that every batch target exists and stops the chain with the count and the first missing paths otherwise; it then writes and submits the simulation waves.
+1. The submit script builds the shared inputs on the login node (geoid offset raster, the GOCO06s absolute geoid when a local DEM source bridges through it, one station cache per return period and SLR level unless `boundary_conditions.stations_cache_prebuilt`), then queues the preprocessing batches: tiles split evenly, in tile-id order, over `hpc.n_nodes` (`hpc.single_preprocess_job`: one). A `hop_distance >= 1` tile's channels are rooted on its lower-hop neighbours' lake/river surface, so with several batches one more job (afterany on every batch) builds those tiles' `lake_river_surface.tif`, hop by hop.
+2. A dispatch job (afterany on every preprocessing job) checks that every batch target exists and stops the chain with the count and the first missing paths otherwise; it then writes and submits the simulation waves.
 3. A tile with `hop_distance >= 1` is seeded from its lower-hop neighbours' output for the same scenario, so wave `N+1` waits (afterany) until every wave-`N` job has ended. A wave's tiles are split evenly, in tile-grid order, over `hpc.n_nodes`, the matching `hpc.wave_tiers` entry, or, for a scenario with `hpc.wave_packing`, as many jobs of its profile as the wave's solves need (see [Resource profiles](#resource-profiles)); a tile's return periods and SLR levels stay in one job.
 4. After the last wave, one job writes and submits the postprocessing chain: `merge_chunk` -> `prepare_exposure_grid_chunk` -> `compute_flood_fraction_chunk` (whole chunks per job, longest-first by tile count, when there are at least as many chunks as nodes; otherwise three phases, each waiting for the previous), then the exposure analysis (pass 1 -> shares -> pass 2 -> write) and the flood-totals + plots job.
 
@@ -107,7 +105,6 @@ Size `mem` for the processes' resident memory with a margin; SLURM's figure also
 | `simulate_packed` | simulation waves of a scenario with `hpc.wave_packing` |
 | `postprocess`, `exposure`, `flood_totals` | postprocessing chain |
 | `dispatch` | jobs that only write and submit the next chain |
-| `solver_study`, `study_figures` | eikonal solver studies (`--time` computed from a worst-case estimate) and their figures |
 | `sfincs_stage1`, `sfincs_bridge`, `sfincs_tile`, `sfincs_post` | SFINCS calibration (`--time` computed per `sfincs_tile` job) |
 | `validation`, `product` | `validate --submit`, `product --submit` |
 
@@ -170,36 +167,29 @@ snakemake postprocess --cores N
 
 The HPC results sit at the paths `run_eikonal` writes, so Snakemake treats the simulation as up to date.
 
-## SFINCS calibration and solver studies
+## SFINCS calibration
 
 ```
 python hpc/gfm_hpc.py sfincs stage1 --n-tiles 1500 --submit
 python hpc/gfm_hpc.py sfincs rerun --part models [--reset-runs] [--dry-run] [--submit]
 python hpc/gfm_hpc.py sfincs rerun --part sfincs [--dry-run] [--submit]
-python hpc/gfm_hpc.py sfincs rerun --part eikonal --archive sweeps --n-jobs 4 --max-lanes 4 [--dry-run] [--submit]
-python hpc/gfm_hpc.py studies sweep --source landcover uniform --submit
+python hpc/gfm_hpc.py sfincs rerun --part eikonal --archive previous --n-jobs 4 --max-lanes 4 [--dry-run] [--submit]
 ```
 
 `stage1` writes the candidate shards and their screen, boundary-line and pre-flight jobs plus a bridge job that selects the tiles and runs `stage2 --submit`, which spreads the unfinished tiles over jobs (longest first by estimated runtime) and adds the post jobs (tile characteristics, variant selection, analyses).
 Results land in `<data_root>/calibration_roughness_SFINCS/` (`--base-dir-name`).
 `rerun` reruns part of a finished calibration in place: `--part models` one phase of the flood-model runs (`--reset-runs` deletes every model raster first; the post job, unless `--no-post`, writes `variant_selection.json` for the next phase, which a non-sweep phase requires), `--part sfincs` the forcing, SFINCS model build and run, then the sweep phase with its post job.
-`--part eikonal` reruns only the eikonal runs with the config's `eikonal_solver`: it deletes their rasters, their `model_runs.json` entries and every tile's scores (bathtub and straight-line rasters stay and are rescored).
+`--part eikonal` reruns only the eikonal runs with the current solver: it deletes their rasters, their `model_runs.json` entries and every tile's scores (bathtub and straight-line rasters stay and are rescored).
 All delete the tile markers that make `run_final_tile.sh` skip a tile and the stage-2 job files of the previous run, and rewrite the calibration's `resolved_config.yml` from the current config, so the rerun uses today's solver settings; `--dry-run` only reports what would be archived and reset.
 `--archive SUFFIX` first copies the result tables (`*.csv`, `*.json`, `*.yml`, `*.txt`) of the base dir to `<dir>_SUFFIX` and moves its figure folder (`<figures_root>/sfincs_runs/<dir>`) likewise; it refuses when a target exists.
 `--max-lanes N` (model-only reruns) runs up to N tiles of a job at once, each on cores/N and memory/N (`GFM_CPUS`, `GFM_MEM_MB`) as far as its subgrid fits (`calibration_paths.SOLVE_BYTES_PER_CELL`); each job runs its tiles grouped by lane count, the most first, and a lane's log is `hpc_jobs_stage2/logs/final_<job>_x<N>_<lane>_<jobid>.out`.
 Within a tile, `run_calibration_models.py` runs as many solves at once as the cores and memory allow.
-The raw analysis also writes `variant_runs_solver.csv` (per tile and run: the eikonal solver and its wet cells; for sweeps the inner rounds and newly blocked cells per outer iteration, the last outer iteration that still blocked cells, solve seconds, and the tile's SFINCS run time and mean time step from its `sfincs.log`) and its per-variant summary `variant_runs_solver_summary.csv`, with SFINCS as one more row. Both analyses draw `solver_convergence.png` when the selected runs used sweeps (rounds, outer iterations, tiles stopped at the round cap, and the depth and cells still changing in the last round of a stopped solve) and `runtime_vs_csi.png` (each variant's selected run and SFINCS: mean runtime per tile against pooled area CSI, 95 % bootstrap intervals; table `runtime_vs_csi.csv`).
+The raw analysis also writes `variant_runs_solver.csv` (per tile and run: the eikonal run's wet cells, solve seconds, and the tile's SFINCS run time and mean time step from its `sfincs.log`) and its per-variant summary `variant_runs_solver_summary.csv`, with SFINCS as one more row. The core-seconds per tile of each variant's runs are panel (d) of `metric_distributions.png` (plausibility step), SFINCS's in its caption; table `metric_distributions.csv`.
 The phases and the calibration/validation split are in [methods_04a](methods_04a_SFINCSvalidation.md#flood-model-variants).
 `run_final_tile.sh` takes the roots, interpreters, container and `hpc.sfincs_timeout_s` from the exports of its job header.
 
-`python sfincs_tiles/generate_round_cap_jobs.py --submit` re-solves the selected eikonal runs with a higher round cap on every tile where a solve stopped at the cap, in `<data_root>/calibration_round_cap/<tile>/outputs/`; the calibration itself is only read.
-The same runs are repeated at the calibration's own cap in `<tile>/outputs_at_cap/`, for calibrations whose `model_runs.json` lacks the last-round change (`round_cap_at_cap.csv`).
-A last job (`compute_round_cap_effect.py`) writes `round_cap_effect.csv` and `pooled_round_cap_effect.csv` there (flooded area, depth and CSI change), and `round_cap_effect.png` goes beside the calibration's figures.
-
 `python sfincs_tiles/generate_window_test_jobs.py --submit` reruns SFINCS on a few finished tiles with a longer simulated window (an earlier start, a later end, both) and the run's own window as a control, in `<data_root>/calibration_window_test/<window>/<tile>/`; the calibration itself is only read.
 A last job (`compare_window_test.py`) writes `window_test_{tiles,runs,pooled}.csv` there: SFINCS flooded area and exposed people per window, and every calibration run's scores against each window's SFINCS.
-
-The solver studies run on `calibration_500_tiles`: `studies sweep`, then `studies wet-tiles` (the tiles the obstacle study uses), `studies obstacle`, `studies figures`.
 
 ## Validation
 
@@ -233,7 +223,6 @@ python hpc/harness.py mark-done --plan ... <step>                   # accept a f
 ```
 
 `hpc/plans/sfincs_rerun.yml` rebuilds the storm-tide product (`product --build-dir`) and the tile grid, swaps in the hydrographs and the grid, moves the old grid's tile directories to `*.before_rebuild`, preprocesses the production tiles and runs the SFINCS calibration from scratch on up to 200 cores.
-`hpc/plans/hydrax_rerun.yml` lists in its header the `--only` selection for running only the eikonal solver studies.
 
 State (step states, queued jobs, logs) lives in the plan's `state_dir`, so a stopped controller resumes where it was; a launcher step whose command was still running when the controller stopped comes back as `interrupted` (retry or mark-done it); one whose command had ended keeps waiting on its jobs. `status` counts each step's jobs since the step last started, with earlier attempts as `(previous runs: ...)`.
 A step with a failed job has failed: the log lists its failed jobs, its dependants do not start, independent steps go on, and `run` ends with exit 1. `retry` and `mark-done` work while `run` is going.

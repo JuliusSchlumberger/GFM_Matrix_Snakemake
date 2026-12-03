@@ -66,6 +66,7 @@ def main() -> None:
     dem_path = os.path.join(inputs_dir, "dem.tif")
     mask_path = os.path.join(inputs_dir, "mask.tif")
     friction_path = os.path.join(inputs_dir, "friction.tif")
+    lake_river_surface_path = os.path.join(inputs_dir, "lake_river_surface.tif")
     boundaries_path = os.path.join(inputs_dir, f"boundaries_{scenario_name}.gpkg")
     output_path = os.path.join(tile_dir, "results", f"waterdepth_{scenario_name}.tif")
 
@@ -80,7 +81,7 @@ def main() -> None:
     result = run_tile_scenario(
         tile_id, args.return_period, args.waterlevel_name,
         dem_path=dem_path, mask_path=mask_path, friction_path=friction_path,
-        boundaries_path=boundaries_path, output_path=output_path,
+        lake_river_surface_path=lake_river_surface_path, boundaries_path=boundaries_path, output_path=output_path,
         model_outputs=model_outputs, preprocessing_inputs_dir=preprocessing_inputs_dir,
         tile_grid_path=tile_grid_path, flooding_config=flooding_config,
         ocean_code=ocean_code, river_code=river_code,
@@ -98,7 +99,7 @@ def main() -> None:
     log_run_timing(
         timings_dir, tile_id, args.return_period, args.waterlevel_name,
         elapsed_s=time.perf_counter() - start,
-        obstacle_coupling_diagnostics=record,
+        diagnostics=record,
     )
 
 

@@ -49,7 +49,6 @@ hpc:
     # One node, I/O-bound thread pool of cpus_per_task workers. The mem is a guess at the
     # partition's safe ceiling; confirm with `sinfo -N -o "%N %P %m %c"`.
     flood_totals: {partition: "24vcpu", cpus_per_task: 24, mem: "32G"}
-    study_figures: {partition: "4vcpu", cpus_per_task: 4, mem: "30G", time: "0-04:00:00"}
     validation: {partition: "4vcpu", cpus_per_task: 4, mem: "30G", time: "2-00:00:00"}
     # Simulation jobs of a scenario with hpc.wave_packing (config.yml). 7.5 GB per worker covers a
     # 1 m fine tile (at most 61M cells: ~7.4 GB by simulation.eikonal_mem_estimate). The time leaves 3x

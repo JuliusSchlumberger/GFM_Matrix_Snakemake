@@ -209,7 +209,7 @@ simulation: # Used by: preprocessing rules
   preprocessing_inputs_dir: "{root}/model_outputs" # when set, per-tile preprocessing inputs are read/written there instead of model_outputs
   dem_source_manifest: null # optional per-tile dem_source override CSV (tile_id,dem_source); local-input validation (TODO.md)
 
-  # Solver: src/flood_model.py flood_depth_dense (round-based, capped at flooding.max_rounds).
+  # Solver: src/flood_model.py flood_depth_dense (fast marching, src/eikonal.py).
   model_bbox_buffer_arcsec: 3 # buffer around the tile bbox to ensure a thin strip of ocean
   dem_gap_fill: # missing-land DEM cells: large 4-connected gaps are hard-filled, the rest IDW-interpolated
     # Both stored as physical quantities (m / m^2), not cell counts: extract_dem.py converts to
@@ -241,49 +241,40 @@ simulation: # Used by: preprocessing rules
     # src/flood_variants.py names the compared combinations of model, friction source and
     # volume cap.
     model: "eikonal"
-    # Solver of the eikonal model (flood_model.EIKONAL_SOLVERS). one_pass: cell-centred fast
-    # marching in which water stops at the first dry cell (src/eikonal_one_pass.py); max_rounds,
-    # waterlevel_epsilon_m and obstacle_coupling are unused. sweeps: Fast Sweeping with the
-    # obstacle-coupling outer loop. 24 SFINCS calibration tiles at the selected parameters: pooled
-    # CSI within +-0.008 of sweeps (paired bootstrap 90 % intervals include zero), 0-3 % less area.
-    eikonal_solver: "one_pass"
     # Attenuation rate of the eikonal: landcover (friction.tif x friction_scale_factor) or uniform.
     friction_source: "landcover"
     # Uniform attenuation (m/km) for friction_source uniform and model straight_line. SFINCS-calibrated
     # like friction_scale_factor: 0.125 (area CSI peaks at 0.1); Flow-tub uses 0.2 (Kasmalkar et al., 2024).
     uniform_attenuation_m_per_km: 0.125
 
-    # Max rounds (4 directional sweeps each, early exit on convergence) per solve, also per inner
-    # solve under obstacle_coupling, by friction_source: sweep-budget study per source
-    # (docs/methods_03_calibration_sensitivity.md §2, figures_root/500_tiles/<source>).
-    # The fixed 3-sweep mode stays available via flood_depth_dense's `sweep_budget`.
-    # 556 wet tiles, uncoupled: land cover converges in median 5 / p90 19 rounds, all within 80 (one
-    # needs more than 40); uniform median 2 / p90 3, all within 10. Coupled solves on the SFINCS
-    # calibration's subgrid need more: at a 10-round cap only 52-70 % of the uniform runs' last
-    # inner solves converged, so uniform gets land cover's cap.
-    max_rounds:
-      landcover: 80
-      uniform: 80
-
-    # Early-exit threshold (m) on a round's max per-cell waterlevel change; well below the 0.1 m
-    # flood/no-flood threshold (see flood_model.WATERLEVEL_EPSILON_M).
+    # Level tolerance (m) of the straight_line model: seed levels are binned to it
+    # (flood_model.straight_line_level); well below the 0.1 m flood/no-flood threshold.
     waterlevel_epsilon_m: 0.03
 
-    # Blocks friction-cheap shortcuts through terrain higher than the attenuated water level
-    # (Kasmalkar et al. 2024 "Flow-Tub" critique) by setting friction -> 9999 and re-solving in an
-    # outer loop; algorithm in flood_model.flood_depth_dense.
-    obstacle_coupling:
-      enabled: true
-      # Obstacle-coupling study (docs/methods_03_calibration_sensitivity.md §3), with blocked cells
-      # accumulated across iterations: 500/500 tiles converge within 5 for both friction sources
-      # (land cover 254 at 2, 182 at 3, 60 at 4, 4 at 5; uniform 250 / 192 / 56 / 2); 10 is headroom.
-      # Counts inner solves; a tile stopping at solve k has k-1 blocking rounds in its output.
-      max_outer_iterations: 10
-      outer_convergence_pct: 0.01  # stop early once < this % of the tile's cells are newly blocked in an outer iteration
+    # Ground of lake and river cells (src/lake_river_surface.py), written per tile by the rule
+    # compute_lake_river_surface; ocean cells stand on the local MSL. msl: flat at the local MSL.
+    # filled: land elevation interpolated into the water, then its minimum over smooth_window_m.
+    # monotone: filled, made by least squares never to fall going upstream along channels
+    # connected to the sea, mouth at the local MSL; a hop>=1 tile's channel crossing into it from a
+    # lower-hop neighbour's sea-connected one starts on that neighbour's surface. Other lakes/rivers
+    # stay filled.
+    # carved: as monotone, but the minimum over everything upstream. 8 delta tiles: monotone keeps
+    # sea-connected channels 0.4-1.0 m (median) above the local MSL, removes every sill; carved
+    # leaves 34-95 % of what lay > 0.5 m above it within 5 cm of it.
+    lake_river_surface:
+      method: "monotone"
+      # Interpolation reach into lakes and rivers (cells); water beyond it is flat at the lowest
+      # interpolated level on its rim (a lake at about its lowest shore).
+      bank_search_px: 200
+      # Square minimum filter window (m), so no bank peak blocks propagation along a channel.
+      smooth_window_m: 500.0
+      # The mouth's offset to the local MSL decays upstream with this e-folding length (m).
+      mouth_efold_m: 2000.0
 
     # SLR propagation (flood_model.flood_depth_dense). two_component: the static level MDT + SLR
-    # fingerprint (no tide) spreads over coast-connected land below it without attenuation and
-    # acts as sea; only the storm tide on top attenuates inland of that new shore.
+    # fingerprint (no tide) spreads over coast-connected land, lakes and rivers below it without
+    # attenuation and acts as sea, whatever its land cover; only the storm tide on top attenuates
+    # inland of that new shore. Depths there are still written (exposure keeps the land use).
     # attenuated: the total level (storm tide + MDT + SLR) attenuates from the coastline.
     slr_propagation: "two_component"
 
@@ -344,8 +335,6 @@ hpc:
     exposure: {}
     dispatch: {cpus_per_task: 1}                      # jobs that only generate and submit further jobs
     flood_totals: {}
-    solver_study: {}                                  # --time is computed per study
-    study_figures: {}
     sfincs_stage1: {}                                 # --time from --stage1-hours
     sfincs_bridge: {}
     sfincs_tile: {}                                   # --time computed per job

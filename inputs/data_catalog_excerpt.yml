@@ -1,0 +1,121 @@
+# Entries of snakemake_workflow/config/data_catalog_gfm.yml read by
+# make_population_scenario_maps.py. Relative `path:` entries resolve against the
+# script's --data-root.
+
+population:
+  data_type: RasterDataset
+  driver: raster
+  # A count per cell, not a density: do not nearest/bilinear-resample onto a finer
+  # grid (inflates totals), see src/exposure_grid.py.
+  path: inputs/exposure/global_pop_2020_CN_1km_R2025A_UA_v1.tif
+  crs: 4326
+  filesystem: local
+  nodata: -99999
+  meta:
+    category: socioeconomic
+    description: >
+      WorldPop global population count for 2020, 30 arcsec (~1 km), lat -60 to 84;
+      only settled cells carry a value. Exposure input (src/exposure_grid.py).
+    nodata_value: -99999
+    source_author: M. Bondarenko, R. Priyatikanto, N. Tejedor-Garavito et al., WorldPop,
+      University of Southampton
+    source_url: https://hub.worldpop.org/doi/10.5258/SOTON/WP00845
+    source_access: open download
+    source_notes: >
+      Download `global_pop_2020_CN_1km_R2025A_UA_v1.tif` from the record into
+      `inputs/exposure/`.
+    source_version: R2025A v1
+    source_license: CC-BY-4.0
+    paper_ref: Bondarenko et al. (2025), The spatial distribution of population in
+      2015-2030 at a resolution of 30 arc (approximately 1km at the equator), R2025A v1,
+      WorldPop, University of Southampton.
+    paper_doi: 10.5258/SOTON/WP00845
+
+ssp_population_growth_factors:
+  data_type: DataFrame
+  driver: xlsx
+  driver_kwargs:
+    sheet_name: "SSP_scenarios"
+    header: 1
+  # src/population_growth.load_ssp_growth_factors divides population per (scenario,
+  # region, year) in 'SSP_scenarios' by the 2020 value in 'historical_data_SSP'. The
+  # 'growth_factors' / 'relevant_list' sheets are not used: their lookup copied SSP1
+  # into every SSP.
+  path: inputs/SSPs/getting_SSP_population_growth_factors.xlsx
+  filesystem: local
+  meta:
+    category: socioeconomic
+    description: >
+      SSP1-SSP5 population projections per country (million, 5-year steps
+      2020-2100, 201 countries), model "IIASA-WiC POP 2025", exported from the SSP
+      Scenario Explorer. Growth factors are relative to 2020.
+    source_author: IIASA / Wittgenstein Centre for Demography and Global Human Capital
+    source_url: https://ssp.apps.ece.iiasa.ac.at/
+    source_access: free registration (IIASA SSP Scenario Explorer)
+    source_notes: >
+      The export steps are not in the repo; obtain it from the project maintainers
+      (`<issue_tracker>`). Layout: sheets SSP_scenarios (SSP1-SSP5) and historical_data_SSP
+      (scenario "Historical Reference", for the 2020 base), each an IAMC table with one
+      Excel-table header row above the real header: unit, model, scenario, type, region
+      (country name), variable (Population), version, then one column per year.
+    source_version: IIASA-WiC POP 2025 (SSP update 2024/2025)
+    source_license: SSP database licence (CC-BY-4.0-based; cite and link the database
+      instead of redistributing substantial parts)
+    paper_ref: K.C. et al. (2024), Updating the Shared Socioeconomic Pathways (SSPs) Global
+      Population and Human Capital Projections, IIASA Working Paper WP-24-003.
+    paper_doi: https://pure.iiasa.ac.at/19487
+
+geogunit_protection_units:
+  data_type: RasterDataset
+  driver: netcdf
+  path: inputs/WRI/geogunit_107_all.nc
+  crs: 4326
+  filesystem: local
+  meta:
+    category: socioeconomic
+    description: >
+      WRI Aqueduct Floods sub-national geographic unit IDs (geogunit_107), ~30 arcsec,
+      variable "Geogunits", fill -9999. Assigns each cell a FLOPROS protection
+      standard (flopros_protection_standards) and masks benchmark territories in
+      validation (geogunit_ids).
+    source_author: WRI Aqueduct Floods
+    source_url: https://www.wri.org/aqueduct
+    source_access: open download
+    source_notes: >
+      The source page does not link this file; obtain it from the project maintainers
+      (`<issue_tracker>`).
+    source_version: Aqueduct Floods (2020)
+    source_license: CC-BY-4.0 (WRI open data, attribution to WRI)
+    paper_ref: Ward et al. (2020), Aqueduct Floods Methodology, World Resources Institute
+      Technical Note.
+
+flopros_protection_standards:
+  data_type: DataFrame
+  driver: xlsx
+  driver_kwargs:
+    index_col: 0
+    header: 0
+  # Index "FID_Aque" = geogunit_107 ID; columns "ISO", "Riverine", "Coastal" (years).
+  path: inputs/protection_levels/FLOPROS_NL_geogunit_107.xlsx
+  filesystem: local
+  meta:
+    category: socioeconomic
+    description: >
+      FLOPROS flood protection standards per geogunit_107 unit, as design return
+      periods (years), with the coastal standards of Tiggeloven et al. (2020).
+      The exposure analysis uses "Coastal"; the delta and protection-column scripts
+      fall back to "Riverine" where "Coastal" is missing.
+    source_author: P. Scussolini et al. (FLOPROS); T. Tiggeloven et al. (coastal update)
+    source_url: https://doi.org/10.5194/nhess-20-1025-2020
+    source_access: open download
+    source_notes: >
+      The papers do not ship this workbook; obtain it from the project maintainers
+      (`<issue_tracker>`). Layout: one sheet, index column FID_Aque (geogunit_107 ID), columns
+      ISO, Riverine, Coastal (return periods in years).
+    source_version: FLOPROS with coastal standards of Tiggeloven et al. (2020)
+    source_license: CC-BY-4.0 (published with the papers)
+    paper_ref: Scussolini et al. (2016), FLOPROS - an evolving global database of flood
+      protection standards, Nat. Hazards Earth Syst. Sci. 16, 1049-1061; Tiggeloven et al.
+      (2020), Global-scale benefit-cost analysis of coastal flood adaptation to different
+      flood risk drivers using structural measures, Nat. Hazards Earth Syst. Sci. 20, 1025-1044.
+    paper_doi: 10.5194/nhess-16-1049-2016; 10.5194/nhess-20-1025-2020

@@ -7,7 +7,6 @@ jobs.json, and print the submit script; `--submit` also runs it. See docs/hpc.md
 Usage (on the cluster login node, with the gfm env's python):
     python hpc/gfm_hpc.py run preprocess|simulate|postprocess|exposure|flood-totals --scenario NAME [--submit]
     python hpc/gfm_hpc.py product [--build-dir DIR] [--submit]
-    python hpc/gfm_hpc.py studies sweep|obstacle|wet-tiles|figures --source landcover [uniform] [--submit]
     python hpc/gfm_hpc.py sfincs stage1|stage2|post|rerun [...] [--submit]
     python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
     python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch S]
@@ -25,10 +24,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 CONFIG_DIR = REPO / "snakemake_workflow" / "config"
-for _sub in ("src", "snakemake_workflow/scripts", "sfincs_tiles", "calibration_studies"):
+for _sub in ("src", "snakemake_workflow/scripts", "sfincs_tiles"):
     sys.path.insert(0, str(REPO / _sub))
 
-STUDIES = {"sweep": "sweep_budget", "obstacle": "obstacle_coupling"}
 PROGRESS = {"preprocess": "check_preprocess_progress.py", "simulate": "check_simulation_progress.py",
             "postprocess": "check_postprocess_progress.py", "sfincs": "sfincs_tiles/check_calibration_progress.py"}
 
@@ -183,36 +181,6 @@ def cmd_product(args) -> None:
                 "--config", hpc_view(config))
 
 
-def cmd_studies(args) -> None:
-    from config_utils import load_config
-
-    config = _config_from(args)
-    cfg = load_config(config)
-    study_root = Path(cfg["paths"]["root"]) / args.study_dir_name
-    if args.action in STUDIES:
-        import generate_calibration_batch_jobs as gen
-        for source in args.source:
-            args.friction_source = source
-            _finish(gen.generate(STUDIES[args.action], config, **gen.study_kwargs(args)), args)
-    elif args.action == "wet-tiles":
-        for source in args.source:
-            _python("calibration_studies/aggregate_wet_tiles.py", study_root / f"sweep_budget_{source}",
-                    "--n-tiles-wanted", args.n_tiles_wanted)
-    elif args.submit:
-        argv = ["studies", "figures", "--source", *args.source, "--study-dir-name", args.study_dir_name]
-        _finish(_inline_job(config, f"study_figures_{'_'.join(args.source)}", "study_figures", argv,
-                            args.profile_set), args)
-    else:
-        for source in args.source:
-            figs = Path(cfg["paths"]["figures_root"]) / "500_tiles" / source
-            _python("calibration_studies/plot_sweep_calibration_bands.py", study_root / f"sweep_budget_{source}",
-                    "--fig-dir", figs, "--friction-source", source)
-            _python("calibration_studies/plot_sweep_time_vs_size.py", study_root / f"sweep_budget_{source}",
-                    "--fig-dir", figs)
-            _python("calibration_studies/plot_obstacle_coupling_calibration_bands.py",
-                    study_root / f"obstacle_coupling_{source}", "--fig-dir", figs)
-
-
 def cmd_sfincs(args) -> None:
     import generate_calibration_jobs as gen
 
@@ -365,7 +333,6 @@ def _scenario_args(p: argparse.ArgumentParser, default: str | None = None) -> No
 
 def build_parser() -> argparse.ArgumentParser:
     import generate_calibration_jobs as sfincs_gen
-    import generate_calibration_batch_jobs as study_gen
     from hpc_common import add_profile_set_argument
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -388,15 +355,6 @@ def build_parser() -> argparse.ArgumentParser:
                    help="build the product into this directory only; no boundary conditions, current files untouched")
     p.add_argument("--submit", action="store_true", help="as a job (profile product)")
     add_profile_set_argument(p)
-
-    p = sub.add_parser("studies", help="eikonal solver studies (calibration_500_tiles)")
-    p.add_argument("action", choices=[*STUDIES, "wet-tiles", "figures"])
-    _scenario_args(p, default="calibration_500_tiles")
-    study_gen.add_study_arguments(p)
-    p.add_argument("--source", nargs="+", choices=["landcover", "uniform"], required=True,
-                   help="friction source(s); one chain per source")
-    p.add_argument("--n-tiles-wanted", type=int, default=500, help="wet-tiles")
-    p.add_argument("--submit", action="store_true")
 
     p = sub.add_parser("sfincs", help="SFINCS calibration chain")
     ssub = p.add_subparsers(dest="command", required=True)
@@ -443,7 +401,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "progress":
         cmd_progress(args, extra)
         return
-    {"run": cmd_run, "product": cmd_product, "studies": cmd_studies, "sfincs": cmd_sfincs,
+    {"run": cmd_run, "product": cmd_product, "sfincs": cmd_sfincs,
      "validate": cmd_validate, "failures": cmd_failures, "config": cmd_config,
      "check-targets": cmd_check_targets, "check-run": cmd_check_run}[args.cmd](args)
 

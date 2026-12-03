@@ -41,6 +41,21 @@ def load_tile_grid(tile_grid_path: str | Path) -> gpd.GeoDataFrame:
     return tile_grid
 
 
+def lower_hop_neighbours(tile_grid: gpd.GeoDataFrame) -> dict[int, list[int]]:
+    """Map every tile_id to the sorted ids of the tiles of lower hop_distance intersecting it.
+
+    A hop>=1 tile is seeded from their water depths and roots its channels on their lake/river surface.
+    """
+    tiles = tile_grid[["tile_id", "hop_distance", "geometry"]].copy()
+    tiles["tile_id"] = tiles["tile_id"].astype(int)
+    pairs = gpd.sjoin(tiles, tiles, predicate="intersects", lsuffix="tile", rsuffix="neighbour")
+    pairs = pairs[pairs["hop_distance_neighbour"] < pairs["hop_distance_tile"]]
+    neighbours = {int(t): [] for t in tiles["tile_id"]}
+    for tile_id, neighbour_id in sorted(zip(pairs["tile_id_tile"].astype(int), pairs["tile_id_neighbour"].astype(int))):
+        neighbours[tile_id].append(neighbour_id)
+    return neighbours
+
+
 def get_tile_geometry(tile_grid: gpd.GeoDataFrame, tile_id: int) -> gpd.GeoDataFrame:
     """Select a single tile by tile_id; raise ValueError if absent."""
     tile = tile_grid[tile_grid["tile_id"] == tile_id]

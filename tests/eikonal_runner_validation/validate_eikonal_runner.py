@@ -14,12 +14,25 @@ from shapely.geometry import Point
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from eikonal_runner import run_eikonal_python  # noqa: E402
-from rasters import decode_waterdepth_cm, encode_dem_cm, encode_friction_int16, encode_waterlevel_cm  # noqa: E402
+from eikonal_runner import compute_tile_lake_river_surface, run_eikonal_python  # noqa: E402
+from rasters import (  # noqa: E402
+    decode_waterdepth_cm, encode_dem_cm, encode_friction_int16, encode_waterlevel_cm, save_lake_river_surface,
+)
 
 
 # Local MSL at the DEM datum zero, as these synthetic tiles assume.
 ZERO_MSL = (np.zeros((1, 2)), np.zeros(1))
+SURFACE_SETTINGS = {"method": "monotone", "bank_search_px": 200, "smooth_window_m": 500.0, "mouth_efold_m": 2000.0}
+
+
+def _surface_kwargs(dem_path: Path, mask_path: Path) -> dict:
+    # The tile's lake_river_surface.tif, as rule compute_lake_river_surface writes it.
+    path = dem_path.with_name("lake_river_surface.tif")
+    surface, sea_distance, _ = compute_tile_lake_river_surface(dem_path, mask_path, ZERO_MSL, k=1, idw_power=2.0,
+                                                               settings=SURFACE_SETTINGS)
+    save_lake_river_surface(dem_path, surface, sea_distance, path, {"driver": "GTiff", "compression": "zstd", "predictor": 3},
+                            SURFACE_SETTINGS)
+    return {"lake_river_surface_path": path, "lake_river_surface_settings": SURFACE_SETTINGS}
 
 def _write_int16_raster(path: Path, encoded: np.ndarray, transform: Affine, nodata=None) -> None:
     profile = {
@@ -63,13 +76,13 @@ def test_run_eikonal_python_end_to_end_on_synthetic_tile() -> None:
 
         diagnostics = run_eikonal_python(
             dem_path, mask_path, friction_path, output_path,
-            k=5, variable="SLR_0", idw_power=2.0, max_outer_iterations=3,
+            k=5, variable="SLR_0", idw_power=2.0,
             friction_scale_factor=1.0, boundaries_path=boundaries_path,
-            ocean_code=1, river_code=None, msl_stations=ZERO_MSL,
+            ocean_code=1, river_code=None, msl_stations=ZERO_MSL, **_surface_kwargs(dem_path, mask_path),
         )
 
         assert output_path.exists(), "run_eikonal_python did not write an output raster"
-        assert diagnostics["eikonal_solver"] == "one_pass"
+        assert diagnostics["n_wet_cells"] > 0
 
         with rasterio.open(output_path) as src:
             encoded = src.read(1)
@@ -116,13 +129,15 @@ def test_run_eikonal_python_friction_scale_factor_is_applied() -> None:
         boundaries_path = tmpdir / "boundaries_RP100_SLR_0.gpkg"
         boundaries_gdf.to_file(boundaries_path, driver="GPKG")
 
+        surface_kwargs = _surface_kwargs(dem_path, mask_path)
+
         def run(scale_factor: float) -> np.ndarray:
             out_path = tmpdir / f"waterdepth_scale_{scale_factor}.tif"
             run_eikonal_python(
                 dem_path, mask_path, friction_path, out_path,
-                k=5, variable="SLR_0", idw_power=2.0, max_outer_iterations=3,
+                k=5, variable="SLR_0", idw_power=2.0,
                 boundaries_path=boundaries_path, ocean_code=1,
-                friction_scale_factor=scale_factor, msl_stations=ZERO_MSL,
+                friction_scale_factor=scale_factor, msl_stations=ZERO_MSL, **surface_kwargs,
             )
             with rasterio.open(out_path) as src:
                 return decode_waterdepth_cm(src.read(1))

@@ -1,28 +1,23 @@
 """Generated HPC job chains on a synthetic site: job count, tiles per job, dependencies, job shape."""
 
 import csv
-import json
 import shlex
 import sys
 from argparse import Namespace
 from pathlib import Path
 
-import pandas as pd
 import pytest
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hpc_fixture as fx  # noqa: E402
 
-for _sub in ("src", "snakemake_workflow/scripts", "sfincs_tiles", "calibration_studies"):
+for _sub in ("src", "snakemake_workflow/scripts", "sfincs_tiles"):
     sys.path.insert(0, str(fx.REPO / _sub))
-import generate_calibration_batch_jobs as studies  # noqa: E402
 import generate_calibration_jobs as sfincs  # noqa: E402
 import generate_hpc_exposure_jobs as exposure  # noqa: E402
 import generate_hpc_postprocess_job as post  # noqa: E402
 import generate_hpc_preprocess_job as pre  # noqa: E402
 import generate_hpc_simulation_jobs as sim  # noqa: E402
-import generate_round_cap_jobs as round_cap  # noqa: E402
 import generate_window_test_jobs as window_test  # noqa: E402
 from hpc_common import THREAD_ENV  # noqa: E402
 
@@ -44,24 +39,42 @@ def _targets_tiles(path: Path) -> set[str]:
 def test_preprocess_batches_then_checked_dispatch(tmp_path) -> None:
     submit = pre.generate(fx.make_fixture(tmp_path))
     jobs = _chain(tmp_path, submit)
-    assert list(jobs) == ["preprocess_batch_000", "preprocess_batch_001", "gfm_generate_jobs_and_dispatch"]
+    assert list(jobs) == ["preprocess_batch_000", "preprocess_batch_001", "preprocess_lake_river_surfaces",
+                          "gfm_generate_jobs_and_dispatch"]
     d = tmp_path / "root" / JOBS_DIR
     assert [_targets_tiles(d / f"preprocess_batch_00{i}_targets.txt") for i in (0, 1)] == [{"1", "2", "3"}, {"4", "5"}]
-    assert jobs["gfm_generate_jobs_and_dispatch"]["after"] == ["preprocess_batch_000", "preprocess_batch_001"]
+    # The hop>=1 tiles' (4, 5) lake/river surfaces wait for every batch: they root on their neighbours'.
+    batch_targets = (d / "preprocess_batch_001_targets.txt").read_text()
+    assert "lake_river_surface" not in batch_targets and "4/inputs/mask.tif" in batch_targets
+    assert "1/inputs/lake_river_surface.tif" in (d / "preprocess_batch_000_targets.txt").read_text()
+    surfaces = (d / "preprocess_lake_river_surfaces_targets.txt").read_text().split()
+    assert [t.split("/")[-3:] for t in surfaces] == [["4", "inputs", "lake_river_surface.tif"],
+                                                    ["5", "inputs", "lake_river_surface.tif"]]
+    assert jobs["preprocess_lake_river_surfaces"]["after"] == ["preprocess_batch_000", "preprocess_batch_001"]
+    assert jobs["gfm_generate_jobs_and_dispatch"]["after"] == ["preprocess_batch_000", "preprocess_batch_001",
+                                                               "preprocess_lake_river_surfaces"]
     assert jobs["gfm_generate_jobs_and_dispatch"]["cpus_per_task"] == 1
     dispatch = (d / "generate_jobs_and_dispatch.sbatch").read_text()
     assert "hpc/gfm_hpc.py check-targets" in dispatch and "preprocess_batch_001_targets.txt" in dispatch
     assert dispatch.index("check-targets") < dispatch.index("run simulate")
+    assert "preprocess_lake_river_surfaces_targets.txt" in dispatch
     assert submit.endswith("/submit_preprocess_and_dispatch.sh")
     assert '"$GFM_PY" -m snakemake' in (d / "submit_preprocess_and_dispatch.sh").read_text()
     batch = (d / "preprocess_batch_000.sbatch").read_text()
     assert '--cores "$SLURM_CPUS_PER_TASK"' in batch and THREAD_ENV in batch
 
 
+def test_one_preprocess_batch_builds_every_lake_river_surface_itself(tmp_path) -> None:
+    jobs = _chain(tmp_path, pre.generate(fx.make_fixture(tmp_path, n_nodes=1), preprocess_only=True))
+    assert list(jobs) == ["preprocess_batch_000"]
+    targets = (tmp_path / "root" / JOBS_DIR / "preprocess_batch_000_targets.txt").read_text()
+    assert all(f"/{t}/inputs/lake_river_surface.tif" in targets for t in "12345")
+
+
 def test_preprocess_only_and_fuse(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path / "a")
     assert list(_chain(tmp_path / "a", pre.generate(cfg, preprocess_only=True))) == [
-        "preprocess_batch_000", "preprocess_batch_001"]
+        "preprocess_batch_000", "preprocess_batch_001", "preprocess_lake_river_surfaces"]
     with pytest.raises(ValueError, match="hop_distance"):
         pre.generate(cfg, fuse=True)
     cfg = fx.make_fixture(tmp_path / "b", all_hop0=True)
@@ -269,39 +282,6 @@ def test_sfincs_post_rescore_scores_each_shard_before_its_drivers(tmp_path) -> N
     assert rescore < shard1.index("compute_tile_drivers.py")
 
 
-def test_sfincs_round_cap_resolves_only_stopped_tiles_with_the_higher_cap(tmp_path) -> None:
-    cfg = fx.make_fixture(tmp_path)
-    base = fx.add_sfincs_stage2(tmp_path)
-    flooding = {"max_rounds": {"landcover": 80, "uniform": 80}}
-    (base / "resolved_config.yml").write_text(yaml.safe_dump({"simulation": {"flooding": flooding}}))
-    entries = {"eikonal_uniform_cap": ("eikonal_uniform_cap_rate0.1", 0.1),
-               "eikonal_landcover_cap": ("eikonal_landcover_cap_fsf0.3", 0.3)}
-    (base / "variant_selection.json").write_text(json.dumps(
-        {"variants": {v: {"run_key": k, "parameter": p} for v, (k, p) in entries.items()}}))
-    rows = [{"tile_id": t, "run_key": k, "all_inner_converged": ok, "solve_s": 10.0}
-            for k, _ in entries.values() for t, ok in ((1, True), (2, False), (3, k.endswith("0.3")))]
-    pd.DataFrame(rows).to_csv(base / "variant_runs_solver.csv", index=False)
-    args = Namespace(config=str(cfg), base_dir_name=base.name, effect_dir_name="calibration_round_cap",
-                     max_rounds=1000, n_jobs=2, hours=24, submit=False, profile_set=[])
-    jobs = _chain(tmp_path, round_cap.generate(args))
-    effect = base.parent / "calibration_round_cap"
-    assert list(jobs) == ["round_cap_000", "round_cap_001", "round_cap_compare"]
-    assert jobs["round_cap_compare"]["after"] == ["round_cap_000", "round_cap_001"]
-    assert (effect / "tile_ids.txt").read_text().split() == ["2", "3"]
-    caps = yaml.safe_load((effect / "resolved_config.yml").read_text())["simulation"]["flooding"]["max_rounds"]
-    assert caps == {"landcover": 1000, "uniform": 1000}
-    tile2 = (effect / "hpc_jobs" / "round_cap_000.sbatch").read_text()
-    assert "calibration_round_cap/2/outputs_at_cap " in tile2
-    assert f"{base.name}/resolved_config.yml" in tile2  # the calibration's own cap
-    assert "calibration_round_cap/2/outputs " in tile2 and "--run eikonal_landcover_cap:0.3" in tile2
-    tile3 = (effect / "hpc_jobs" / "round_cap_001.sbatch").read_text()
-    assert "--run eikonal_uniform_cap:0.1" in tile3 and "landcover" not in tile3
-    compare = (effect / "hpc_jobs" / "round_cap_compare.sbatch").read_text()
-    assert f"--base-dir-name {base.name} " in compare and "dedup" not in compare
-    with pytest.raises(SystemExit, match="must exceed"):
-        round_cap.generate(Namespace(**{**vars(args), "max_rounds": 80}))
-
-
 def test_sfincs_window_test_runs_every_window_per_tile_then_compares(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     for t in ("1", "2"):
@@ -318,14 +298,3 @@ def test_sfincs_window_test_runs_every_window_per_tile_then_compares(tmp_path) -
     assert "|| rc=1" in calls[0]  # a failed window must not stop the others
     with pytest.raises(SystemExit):
         window_test.generate(Namespace(**{**vars(args), "tiles": ["1", "99"]}))
-
-
-def test_solver_study_lpt_by_pixels(tmp_path) -> None:
-    cfg = fx.make_fixture(tmp_path)
-    fx.add_study_inputs(tmp_path)
-    submit = studies.generate("sweep_budget", cfg, friction_source="uniform", n_nodes=2)
-    jobs = _chain(tmp_path, submit)
-    hpc_jobs = tmp_path / "root" / "calibration_500_tiles" / "hpc_jobs"
-    tiles = [(hpc_jobs / f"{n}.sbatch").read_text().split("--tile-ids ")[1].split() for n in jobs]
-    assert tiles == [["2", "5"], ["3", "1", "4"]]  # 1, 1, 1, 0.64, 0.25 deg2: largest first, ties to job 0
-    assert "--friction-source uniform" in (hpc_jobs / f"{next(iter(jobs))}.sbatch").read_text()
