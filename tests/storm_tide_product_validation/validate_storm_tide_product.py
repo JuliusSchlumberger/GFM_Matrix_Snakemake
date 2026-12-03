@@ -161,7 +161,7 @@ def test_global_mean_slr_weights_grid_points_by_area() -> None:
 
 
 def test_profile_likelihood_peaks_at_the_sample_shape() -> None:
-    x = genpareto.rvs(0.2, scale=0.3, size=20000, random_state=np.random.default_rng(1))
+    x = genpareto.rvs(0.2, scale=0.3, size=1000, random_state=np.random.default_rng(1))
     prof = profile_loglik(x, SHAPE_GRID)
     assert SHAPE_GRID[np.argmax(prof)] == pytest.approx(0.2, abs=0.03)
     assert np.isfinite(prof).all()

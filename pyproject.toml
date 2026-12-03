@@ -9,10 +9,13 @@ testpaths = ["tests"]
 python_files = ["test_*.py", "validate_*.py"]
 # importlib mode: test folders have no __init__.py and scripts insert their own
 # sys.path entries, so pytest must not prepend/rewrite module paths itself.
-addopts = "--import-mode=importlib -ra"
+# The default run leaves out slow and data-reading tests; `-m slow`, `-m needs_data` or
+# `-m "slow or needs_data or not slow"` select them (a later -m replaces this one).
+addopts = '--import-mode=importlib -ra -m "not slow and not needs_data"'
 markers = [
     "needs_sfincs: needs the hydromt-sfincs-dev env (auto-applied to tests/sfincs_*; skipped elsewhere)",
     "needs_data: reads real data under paths.root (self-skips when absent)",
+    "slow: takes seconds each; listed in tests/conftest.py _SLOW, out of the default run",
 ]
 
 [tool.ruff]

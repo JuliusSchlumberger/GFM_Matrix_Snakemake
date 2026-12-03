@@ -2,18 +2,31 @@
 
 `tests/sfincs_*` need hydromt_sfincs 2.x (hydromt-sfincs-dev env) and are not
 collected without it. `needs_data` tests self-skip when the data root is absent; the
-marker is only for selection (`-m "not needs_data"`).
+marker is only for selection. `slow` tests and `needs_data` tests are left out of the
+default run (pyproject addopts); `pytest -m slow` runs them. A test outside them that takes
+longer than SLOW_TEST_S fails, so the default run stays short.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
+# Figures in tests render off-screen.
+os.environ.setdefault("MPLBACKEND", "Agg")
+
 _TESTS_DIR = Path(__file__).resolve().parent
+SLOW_TEST_S = 10.0
+# Test files or node ids (relative to tests/) that take seconds each; folders end with "/".
+_SLOW = (
+    "tile_drivers_validation/",
+    "storm_tide_product_validation/validate_tide_correction.py::test_gauge_in_the_next_fjord_does_not_correct_the_point",
+    "calibration_variants_validation/validate_parallel_model_runs.py::test_pool_and_sequential_runs_write_the_same_rasters",
+)
 
 # Shared-mount retry pauses, zeroed in every test: a missing test file must not cost seconds.
 _RETRY_PAUSES = {
@@ -74,7 +87,7 @@ def tmp_dir(tmp_path: Path) -> Path:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Attach needs_sfincs / needs_data markers by file location."""
+    """Attach needs_sfincs / needs_data / slow markers by file location."""
     for item in items:
         path = Path(str(item.fspath))
         try:
@@ -85,3 +98,18 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(pytest.mark.needs_sfincs)
         if rel in _NEEDS_DATA:
             item.add_marker(pytest.mark.needs_data)
+        node = f"{rel}::{item.name}"
+        if any(node.startswith(s) if s.endswith("/") else node == s or rel == s for s in _SLOW):
+            item.add_marker(pytest.mark.slow)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
+    """Fail a passing test outside `slow` and `needs_data` that ran longer than SLOW_TEST_S."""
+    outcome = yield
+    report = outcome.get_result()
+    if (report.when == "call" and report.passed and call.duration > SLOW_TEST_S
+            and item.get_closest_marker("slow") is None and item.get_closest_marker("needs_data") is None):
+        report.outcome = "failed"
+        report.longrepr = (f"took {call.duration:.1f} s, over the {SLOW_TEST_S:g} s of the default run: "
+                           "make it faster or list it in tests/conftest.py _SLOW")

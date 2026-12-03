@@ -21,15 +21,19 @@ scenario, default tests 7:40 -> 1:47.
 - [x] Import hydromt only where a catalog is built. `src/config_utils.py:10`, `src/rasters.py:11`
 - [x] conftest fixture setting every retry delay to 0 in tests.
 
-**P1 tests** (maintain) [same pass count; default run ~1 min]
-- [ ] Markers `study` and `slow`; default `-m "not slow and not study and not needs_data"`; fail any
-  default-run test over 10 s. `pyproject.toml`, `tests/conftest.py`
-- [ ] Profile-likelihood test n 20,000 -> 1,000; fjord test on a thread pool; `MPLBACKEND=Agg`;
-  `tmp_path` for the 25 `mkdtemp`; drop the two tests' dependency on `config_local.yml`.
-- [ ] Drop the flood_model_memory test; merge the duplicated metrics case; calibration_selection into
-  calibration_variants; merge the two connectivity_* folders.
-- [ ] Smoke tests: `analysis/compute_exposure_analysis.py`, the EAI core of `src/exposure_analysis.py`,
-  `compute_flood_fraction_chunk.py`, `src/pathways.py`, connectivity_tiling split/merge.
+**P1 tests** (maintain) [same pass count; default run ~1 min] Done: plain `pytest` runs 385 tests in
+48 s; `pytest -m slow` the 20 slow ones (45 s); `-m needs_data` the data-reading ones.
+- [x] Marker `slow` (tests/conftest.py `_SLOW`: tile drivers, fjord, pool parity), out of the default run;
+  a default-run test over 10 s fails. No `study` marker: the closed studies' tests are gone and the
+  remaining study tests are fast.
+- [x] Profile-likelihood test n 20,000 -> 1,000; `MPLBACKEND=Agg`; flood_model_memory test dropped;
+  connectivity_* test folders merged.
+- [x] Tests for the flood fraction (`rasters.write_flood_fraction`, moved out of the Snakemake script),
+  the country EAI and the SLR/population pathways.
+- [ ] Not done: smoke tests of `analysis/compute_exposure_analysis.py` (needs a fixture of merged chunks
+  and exposure grids) and of connectivity_tiling split/merge (needs DeltaDTM-like mask and DEM tiles);
+  `tmp_path` for the `mkdtemp` tests (they clean up already); calibration_selection into
+  calibration_variants and the config_local.yml read of `validate_parallel_model_runs.py` (P4's tests).
 
 **P2 production speed and formats** (maintain; int16 chunks and one boundaries file per tile: develop,
 values identical) [4 tiles x 45 scenarios bit-identical; 2 chunks: int16 decodes exactly to the
