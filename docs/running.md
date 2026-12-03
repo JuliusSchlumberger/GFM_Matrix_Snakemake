@@ -58,11 +58,7 @@ snakemake <target> --cores 4 --resources mem_mb=8000
 ```
 
 Set `mem_mb` to about 80% of the machine's RAM; Snakemake uses it to limit how many tiles solve at once.
-`run_eikonal_dag.py` wraps the same call (default target `simulate`) and, when tiles run out of memory, splits them into overlapping halves and reruns, up to `tile_split.max_retries` times:
-
-```
-python run_eikonal_dag.py [--target all] [--cores 4] [--mem-mb 8000] [--config <config.yml>]
-```
+A tile that runs out of memory fails the run and is listed in `<model_outputs>/oom_tiles/<tile_id>.txt`; its other scenarios fail at once until that marker is removed.
 
 `profiles/default/config.yaml` (loaded automatically) limits rerun triggers to `mtime, params, input, software-env`: editing code never reruns finished outputs, so after a logic change delete the affected outputs or force them (`--forcerun <rule>`).
 

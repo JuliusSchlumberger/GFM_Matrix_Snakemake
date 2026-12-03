@@ -21,7 +21,6 @@ from scipy.ndimage import maximum_filter1d
 STEPS_PER_HR = 6  # 10-min, as HGRAPHER
 LEVELS = np.round(np.arange(0, 1.0001, 0.005), 3)
 EVENT_SEPARATION_HR = 72
-MSL_WINDOW_HR = 8766  # 1 year
 SHAPE_MODES = ("per_rp", "pooled", "gaussian")
 HIGH_WATER_SEPARATION_HR = 6
 SURGE_SEARCH_HR = 12  # surge maximum of an event: this close to its water-level peak
@@ -29,17 +28,6 @@ RP_WINDOW_FACTOR = 2.0
 # Targets beyond the record's largest empirical RP take its LARGEST_EVENTS largest events; on a
 # 46-y record this is the validated selection (RP >= 50: the events of empirical RP >= 20)
 LARGEST_EVENTS = 2
-
-
-def fill_short_gaps(series: pd.Series, max_gap_hr: int = 3) -> pd.Series | None:
-    """Linearly fill gaps up to max_gap_hr; return None if longer gaps remain."""
-    filled = series.interpolate(limit=max_gap_hr, limit_area="inside")
-    return None if filled.isna().any() else filled
-
-
-def remove_running_mean(series: pd.Series) -> pd.Series:
-    """Subtract the 1-yr centred running mean (annual MSL variation in the surge residual)."""
-    return series - series.rolling(MSL_WINDOW_HR, center=True, min_periods=MSL_WINDOW_HR // 2).mean()
 
 
 def to_10min(series: pd.Series) -> np.ndarray:

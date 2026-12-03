@@ -18,7 +18,6 @@ import generate_hpc_exposure_jobs as exposure  # noqa: E402
 import generate_hpc_postprocess_job as post  # noqa: E402
 import generate_hpc_preprocess_job as pre  # noqa: E402
 import generate_hpc_simulation_jobs as sim  # noqa: E402
-import generate_window_test_jobs as window_test  # noqa: E402
 from hpc_common import THREAD_ENV  # noqa: E402
 
 JOBS_DIR = "model_outputs/hpc_jobs"
@@ -325,21 +324,3 @@ def test_sfincs_post_rescore_scores_each_shard_before_its_drivers(tmp_path) -> N
     rescore = shard1.index("compute_calibration_result.py")
     assert "--shard 1/2 || exit 1" in shard1[rescore:].splitlines()[0]
     assert rescore < shard1.index("compute_tile_drivers.py")
-
-
-def test_sfincs_window_test_runs_every_window_per_tile_then_compares(tmp_path) -> None:
-    cfg = fx.make_fixture(tmp_path)
-    for t in ("1", "2"):
-        (tmp_path / "root" / "calibration_roughness_SFINCS" / t / "sfincs_model").mkdir(parents=True)
-        (tmp_path / "root" / "calibration_roughness_SFINCS" / t / "sfincs_model" / "hmax_subgrid.tif").write_bytes(b"x")
-    args = Namespace(config=str(cfg), source_base_dir_name="calibration_roughness_SFINCS",
-                     base_dir_name="calibration_window_test", tiles=["1", "2"], hours=18, submit=False, profile_set=[])
-    jobs = _chain(tmp_path, window_test.generate(args))
-    assert list(jobs) == ["window_1", "window_2", "window_compare"]
-    assert jobs["window_compare"]["after"] == ["window_1", "window_2"]
-    text = (tmp_path / "root" / "calibration_window_test" / "hpc_jobs" / "window_1.sbatch").read_text()
-    calls = [line for line in text.splitlines() if "run_window_test_tile.sh" in line]
-    assert len(calls) == len(window_test.WINDOWS_HR) and "full -72 72" in text
-    assert "|| rc=1" in calls[0]  # a failed window must not stop the others
-    with pytest.raises(SystemExit):
-        window_test.generate(Namespace(**{**vars(args), "tiles": ["1", "99"]}))

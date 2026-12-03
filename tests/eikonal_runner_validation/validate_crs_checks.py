@@ -8,14 +8,12 @@ import numpy as np
 import pytest
 import rasterio
 from affine import Affine
-from rasterio.warp import transform as warp_transform
 from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from boundaries import collect_neighbor_wave_seeds, select_stations_for_tile, station_search_bounds  # noqa: E402
 from flood_model import cell_lonlat, idw_seed_values_at, static_level_grid  # noqa: E402
 from rasters import check_vertical_datum, tag_vertical_datum  # noqa: E402
-from tile_split import count_land_pixels  # noqa: E402
 from tiles import load_tile_grid  # noqa: E402
 
 BNG = Affine(10.0, 0, 330000.0, 0, -10.0, 180000.0)
@@ -68,17 +66,6 @@ def test_neighbour_in_another_crs_raises(tmp_path) -> None:
         collect_neighbor_wave_seeds(target, [(other, other, other, other)], (np.zeros((1, 2)), np.zeros(1)), 1, 3.0,
                                     {"method": "msl", "bank_search_px": 200, "smooth_window_m": 500.0,
                                      "mouth_efold_m": 2000.0})
-
-
-def test_land_pixels_are_counted_on_a_projected_mask(tmp_path) -> None:
-    mask = _raster(tmp_path / "m.tif", "EPSG:27700", value=0)
-    lon, lat = warp_transform("EPSG:27700", "EPSG:4326", [330020.0, 330180.0], [179820.0, 179980.0])
-    assert count_land_pixels(mask, (lon[0], lat[0], lon[1], lat[1])) > 200
-
-
-def test_land_pixels_take_bounds_in_the_grids_own_crs(tmp_path) -> None:
-    mask = _raster(tmp_path / "m.tif", "EPSG:27700", value=0)
-    assert count_land_pixels(mask, (330000.0, 179800.0, 330200.0, 180000.0), "EPSG:27700") == 400
 
 
 def test_datum_tag_contradicting_the_levels_raises(tmp_path) -> None:

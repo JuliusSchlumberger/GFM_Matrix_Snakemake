@@ -168,7 +168,7 @@ Current CSI (from `<validation.output_dir>/overview_extent_metrics.csv`; RP250 i
 | New Brunswick — Petitcodiac | 0.021 | Chaudhuri et al. (2026) 0.56 |
 | San Francisco Bay (A coarsen / B refine) | 0.353 / 0.325 | — |
 
-SF Bay depth errors against Kasmalkar et al. (2024) are in `validation/overview_sf_bay_depth.csv`. The FZ2 band's bias is sane (1.99, vs. 26x for the naive cumulative comparison) but its CSI stays low — plausibly the positional sensitivity of a thin band, not independently confirmed (see the note in `validation/comparison_vs_published.csv`). The near-zero Bay of Fundy CSI is the known forcing limitation below.
+SF Bay depth errors against Kasmalkar et al. (2024) are in `validation/overview_sf_bay_depth.csv`. The FZ2 band's bias is sane (1.99, vs. 26x for the naive cumulative comparison) but its CSI stays low — plausibly the positional sensitivity of a thin band, not independently confirmed (see `ENGLAND_FZ2_CAVEAT` in `compare_against_published.py`, the note it writes into `validation/comparison_vs_published.csv`). The near-zero Bay of Fundy CSI is the known forcing limitation below.
 
 ## Caveats
 

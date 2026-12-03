@@ -221,7 +221,7 @@ is the least certain, so the constants are tested offshore.
 The first two parts explain the mean of every ocean to within 4 mm (South-east Asian seas 11 mm). They are small at the equator (0.17 m) and grow
 poleward (0.46 m at 60°), so the misalignment looks regional only because regions lie at different latitudes. What is
 left is the shape of the geoid; it is largest in the South-east Asian seas, and is the reason for the next step.
-Figure and numbers: `input_analysis/vertical_datum_check.py`.
+Figure and numbers: `input_analysis/vertical_datum_check.py` (in git at 7d9ba17).
 
 *Which geoid did the producer subtract?* The CNES-CLS22 mean sea surface is the one the MDT was made from (Jousset
 et al., 2026; same ellipsoid and period, 1993-2012). Sea surface minus MDT therefore gives back the subtracted geoid
@@ -329,7 +329,7 @@ raise above the robust one used elsewhere):
 Measured sea level is altimetry, from which the MDT was made; at the 104 gauges the scatter (with Δ) is 0.498 m for GOCO06s to degree
 300 and 0.119 m as used. Their values on GOCO2025s and EGM-DIR R4 (Supplementary Fig. 9, Extended Data Fig. 9) come from 1° grids, which
 resolve degree 180 of the 300 and 260 in the models, and are not compared. They give the MDT's period as 1993-2021; the
-product file states 1993-2012. Tables: `published_levels.csv`, `published_errors.csv` of `input_analysis/vertical_datum_check.py`.
+product file states 1993-2012. Tables: `published_levels.csv`, `published_errors.csv` of `input_analysis/vertical_datum_check.py` (in git at 7d9ba17).
 
 **Conventions of the two references** (`boundary_conditions.mdt_correction.convert_conventions`).
 A gravity model fixes the shape of a geoid, not its absolute height. Two
@@ -429,8 +429,8 @@ of the same sites is too high by 0.25 m with the MDT as released (Southeast Asia
 Land height above mean sea level against lidar and gauges is −0.07 m at 125 US gauges and +0.10 m in
 England (53 tiles).
 
-Tables and figures: `python input_analysis/vertical_datum_check.py fetch`, then `run` (public data, about 2 h of
-downloads and 10 minutes; `.cleanup_baseline/vertical_datum_check/`, figures in its `figures/`).
+Tables and figures: `python input_analysis/vertical_datum_check.py fetch`, then `run` (in git at 7d9ba17; public data,
+about 2 h of downloads and 10 minutes; `.cleanup_baseline/vertical_datum_check/`, figures in its `figures/`).
 
 *Not included.*
 
