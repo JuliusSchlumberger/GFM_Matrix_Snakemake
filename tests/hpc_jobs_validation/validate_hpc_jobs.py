@@ -20,7 +20,7 @@ import generate_hpc_preprocess_job as pre  # noqa: E402
 import generate_hpc_simulation_jobs as sim  # noqa: E402
 from hpc_common import THREAD_ENV  # noqa: E402
 
-JOBS_DIR = "model_outputs/hpc_jobs"
+JOBS_DIR = f"{fx.RUN_ROOT}/hpc_jobs"
 
 
 def _chain(tmp_path: Path, submit: str) -> dict[str, dict]:
@@ -93,8 +93,7 @@ def _write_grid(tmp_path: Path, tiles: list[tuple[int, int, float, tuple]]) -> N
 
     gpd.GeoDataFrame({"tile_id": [t[0] for t in tiles], "hop_distance": [t[1] for t in tiles],
                       "approx_cells_M": [t[2] for t in tiles]}, geometry=[box(*t[3]) for t in tiles],
-                     crs="EPSG:4326").to_file(tmp_path / "root" / "processed_inputs" / "mask" /
-                                              "domain_tiles_global.gpkg", driver="GPKG")
+                     crs="EPSG:4326").to_file(tmp_path / "root" / fx.TILE_GRID, driver="GPKG")
 
 
 def test_simulation_waves_keep_whole_tiles_together(tmp_path) -> None:
@@ -134,7 +133,7 @@ def test_simulation_waves_do_not_need_the_previous_to_succeed(tmp_path) -> None:
 
 def test_resume_with_nothing_missing_still_checks_and_merges(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
-    mo = tmp_path / "root" / "model_outputs"
+    mo = tmp_path / "root" / fx.RUN_ROOT / "model_outputs"
     for t in range(1, 6):
         (mo / str(t) / "results").mkdir(parents=True, exist_ok=True)
         for n in ("SLR_0", "SLR_500"):
@@ -174,7 +173,7 @@ def test_resume_redoes_a_hop1_output_older_than_its_neighbours(tmp_path) -> None
 
     cfg = fx.make_fixture(tmp_path)
     _write_grid(tmp_path, [(1, 0, 1.0, (0.0, 0.0, 1.0, 1.0)), (4, 1, 1.0, (0.9, 0.0, 1.9, 1.0))])
-    mo = tmp_path / "root" / "model_outputs"
+    mo = tmp_path / "root" / fx.RUN_ROOT / "model_outputs"
     for tid, mtime in ((1, 1_000_000.0), (4, 1_000_005.0)):  # tile 4 solved after tile 1
         (mo / str(tid) / "results").mkdir(parents=True, exist_ok=True)
         for n in ("SLR_0", "SLR_500"):
@@ -271,7 +270,7 @@ def test_simulation_solve_timeout_from_config(tmp_path) -> None:
 
 def test_exposure_standalone(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
-    ff = tmp_path / "root" / "merged_results" / "chunks" / "flood_fraction"
+    ff = tmp_path / "root" / fx.RUN_ROOT / "merged_results" / "chunks" / "flood_fraction"
     ff.mkdir(parents=True)
     for cid in ("N00E000", "N05E000"):
         (ff / f"flood_fraction_{cid}_RP100_SLR_0.tif").write_bytes(b"x")

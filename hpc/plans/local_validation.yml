@@ -22,7 +22,6 @@ env:
 preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
-  R=$(gfm_hpc config production --hpc --key paths.root)
   LOCAL="england_local_input wales_local_input sf_bay_local_input"
   GLOBAL="england_global_input wales_global_input sf_bay_global_input"
   # The base run is eikonal_landcover (checked in materialize).
@@ -59,13 +58,15 @@ steps:
     destructive: true
     run: |
       MO=$(gfm_hpc config production --hpc --key simulation.model_outputs)
+      JOBS=$(gfm_hpc config production --hpc --key hpc.jobs_dir)
       MERGED=$(gfm_hpc config production --hpc --key postprocessing.merged_outputs)
-      cd "${MO:?}"
-      rm -rf ./*/results oom_tiles skipped_tiles run_timings hpc_jobs
-      rm -rf "${MERGED:?}"
+      rm -rf "${MO:?}"/*/results "${MO:?}"/oom_tiles "${MO:?}"/skipped_tiles "${MO:?}"/run_timings
+      rm -rf "${JOBS:?}" "${MERGED:?}"
 
-  # Results, markers, merges, scores and job dirs of every scenario and variant here. Production's
-  # model_outputs (the global base runs') is reset_production's.
+  # Results, markers, merges, scores (England's with the local-vs-global exposure table) and job dirs
+  # of every scenario and variant here, each under the run's own run root; a global-input variant's
+  # results lie under production's variant run root. Production's model_outputs (the global base
+  # runs') is reset_production's.
   - id: reset_local
     after: [materialize]
     destructive: true
@@ -74,19 +75,19 @@ steps:
       for s in $LOCAL $GLOBAL; do
         for v in "" $VARIANTS; do
           key() { gfm_hpc config "$s" ${v:+--variant "$v"} --hpc --key "$1"; }
+          RUN=$(key paths.run_root)
           MO=$(key simulation.model_outputs)
           OWN=("$(key postprocessing.merged_outputs)" "$(key validation.output_dir)" "$(key hpc.jobs_dir)")
-          [ "$MO" != "$PROD_MO" ] && OWN+=("$MO")
           for p in "${OWN[@]}"; do
-            case "$p" in *"$s"*|*__"${v:-?}"*) ;; *) echo "refusing to clear $p (not $s's own)"; exit 1 ;; esac
+            case "$p" in "${RUN:?}"/*) ;; *) echo "refusing to clear $p (not under $s's run root $RUN)"; exit 1 ;; esac
           done
           if [ "$MO" != "$PROD_MO" ]; then
+            case "$MO" in "$RUN"/*|*__"${v:-?}"/*) ;; *) echo "refusing to clear $MO (neither $s's nor a variant's)"; exit 1 ;; esac
             rm -rf "${MO:?}"/*/results "${MO:?}"/oom_tiles "${MO:?}"/skipped_tiles "${MO:?}"/run_timings
           fi
           rm -rf "${OWN[0]:?}" "${OWN[1]:?}" "${OWN[2]:?}"
         done
       done
-      rm -rf "${R:?}"/local_vs_global_exposure "${R:?}"/local_vs_global_exposure__*
 
   # The storm-tide product was rebuilt after these caches.
   - id: local_station_caches
@@ -104,14 +105,16 @@ steps:
     run: |
       "$PY" preparation/build_wales_fine_tiles.py --config "$(gfm_hpc config wales_local_input --hpc)" --region wales
 
-  # The production tiles under each local scenario's fine tiles, closed over hop seeding.
+  # The production tiles under each local scenario's fine tiles, closed over hop seeding, written
+  # where the global-input scenario reads them.
   - id: global_tiles
     after: [materialize, wales_tiles]
     run: |
       for c in england wales sf_bay; do
         FINE=$(gfm_hpc config ${c}_local_input --hpc --key tile_grid.path)
+        SUBSET=$(gfm_hpc config ${c}_global_input --hpc --key tile_grid.path)
         "$PY" preparation/select_country_tiles.py --config "$(gfm_hpc config production --hpc)" \
-          --footprint "$FINE" --name ${c}_global_input --out-dir "$(dirname "$FINE")"
+          --footprint "$FINE" --name "$(basename "$SUBSET" .gpkg)" --out-dir "$(dirname "$SUBSET")"
       done
 
   # ── base runs: preprocess -> check-targets -> simulate waves -> merge, one chain each ──

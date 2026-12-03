@@ -240,6 +240,32 @@ def test_plan_paths_must_be_absolute(tmp_path) -> None:
         harness.load_plan(plan)
 
 
+PLANS = sorted((Path(harness.__file__).parent / "plans").glob("*.yml"))
+
+
+def test_every_plan_of_the_repo_loads() -> None:
+    assert PLANS
+    for path in PLANS:
+        harness.load_plan(path)
+
+
+def test_every_plan_step_parses_as_bash() -> None:
+    import shutil
+    import subprocess
+
+    import pytest
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    for path in PLANS:
+        plan = harness.load_plan(path)
+        # Each run step as a function: the preamble and the step, as the controller runs them.
+        script = "\n".join(f"step_{i}() {{\n{plan.get('preamble', '')}\n{s['run']}\n}}"
+                           for i, s in enumerate(plan["steps"]) if "run" in s)
+        res = subprocess.run([bash, "-n"], input="set -eo pipefail\n" + script, capture_output=True, text=True)
+        assert res.returncode == 0, f"{path.name}: {res.stderr}"
+
+
 def test_a_failed_step_removed_from_the_plan_neither_stops_the_run_nor_is_retried(tmp_path, monkeypatch) -> None:
     import pytest
     plan = {"name": "t", "max_cores": 2, "state_dir": tmp_path / "state", "steps": [{"id": "a", "run": "true"}]}

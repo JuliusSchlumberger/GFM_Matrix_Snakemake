@@ -1,25 +1,20 @@
-# Bangkok / Chao Phraya basin case study: 6 core tiles (1026, 1048, 1195 hop 0; 3930, 3933, 3943
-# hop 1) covering the case polygon ({root}/bangkok_chao_phraya/bangkok_chao_phraya_domain.gpkg,
-# layer `bangkok_tile`), plus hop-0 seeding dependencies 1092, 1194, 1199 (selected via
-# select_country_tiles.py's _hop_distance_closure). Full RP x SLR grid; hop 0 must finish before
-# hop 1 (dependency not in the Snakemake DAG, see run_eikonal_cli.collect_neighbor_wave_seeds).
+# Bangkok / Chao Phraya basin case study: the production tiles covering the case polygon
+# ({run_root}/bangkok_chao_phraya_domain.gpkg, layer `bangkok_tile`) plus their lower-hop seeding
+# neighbours (preparation/select_country_tiles.py --footprint). Full RP x SLR grid; hop 0 must
+# finish before hop 1 (dependency not in the Snakemake DAG, see run_eikonal_cli.collect_neighbor_wave_seeds).
 # Scenario override layer on config.yml + config_local.yml (config_utils.materialize_config).
 
-tile_grid:
-  path: "{processed_inputs_dir}/mask/bangkok_chao_phraya_tiles.gpkg"
+paths:
+  run: "case_studies/bangkok/chao_phraya/global_input"
 
-# Isolated output paths, separate from production.
+tile_grid:
+  path: "{processed_inputs_dir}/tiling/subsets/bangkok_chao_phraya.gpkg"
+
 simulation:
-  model_outputs: "{root}/bangkok_chao_phraya/model_outputs"
   preprocessing_inputs_dir: null  # own per-tile inputs under model_outputs
-postprocessing:
-  merged_outputs: "{root}/bangkok_chao_phraya/merged_results"
 visualization:
-  output_dir: "{root}/bangkok_chao_phraya/figures"
   growth_rates: {max: 1.5, min: -0.5}
   slr_interp: {max_mm: 1500, n_points: 100}
-hpc:
-  jobs_dir: "{root}/bangkok_chao_phraya/model_outputs/hpc_jobs"
 
 # Deliverable scope: adaptation levels, figures and the population years reported.
 adaptation:

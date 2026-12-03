@@ -164,12 +164,28 @@ def _expand_paths(obj: Any, substitutions: dict[str, str]) -> Any:
     return obj
 
 
+def path_substitutions(paths: dict) -> dict[str, str]:
+    """Return the expanded value of every placeholder the config's paths use.
+
+    {root}, {code_root} and {run} are plain values; {processed_inputs_dir}, {figures_root},
+    {investigations_root} and {run_root} are built from them. {variant} is empty: a flood-model
+    variant's config has it replaced already (flood_variants.variant_config).
+    """
+    subs = {"root": paths["root"], "code_root": paths.get("code_root", paths["root"]), "variant": ""}
+    if "run" in paths:
+        subs["run"] = paths["run"]
+    for key in ("processed_inputs_dir", "figures_root", "investigations_root", "run_root"):
+        if key in paths:
+            subs[key] = _expand_paths(paths[key], subs)
+    return subs
+
+
 def load_config(config_path: str | Path, extra_override: str | Path | None = None) -> dict:
     """Load config.yml the same way the root Snakefile does, for standalone scripts.
 
     Layers: config.yml < sibling config_local.yml < `extra_override` (skipped
-    if missing; HPC callers use `load_hpc_config`). Then expands {root}, {code_root},
-    {processed_inputs_dir} and {figures_root} everywhere.
+    if missing; HPC callers use `load_hpc_config`). Then expands the placeholders of
+    `path_substitutions` everywhere.
     """
     config_path = Path(config_path)
     with open(config_path, encoding="utf-8") as f:
@@ -186,17 +202,9 @@ def load_config(config_path: str | Path, extra_override: str | Path | None = Non
             override_config = yaml.safe_load(f) or {}
         config = _deep_merge(config, override_config)
 
-    root = config["paths"].get("root")
-    if not root:
+    if not config["paths"].get("root"):
         raise ValueError(f"{config_path}: paths.root is not set - create snakemake_workflow/config/config_local.yml (copy config_local.yml.example) or pass a config that sets it (config_hpc.yml / a materialized scenario config)")
-    code_root = config["paths"].get("code_root", root)
-    subs = {"root": root, "code_root": code_root}
-    # Two-pass, as the Snakefile's _PATH_SUBS: processed_inputs_dir/figures_root contain {root}.
-    if "processed_inputs_dir" in config["paths"]:
-        subs["processed_inputs_dir"] = _expand_paths(config["paths"]["processed_inputs_dir"], subs)
-    if "figures_root" in config["paths"]:
-        subs["figures_root"] = _expand_paths(config["paths"]["figures_root"], subs)
-    return _expand_paths(config, subs)
+    return _expand_paths(config, path_substitutions(config["paths"]))
 
 
 HPC_SITE_CONFIG_MISSING = (

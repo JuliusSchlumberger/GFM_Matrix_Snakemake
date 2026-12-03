@@ -4,8 +4,8 @@ Reads compute_bangkok_case_exposure.py's CSV.
 
 Usage:
     python plot_bangkok_exposure_vs_rp.py \\
-        --exposure-csv <data_root>/bangkok_chao_phraya/merged_results/exposure/bangkok_case_exposure.csv \\
-        --out-dir <data_root>/bangkok_chao_phraya/figures
+        --exposure-csv <merged_outputs>/exposure/bangkok_case_exposure.csv \\
+        --out-dir <visualization.output_dir>
 """
 
 import argparse

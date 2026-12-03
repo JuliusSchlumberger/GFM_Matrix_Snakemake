@@ -149,7 +149,7 @@ Generating again after changing anything under `hpc:` rewrites the scripts; scri
 
 ## A small scenario on the cluster
 
-Test a site setup with the Bangkok scenario ([running.md](running.md#4-bangkok--chao-phraya-case-study), steps 1-2 first); its job scripts go to `<data_root>/bangkok_chao_phraya/model_outputs/hpc_jobs`, apart from production:
+Test a site setup with the Bangkok scenario ([running.md](running.md#4-bangkok--chao-phraya-case-study), steps 1-2 first); its job scripts go to its run root, `<data_root>/case_studies/bangkok/chao_phraya/global_input/hpc_jobs`, apart from production's (`<data_root>/main_production/hpc_jobs`):
 
 ```
 python snakemake_workflow/scripts/materialize_configs.py bangkok_chao_phraya
@@ -192,7 +192,7 @@ The phases and the calibration/validation split are in [methods_04a](methods_04a
 
 A local-input scenario's `validation.runs` holds its validation commands in named groups; `{config}` stands for the scenario's HPC-view config, `{config:NAME}` for scenario NAME's.
 
-`{variant}` is empty in a base config and `__<variant>` in a flood-model variant's (`materialize_configs.py --variants`), so each variant scores its own outputs.
+A flood-model variant's config (`materialize_configs.py --variants`) has the scenario's run root with `__<variant>` appended, so each variant scores its own outputs; `{variant}`, empty in a base config and `__<variant>` in a variant's, names another run's paths for the same variant.
 `check-run` exits non-zero unless every (tile, RP, SLR) waterdepth and every merged output of a run exists and no tile ran out of memory (an out-of-memory solve fails and writes `<model_outputs>/oom_tiles/<tile>.txt`).
 
 ```
@@ -201,6 +201,7 @@ python hpc/gfm_hpc.py validate --scenario wales_local_input [--variant eikonal_u
 ```
 
 `hpc/plans/local_validation.yml` runs England, Wales and SF Bay with local and global input, base and three variants, through these checks to the scores and the local-vs-global exposure table. `hpc/plans/sf_bay_local.yml` runs SF Bay's local input (DEM in NAVD88, CoSMoS shoreline levels).
+`hpc/plans/case_studies_rerun.yml` runs the case studies again on the current tile grid, each behind its own gate: tile subset, run, `check-run` and analysis for the global deltas and Bangkok; the subsets of the global-input runs, before `local_validation.yml`.
 
 ## One core budget for several runs
 

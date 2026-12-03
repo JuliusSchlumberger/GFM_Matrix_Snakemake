@@ -1,30 +1,31 @@
 # SF Bay global-input baseline: production (global DeltaDTM DEM, global COAST-RP boundaries) on
 # the production tiles under sf_bay_local_input.yml's fine tiles, closed over hop seeding
 # (select_country_tiles.py --footprint). Tile inputs and results are production's, so the
-# production run keeps these; merges, figures and scores stay here. Scenario override layer on
-# config.yml + config_local.yml (config_utils.materialize_config).
+# production run keeps these; merges, figures and scores stay under this run root. Scenario
+# override layer on config.yml + config_local.yml (config_utils.materialize_config).
+
+paths:
+  run: "case_studies/san_francisco_bay/alameda/global_input"
 
 tile_grid:
-  path: "{processed_inputs_dir}/mask/validation/sf_bay_global_input_tiles.gpkg"
+  path: "{processed_inputs_dir}/tiling/subsets/sf_bay_global_input.gpkg"
 
+simulation:
+  # Production's tile results (config.yml paths.run); a variant's under production's variant run root.
+  model_outputs: "{root}/main_production{variant}/model_outputs"
 postprocessing:
   merge_only: true  # validation run: the HPC postprocess chain merges only, no exposure / flood totals
-  merged_outputs: "{root}/sf_bay_global_input/merged_results"
-visualization:
-  output_dir: "{root}/sf_bay_global_input/figures"
 validation:
-  output_dir: "{root}/sf_bay_global_input/validation"
   # hpc/gfm_hpc.py validate: per group, scripts run in order with {config} = this scenario's
-  # HPC-view config and {config:NAME} = scenario NAME's; {variant} is "" here and "__<variant>" in
-  # a flood-model variant's config (flood_variants.variant_config), after each output root it moves.
+  # HPC-view config and {config:NAME} = scenario NAME's; {run_root} and {variant} follow a
+  # flood-model variant (flood_variants.variant_config): {variant} is "" here, "__<variant>" there.
   runs:
     scores:
       # Scored against the 9-county CoSMoS mosaic (the script's default): the bbox also holds the
       # San Mateo shore, where a county extract has no data and would count as dry.
       - ["validation/validate_sf_bay.py", "--config", "{config}", "--bbox", "-122.355", "37.45", "-121.99", "37.91",
-         "--out-dir", "{root}/sf_bay_global_input/validation{variant}/USA_alameda_sample"]
+         "--out-dir", "{run_root}/validation/USA_alameda_sample"]
 hpc:
-  jobs_dir: "{root}/sf_bay_global_input/hpc_jobs"
   single_preprocess_job: true  # production tiles; production_preprocess built most inputs
   # Production tiles (~25M cells): ~0.6 min per solve (config_hpc.example.yml wave_tiers).
   wave_packing: {solve_minutes: 1.0, target_hours: 2.0, profile: simulate_packed}

@@ -44,7 +44,7 @@ from boundaries import BOUNDARIES_FILENAME, static_level_inputs, storm_tide_hydr
 from eikonal_runner import estimate_eikonal_mem_mb  # noqa: E402
 from config_utils import (  # noqa: E402
     DELTADTM_PIXEL_SIZE_M, _expand_paths, dem_source_by_tile, dem_source_meta, get_data_catalog,
-    merged_waterlevel_names,
+    merged_waterlevel_names, path_substitutions,
 )
 from tiles import build_chunk_grid, lower_hop_neighbours  # noqa: E402
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
@@ -64,15 +64,7 @@ if "GFM_CONFIG_PATH" not in os.environ and os.path.exists(_LOCAL_CFG):
 
 if not config["paths"].get("root"):
     raise ValueError("paths.root is not set - create snakemake_workflow/config/config_local.yml (copy config_local.yml.example) or pass a config that sets it (config_hpc.yml / a materialized scenario config)")
-_PATH_SUBS = {
-    "root": config["paths"]["root"],
-    "code_root": config["paths"].get("code_root", config["paths"].get("root", "")),
-}
-# processed_inputs_dir/figures_root are themselves "{root}/...", so expanded first.
-_PATH_SUBS["processed_inputs_dir"] = _expand_paths(config["paths"]["processed_inputs_dir"], _PATH_SUBS)
-if "figures_root" in config["paths"]:
-    _PATH_SUBS["figures_root"] = _expand_paths(config["paths"]["figures_root"], _PATH_SUBS)
-config = _expand_paths(config, _PATH_SUBS)
+config = _expand_paths(config, path_substitutions(config["paths"]))
 
 
 _tile_gdf = gpd.read_file(config["tile_grid"]["path"])

@@ -10,13 +10,14 @@
 # snakemake_workflow/config/config.yml), since the DEM never changes here. Scenario
 # override layer on config.yml + config_local.yml (config_utils.materialize_config).
 
-tile_grid:
-  path: "{processed_inputs_dir}/mask/calibration/scotland_sepa_coastal_m_firth_of_forth_tiles.gpkg"
-
 paths:
+  run: "case_studies/scotland/firth_of_forth/local_input"
   hydromt_data_catalog:
     - "snakemake_workflow/config/data_catalog_gfm.yml"
     - "snakemake_workflow/config/data_catalog_local_input.yml"
+
+tile_grid:
+  path: "{processed_inputs_dir}/tiling/subsets/calibration/scotland_sepa_coastal_m_firth_of_forth.gpkg"
 
 boundary_conditions:
   # Present-day only (TODO.md D4): EA's design sea levels have no SLR scenario.
@@ -26,7 +27,7 @@ boundary_conditions:
   waterlevel_names: ["SLR_0"]
   # Isolated from the shared global COAST-RP cache - see england_local_input.yml's matching
   # override and its own comment for why sharing the default directory is unsafe.
-  stations_cache_dir: "{root}/scotland_local_input/processed_inputs/WL_scenarios_cache"
+  stations_cache_dir: "{run_root}/processed_inputs/WL_scenarios_cache"
   stations_cache_prebuilt: true  # preparation/cache_local_waterlevel_stations.py
 
 adaptation:
@@ -35,13 +36,4 @@ adaptation:
   slr_intensities: []
 
 simulation:
-  model_outputs: "{root}/scotland_local_input/model_outputs"
   preprocessing_inputs_dir: null  # own per-tile inputs under model_outputs
-postprocessing:
-  merged_outputs: "{root}/scotland_local_input/merged_results"
-visualization:
-  output_dir: "{root}/scotland_local_input/figures"
-validation:
-  output_dir: "{root}/scotland_local_input/validation"
-hpc:
-  jobs_dir: "{root}/scotland_local_input/model_outputs/hpc_jobs"

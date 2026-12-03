@@ -36,7 +36,7 @@ from connectivity_tiling import (  # noqa: E402
     pad_hop0_domains_bbox,
     split_component_to_budget,
 )
-from tiles import _scan_mask_dir  # noqa: E402
+from tiles import _scan_mask_dir, tiling_build_dir  # noqa: E402
 
 from plot_domain_maps import plot_dropped_unreachable_map, plot_final_domains_map  # noqa: E402
 
@@ -116,12 +116,12 @@ def _write_size_histogram(final: gpd.GeoDataFrame, path: Path) -> None:
 def run(config: dict) -> None:
     """Build the connectivity-first domain manifest and write tile_grid.path.
 
-    Also writes per-phase GeoPackages, a size histogram and methods maps next to
-    it. Phase 3 resumes from tile_generation_phase3_checkpoint.jsonl.
+    Also writes per-phase GeoPackages, a size histogram and methods maps to build/
+    next to it. Phase 3 resumes from tile_generation_phase3_checkpoint.jsonl.
     """
     tg_cfg = config["tile_generation"]
     output_path = Path(config["tile_grid"]["path"])
-    intermediate_dir = output_path.parent
+    intermediate_dir = tiling_build_dir(output_path)
 
     def _write_intermediate(gdf: gpd.GeoDataFrame, filename: str) -> None:
         _write_gpkg(gdf, intermediate_dir / filename)

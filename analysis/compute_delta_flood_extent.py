@@ -26,6 +26,8 @@ import rasterio
 from rasterio.windows import Window
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import delta_study_dirs  # noqa: E402
 from config_utils import load_config, retry_transient_io  # noqa: E402
 from merge import EIKONAL_NODATA, _make_chunk_transform, _open_overlapping_tiles, _tile_id_from_path  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
@@ -167,7 +169,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config-dir", default=str(_REPO_ROOT / "snakemake_workflow" / "config"))
     parser.add_argument("--scenarios", nargs="+", default=SCENARIOS_DEFAULT)
-    parser.add_argument("--out", default=None, help="default: {root}/deltas_floodmaps/delta_flood_extent.csv")
+    parser.add_argument("--out", default=None,
+                        help="default: delta_flood_extent.csv one level above the deltas run roots")
     parser.add_argument("--delta-ids", nargs="+", type=int, default=None, help="only these delta Ids (testing)")
     args = parser.parse_args()
 
@@ -191,8 +194,7 @@ def main() -> None:
     if n_unmatched:
         print(f"WARNING: {n_unmatched} delta(s) matched zero tiles in the shared tile grid")
 
-    root = Path(first_cfg["paths"]["root"])
-    out_path = Path(args.out) if args.out else root / "deltas_floodmaps" / "delta_flood_extent.csv"
+    out_path = Path(args.out) if args.out else delta_study_dirs(first_cfg)[0] / "delta_flood_extent.csv"
 
     rows = []
     t_start = time.time()
