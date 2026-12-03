@@ -91,13 +91,6 @@ tile_grid:
   path: "{processed_inputs_dir}/mask/domain_tiles_global.gpkg" # output of preparation, input of simulation
 
 
-# ── TILE SPLITTING (OOM RECOVERY) ───────────────────────────────────────────────
-tile_split: # Used by: run_eikonal_dag.py to split OOM tiles and re-run Snakemake.
-  fraction: 0.667 # each half spans this fraction of the parent tile's extent
-  max_depth: 2 # max times a single original tile may be recursively split
-  max_retries: 5 # max Snakemake runs (initial + reruns after splitting) per run_eikonal_dag.py call
-
-
 # ── BOUNDARY CONDITIONS ───────────────────────────────────────────────────────
 # Used by: prepare_boundary_conditions.py (scenario files), extract_boundaries.py (per-tile stations).
 boundary_conditions:

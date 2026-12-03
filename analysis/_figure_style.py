@@ -46,7 +46,6 @@ SEQUENTIAL_CMAP_ELEVATION = "Greens"
 SEQUENTIAL_CMAP_DEPTH = "Blues"
 SEQUENTIAL_CMAP_FRICTION = "Oranges"
 
-SINGLE_COLUMN_MM = 90
 DOUBLE_COLUMN_MM = 180
 MM_PER_INCH = 25.4
 
@@ -116,14 +115,6 @@ TC_RAISE_STYLES = {
     "none": ("#000000", "X"),
     "shift": ("#0072B2", "o"),
     "factor": ("#009E73", "D"),
-}
-# Colour and marker per vertical reference (input_analysis/vertical_datum_check.py).
-VERTICAL_REFERENCE_STYLES = {
-    "as released": ("#E69F00", "s"),
-    "no conversion (EGM2008)": ("#000000", "D"),
-    "GOCO06s, degree 300": ("#D55E00", "^"),
-    "XGM2019e, degree 719": ("#56B4E9", "v"),
-    "XGM2019e, degree 2190": ("#0072B2", "o"),
 }
 TIDE_NEIGHBOUR_STYLES = {
     "within 25 km": ("#E69F00", "s"),

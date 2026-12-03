@@ -57,6 +57,6 @@ Simulations cover the whole period for which all blended hydrographs have data: 
 
 ## Open questions (not part of the text)
 
-- Lake/river surface: SFINCS sees channels at the lowest land level within ±250 m (floored at $z_{MSL}$); the bathtub variants see them flat at $z_{MSL}$. Test `sfincs_tiles/run_channel_test.py` (HPC job `generate_channel_test_job.py`), arm msl_wet: flat at $z_{MSL}$, sea-connected ones started at the adjacent sea's start level. Decides the "bank-full" sentence and the direction of the river-network bias claim.
+- Lake/river surface: SFINCS sees channels at the lowest land level within ±250 m (floored at $z_{MSL}$); the bathtub variants see them flat at $z_{MSL}$. Test `sfincs_tiles/run_channel_test.py` (HPC job `generate_channel_test_job.py`; in git at 7d9ba17), arm msl_wet: flat at $z_{MSL}$, sea-connected ones started at the adjacent sea's start level. Decides the "bank-full" sentence and the direction of the river-network bias claim.
 - Width-adaptive window (proposed, not implemented): $r(\mathbf{x}) = t(\mathbf{x})/2 + \delta$, with $t$ the local water-body width (local thickness) and $\delta$ a 1–2 pixel margin. This raises narrow channels to bank level and lowers wide ones; it does not remove sills along the channel. Decide after the 0 m question above.
 - Narrow channels on the 120 m grid: a channel passes a cell face only if it has pixels in both half-cells next to that face (hydromt-sfincs `subgrid_q_table`); diagonal channels through cell corners can be cut off.

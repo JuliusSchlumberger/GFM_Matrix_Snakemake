@@ -341,7 +341,7 @@ def run_tile_scenario(
 
     if tile_marked_oom(oom_dir, tile_id):
         raise TileOutOfMemoryError(f"tile {tile_id} {scenario_name}: marked out-of-memory in {oom_dir} by an "
-                                   "earlier scenario; split the tile or give the job more memory, then remove the marker")
+                                   "earlier scenario; give the job more memory, then remove the marker")
 
     tile_grid = load_tile_grid(tile_grid_path)
     this_tile = tile_grid[tile_grid["tile_id"] == int(tile_id)]

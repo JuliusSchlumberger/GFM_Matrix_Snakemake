@@ -372,23 +372,6 @@ def test_hydrax_plan_keeps_its_step_ids() -> None:
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
 
 
-def test_sfincs_rerun_plan_deletes_only_after_the_builds() -> None:
-    plan = harness.load_plan(fx.REPO / "hpc" / "plans" / "sfincs_rerun.yml")
-    steps = {s["id"]: s for s in plan["steps"]}
-    assert plan["max_cores"] == 200
-    assert {s for s in steps if steps[s].get("destructive")} == {"product_swap", "tiles_swap", "levels",
-                                                                         "reset_sfincs"}
-
-    def before(step: str) -> set[str]:
-        direct = set(steps[step].get("after", []))
-        return direct.union(*(before(d) for d in direct))
-
-    for step in ("product_swap", "tiles_swap", "levels", "reset_sfincs"):
-        assert {"product_build", "tiles_check"} <= before(step)
-    assert not any("gate" in s for s in steps.values())
-    assert {"product_swap", "tiles_swap", "levels", "production_preprocess", "keep_tables", "reset_sfincs"} <= before("sfincs_sweep")
-
-
 def test_product_build_dir_leaves_the_current_product_alone(tmp_path, monkeypatch) -> None:
     view = tmp_path / "config.yml"
     current = tmp_path / "product"

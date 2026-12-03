@@ -80,7 +80,7 @@ The full global grid runs on a SLURM cluster: [docs/hpc.md](docs/hpc.md).
 | `tests/` | pytest suites |
 | `docs/` | methods, data, install, running and HPC guides |
 | `profiles/` | Snakemake profile loaded by default |
-| repository root | `run_eikonal_dag.py`, `run_delta_floodmaps.py`, `check_*_progress.py`, `run_bangkok_case_study.bat` ([docs/running.md](docs/running.md)) |
+| repository root | `run_delta_floodmaps.py`, `check_*_progress.py`, `run_bangkok_case_study.bat` ([docs/running.md](docs/running.md)) |
 
 ## Configuration
 

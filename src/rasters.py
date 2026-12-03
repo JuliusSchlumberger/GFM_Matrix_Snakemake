@@ -701,27 +701,6 @@ def save_raster(
     _atomic_raster_write(output_path, profile, lambda dst: dst.write(da.values, indexes=1))
 
 
-def save_nodata_raster(reference_path: str | Path, output_path: str | Path, raster_config: dict[str, Any]) -> None:
-    """Write an all-nodata int16 waterdepth placeholder on `reference_path`'s grid.
-
-    Used for skipped tiles; `merge.merge_tile_rasters_chunk` ignores it entirely.
-    """
-    with retry_transient_io(rasterio.open, reference_path) as ref:
-        profile = ref.profile
-
-    profile.update(
-        driver=raster_config["driver"],
-        dtype="int16",
-        count=1,
-        compress=raster_config["compression"],
-        predictor=1,
-        nodata=WATERDEPTH_NODATA_INT16,
-    )
-    data = np.full((profile["height"], profile["width"]), WATERDEPTH_NODATA_INT16, dtype="int16")
-    retry_transient_io(Path(output_path).parent.mkdir, parents=True, exist_ok=True)
-    _atomic_raster_write(output_path, profile, lambda dst: dst.write(data, indexes=1))
-
-
 def save_waterdepth_raster(
     reference_path: str | Path, waterdepth: np.ndarray, output_path: str | Path,
 ) -> None:

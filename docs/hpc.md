@@ -188,9 +188,6 @@ The raw analysis also writes `variant_runs_solver.csv` (per tile and run: the ei
 The phases and the calibration/validation split are in [methods_04a](methods_04a_SFINCSvalidation.md#flood-model-variants).
 `run_final_tile.sh` takes the roots, interpreters, container and `hpc.sfincs_timeout_s` from the exports of its job header.
 
-`python sfincs_tiles/generate_window_test_jobs.py --submit` reruns SFINCS on a few finished tiles with a longer simulated window (an earlier start, a later end, both) and the run's own window as a control, in `<data_root>/calibration_window_test/<window>/<tile>/`; the calibration itself is only read.
-A last job (`compare_window_test.py`) writes `window_test_{tiles,runs,pooled}.csv` there: SFINCS flooded area and exposed people per window, and every calibration run's scores against each window's SFINCS.
-
 ## Validation
 
 A local-input scenario's `validation.runs` holds its validation commands in named groups; `{config}` stands for the scenario's HPC-view config, `{config:NAME}` for scenario NAME's.
@@ -221,8 +218,6 @@ python hpc/harness.py status --plan hpc/plans/<plan>.yml           # from anothe
 python hpc/harness.py retry --plan ... [<step>]                     # this step, or every failed or interrupted one
 python hpc/harness.py mark-done --plan ... <step>                   # accept a failed step as it is
 ```
-
-`hpc/plans/sfincs_rerun.yml` rebuilds the storm-tide product (`product --build-dir`) and the tile grid, swaps in the hydrographs and the grid, moves the old grid's tile directories to `*.before_rebuild`, preprocesses the production tiles and runs the SFINCS calibration from scratch on up to 200 cores.
 
 State (step states, queued jobs, logs) lives in the plan's `state_dir`, so a stopped controller resumes where it was; a launcher step whose command was still running when the controller stopped comes back as `interrupted` (retry or mark-done it); one whose command had ended keeps waiting on its jobs. `status` counts each step's jobs since the step last started, with earlier attempts as `(previous runs: ...)`.
 A step with a failed job has failed: the log lists its failed jobs, its dependants do not start, independent steps go on, and `run` ends with exit 1. `retry` and `mark-done` work while `run` is going.

@@ -14,9 +14,6 @@ from typing import NamedTuple
 
 RETURN_PERIOD = "RP100"
 WATERLEVEL_NAME = "SLR_0"
-# A calibration tile's inputs/, copied from model_outputs (run_final_tile.sh).
-TILE_INPUT_FILES = ("tile_geometry.gpkg", "model_bbox.json", "dem.tif", "mask.tif", "friction.tif",
-                    f"boundaries_{RETURN_PERIOD}_{WATERLEVEL_NAME}.gpkg")
 # Full sweep grids of the calibration, 0.05-1.0 in steps of 0.05: land-cover friction_scale_factor
 # (per metre, x the subgrid cell size) and uniform attenuation (m/km), the latter up to the published
 # maxima (Vafeidis et al. 2019: up to 1.0 m/km, urban; Kasmalkar et al. 2023: 0.05-1.0 m/km).

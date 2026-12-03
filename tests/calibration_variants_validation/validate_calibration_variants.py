@@ -102,21 +102,6 @@ def test_depth_accuracy_pools_exact_differences(tmp_path) -> None:
     assert either.n >= row.n
 
 
-def test_window_test_pools_counts_over_tiles_with_every_window() -> None:
-    from compare_window_test import complete_tiles, pooled_scores
-
-    tiles = pd.DataFrame({"tile_id": ["1", "1", "2"], "window": ["control", "full", "control"]})
-    assert complete_tiles(tiles, ["control", "full"]) == ["1"]
-    rows = [{"tile_id": t, "window": w, "variant": v, "parameter": p, "run_key": v, "matched_km2": m,
-             "model_only_km2": 1.0, "sfincs_only_km2": 1.0, "matched_pop": 10 * m, "model_only_pop": 0.0,
-             "sfincs_only_pop": 10.0}
-            for t in ("1", "2") for w in ("control", "full") for v, p in (("bathtub", None), ("eikonal_uniform", 0.1))
-            for m in (4.0,)]
-    out = pooled_scores(pd.DataFrame(rows))
-    assert len(out) == 4  # runs without a parameter are kept
-    assert np.allclose(out["CSI"], 8 / 12) and np.allclose(out["CSI_pop"], 80 / 100)
-
-
 def test_corrections_need_hydrographs_spanning_the_simulated_time(tmp_path) -> None:
     import run_calibration_models as rcm
     hours = np.arange(0.0, 144.0 + 1e-9, 1.0)

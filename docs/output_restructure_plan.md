@@ -50,7 +50,7 @@ Status values:
 | `processed_inputs/*.nc`, `*.csv` | `prepare_boundary_conditions.py:375-431`, `extract_*` | `boundaries.py:157-211` | `PI` (`config.yml:11`) | ok. SLR ssp126 files are from 2026-10-05 and ssp245 from 2026-11-07; the ssp126 ones may be stale |
 | `processed_inputs/WL_scenarios/`, `WL_scenarios_cache/` | `prepare_boundary_conditions`, `cache_waterlevel_stations` (`preprocessing.smk:143-172`) | `extract_boundaries` | `waterlevel_nc_dir` (:97), `stations_cache_dir` (default literal at `preprocessing.smk:144`) | ok |
 | `processed_inputs/storm_tide_product/{…, cache/, gauges/}` | `prepare_storm_tide_product.py:56-84` | `run_eikonal` (hydrographs) | `storm_tide_product_dir` (:112), `cache_dir` (:180) | ok |
-| `processed_inputs/mask/domain_tiles_global.gpkg`, `00_…04_*.gpkg`, checkpoint, `domains_final*.png` | `build_tile_manifest.py:123-232` (intermediates go to `TG.parent`), `plot_domain_maps.py:131` | all production rules, `tile_split.py:137` (**rewrites TG in place**) | `TG` (:84); hard-coded copies in `generate_calibration_batch_jobs.py:159` and `select_study_candidate_tiles.py:84` | ok |
+| `processed_inputs/mask/domain_tiles_global.gpkg`, `00_…04_*.gpkg`, checkpoint, `domains_final*.png` | `build_tile_manifest.py:123-232` (intermediates go to `TG.parent`), `plot_domain_maps.py:131` | all production rules | `TG` (:84); hard-coded copies in `generate_calibration_batch_jobs.py:159` and `select_study_candidate_tiles.py:84` | ok |
 | `processed_inputs/mask/domain_tiles_global_pre_connectivity_migration.gpkg` | none | none | none | **orphan** (old tiling) |
 | `processed_inputs/mask/{bangkok_chao_phraya,thailand_bangkok,deltas_global,gbr_wales_scotland_friction9}_tiles.gpkg`, `calibration/` (5 files) | `build_tile_subset_by_id.py`, `build_delta_tile_subset.py:75`, `select_country_tiles.py:120,166` | overlays' `TG` | overlays | `thailand_bangkok_tiles.gpkg` is **dup?** of the Bangkok grid; `gbr_wales_scotland_friction9` is **orphan?** (no overlay uses it) |
 | `processed_inputs/mask/validation/` (12 files: `*_fine_tiles*.gpkg`, `*_dem_source_manifest*.csv`) | `build_{england,wales,sf_bay}_fine_tiles.py` | overlays' `TG`, `simulation.dem_source_manifest` (`config_utils.py:297`) | overlays | ok |
@@ -65,7 +65,7 @@ Status values:
 | `deltas_floodmaps/previous_without_protection/` | none | none | none | **dup/orphan** (2026-10-15 copy) |
 | `england_local_input/{model_outputs(16), merged_results/{chunks,local_native}, processed_inputs/WL_scenarios_cache, validation/GBR, figures, agreement_*.png}` | ELI overlay, `merge_england_local_tiles.py:30`, `plot_local_vs_global_agreement.py:351` (writes to `validation.output_dir.parent`) | validation scripts | overlay | **mismatch**: the overlay now points to `england_local_input/all_england/…`. The data on disk is the earlier domain (`england_fine_tiles.gpkg`, per the stale materialized config) |
 | `england_global_input/{model_outputs(15), merged_results/chunks, validation/GBR}` | EGI overlay | validation | overlay | **orphan**: the overlay now runs production tiles (`england_global_input_tiles.gpkg`) with tile results in production's `MO`; merges, validation and `hpc_jobs` under `england_global_input/all_england/` (same for Wales and SF Bay) |
-| `england_hop_test/{model_outputs(53), processed_inputs/WL_scenarios_cache}` | EHT overlay | – | overlay | ok (test) |
+| `england_hop_test/{model_outputs(53), processed_inputs/WL_scenarios_cache}` | none | – | none | **orphan** (closed hop test) |
 | `wales_{local,global}_input/…`, `scotland_local_input/processed_inputs/WL_scenarios_cache`, `sf_bay_local_input/{model_outputs(56), merged_results/local_native, validation/USA_*}` | overlays, `validate_sf_bay.py` | validation | overlays | ok. Scotland has a station cache only, no run yet. `sf_bay_local_input/validation/` holds 4 variant folders (`_global_baseline`, `_masked_fix`, `_usgs10m`, `_sample`) |
 | `sf_bay_global_input/model_outputs` (4 tiles; tile 1 has inputs only) | aborted run (TODO.md:1437-1444) | none | the new `sf_bay_global_input.yml` writes only `merged_results`, `validation`, `figures`, `hpc_jobs` there | **orphan** (`model_outputs` only) |
 | `fundy_extreme_forcing_experiment/{571,891,csi_comparison.csv}` | no code in the repo | none | none | **orphan** (one-off; New Brunswick) |
@@ -73,7 +73,6 @@ Status values:
 | `figures/validation/{CAN,GBR,USA,*.csv}` | `run_validation.py`, `validate_country.py`, `rescore_*`, `run_multi_rp_summary.py` | `build_overview_table.py:132`, `compare_against_published.py:58` | `validation.output_dir` (:560) | ok, but this is tables/metrics, not figures |
 | `figures/sfincs_runs/calibration_roughness_SFINCS{,_dedup}/` | `sfincs_tiles/gfm_config.read_figures_root` (:36-42) | – | literal `sfincs_runs/<base>` | ok |
 | `figures/input_forcing_qa/` | `input_analysis/make_boundary_forcing_figures.py:2135` | – | literal | ok |
-| `figures/500_tiles/` | `input_analysis/compare_slr_fingerprint_scenarios.py:65` | – | literal | not on disk now |
 | `hpc_harness/{hydrax_rerun, smoke}/` | `hpc/harness.py:287-323` | harness | `state_dir` in `hpc/plans/*.yml` (hard-coded `/p/…`) | ok; `smoke` is test state |
 | `input_analysis/boundary_forcing/{*.md, figures/}` | manual | – | none | ok (notes) |
 | `inputs/` (27 entries) | downloads and sync scripts; **also generated**: `ICGM/geoid_*.tif` (rule outputs, `preprocessing.smk:12-36`), `deltadtm.vrt`, `DeltaDTM/_zips`; `DeltaDTM_masks` is rewritten in place by `fix_ocean_mask_with_osm_land.py:77,89` | everything | catalog, `config.yml:12-30,173-177,282,559` | ok. Two odd entries: `fes2014.zip` (10.5 GB) sits next to the extracted `fes2014/`, and `Storm-tide` is a 10 KB file with no extension |
@@ -144,7 +143,7 @@ R/
 │   └── <case>/<domain>/<input_variant>[__<test_variant>]/      ← run root
 │       e.g. england/all_england/local_input, wales/severn_estuary/global_input,
 │            san_francisco_bay/alameda/local_input, scotland/firth_of_forth/local_input,
-│            england/wash/local_input__hop_test, new_brunswick/… (see Q4)
+│            new_brunswick/… (see Q4)
 ├── figures/
 │   └── <same relative path as the run root>/   main_production, parameter_adjustment,
 │                                               sfincs_comparison/roughness_calibration, case_studies/…,
@@ -211,14 +210,13 @@ the rules write today, so **no `.smk` output pattern changes**:
 - **Logs.** SLURM logs go to `<run_root>/hpc_jobs/logs/`. No rule writes a local log; Snakemake's
   own log stays in `<checkout>/.snakemake/log`. Harness logs go to `hpc_harness/<plan>/logs/`.
 - **Run timings and skip/OOM markers.** These stay in `<run_root>/model_outputs/{run_timings,
-  skipped_tiles,oom_tiles}/`. Moving them out of `MO` would touch the resume logic in ~8 files
-  (`eikonal_runner.py:339-340,439-480`, `run_eikonal.py:46,56`, `tile_split.py:140`,
-  `collect_hpc_failures.py:92`, `check_simulation_progress.py:22`, `run_eikonal_dag.py:27`,
-  `plot_merged_results.py:31`) for cosmetic gain. Not recommended now.
+  skipped_tiles,oom_tiles}/`. Moving them out of `MO` would touch the resume logic in several files
+  (`eikonal_runner.py:339-340,439-480`, `run_eikonal.py:46,56`, `collect_hpc_failures.py:92`,
+  `check_simulation_progress.py:22`, `plot_merged_results.py:31`) for cosmetic gain. Not recommended now.
 - **Resolved configs.** `<run_root>/hpc_jobs/resolved_config.yml` (as now). Dated copies such as
   `resolved_config_2026-10-15.yml` go next to it.
 - **Test variants.** These are siblings with the `__<variant>` suffix, e.g.
-  `case_studies/england/wash/local_input__hop_test` or `main_production__no_correction_b`.
+  `main_production__no_correction_b`.
   Throw-away tests (`hpc_harness/smoke`) are deleted when done.
 - **Intermediates.**
   - Shared caches stay in `processed_inputs/storm_tide_product/cache/`.
@@ -276,10 +274,8 @@ How this works for both tilings:
 Trade-offs:
 - **Shared mutable state.** Rewriting a central file changes it for every consumer. `run_eikonal`
   takes `TG` as input, so rewriting `tile_grid.gpkg` in place makes all downstream outputs of every
-  run on that tiling look stale (mtime trigger). `tile_split.py:137` does exactly that, as does
-  re-running `build_tile_manifest`.
+  run on that tiling look stale (mtime trigger). Re-running `build_tile_manifest` does exactly that.
   - Rule: a tiling is write-once. Changes produce a new `<tiling_id>`.
-  - `tile_split` needs a fix before it is used on a central grid (TODO).
 - **Production inputs move twice.** Splitting `model_outputs/<tid>/{inputs,results}` takes one
   rename per tile: about 9000 `mv` calls, minutes on the HPC.
   - The alternative is to move `model_outputs` whole to `main_production/model_outputs` and point
@@ -375,7 +371,6 @@ Recommendation: delete only after the restructure has been verified, and list ea
 | `figures/sfincs_runs/calibration_roughness_SFINCS{,_dedup}/` | `figures/sfincs_comparison/roughness_calibration{,_dedup}/` |
 | `england_local_input/` | `case_studies/england/<domain>/local_input/` |
 | `england_global_input/` | `case_studies/england/<domain>/global_input/` |
-| `england_hop_test/` | `case_studies/england/wash/local_input__hop_test/` |
 | (config only) `england_{local,global}_input/all_england/` | `case_studies/england/all_england/{local,global}_input/` |
 | `wales_{local,global}_input/` | `case_studies/wales/severn_estuary/{local,global}_input/` |
 | `scotland_local_input/` | `case_studies/scotland/firth_of_forth/local_input/` |
@@ -401,7 +396,7 @@ Recommendation: delete only after the restructure has been verified, and list ea
   `boundary_conditions.stations_cache_dir` to `{run_root}/processed_inputs/WL_scenarios_cache`.
   - `bangkok_chao_phraya.yml:9-22`
   - `deltas_ssp126.yml`, `deltas_ssp245.yml` (also `waterlevel_nc_dir` → `{run_root}/WL_scenarios`)
-  - `england_{local,global}_input.yml`, `england_hop_test.yml`
+  - `england_{local,global}_input.yml`
   - `wales_{local,global}_input.yml`, `scotland_local_input.yml`, `sf_bay_local_input.yml`
 - **Regenerate.** Rebuild all `*_materialized.yml` with `materialize_configs.py`, on each machine.
 - **Variants.** `src/flood_variants.py:68-90` appends `__<variant>` to `paths.run` instead of to
@@ -434,9 +429,6 @@ All of these move to config-derived values: one constant or config key, no liter
 - `run_final_tile.sh:13`, `rerun_calibration.sh:34`: default `BASE_DIR_NAME`.
 - `plot_sfincs_tile_diagnostics.py:1`: docstring path.
 
-**input_analysis**
-- `figures_root/"500_tiles"` in `compare_slr_fingerprint_scenarios.py:9,60,65`.
-
 **analysis**
 - `root/"deltas_floodmaps"` → a `deltas.analysis_dir` key:
   - `compute_delta_flood_extent.py:194-195`
@@ -461,14 +453,11 @@ All of these move to config-derived values: one constant or config key, no liter
 
 **src**
 - `pipeline_plots.py:26,57`: unchanged (`inputs/` is fixed).
-- `tile_split.py:111` reads `MO/<tid>/inputs/mask.tif` instead of `PPI`. This is an existing bug and
-  must be fixed before central tile inputs are used; goes to TODO. Same for `tile_split.py:137`,
-  which rewrites `TG` in place.
 
 **Other code**
 - `validation/rescore_1km_fp_buffer.py:291-293`: help text.
 - `boundary_test/extract_gtsm_series.py:38`
-- `review_critiques/calibration_experiments.py`, `review_critiques/plot_calibration_experiments.py`
+- `review_critiques/calibration_experiments.py`
 - Tests: `test_sfincs_smoke.py:30,45,83`,
   `validate_antimeridian_handling.py:23,29-32`.
 - `hpc/plans/hydrax_rerun.yml:13,30,68-147,191,212-226` and `smoke.yml:7-8`: rewrite against the
