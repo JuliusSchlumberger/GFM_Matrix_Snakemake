@@ -116,6 +116,17 @@ def test_monotone_channel_never_falls_going_upstream_with_mouth_at_msl_and_lake_
     assert np.allclose(monotone[lake], filled[lake]) and np.allclose(monotone[land], filled[land])
 
 
+def test_lake_and_river_cells_stand_on_productions_surface_of_the_tile(tmp_path: Path) -> None:
+    from eikonal_runner import compute_tile_lake_river_surface
+
+    dem, mask_path, gebco, mask = _ridge_tile(tmp_path)
+    combined, _ = build_combined_elevation(dem, mask_path, gebco, MSL_STATIONS, 2, 3.0, _surface("monotone"))
+    production, _, _ = compute_tile_lake_river_surface(dem, mask_path, MSL_STATIONS, k=2, idw_power=3.0,
+                                                       settings=_surface("monotone"))
+    water = np.isin(mask, (LAKE, RIVER))
+    assert np.array_equal(combined[water], production[water].astype(np.float64))
+
+
 def _wide_lake(shape: tuple[int, int], frame_px: int) -> tuple[np.ndarray, np.ndarray]:
     # Lake inside a land frame; banks rise from 1 m in the west to 3 m in the east.
     mask = np.full(shape, LAND, dtype=np.uint8)

@@ -19,9 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retry_io import retry_transient_io  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from flood_model import local_msl_grid  # noqa: E402
 from lake_river_surface import (  # noqa: E402
-    LAKE_RIVER_SURFACES, LAND_CODE, OCEAN_CODE, lake_river_cells, lake_river_surface,
+    LAND_CODE, OCEAN_CODE, lake_river_cells,
 )
 from local_msl import msl_station_levels  # noqa: E402
 
@@ -89,8 +90,9 @@ def build_combined_elevation(
     dem.tif is int16 cm (DeltaDTM); mask.tif must be pixel-identical. The 2020 local MSL is
     production's (`flood_model.local_msl_grid` of `msl_stations`, `knn`, `idw_power`).
     GEBCO, relative to local MSL, is clipped to [min_bathymetry_m, max_ocean_elevation_m] and
-    lifted onto it. Lakes and rivers stand on `lake_river_surface.lake_river_surface` with
-    `surface_settings` (config simulation.flooding.lake_river_surface, method as chosen).
+    lifted onto it. Lakes and rivers stand on production's surface for the tile
+    (`eikonal_runner.compute_tile_lake_river_surface` with `surface_settings`, config
+    simulation.flooding.lake_river_surface), so SFINCS and the flood models share it.
     Raises ValueError on a grid mismatch or no ocean cells.
     """
     with retry_transient_io(rasterio.open, dem_path) as src:
@@ -129,8 +131,8 @@ def build_combined_elevation(
     gebco_corrected = np.clip(gebco_arr, min_bathymetry_m, max_ocean_elevation_m) + msl_m
 
     cy = (bounds.bottom + bounds.top) / 2.0
-    lake_river_elevation, _, surface_info = lake_river_surface(dem_m, mask, msl_m, *_cell_size_m(transform, cy),
-                                                               **surface_settings)
+    lake_river_elevation, _, surface_info = compute_tile_lake_river_surface(
+        dem_path, mask_path, msl_stations, k=knn, idw_power=idw_power, settings=surface_settings)
 
     land = mask == LAND_CODE
     land_floored = np.where(land, np.maximum(dem_m, land_min_elevation_m), dem_m)
@@ -182,28 +184,25 @@ def main() -> None:
     parser.add_argument("--config", default=str(_repo_root / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--out", default=None, help="output GeoTIFF path (default: {base-dir-name}/{tile_id}/sfincs_model/elevation_combined.tif)")
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
-    parser.add_argument("--lake-river-surface", choices=LAKE_RIVER_SURFACES, default="filled",
-                        help="method of lake_river_surface.lake_river_surface (default filled); its other "
-                             "settings from the config's simulation.flooding.lake_river_surface")
     args = parser.parse_args()
 
     config_path = Path(args.config)
     root = read_root(config_path)
     catalog_path = _repo_root / "snakemake_workflow" / "config" / "data_catalog_gfm.yml"
     flooding = yaml.safe_load(config_path.read_text(encoding="utf-8"))["simulation"]["flooding"]
+    surface = flooding["lake_river_surface"]
 
     tile_dir = root / args.base_dir_name / args.tile_id / "inputs"
     combined, info = build_combined_elevation(
         tile_dir / "dem.tif", tile_dir / "mask.tif", resolve_catalog_path(catalog_path, root, "gebco"),
-        read_msl_stations(*msl_inputs(config_path)), int(flooding["knn"]), float(flooding["idw_power"]),
-        {**flooding["lake_river_surface"], "method": args.lake_river_surface},
+        read_msl_stations(*msl_inputs(config_path)), int(flooding["knn"]), float(flooding["idw_power"]), surface,
     )
 
     print(f"Local MSL (DEM datum): {info['msl_m_min']:+.4f} to {info['msl_m_max']:+.4f} m")
     print(f"Ocean cells with no valid GEBCO value: {info['n_ocean_nan']}")
     print(f"Ocean cells floored at {MIN_BATHYMETRY_M:.0f} m below MSL: {info['n_floored']}")
     print(f"Ocean cells ceiled at MSL: {info['n_ceiled']}")
-    print(f"Lake/river cells ({args.lake_river_surface}): {info['n_lake_river_cells']}, "
+    print(f"Lake/river cells ({surface['method']}): {info['n_lake_river_cells']}, "
           f"at local MSL: {info['n_lake_river_at_msl']}")
     print(f"Land cells floored at {LAND_MIN_ELEVATION_M:.0f} m: {info['n_land_floored']}")
     print(f"Ocean cells within {GEBCO_COAST_CLIP_M:.0f} m of the coast: GEBCO discarded and "

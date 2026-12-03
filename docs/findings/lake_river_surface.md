@@ -2,9 +2,8 @@
 
 **Outcome:** production's lake/river ground is a least-squares monotone fit along the channel
 network (`simulation.flooding.lake_river_surface: monotone`, `src/lake_river_surface.py`, rule
-`compute_lake_river_surface`). SFINCS builds keep the bank-derived `filled` surface by default
-(`sfincs_tiles/build_elevation.py --lake-river-surface`); whether they follow production is open
-(TODO.md).
+`compute_lake_river_surface`). SFINCS builds compute it with production's function and setting
+(`sfincs_tiles/build_elevation.py`), so SFINCS and the flood models it calibrates stand on one surface.
 
 ## Channel test (SFINCS)
 
