@@ -10,7 +10,7 @@ r is the inverse-distance mean, within IDW_RADIUS_KM, of the GESLA gauges' ratio
 GTSM-on-FES skew surge at RATIO_RP (1979-2024; non-TC-dominated gauges, at least
 MIN_NEIGHBOURS); with fewer, the gauges' power law of r in the station's own GTSM-on-FES skew
 surge at RATIO_RP (`ratio_covariate`: r falls as the surge grows, the large ratios sit where
-GTSM's surge is a decimetre). Capped at R_CAP. Atlas: FES2022, FES2014 where
+GTSM's surge is a decimetre). Atlas: FES2022, FES2014 where
 `tide_prediction.consistent_version_flag` fires.
 TC: COAST-RP_TC's levels, raised by one shift fitted over the TC-dominated gauges of all basins
 (COAST-RP_TC is low at the gauges; `loo_basin_fit` gives the out-of-basin check), become an annual exceedance rate added to the ETC rate, as COAST-RP
@@ -64,7 +64,6 @@ RATIO_RP = 10
 # Stations
 IDW_RADIUS_KM = 500.0
 MIN_NEIGHBOURS = 3
-R_CAP = 2.0  # ratios above it rest on skew surges of a few decimetres
 GTSM_QA_JUMPS = 5  # hourly residual jumps > SPIKE_M that mark a station's GTSM series unusable
 # Station record: GTSM-ERA5 1950-2024; the main store starts in 1979 (gtsm_series.FOLDERS)
 RECORD_START = np.datetime64("1950-01-01T00:00")
@@ -267,7 +266,7 @@ def gauge_ratios(sites: list[dict], records: Path, store: Path, hourly: tuple[Pa
 
 
 def station_ratios(stations: pd.DataFrame, gauges: pd.DataFrame) -> pd.DataFrame:
-    """Uncapped IDW gauge ratio per station within IDW_RADIUS_KM; NaN below MIN_NEIGHBOURS gauges."""
+    """IDW gauge ratio per station within IDW_RADIUS_KM; NaN below MIN_NEIGHBOURS gauges."""
     cal = gauges[gauges.calibrate & np.isfinite(gauges.ratio_fes)]
     tree = BallTree(np.radians(cal[["lat", "lon"]].to_numpy()), metric="haversine")
     idx, dist = tree.query_radius(np.radians(stations[["lat", "lon"]].to_numpy()), r=IDW_RADIUS_KM / EARTH_RADIUS_KM,
@@ -293,7 +292,7 @@ def ratio_covariate(gauges: pd.DataFrame) -> tuple[float, float]:
 
 
 def station_ratio(st: dict, model: dict) -> float:
-    """Uncapped r of a station: st["r_idw"], else st["r_covariate"] at the model's RATIO_RP skew surge."""
+    """r of a station: st["r_idw"], else st["r_covariate"] at the model's RATIO_RP skew surge."""
     if np.isfinite(st["r_idw"]):
         return st["r_idw"]
     slope, intercept = st["r_covariate"]
@@ -576,8 +575,7 @@ def station_surge_model(st: dict, g: np.ndarray, th: np.ndarray, years: np.ndarr
     if "surge_offset_m" in st:
         corrected = shifted(model, st["surge_offset_m"])
     else:
-        row["r_uncapped"] = st["r"] if "r" in st else station_ratio(st, model)
-        row["r"] = min(row["r_uncapped"], R_CAP)
+        row["r"] = st["r"] if "r" in st else station_ratio(st, model)
         corrected = scaled(model, row["r"])
     row.update({"n_years": n_years, "gpd_shape": model["shape"], "gpd_shape_mle": model["shape_mle"],
                 "gpd_scale": model["scale"], "theta": model["theta"]})

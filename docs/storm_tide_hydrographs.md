@@ -109,9 +109,9 @@ The hydrograph peak *is* the return level, so the level method is part of the hy
    surges are measured against the FES tide at the gauge. A station
    takes the inverse-distance mean of r over gauges within 500 km (≥ 3 gauges); with fewer, a
    power law fitted over all calibration gauges, r = exp(b) · S10^a with S10 the station's own GTSM
-   RP10 skew surge (fitted: r ≈ 1.03 · S10^-0.32). r is capped at 2.0. Only positive skew surges
+   RP10 skew surge (fitted: r ≈ 1.03 · S10^-0.32). r is not capped: caps of 1.5-2.5 score the same at the gauges. Only positive skew surges
    are scaled (S → r·S for S > 0). r has a median of 1.18 at the 451 calibration gauges and 1.27 at the
-   stations; 13,583 stations use the power law and 1,202 are at the cap. With gauges nearby the
+   stations; 13,583 stations use the power law. With gauges nearby the
    inverse-distance mean predicts r better (353 gauges left out: mean error of ln r 0.106 against 0.155).
 5. **Convolution** (skew surge assumed independent of the tide):
    λ_ETC(z) = N_cycles/yr · θ · Σ_k w_k · P(S_corrected > z − t_k),
@@ -284,7 +284,7 @@ the code version:
 | `skew_surge.SPIKE_M` / `storm_tide_product.GTSM_QA_JUMPS` | 2.0 m / 5 | despike threshold; jumps that send a station to COAST-RP |
 | `POOL_KM` / `TAIL_UNCERTAIN_SHAPE` | 300 km / 0.2 | GPD shape pooling radius; tail flag |
 | `GAUGE_GOOD_YEARS`, `GAUGE_GTSM_KM`, `MIN_YEARS`, `RATIO_RP` | 20, 10 km, 15, 10 | ratio-gauge criteria |
-| `IDW_RADIUS_KM`, `MIN_NEIGHBOURS`, `R_CAP` | 500 km, 3, 2.0 | station r |
+| `IDW_RADIUS_KM`, `MIN_NEIGHBOURS` | 500 km, 3 | station r |
 | `TC_MASK_KM`, `TC_MASK_HR`, `TC_MIN_WIND_KT` | 300 km, 24 h, 34 kt | cyclone mask |
 | `TC_TRIAL_SHIFTS_M`, `REFERENCE_RP`, `GAUGE_STATION_KM` | 0-0.4 m, 100, 25 km | TC basin shift fit |
 | `BASE_HR` / `EXTENDED_HR` / `CENSORED_SHARE` | 72 / 120 h / 0.25 | hydrograph window |

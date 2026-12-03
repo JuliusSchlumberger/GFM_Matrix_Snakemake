@@ -690,7 +690,7 @@ within each tier. Items 1-4 use only data already extracted for this note; none 
      27% (surge only); the radius between 250 and 1000 km hardly matters, the regional pooling
      gains ~5% MAE over a global constant. Outside 500 km of a gauge the global median (1.19)
      applies. Ratios on small-surge coasts (> 2) rest on skew surges of a few decimetres; any cap
-     from 1.5 to 2.5 leaves the leave-one-out MAE unchanged, and production caps at 2.0 (§8.4).
+     from 1.5 to 2.5, or none, leaves the leave-one-out MAE unchanged, so production does not cap r (§8.4).
 10. **TC hydrographs and TC tails.** Replace the Gaussian placeholder with surge shapes from the
     STORM-forced GTSM runs behind COAST-RP's TC component (VU / Deltares), which also lets the TC
     deficit be attributed to the wind model or the surge model. Gauge-based surge-only scaling
@@ -971,12 +971,14 @@ FES2022, FES2014, COAST-RP), into `boundary_conditions.storm_tide_product_dir`:
 - *Surge ratio r.* r = `ratio_fes`, i.e. gauge / GTSM skew-surge RP10 with the FES tide under
   both. At the gauges it is equivalent to test 9's `ratio`: median 1.18 vs 1.19, correlation
   0.97. Each station takes the inverse-distance mean of r at calibration gauges within 500 km
-  (at least 3), otherwise the gauges' power law in the station's GTSM RP10 skew surge, and r is
-  capped at 2.0.
-  - The leave-one-out MAE is the same for any cap between 1.5 and 2.5; 2.0 is about the gauge
-    p90.
-  - Station r: median 1.27 (1.14 where gauges lie within 500 km). 1,202 stations are capped, 999 of them on the power law; 13,583 take the power law (no 3 gauges within
-    500 km).
+  (at least 3), otherwise the gauges' power law in the station's GTSM RP10 skew surge. r is not
+  capped.
+  - Caps of 1.5, 2.0 and 2.5 and none give the same leave-one-out RP100 MAE (0.212-0.213 m at
+    618 gauges): a cap of 2.0 binds at 31 gauges and at
+    1,190 stations (987 on the power law, 2.0-2.5; 203 from gauges, up to 3.7, mostly Ecuador to
+    northern Chile, where the gauges themselves show r > 2.5).
+  - Station r: median 1.27 (1.14 where gauges lie within 500 km); 13,583 take the power law (no 3
+    gauges within 500 km).
 - *TC part.* COAST-RP_TC, raised by one shift (fitted in the build at the TC-dominated gauges of
   all basins against the gauge's own skew-surge convolution, trial shifts 0-0.4 m), enters as an
   annual exceedance rate added to the ETC rate, which is COAST-RP's own combination. TC is a

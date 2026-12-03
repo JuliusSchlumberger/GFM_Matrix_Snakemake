@@ -20,14 +20,19 @@ Stages (each writes <dest-dir>/<stage>/ parquet and csv tables):
   gauge_series one pass over the ratio gauges' GESLA and GTSM records (1979-2024, common years):
                r at R_RPS, skew-surge quantiles by high-water height tertile (gauge and GTSM on FES),
                monthly climatologies of the gauge residual, GTSM and FES Sa+Ssa, the months of the
-               gauge's annual maxima, and GEBCO depth at the GTSM point and distance to the shelf
-               edge (SHELF_EDGE_M)
+               gauge's annual maxima, GEBCO depth at the GTSM point and distance to the shelf
+               edge (SHELF_EDGE_M), and S10 of gauge and GTSM from alternate common years
   gauge_analysis  from gauge_series: r_rp2 and r_rp50 against r_rp10; ln r against S10 and the
-               independent covariates, and the fallback options for r scored gauge left out;
+               independent covariates, and the fallback options for r scored gauge left out; the
+               power-law slope with S10 and r from opposite halves of the years (bootstrap 5-95%);
                skew-surge quantiles of the top against the bottom high-water tertile; the gauge-minus-
                GTSM seasonal cycle at the months of the gauge's annual maxima, beside FES Sa+Ssa
   despike_tracks  GTSM hours the despike drops within the IBTrACS mask hours and outside, at the
                stations with a TC part
+  ratio_through_water  per station, the gauges within IDW_RADIUS_KM great-circle (production) whose
+               water path (GEBCO, WATER_GRID_DEG cells) is longer than that radius, and r over the
+               gauges within the radius along water
+
 Gauge reference and r / tide factor left out as in `level_product_gauges.GaugeCheck`.
 
 Usage:
@@ -87,7 +92,9 @@ TERTILE_QUANTILES = (0.99, 0.999)
 SHELF_EDGE_M = 200.0  # depth of the shelf break
 SHELF_GRID_DEG = 1 / 20
 LONG_YEARS = 40
+SPLIT_HALVES = ("a", "b")
 WINDOW_MARGIN_KM = 5.0
+WATER_GRID_DEG = 1 / 40  # ~2.8 km: wide enough for a global grid in memory, straits kept open by the any-water rule
 
 
 def _subset(check: GaugeCheck, keep: np.ndarray) -> GaugeCheck:
@@ -572,6 +579,12 @@ def _gauge_row(site: dict, records: Path, surge, surge_idx, pos: dict, b_re, b_i
                 row[f"{name}_t{t}_q{q * 1000:g}_m"] = float(np.quantile(s[sel], q))
     for rp in R_RPS:
         row[f"r_rp{rp}"] = ss.skew_level(models["gauge"], rp) / ss.skew_level(models["gtsmfes"], rp)
+    # alternate common years, so a trend or a decadal cycle falls in both halves
+    for h, half in zip(SPLIT_HALVES, (common[0::2], common[1::2])):
+        for name in skew:
+            keep = np.isin(year[hw_at[name]], half) & np.isfinite(skew[name])
+            row[f"s{stp.RATIO_RP}_{name}_{h}_m"] = ss.skew_level(ss.surge_model(skew[name][keep], len(half)),
+                                                                stp.RATIO_RP)
     in_common = np.isin(year, common)
     resid = obs - tg
     for name, series in (("gauge", resid), ("gtsm", gtsm), ("fes_sa_ssa", tp.predict(b_re, b_im, site["hc_seasonal"]))):
@@ -696,6 +709,36 @@ def _loo_predictions(cal: pd.DataFrame) -> pd.DataFrame:
     return pred
 
 
+def _covariate_slopes(cal: pd.DataFrame) -> dict:
+    """Slope b of ln r on ln S10: full record, both from one half, and S10 and r from opposite halves.
+
+    r = gauge / S10, so S10's sampling noise enters both axes and pulls b down on its own; the
+    opposite-half fit removes that shared noise. Its x noise still attenuates b, by the reliability of a
+    half's ln S10 (the correlation between the halves), which the last value divides out.
+    """
+    s = {h: np.log(cal[f"s{stp.RATIO_RP}_gtsmfes_{h}_m"].to_numpy()) for h in SPLIT_HALVES}
+    r = {h: np.log(cal[f"s{stp.RATIO_RP}_gauge_{h}_m"].to_numpy()) - s[h] for h in SPLIT_HALVES}
+    a, b = SPLIT_HALVES
+    same = (np.polyfit(s[a], r[a], 1)[0] + np.polyfit(s[b], r[b], 1)[0]) / 2
+    split = (np.polyfit(s[a], r[b], 1)[0] + np.polyfit(s[b], r[a], 1)[0]) / 2
+    reliability = np.corrcoef(s[a], s[b])[0, 1]
+    return {"full record (production)": np.polyfit(np.log(cal.skew_gtsmfes_m), np.log(cal.ratio_fes), 1)[0],
+            "one half": same, "opposite halves": split, "opposite halves / reliability": split / reliability,
+            "reliability of a half's ln S10": reliability}
+
+
+def _split_sample(cal: pd.DataFrame) -> pd.DataFrame:
+    cols = [f"s{stp.RATIO_RP}_{n}_{h}_m" for n in ("gauge", "gtsmfes") for h in SPLIT_HALVES]
+    cal = cal[(cal[cols] > 0).all(axis=1)]
+    rng = np.random.default_rng(SEED)
+    boot = pd.DataFrame([_covariate_slopes(cal.iloc[rng.integers(0, len(cal), len(cal))])
+                         for _ in range(BOOTSTRAP_REPS)])
+    out = pd.DataFrame({"value": pd.Series(_covariate_slopes(cal)), "p5": boot.quantile(0.05),
+                        "p95": boot.quantile(0.95)})
+    out["gauges"] = len(cal)
+    return out.rename_axis("fit")
+
+
 def gauge_analysis(check: GaugeCheck, dest: Path, workers: int) -> None:
     root = dest / "gauge_series"
     g = pd.read_parquet(root / "gauges.parquet")
@@ -731,6 +774,9 @@ def gauge_analysis(check: GaugeCheck, dest: Path, workers: int) -> None:
                          "median_ln_r": e.median(), "share_off_20pct": float((np.abs(np.expm1(e)) > 0.2).mean())})
     fallback = pd.DataFrame(rows).round(3)
     fallback.to_csv(root / "r_fallback_scores.csv", index=False)
+    split = _split_sample(cal).round(3)
+    split.to_csv(root / "r_covariate_split_sample.csv")
+    lines.append(f"median r of the calibration gauges: {cal.ratio_fes.median():.3f}")
 
     # surge-tide independence: skew-surge quantile in the top vs the bottom high-water tertile
     dep = g[["region", "station_class", "mhws_gauge_m"]].copy()
@@ -755,10 +801,111 @@ def gauge_analysis(check: GaugeCheck, dest: Path, workers: int) -> None:
     with pd.option_context("display.width", 250, "display.max_rows", 200):
         print("\n".join(lines))
         print(fallback.to_string(index=False))
+        print(split.to_string())
         print(tide_dep.to_string())
         print(season.describe(percentiles=[0.1, 0.5, 0.9]).round(3).to_string())
         reg = season.groupby(season.region.where(season.region.map(season.region.value_counts()) >= 15, "other"))
         print(reg.gap_at_annual_maxima_m.describe(percentiles=[0.1, 0.5, 0.9]).round(3).to_string(), flush=True)
+
+
+def _any_water_grid(path: Path, gebco: Path) -> np.ndarray:
+    """Global GEBCO grid on WATER_GRID_DEG cells, water where any GEBCO cell in it is below 0 (cached)."""
+    if not path.exists():
+        with rasterio.open(gebco) as src:
+            f = int(round(WATER_GRID_DEG / src.res[0]))
+            n_rows, n_cols = src.height // f, src.width // f
+            water = np.zeros((n_rows, n_cols), dtype=bool)
+            step = max(1, 1200 // f)
+            for r in range(0, n_rows, step):
+                k = min(step, n_rows - r)
+                z = src.read(1, window=Window(0, r * f, n_cols * f, k * f))
+                water[r:r + k] = (z.reshape(k, f, n_cols, f) < 0).any(axis=(1, 3))
+            np.save(path, water)
+    return np.load(path, mmap_mode="r")
+
+
+def _gauge_water_task(args) -> list[dict]:
+    grid_path, gauges, stations = args
+    grid = np.load(grid_path, mmap_mode="r")
+    n_rows, n_cols = grid.shape
+    rows = []
+    for g in gauges:
+        half_deg = (stp.IDW_RADIUS_KM + WINDOW_MARGIN_KM) / KM_PER_DEG
+        r0 = max(0, int((90 - g["lat"] - half_deg) / WATER_GRID_DEG))
+        r1 = min(n_rows, int((90 - g["lat"] + half_deg) / WATER_GRID_DEG) + 1)
+        half_lon = min(half_deg / max(np.cos(np.radians(g["lat"])), 0.05), 180.0)
+        c_mid = int((g["lon"] + 180) / WATER_GRID_DEG)
+        half_c = int(half_lon / WATER_GRID_DEG)
+        # columns wrap at the antimeridian
+        window = np.asarray(grid[r0:r1]).take(np.arange(c_mid - half_c, c_mid + half_c + 1) % n_cols, axis=1)
+        # merge columns to ~square cells; a merged cell is water where any of its columns is, so straits stay open
+        n_sq = max(2, int(round(window.shape[1] * np.cos(np.radians(g["lat"])))))
+        edges = np.linspace(0, window.shape[1], n_sq + 1).astype(int)
+        water = np.stack([window[:, a:b].any(axis=1) for a, b in zip(edges[:-1], edges[1:])], axis=1)
+        col_deg = window.shape[1] * WATER_GRID_DEG / n_sq
+
+        def rc(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+            dlon = (lon - g["lon"] + 180) % 360 - 180 + half_c * WATER_GRID_DEG
+            return np.column_stack([np.clip(((90 - lat) / WATER_GRID_DEG - r0).astype(int), 0, water.shape[0] - 1),
+                                    np.clip((dlon / col_deg).astype(int), 0, n_sq - 1)])
+        st = stations[g["file_name"]]
+        d = along_water_distances(water, WATER_GRID_DEG * KM_PER_DEG * 1000.0, rc(np.array([g["lon"]]), np.array([g["lat"]])),
+                                  rc(st["lon"], st["lat"]), limit_m=2000e3)[0] / 1000.0
+        rows += [{"station": s, "gauge": g["file_name"], "km": k, "water_km": w}
+                 for s, k, w in zip(st["station"], st["km"], d)]
+    return rows
+
+
+def ratio_through_water(check: GaugeCheck, dest: Path, workers: int) -> None:
+    """The station ratio r over gauges within IDW_RADIUS_KM great-circle (production) and along water."""
+    root = dest / "ratio_through_water"
+    root.mkdir(parents=True, exist_ok=True)
+    catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+    grid_path = root / "gebco_any_water.npy"
+    _any_water_grid(grid_path, Path(catalog.get_source("gebco").path))
+    cal = check.gauges[check.gauges.calibrate & np.isfinite(check.gauges.ratio_fes)]
+    st = check.lev[["lon", "lat"]]
+    tree = BallTree(np.radians(st[["lat", "lon"]].to_numpy()), metric="haversine")
+    idx, dist = tree.query_radius(np.radians(cal[["lat", "lon"]].to_numpy()), r=stp.IDW_RADIUS_KM / stp.EARTH_RADIUS_KM,
+                                  return_distance=True)
+    near = {f: {"station": st.index.to_numpy()[i], "lon": st.lon.to_numpy()[i], "lat": st.lat.to_numpy()[i],
+                "km": d * stp.EARTH_RADIUS_KM} for f, i, d in zip(cal.index, idx, dist)}
+    gauges = [{"file_name": f, "lon": float(lo), "lat": float(la)} for f, lo, la in zip(cal.index, cal.lon, cal.lat)]
+    step = max(1, len(gauges) // (4 * workers))
+    tasks = [(str(grid_path), gauges[i:i + step], {g["file_name"]: near[g["file_name"]] for g in gauges[i:i + step]})
+             for i in range(0, len(gauges), step)]
+    rows = []
+    with ProcessPoolExecutor(workers) as pool:
+        for r in pool.map(_gauge_water_task, tasks):
+            rows += r
+    pairs = pd.DataFrame(rows)
+    pairs["ratio"] = cal.ratio_fes.reindex(pairs.gauge).to_numpy()
+    pairs["across_land"] = pairs.water_km > stp.IDW_RADIUS_KM
+    pairs.to_parquet(root / "pairs.parquet")
+
+    def idw(p: pd.DataFrame, col: str) -> pd.Series:
+        w = 1.0 / p[col].clip(lower=1.0)
+        n = p.groupby("station").size()
+        r = (w * p.ratio).groupby(p.station).sum() / w.groupby(p.station).sum()
+        return r.where(n >= stp.MIN_NEIGHBOURS)
+
+    by = pairs.groupby("station")
+    out = pd.DataFrame({"gauges": by.size(), "across_land": by.across_land.sum(),
+                        "weight_across_land": (pairs.across_land / pairs.km.clip(lower=1.0)).groupby(pairs.station).sum()
+                        / (1.0 / pairs.km.clip(lower=1.0)).groupby(pairs.station).sum(),
+                        "r_idw": idw(pairs, "km"), "r_idw_water": idw(pairs[~pairs.across_land], "water_km")})
+    out = out.join(check.lev[["lon", "lat", "r_idw"]].rename(columns={"r_idw": "r_idw_production"}))
+    out.to_parquet(root / "stations.parquet")
+    use = out[np.isfinite(out.r_idw_production)]
+    diff = np.log(use.r_idw_water / use.r_idw)
+    print(f"stations with r from IDW: {len(use)} (recomputed r matches production: "
+          f"max |diff| {np.nanmax(np.abs(use.r_idw - use.r_idw_production)):.2e})")
+    print(f"  with >= 1 gauge farther than {stp.IDW_RADIUS_KM:g} km along water: {int((use.across_land > 0).sum())}; "
+          f"with >= 25% of the weight from such gauges: {int((use.weight_across_land >= 0.25).sum())}")
+    print(f"  lose IDW along water (< {stp.MIN_NEIGHBOURS} gauges): {int(use.r_idw_water.isna().sum())}")
+    print(f"  |r_water / r - 1| > 5%: {int((np.abs(np.expm1(diff)) > 0.05).sum())}, > 10%: "
+          f"{int((np.abs(np.expm1(diff)) > 0.10).sum())}; quantiles of r_water / r: "
+          f"{np.exp(diff.quantile([0.01, 0.1, 0.5, 0.9, 0.99])).round(3).tolist()}", flush=True)
 
 
 def _despike_task(args) -> list[dict]:
@@ -805,7 +952,7 @@ def despike_tracks(check: GaugeCheck, dest: Path, workers: int) -> None:
 
 STAGES = {"tc_raise": tc_raise, "basin_fit_cv": basin_fit_cv, "tc_mask_et": tc_mask_et, "shift_bootstrap": shift_bootstrap,
           "tide_neighbours": tide_neighbours, "gauge_series": gauge_series, "gauge_analysis": gauge_analysis,
-          "despike_tracks": despike_tracks}
+          "despike_tracks": despike_tracks, "ratio_through_water": ratio_through_water}
 
 
 def main() -> None:

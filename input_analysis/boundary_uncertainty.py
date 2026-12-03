@@ -35,7 +35,7 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "boundary_test"))
 from regions import ar6_regions  # noqa: E402
 from config_utils import load_config  # noqa: E402
-from storm_tide_product import EARTH_RADIUS_KM, MIN_NEIGHBOURS, R_CAP  # noqa: E402
+from storm_tide_product import EARTH_RADIUS_KM, MIN_NEIGHBOURS  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
 
 SHAPE_GRID = stp.SHAPE_GRID
@@ -198,22 +198,22 @@ def station_components(product: Path, check_dir: Path, cache: Path, tide_dir: Pa
 
 
 def gauge_ratio_errors(product: Path, check_dir: Path) -> pd.DataFrame:
-    """gauge_check with the gauge's own r (capped) and production's r predicted without the gauge."""
+    """gauge_check with the gauge's own r and production's r predicted without the gauge."""
     gc = pd.read_parquet(check_dir / "gauge_check.parquet")
     gauges = pd.read_parquet(product / "gauges" / "gauges.parquet")
     at = gauges.reindex(gc.index)
     gc = gc.join(at[["lon", "lat", "mhws_gauge_m", "n_years", "skew_gauge_m", "skew_gtsmfes_m", "ratio_fes"]])
-    gc["r_gauge"] = np.minimum(at.ratio_fes, R_CAP)
+    gc["r_gauge"] = at.ratio_fes
     pred, neighbours = [], []
     for name in gc.index:
         others = gauges.drop(index=name)
         row = stp.station_ratios(at.loc[[name], ["lon", "lat"]], others).iloc[0]
         neighbours.append(int(row.r_neighbours))
         if np.isfinite(row.r_idw):
-            pred.append(min(float(row.r_idw), R_CAP))
+            pred.append(float(row.r_idw))
         else:
             slope, intercept = stp.ratio_covariate(others)
-            pred.append(min(float(np.exp(slope * np.log(at.skew_gtsmfes_m[name]) + intercept)), R_CAP))
+            pred.append(float(np.exp(slope * np.log(at.skew_gtsmfes_m[name]) + intercept)))
     return gc.assign(r_pred=pred, neighbours=neighbours)
 
 

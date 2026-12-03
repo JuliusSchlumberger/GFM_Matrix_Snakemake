@@ -259,11 +259,11 @@ def r_variants(check: GaugeCheck, dest: Path, workers: int) -> None:
         at, cal = gauges.loc[[name]], cal_all.drop(index=name, errors="ignore")
         r, n = _idw(at, cal, "ratio_fes")
         neighbours.append(n)
-        keys["fallback 1"].append({"r": min(r, stp.R_CAP) if n >= stp.MIN_NEIGHBOURS else 1.0})
+        keys["fallback 1"].append({"r": r if n >= stp.MIN_NEIGHBOURS else 1.0})
         big = cal[cal.skew_gtsmfes_m >= R_MIN_SKEW_M]
         rb, nb = _idw(at, big, "ratio_fes")
         keys[f"calibration skew >= {R_MIN_SKEW_M:g} m"].append(
-            {"r": min(rb if nb >= stp.MIN_NEIGHBOURS else float(big.ratio_fes.median()), stp.R_CAP)})
+            {"r": rb if nb >= stp.MIN_NEIGHBOURS else float(big.ratio_fes.median())})
         d, nd = _idw(at, cal, "offset_m")
         keys["additive"].append({"surge_offset_m": d if nd >= stp.MIN_NEIGHBOURS else float(cal.offset_m.median())})
     out = check.table(check.levels(workers))

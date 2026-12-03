@@ -1054,7 +1054,7 @@ def fig12_level_product_maps(product: Path, dest: Path) -> None:
         ({int((d.abs() > 0.5).sum()):,} stations). Stations closest to zero are drawn first. (b) The
         surge ratio r applied to the GTSM skew surges: the inverse-distance mean of the gauge ratios
         within 500 km (at least 3 gauges), otherwise the gauges' power law of r in the station's GTSM
-        RP10 skew surge, capped at 2. Orange = GTSM's surge is too small (r > 1); logarithmic scale, r above 1.5 in the end colour.
+        RP10 skew surge. Orange = GTSM's surge is too small (r > 1); logarithmic scale, r above 1.5 in the end colour.
 
         Reading: most of the coast moves by less than 0.2 m. The large departures are regional:
         lower in the southern North Sea and Dover Strait, where GTSM's tide is too large and the
@@ -1093,7 +1093,7 @@ def figS2_surge_ratio_map(product: Path, dest: Path) -> None:
 
         The surge ratio r applied to the GTSM skew surges (Equal Earth projection; land in grey): the
         inverse-distance mean of the gauge ratios within 500 km (at least 3 gauges), otherwise the gauges'
-        power law of r in the station's GTSM RP10 skew surge, capped at 2. Orange = GTSM's surge is too
+        power law of r in the station's GTSM RP10 skew surge. Orange = GTSM's surge is too
         small (r > 1), purple = too large; logarithmic scale, r beyond 0.67 or 1.5 in the end colours
         ({int(((lev.r < 1 / 1.5) | (lev.r > 1.5)).sum()):,} stations). Stations closest to r = 1 are drawn
         first. Uniform r marks coasts without 3 gauges within 500 km.
