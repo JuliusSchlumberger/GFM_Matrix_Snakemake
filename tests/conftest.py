@@ -20,7 +20,8 @@ import pytest
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 _TESTS_DIR = Path(__file__).resolve().parent
-SLOW_TEST_S = 10.0
+# Five times the slowest default-run test; GFM_SLOW_TEST_S overrides it (0: no limit, e.g. on a busy machine).
+SLOW_TEST_S = float(os.environ.get("GFM_SLOW_TEST_S", "30"))
 # Test files or node ids (relative to tests/) that take seconds each; folders end with "/".
 _SLOW = (
     "tile_drivers_validation/",
@@ -105,11 +106,11 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
-    """Fail a passing test outside `slow` and `needs_data` that ran longer than SLOW_TEST_S."""
+    """Fail a passing test outside `slow` and `needs_data` that ran longer than SLOW_TEST_S (wall clock)."""
     outcome = yield
     report = outcome.get_result()
-    if (report.when == "call" and report.passed and call.duration > SLOW_TEST_S
+    if (report.when == "call" and report.passed and 0 < SLOW_TEST_S < call.duration
             and item.get_closest_marker("slow") is None and item.get_closest_marker("needs_data") is None):
         report.outcome = "failed"
         report.longrepr = (f"took {call.duration:.1f} s, over the {SLOW_TEST_S:g} s of the default run: "
-                           "make it faster or list it in tests/conftest.py _SLOW")
+                           "make it faster or list it in tests/conftest.py _SLOW (GFM_SLOW_TEST_S=0 on a busy machine)")
