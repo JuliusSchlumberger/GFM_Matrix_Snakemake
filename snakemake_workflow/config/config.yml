@@ -211,7 +211,7 @@ simulation: # Used by: preprocessing rules
   model_outputs: "{run_root}/model_outputs"
   # Per-tile inputs "{tile_id}/inputs", shared by every run on the global tiles; null: under model_outputs.
   preprocessing_inputs_dir: "{processed_inputs_dir}/tiling/tile_inputs"
-  dem_source_manifest: null # optional per-tile dem_source override CSV (tile_id,dem_source); local-input validation (TODO.md)
+  dem_source_manifest: null # optional per-tile dem_source override CSV (tile_id,dem_source); local-input validation (docs/findings/local_input_validation.md)
 
   # Solver: src/flood_model.py flood_depth_dense (fast marching, src/eikonal.py).
   model_bbox_buffer_arcsec: 3 # buffer around the tile bbox to ensure a thin strip of ocean

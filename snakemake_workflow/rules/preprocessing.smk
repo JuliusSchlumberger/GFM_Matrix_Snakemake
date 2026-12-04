@@ -69,7 +69,7 @@ rule extract_dem:
     `dem_source` is `deltadtm` (native_datum egm2008) for every tile unless
     `simulation.dem_source_manifest` names it otherwise - see Snakefile's
     `_dem_source_for_tile`/`_dem_source_meta_for_tile` (local-input
-    validation, TODO.md).
+    validation, docs/findings/local_input_validation.md).
     """
     input:
         model_bbox=rules.compute_model_bbox.output.model_bbox,
@@ -100,7 +100,7 @@ rule extract_dem:
 rule extract_dem_mask:
     """Clip the DEM-validity mask and reproject it onto the DEM grid for a single tile.
 
-    A local dem_source (TODO.md local-input validation) derives its own mask
+    A local dem_source (docs/findings/local_input_validation.md local-input validation) derives its own mask
     from its raw nodata footprint instead - see `rasters.extract_local_dem_mask`.
     """
     input:

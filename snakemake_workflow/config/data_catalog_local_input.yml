@@ -1,5 +1,5 @@
 # Alternative local high-resolution input data for the local-input validation
-# framework (see TODO.md). Layered on top of data_catalog_gfm.yml in paths.hydromt_data_catalog
+# framework (see docs/findings/local_input_validation.md). Layered on top of data_catalog_gfm.yml in paths.hydromt_data_catalog
 # (not merged into it, so production's own catalog path never changes) - loaded with the SAME
 # root as that catalog (paths.root), so every relative `path:` below is spelled out in full
 # from there (inputs/validation/{region}/new_inputs/...), not against validation.benchmark_root
@@ -31,8 +31,8 @@ england_lidar_dem:
       GOCO06s (native_datum below) - England's local-input boundary levels
       (ea_coastal_design_sea_levels, below) are ALSO native ODN, so DEM and
       boundary are already mutually consistent; bridging both would only add
-      the geoid grids' own resampling noise to freeboard. See TODO.md.
-    native_datum: native # extract_dem's per-tile dem_source/native_datum/pixel_size_m lookup - no-op (TODO.md)
+      the geoid grids' own resampling noise to freeboard. See docs/findings/local_input_validation.md.
+    native_datum: native # extract_dem's per-tile dem_source/native_datum/pixel_size_m lookup - no-op (docs/findings/local_input_validation.md)
     hybrid_grid_raster_path: "{root}/inputs/validation/England/new_inputs/lidar_dem/uk_os_OSGM15_GB.tif" # unused while native_datum=native; kept for a future mixed-source scenario
     pixel_size_m: 2
     nodata_value: -3.4028235e+38
@@ -147,7 +147,7 @@ sf_bay_lidar_dem:
       GEOID18. Bridged to GOCO06s via native_datum=navd88_geoid18 (GEOID18 +
       the mandatory NAD83(2011) -> ITRF2014 Helmert shift, applied together by
       pyproj - see preparation/compute_navd88_itrf2014_shift_raster.py and
-      TODO.md). Boundary forcing stays global COAST-RP for this region
+      docs/findings/local_input_validation.md). Boundary forcing stays global COAST-RP for this region
       (datasource.txt), so unlike England/Wales this bridge is mandatory, not
       a no-op.
     native_datum: navd88_geoid18

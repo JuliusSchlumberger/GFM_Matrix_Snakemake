@@ -3,7 +3,7 @@
 Convert England's EA LIDAR Composite DTM (ODN via OSGM15) to GOCO06s, tile by tile.
 
 This is the local-input validation plan's Section 3 output-product deliverable
-(TODO.md): a GOCO06s-referenced DTM, a coarsened difference raster
+(docs/findings/local_input_validation.md): a GOCO06s-referenced DTM, a coarsened difference raster
 (H_GOCO - H_ODN, for visual/numeric review only - see _DIFF_COARSEN_FACTOR) and
 a README recording the formula and grid versions used - produced by converting
 each of the EA 5km OS-grid tiles in place rather than materializing the whole
@@ -141,7 +141,7 @@ pattern (GOCO06s is d/o 300, ~67km half-wavelength - it lacks OSGM15's
 short-wavelength signal; this is an expected property of the target geoid, not
 a bug). Sign convention cross-checked against PROJ's own registered
 EPSG:4937->5701 transform at 3 points (London, Liverpool, Portsmouth) - see
-TODO.md.
+docs/findings/local_input_validation.md.
 """
     atomic_write(out_dir / "README.md", lambda f: f.write(readme), encoding="utf-8")
 

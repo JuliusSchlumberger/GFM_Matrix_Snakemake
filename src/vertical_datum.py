@@ -266,7 +266,7 @@ def sample_geoid_offset(
 # "native" must NEVER be used for a source mixing a local and a global leg (e.g. a
 # local DEM paired with the global COAST-RP boundary, or vice versa) - there the
 # two legs do not share a native datum, so bridging both to GOCO06s is mandatory,
-# not optional. See TODO.md.
+# not optional. See docs/findings/local_input_validation.md (Vertical datums).
 #
 # "navd88_geoid18": SF Bay's NOAA LIDAR DEM. hybrid_grid_raster is the cached
 # NAD83(2011)+NAVD88-height -> ITRF2014 shift (GEOID18 + the mandatory Helmert

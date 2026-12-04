@@ -8,10 +8,10 @@ also fill a category array instead of just accumulating confusion counts). The
 1 km false-positive buffer (rescore_1km_fp_buffer.py) only changes which false
 positives are COUNTED in the aggregate metrics - it does not change this
 pixel-level classification, so the map looks the same either way; the annotated
-HR/FAR/CSI/bias use the buffered metrics for consistency with TODO.md's reported
-numbers. Local's category raster (small, uint8) is reprojected to EPSG:4326 only
+HR/FAR/CSI/bias use the buffered metrics for consistency with the reported
+numbers (docs/findings/local_input_validation.md). Local's category raster (small, uint8) is reprojected to EPSG:4326 only
 for display, alongside global's - the underlying scoring never reprojects the
-big depth raster (TODO.md).
+big depth raster (docs/findings/local_input_validation.md).
 
 Defaults reproduce England's original behaviour exactly. --region picks which of the
 benchmark's named regions bounds the scoring window - required whenever the benchmark

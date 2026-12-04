@@ -14,8 +14,7 @@ excluded: CoSMoS depth includes Bay bathymetry.
 With --out-dir, also writes the model-grid (A) agreement raster (validate_country.py's
 codes), the model-minus-CoSMoS depth difference (m), and the metrics CSV. --out-dir has
 NO default - a custom --bbox/--benchmark-path sample must never silently collide with
-production's own {validation.output_dir}/USA/<same filenames> (TODO.md incident,
-2026-11-07); pass --out-dir explicitly for both the true production run and any sample.
+production's own {validation.output_dir}/USA/<same filenames>; pass --out-dir explicitly for both the true production run and any sample.
 Without --out-dir, only the metrics are printed (and written to --out if given). Plot
 the model-grid rasters with plot_sf_bay.py.
 
@@ -84,7 +83,7 @@ NODATA_SENTINEL = -9999.0
 BAY_BBOX_4326 = (-122.64, 37.40, -121.88, 38.28)
 OUTPUT_TAG = "USA_sf_bay_RP100_SLR_0"
 # Window side (px) for the native-merge windowed scorer - keeps every per-window array a
-# few tens of MB regardless of the merge's full extent (TODO.md, 2026-11-07 OOM incident).
+# few tens of MB regardless of the merge's full extent.
 _WINDOW_PX = 2048
 
 
@@ -384,7 +383,7 @@ def _read_benchmark(path: Path, scale_m: float = 1.0, bbox_4326=None):
 
     The full 9-county mosaic is already float32 metres (scale_m=1.0); USGS CoSMoS's
     per-county extract files (e.g. the Alameda zip) are int32 centimetres - pass
-    scale_m=0.01 for those (confirmed empirically, TODO.md 2026-11-07: the mosaic's
+    scale_m=0.01 for those (the mosaic's
     values near Alameda are ~1.33/1.19/..., the per-county file's are ~133/119/...
     at the same locations).
     """

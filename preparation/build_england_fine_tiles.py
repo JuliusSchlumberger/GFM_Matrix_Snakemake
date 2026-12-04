@@ -3,8 +3,8 @@
 Production's `tile_grid` is sized for DeltaDTM's 30m global data (~25M cells/tile,
 tile_generation.budget_cells) - reusing it unmodified for England's 1m LIDAR DEM
 would need ~50-200GB per tile just to read the DEM, and ~1-2 billion solver cells
-per tile, neither of which is feasible (TODO.md, local-input validation Section 4
-revision). This script instead tiles EA's own real-LIDAR 5km OS-grid cores
+per tile, neither of which is feasible (docs/findings/local_input_validation.md,
+D2). This script instead tiles EA's own real-LIDAR 5km OS-grid cores
 directly, pads each by `_OVERLAP_M` on every side (~7km domains, ~49M cells at 1m
 - the same per-tile budget philosophy as production, just at 1m instead of 30m),
 and computes hop_distance by reusing `connectivity_tiling.compute_hop_distances`
@@ -12,11 +12,10 @@ UNMODIFIED against the existing global DeltaDTM mask.
 
 `--production-tile-id` (optional) scopes the cores to one selected production
 tile's footprint, for a small, cheap first test (the Isles of Scilly test, e.g.
---production-tile-id 3263 - TODO.md). Omit it to run every real EA core across
+--production-tile-id 3263 - docs/findings/local_input_validation.md). Omit it to run every real EA core across
 all of England in ONE pass - not per-production-tile: production's own tiles
 overlap each other substantially by design (confirmed geometrically: 74% of EA
-cores fall inside 2+ of the 28 production tiles selected by an earlier,
-superseded per-production-tile-closure approach, since deleted - TODO.md),
+cores fall inside 2+ of the 28 production tiles of a per-production-tile closure),
 so looping this script once per production tile would solve most of England 2-3x
 over. Running every core together instead gives each one exactly one fine tile
 (no deduplication step needed) and lets hop_distance come out >=1 wherever
@@ -61,7 +60,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Max England RP250 design sea level (ea_coastal_design_sea_levels, native ODN, the 3 named
 # local-datum exceptions excluded): t250 max 9.12 m, 95% CI upper bound (c2_t250) 9.54 m -
-# rounded up for a clean safety margin. RP250, not RP1000: TODO.md/this session's validation
+# rounded up for a clean safety margin. RP250, not RP1000: the local-input validation
 # only ever runs RP100/RP250 (D5's "RP100 first" step) - no need to size this against a return
 # period this framework never actually solves. A core whose own minimum elevation sits above
 # this can never flood under any scenario this framework runs and is dropped before tiling -

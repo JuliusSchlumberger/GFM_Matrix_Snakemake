@@ -2,7 +2,7 @@
 
 Companion to rescore_england_fz3.py for a local-input scenario whose merged
 waterdepth raster stays in its own native projected CRS (merge_england_local_tiles.py
-- never reprojected onto the global EPSG:4326 chunk grid, TODO.md). The benchmark
+- never reprojected onto the global EPSG:4326 chunk grid, docs/findings/local_input_validation.md). The benchmark
 is a vector, so it is reprojected into that native CRS instead (cheap) rather than
 reprojecting the raster (expensive) - validation.benchmark_fraction_from_vector and
 .window_scoring_domain both take an explicit dst_crs for exactly this. Rows carry

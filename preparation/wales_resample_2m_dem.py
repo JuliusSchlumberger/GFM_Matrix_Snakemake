@@ -31,7 +31,7 @@ def resample(src: Path, dst: Path) -> None:
     for (e.g. via a max-resample crest burn-in): the point of this product is
     to test whether a coarser DEM that can no longer resolve real coastal
     defences reproduces the same local-input-vs-undefended-benchmark bias
-    flip already confirmed for England (TODO.md).
+    flip already confirmed for England (docs/findings/local_input_validation.md).
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
     cmd = [

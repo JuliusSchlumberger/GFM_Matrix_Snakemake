@@ -4,7 +4,7 @@ Native-CRS counterpart to rescore_1km_fp_buffer.py's England-FZ3 section (same
 Bates et al. 2021 / Wing et al. 2017 restriction: false positives only count
 within 1 km of the benchmark's own flood extent) for a local-input scenario
 whose merged raster stays in its own native projected CRS (rescore_floodzone3_local.py
-- never reprojected onto the global grid, TODO.md). Simpler than the EPSG:4326
+- never reprojected onto the global grid, docs/findings/local_input_validation.md). Simpler than the EPSG:4326
 version's buffer-mask step: a projected CRS's pixel size is already in metres,
 no per-block latitude correction needed.
 

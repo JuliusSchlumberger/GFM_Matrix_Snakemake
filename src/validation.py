@@ -198,7 +198,7 @@ def permanent_water_mask(land_use: np.ndarray, exclude_codes: tuple[int, ...]) -
 
 _READ_PAD_DEG = 0.02  # >= 2 WRI geogunit (30 arcsec) pixels, so nearest-reproject never
 # runs out of source data right at a block's edge (seen as a false-exclusion line at
-# every _BLOCK_SIZE boundary in block-chunked native-CRS scoring, TODO.md).
+# every _BLOCK_SIZE boundary in block-chunked native-CRS scoring, docs/findings/local_input_validation.md).
 
 
 def _read_categorical_on_grid(
@@ -246,7 +246,7 @@ def read_permanent_water_mask(
     coarser than the model grid. Returns all-False where the source has no data.
     `bbox` is always EPSG:4326 (the catalog read extent - hydromt's own
     convention); `dst_crs` is the window's own CRS when it is not EPSG:4326
-    (e.g. a local-input source scored in its native projected CRS, TODO.md).
+    (e.g. a local-input source scored in its native projected CRS, docs/findings/local_input_validation.md).
     `dtype` of the reprojected grid: see _read_categorical_on_grid.
     """
     dst = _read_categorical_on_grid(
@@ -307,7 +307,7 @@ def window_scoring_domain(
     domain_mask = `model_domain & in_scope`. `bbox` is always EPSG:4326 (the
     catalog read extent); `out_transform`/`dst_crs` are the window's own grid -
     EPSG:4326 by default, or a local-input source's native projected CRS
-    (TODO.md), in which case `bbox` must still be that same window reprojected
+    (docs/findings/local_input_validation.md), in which case `bbox` must still be that same window reprojected
     to EPSG:4326, not the window's own native-CRS bounds.
     """
     water_mask = read_permanent_water_mask(

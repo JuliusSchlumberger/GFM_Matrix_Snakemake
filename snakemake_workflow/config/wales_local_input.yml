@@ -1,5 +1,5 @@
 # Wales local-input validation: real NRW LIDAR DEM + EA design sea levels, both kept in
-# their native ODN datum (native_datum=native, data_catalog_local_input.yml - TODO.md: no
+# their native ODN datum (native_datum=native, data_catalog_local_input.yml - docs/findings/local_input_validation.md: no
 # GOCO06s bridge needed, same reasoning as England - confirmed via LiDAR_Guidance_2018.pdf),
 # over a fine tile grid of all of Wales (preparation/build_wales_fine_tiles.py --region wales).
 # Compared against wales_global_input.yml, the production tiles under this grid. Scenario
@@ -7,7 +7,7 @@
 
 # Two-component SLR propagation adds the static level MDT + 2020 offset (boundaries.static_station_levels)
 # in the GOCO06s frame to this ODN scenario's sea; it is kept, so a systematic overestimation here
-# may come from that offset between the two datums (TODO.md).
+# may come from that offset between the two datums (docs/findings/local_input_validation.md).
 
 # Datum of the DEM and the water levels (the other scenarios': XGM2019e); rasters.check_vertical_datum.
 vertical_datum: ODN
@@ -24,7 +24,7 @@ tile_grid:
 boundary_conditions:
   mdt_correction:
     convert_conventions: false  # ODN levels: the static level keeps MDT as released
-  # Present-day only (TODO.md D4): EA's design sea levels have no SLR scenario.
+  # Present-day only (docs/findings/local_input_validation.md, D4): EA's design sea levels have no SLR scenario.
   # Only what the benchmarks score: RP100 and RP250 bracket the ~RP200 flood zones
   # (data_catalog_validation.yml comparison_return_periods), present day.
   return_periods: [100, 250]

@@ -138,7 +138,6 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] List-valued `hydromt_data_catalog`: every validation script except `run_multi_rp_summary.py` accepts it; ~14 preparation/analysis scripts (storm-tide product, DeltaDTM sync, exposure figures) take a single path.
 - [ ] CRS audit: about 20 lower-risk places still assume lon/lat or a matching CRS; not listed.
 - [ ] `validation/plot_local_vs_global_agreement.py:328` titles the local panel "Local input (EA LIDAR + EA boundary)" for every scenario.
-- [ ] Code and config comments cite "TODO.md" (with D2/D4/D5) for local-input and datum decisions that live in docs/findings/local_input_validation.md (e.g. `src/merge.py:8`, `src/validation.py:191`, `data_catalog_local_input.yml:2,9,35`, `preparation/cache_local_waterlevel_stations.py:46`; `git grep -n "TODO.md"`): point them there.
 
 ## Exposure and adaptation
 

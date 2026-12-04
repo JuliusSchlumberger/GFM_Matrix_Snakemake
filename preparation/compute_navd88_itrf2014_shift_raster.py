@@ -4,7 +4,7 @@ This is `navd88_geoid18`'s "hybrid grid" (src/vertical_datum.py): GEOID18 plus t
 mandatory NAD83(2011)->ITRF2014 Helmert shift, applied by pyproj in a single
 compound-CRS transform (EPSG:6318+5703 -> EPSG:7912) rather than downloaded as a
 national grid file the way OSGM15 was for England/Wales. Verified empirically
-(TODO.md): the shift is a pure additive function of (lon, lat) - independent of
+(docs/findings/local_input_validation.md): the shift is a pure additive function of (lon, lat) - independent of
 the input height - so it is safe to evaluate at H=0 and cache as an ordinary
 raster, sampled later exactly like OSGM15's via sample_geoid_offset(_at_points).
 

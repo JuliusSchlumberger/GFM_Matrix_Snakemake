@@ -1,5 +1,5 @@
 # SF Bay local-input validation: NOAA LIDAR DEM (NAVD88/GEOID18, bridged to GOCO06s via
-# native_datum=navd88_geoid18 - data_catalog_local_input.yml, TODO.md) over a small, bounded
+# native_datum=navd88_geoid18 - data_catalog_local_input.yml, docs/findings/local_input_validation.md) over a small, bounded
 # fine tile cluster covering Alameda County only (preparation/build_sf_bay_fine_tiles.py
 # --region alameda) - a validation sample, NOT a full-SF-Bay build. Boundary forcing stays
 # GLOBAL COAST-RP (California/new_inputs/boundary_forcing/datasource.txt = "CoastRP") -

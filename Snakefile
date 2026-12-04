@@ -117,7 +117,7 @@ _PROTECTION_BASELINE_SLR = config["protection"]["baseline_waterlevel_name"]
 # Resolved at parse time so the geoid rules can reference concrete .gfc paths.
 # The EGM2008 -> GOCO06s correction is always applied. hydromt_data_catalog may be
 # a single path (every production scenario) or a list layering e.g. a local-input
-# validation catalog on top (TODO.md) - config_utils.get_data_catalog accepts both.
+# validation catalog on top (docs/findings/local_input_validation.md) - config_utils.get_data_catalog accepts both.
 _catalog_config_paths = config["paths"]["hydromt_data_catalog"]
 if isinstance(_catalog_config_paths, str):
     _catalog_config_paths = [_catalog_config_paths]
@@ -127,7 +127,7 @@ _data_catalog = get_data_catalog(
 _vc_cfg = config["vertical_datum_correction"]
 
 # Per-tile dem_source override for the local-input validation framework
-# (TODO.md): "deltadtm" (today's unconditional behaviour) for every tile
+# (docs/findings/local_input_validation.md): "deltadtm" (today's unconditional behaviour) for every tile
 # unless simulation.dem_source_manifest names a CSV (tile_id,dem_source) -
 # e.g. build_england_validation_tiles.py's output. dem_source's own catalog
 # meta (native_datum, pixel_size_m, hybrid_grid_raster_path) travels with it

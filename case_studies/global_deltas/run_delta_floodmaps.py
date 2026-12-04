@@ -50,7 +50,7 @@ def run_simulate_stage(
     `return_periods`/`waterlevel_names` (e.g. ["RP100", "RP250"] / ["SLR_0"]) restrict the
     eikonal solve to a subset of the config's own full lists - needed whenever those lists
     weren't already narrowed by a scenario override (unrestricted `return_periods` is the
-    production default even on a local-input/global-input baseline config, TODO.md D4/D5).
+    production default even on a local-input/global-input baseline config, docs/findings/local_input_validation.md, D4/D5).
     """
     sys.path.insert(0, str(REPO_ROOT / "src"))
     import geopandas as gpd

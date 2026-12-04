@@ -5,7 +5,7 @@ grid with the chunk grid itself (chunk_bounds are always EPSG:4326 -
 build_chunk_grid), so merging is whole-pixel offsetting, no resampling - true of
 every deltadtm-sourced tile. A local-input source in its own projected native CRS
 (e.g. England's EPSG:27700 LIDAR) instead uses `merge_native_chunk`, scored
-against a national benchmark directly in that native CRS (TODO.md) rather than
+against a national benchmark directly in that native CRS (docs/findings/local_input_validation.md) rather than
 reprojecting the merged raster onto the global grid. EIKONAL_NODATA marks cells
 the eikonal model did not compute; 0.0 means computed, not flooded. Merged depth is
 written as int16 centimetres; read it with `open_depth`.
@@ -229,7 +229,7 @@ def merge_tile_rasters_chunk(
     reprojecting a merged flood-depth raster this large onto the global chunk
     grid is expensive and unnecessary when the comparison it feeds (a national
     benchmark, itself a vector) can instead be scored directly in the tiles' own
-    native CRS - see `merge_native_chunk` and TODO.md.
+    native CRS - see `merge_native_chunk` and docs/findings/local_input_validation.md.
     """
     if not tile_rasters:
         raise ValueError("tile_rasters must not be empty")
@@ -306,7 +306,7 @@ def merge_native_chunk(
 
     For local-input tiles sharing one projected CRS (e.g. England's EPSG:27700 LIDAR), at
     their full native resolution, never reprojected: a national benchmark (a vector) is
-    reprojected into the native CRS for scoring instead, which is far cheaper (TODO.md).
+    reprojected into the native CRS for scoring instead, which is far cheaper (docs/findings/local_input_validation.md).
     `chunk_bounds` come from `native_chunk_plan`.
     """
     _merge_tiles_in_native_grid(

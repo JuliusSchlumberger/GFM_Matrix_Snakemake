@@ -4,7 +4,7 @@
 `--local-dem-key` argument says which catalog entry's `native_datum`/`hybrid_grid_raster_path`
 to bridge the station levels through (see `run()`'s own comment on why this mirrors the DEM's
 own native_datum rather than hardcoding a bridge here). For England and Wales both legs are
-native ODN already (native_datum="native" in data_catalog_local_input.yml - TODO.md), so
+native ODN already (native_datum="native" in data_catalog_local_input.yml - docs/findings/local_input_validation.md), so
 bridging would only add the geoid grids' own resampling noise to freeboard, confirmed
 empirically to cancel out anyway.
 
@@ -43,7 +43,7 @@ from vertical_datum import compute_vertical_datum_offset_at_points  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# Present-day only (TODO.md D4): EA's design sea levels are a single present-day estimate,
+# Present-day only (docs/findings/local_input_validation.md, D4): EA's design sea levels are a single present-day estimate,
 # with no SLR scenario of their own.
 WATERLEVEL_NAME = "SLR_0"
 
@@ -80,7 +80,7 @@ def run(
         # hardcoding a bridge here, so the DEM and boundary legs can never drift apart: "native"
         # (England's and Wales's current case) is an explicit no-op - their DEM and boundary
         # levels are both already-native ODN and mutually consistent, so bridging both would only
-        # add the geoid grids' own resampling noise to freeboard (confirmed empirically, TODO.md).
+        # add the geoid grids' own resampling noise to freeboard (docs/findings/local_input_validation.md, Vertical datums).
         dem_source = catalog.get_source(local_dem_key)
         native_datum = dem_source.meta.get("native_datum", "egm2008")
         raw_hybrid_grid_raster_path = dem_source.meta.get("hybrid_grid_raster_path")
