@@ -12,7 +12,7 @@ Per event, in hours:
   surge_dur50        contiguous time the surge residual stays above half its maximum
 plus the peak, the tide and surge at the peak, and the empirical return period of the event
 among the site's annual maxima ((n + 1) / rank). COAST-HG gives one RP100 event per site (both
-tide variants, 10-min series sampled hourly; config boundary_conditions.coast_hg_path). GTSM tide:
+tide variants, 10-min series sampled hourly; data catalog coast_hg). GTSM tide:
 re-predicted from its harmonic fit.
 MHW and MHWS: each source's own levels (`tide_levels.parquet`, variant full).
 
@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_gtsm_series import load_series, station_series  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from tide_prediction import HOURLY_END, HOURLY_START, on_hourly_grid  # noqa: E402
-from study_paths import config_input  # noqa: E402
+from study_paths import catalog_path  # noqa: E402
 
 WINDOW_HR = 72  # +-72 h, the length of a COAST-HG hydrograph (149 h)
 WINDOW_COVERAGE = 0.9
@@ -145,7 +145,7 @@ def _site_task(args) -> tuple[list[dict], list, list]:
 def coast_hg_events(pairs: pd.DataFrame, levels: dict) -> tuple[list[dict], list, list]:
     """COAST-HG events; the dataset holds total level only, so the surge rows are NaN."""
     rows, profiles = [], []
-    with netCDF4.Dataset(config_input("boundary_conditions", "coast_hg_path")) as ds:
+    with netCDF4.Dataset(catalog_path("coast_hg")) as ds:
         for var, label in (("hydrograph_average_tide_signal", "coast_hg_average"),
                            ("hydrograph_spring_tide_signal", "coast_hg_spring")):
             h10 = np.ma.filled(ds[var][:], np.nan)[pairs.coast_hg_index.to_numpy()]

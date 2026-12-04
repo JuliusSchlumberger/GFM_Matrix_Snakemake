@@ -4,8 +4,8 @@
 Entry point: run(config), via `python run_preparation.py storm_tide_product`; read when
 boundary_conditions.storm_tide_source is gfm_product. Method: src/storm_tide_product.py and
 studies/boundary_forcing/INPUT_ANALYSIS.md §8.4-8.5. Raw inputs: GESLA-4.1, GTSM-ERA5 surge residual,
-FES2022 and FES2014, COAST-RP (+ _ETC, _TC), IBTrACS (config `storm_tide_product`), OSM land
-polygons (data catalog land_polygons).
+FES2022 and FES2014, COAST-RP (+ _ETC, _TC), IBTrACS and OSM land polygons, all from the data
+catalog.
 
 Writes into storm_tide_product.cache_dir (~45 GB; may live off the data root) copies of raw
 inputs and what depends on them alone: FES2022 decompressed, tide bases, GTSM series at the
@@ -99,21 +99,22 @@ def _bases(models: dict, paths: _Paths, atlases) -> None:
         tp.cached_basis(models[atlas], tp.nodal_times(), n_re, n_im, np.float64 if atlas == "fes2022" else np.float32)
 
 
-def gauge_table(cfg: dict, paths: _Paths, coast_rp: Path, gtsm_lonlat: np.ndarray, model22, workers: int) -> pd.DataFrame:
+def gauge_table(gesla_dir: Path, gtsm_dir: Path, paths: _Paths, coast_rp: Path, gtsm_lonlat: np.ndarray, model22,
+                workers: int) -> pd.DataFrame:
     """Gauge ratios, station class and tidal MHWS of the GESLA gauges (gauges/gauges.parquet)."""
     out = paths.gauges / "gauges.parquet"
     if out.exists():
         return pd.read_parquet(out)
     paths.gauges.mkdir(parents=True, exist_ok=True)
     logger.info("GESLA sites and records")
-    pairs = stp.pair_gauges(coastal_sites(Path(cfg["gesla_dir"])), gtsm_lonlat, coast_rp)
-    records = stp.extract_gauge_records(Path(cfg["gesla_dir"]), pairs, paths.records, workers)
+    pairs = stp.pair_gauges(coastal_sites(gesla_dir), gtsm_lonlat, coast_rp)
+    records = stp.extract_gauge_records(gesla_dir, pairs, paths.records, workers)
     pairs["good_years"] = records.good_years.reindex(pairs.file_name).to_numpy()
     pairs["station_class"] = stp.gauge_station_class(pairs, coast_rp.parent).to_numpy()
     pairs["calibrate"] = pairs.station_class != "tc_dominated"
     if not (paths.gtsm_gauges / "series.npy").exists():
         logger.info("GTSM surge at %d gauges", pairs.gtsm_index.nunique())
-        extract_series(Path(cfg["gtsm_dir"]), pairs.gtsm_index.to_numpy(), paths.gtsm_gauges, workers)
+        extract_series(gtsm_dir, pairs.gtsm_index.to_numpy(), paths.gtsm_gauges, workers)
     logger.info("Gauge tides: harmonic fits and FES2022 at the gauges")
     h_re, h_im, n_re, n_im = paths.bases["fes2022"]
     hc_gauge = stp.fit_gauge_tides(pairs, paths.records, (h_re, h_im), workers)
@@ -138,13 +139,13 @@ def gauge_table(cfg: dict, paths: _Paths, coast_rp: Path, gtsm_lonlat: np.ndarra
     return table
 
 
-def tide_gauge_table(cfg: dict, paths: _Paths, models: dict, workers: int) -> pd.DataFrame:
+def tide_gauge_table(gesla_dir: Path, paths: _Paths, models: dict, workers: int) -> pd.DataFrame:
     """Short harmonic fits of the coastal GESLA sites and their tide ratio to both FES atlases."""
     if paths.tide_gauges.exists():
         return pd.read_parquet(paths.tide_gauges)
     paths.gauges.mkdir(parents=True, exist_ok=True)
     logger.info("Tide-correction gauges: harmonic fits of the coastal GESLA sites, FES at them")
-    gt = tc.gauge_table(Path(cfg["gesla_dir"]), models, workers)
+    gt = tc.gauge_table(gesla_dir, models, workers)
     gt.to_parquet(paths.tide_gauges)
     logger.info("%d tide gauges, %d usable", len(gt), int(gt.usable.sum()))
     return gt
@@ -315,6 +316,8 @@ def run(config: dict, force: bool = True) -> None:
     catalog = get_data_catalog(_REPO_ROOT / config["paths"]["hydromt_data_catalog"], root=config["paths"]["root"])
     coast_rp = Path(catalog.get_source("coast_rp").path)
     land_path = Path(catalog.get_source("land_polygons").path)
+    gesla_dir, gtsm_dir, fes2022_dir, ibtracs_path = (
+        Path(catalog.get_source(name).path) for name in ("gesla", "gtsm_era5_surge", "fes2022_ocean_tide", "ibtracs"))
     if force:
         for p in [paths.gauges / n for n in ("gauges.parquet", "gauge_constants.npz", "tide_gauges.parquet",
                                              "tide_links_stations.npz", "tide_links_nodes.npz")] + [
@@ -325,27 +328,27 @@ def run(config: dict, force: bool = True) -> None:
                 p.unlink()
                 logger.info("  Deleted %s (force=True)", p.name)
 
-    tp.ensure_local_fes(Path(cfg["fes2022_dir"]), paths.fes2022)
+    tp.ensure_local_fes(fes2022_dir, paths.fes2022)
     models = {"fes2022": tp.fes2022_model(paths.fes2022),
               "fes2014": tp.fes2014_model(Path(catalog.get_source("fes2014_ocean_tide").path))}
     _bases(models, paths, ("fes2022", "fes2014"))
-    gtsm_lonlat, _ = gtsm_stations(Path(cfg["gtsm_dir"]))
+    gtsm_lonlat, _ = gtsm_stations(gtsm_dir)
 
-    gauges = gauge_table(cfg, paths, coast_rp, gtsm_lonlat, models["fes2022"], workers)
+    gauges = gauge_table(gesla_dir, gtsm_dir, paths, coast_rp, gtsm_lonlat, models["fes2022"], workers)
 
     if not paths.stations.exists():
         stp.match_stations(coast_rp, gtsm_lonlat).to_csv(paths.stations)
     stations = pd.read_csv(paths.stations, index_col="station")
     if not (paths.gtsm_stations / "series.npy").exists():
         logger.info("GTSM surge at %d stations", stations.gtsm_index.nunique())
-        extract_series(Path(cfg["gtsm_dir"]), stations.gtsm_index.to_numpy(), paths.gtsm_stations, workers)
+        extract_series(gtsm_dir, stations.gtsm_index.to_numpy(), paths.gtsm_stations, workers)
     if not (paths.gtsm_stations_early / "series.npy").exists():
         logger.info("GTSM surge %d-%d at %d stations", *stp.EARLY_YEARS, stations.gtsm_index.nunique())
-        extract_series(Path(cfg["gtsm_dir"]), stations.gtsm_index.to_numpy(), paths.gtsm_stations_early, workers,
+        extract_series(gtsm_dir, stations.gtsm_index.to_numpy(), paths.gtsm_stations_early, workers,
                        years=stp.EARLY_YEARS)
     stores = (paths.gtsm_stations_early, paths.gtsm_stations)
 
-    tide_gauges = tide_gauge_table(cfg, paths, models, workers)
+    tide_gauges = tide_gauge_table(gesla_dir, paths, models, workers)
     atlas = station_atlas(paths, stations, models, gauges, tide_gauges, land_path, workers)
     ratios = stp.station_ratios(stations, gauges)
     covariate = stp.ratio_covariate(gauges)
@@ -354,9 +357,9 @@ def run(config: dict, force: bool = True) -> None:
     coast = stp.coast_rp_levels(coast_rp).to_numpy()
     has_tc = stations.station_id.isin(tc_levels.index).to_numpy()
     logger.info("Cyclone mask and basins of the %d stations with a COAST-RP TC part", int(has_tc.sum()))
-    mask_hours = stp.tc_hours(stations[has_tc], len(stp.record_times()), Path(cfg["ibtracs_path"]), stp.RECORD_START)
+    mask_hours = stp.tc_hours(stations[has_tc], len(stp.record_times()), ibtracs_path, stp.RECORD_START)
     basin = np.full(len(stations), "", dtype=object)
-    basin[has_tc] = stp.station_basins(stations.loc[has_tc, ["lon", "lat"]].to_numpy(dtype=float), Path(cfg["ibtracs_path"]))
+    basin[has_tc] = stp.station_basins(stations.loc[has_tc, ["lon", "lat"]].to_numpy(dtype=float), ibtracs_path)
     todo = []
     for k, (st, s) in enumerate(stations.iterrows()):
         a = "fes2014" if atlas["use14"][k] else "fes2022"
@@ -382,7 +385,7 @@ def run(config: dict, force: bool = True) -> None:
                                prof.loc[pool].drop(columns="gtsm_jumps").to_numpy(), lonlat)
     for item, shape in zip(todo, pooled):
         item["pooled_shape"] = shape
-    tc_shift = tc_shift_fit(paths, stations, todo, gauges, Path(cfg["ibtracs_path"]), stores, workers)
+    tc_shift = tc_shift_fit(paths, stations, todo, gauges, ibtracs_path, stores, workers)
     for k in np.flatnonzero(has_tc):
         todo[k]["tc_shift_m"] = tc_shift
 

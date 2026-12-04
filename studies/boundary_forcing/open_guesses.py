@@ -54,7 +54,7 @@ from scipy.stats import genpareto
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import catalog_source_path, get_data_catalog, load_config  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from gtsm_series import station_series  # noqa: E402
@@ -152,7 +152,7 @@ def despike(check: GaugeCheck, dest: Path, workers: int) -> None:
     lev, stations = check.lev, check.stations
     stores, bases, start, n_hours = check.records[PRODUCTION_RECORD]
     tc = np.flatnonzero(lev.station_id.isin(check.tc_levels.index).to_numpy())
-    hours = stp.tc_hours(stations.iloc[tc], n_hours, Path(check.cfg["storm_tide_product"]["ibtracs_path"]), start)
+    hours = stp.tc_hours(stations.iloc[tc], n_hours, catalog_source_path(check.cfg, "ibtracs"), start)
     empty = np.array([], dtype=int)
     todo = [{"station": int(st), "gtsm_index": int(stations.gtsm_index.iloc[k]), "atlas": lev.atlas.iloc[k],
              "hc": check.hc[lev.atlas.iloc[k]][k], "tc_hours": hours.get(st, empty)}
@@ -439,7 +439,7 @@ def tide_correction(check: GaugeCheck, dest: Path, workers: int) -> None:
     if not table.exists():
         table = root / "tide_gauges.parquet"
         if not table.exists():
-            tdc.gauge_table(Path(check.cfg["storm_tide_product"]["gesla_dir"]), models, workers).to_parquet(table)
+            tdc.gauge_table(catalog_source_path(check.cfg, "gesla"), models, workers).to_parquet(table)
     gt = pd.read_parquet(table)
     gt = gt[gt.usable].reset_index(drop=True)
     lev = check.lev[check.lev.level_source == "product"]

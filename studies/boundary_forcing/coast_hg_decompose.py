@@ -33,7 +33,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shapes_events import WINDOW_HR, contiguous_run  # noqa: E402
-from study_paths import config_input  # noqa: E402
+from study_paths import catalog_path  # noqa: E402
 
 EDGE_HR = 48
 NB24_HR = (21, 28)
@@ -119,7 +119,7 @@ def decompose(out: Path) -> tuple[pd.DataFrame, dict]:
     edge = np.abs(t) >= EDGE_HR
     rows, parts = [], {f"{v}_{p}": [] for v in VARIANTS for p in ("tide", "surge")}
     keep = []
-    with netCDF4.Dataset(config_input("boundary_conditions", "coast_hg_path")) as ds:
+    with netCDF4.Dataset(catalog_path("coast_hg")) as ds:
         hg = {v: np.ma.filled(ds[var][:], np.nan)[pairs.coast_hg_index.to_numpy()] for v, var in VARIANTS.items()}
     for i, f in enumerate(pairs.file_name):
         h = gtsm[pos[f]] if f in pos else None

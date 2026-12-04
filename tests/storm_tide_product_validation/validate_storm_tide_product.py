@@ -81,13 +81,13 @@ def test_ratio_covariate_recovers_a_power_law_and_falls_back_to_it() -> None:
 
 
 def test_storm_tide_source_picks_the_files() -> None:
-    cfg = {"boundary_conditions": {"storm_tide_source": "gfm_product", "storm_tide_product_dir": "/p/product",
-                                   "coast_hg_path": "/p/COAST-HG_RP100.nc"}}
+    cfg = {"paths": {"root": "/p", "hydromt_data_catalog": "snakemake_workflow/config/data_catalog_gfm.yml"},
+           "boundary_conditions": {"storm_tide_source": "gfm_product", "storm_tide_product_dir": "/p/product"}}
     assert storm_tide_levels_path(cfg, "/p/COAST-RP.nc") == Path("/p/product/GFM_storm_tide_levels.nc")
     assert storm_tide_hydrograph_path(cfg) == Path("/p/product/GFM_storm_tide_hydrographs.nc")
     cfg["boundary_conditions"]["storm_tide_source"] = "coast_rp"
     assert storm_tide_levels_path(cfg, "/p/COAST-RP.nc") == Path("/p/COAST-RP.nc")
-    assert storm_tide_hydrograph_path(cfg) == Path("/p/COAST-HG_RP100.nc")
+    assert storm_tide_hydrograph_path(cfg) == Path("/p/inputs/COAST_HG/COAST-HG_RP100.nc")
     cfg["boundary_conditions"]["storm_tide_source"] = "coastrp"
     with pytest.raises(ValueError):
         storm_tide_hydrograph_path(cfg)

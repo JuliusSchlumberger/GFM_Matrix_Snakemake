@@ -59,7 +59,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from along_water import along_water_distances, land_water_window, window_bounds  # noqa: E402
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import catalog_source_path, get_data_catalog, load_config  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from gtsm_series import gtsm_stations, load_series, station_series  # noqa: E402
@@ -313,7 +313,7 @@ def tc_mask_et(check: GaugeCheck, dest: Path, workers: int) -> None:
     root.mkdir(parents=True, exist_ok=True)
     sub = _tc_part(check)
     stores, bases, start, n_hours = sub.records[PRODUCTION_RECORD]
-    path = Path(sub.cfg["storm_tide_product"]["ibtracs_path"])
+    path = catalog_source_path(sub.cfg, "ibtracs")
     with_tc = sub.picked[sub.picked.station_id.isin(sub.tc_levels.index)]
     hours_all = sub.tc_hours()
     hours_tropical = _tc_hours_nature(with_tc, n_hours, path, start, drop_natures=("ET",))
@@ -636,7 +636,7 @@ def _covariates(check: GaugeCheck, gauges: pd.DataFrame, dest: Path) -> pd.DataF
     """GEBCO depth (m, positive down) at each gauge's GTSM point and its distance to the shelf edge (km)."""
     catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
     src = rasterio.open(catalog.get_source("gebco").path)
-    lonlat, _ = gtsm_stations(Path(check.cfg["storm_tide_product"]["gtsm_dir"]))
+    lonlat, _ = gtsm_stations(catalog_source_path(check.cfg, "gtsm_era5_surge"))
     pts = lonlat[gauges.gtsm_index.to_numpy()]
     depth = -np.array([v[0] for v in src.sample([tuple(p) for p in pts])], dtype=float)
     z, res = _shelf_grid(src, dest / "gebco_shelf_grid.npy")
@@ -931,7 +931,7 @@ def despike_tracks(check: GaugeCheck, dest: Path, workers: int) -> None:
     lev = check.lev
     ks = np.flatnonzero(lev.station_id.isin(check.tc_levels.index).to_numpy() & (lev.level_source == "product").to_numpy())
     stores, bases, start, n_hours = check.records[PRODUCTION_RECORD]
-    hours = stp.tc_hours(check.stations.iloc[ks], n_hours, Path(check.cfg["storm_tide_product"]["ibtracs_path"]), start)
+    hours = stp.tc_hours(check.stations.iloc[ks], n_hours, catalog_source_path(check.cfg, "ibtracs"), start)
     empty = np.array([], dtype=int)
     todo = [{"station": int(st), "gtsm_index": int(check.stations.gtsm_index.iloc[k]), "atlas": lev.atlas.iloc[k],
              "hc": check.hc[lev.atlas.iloc[k]][k], "hours": hours.get(st, empty)}

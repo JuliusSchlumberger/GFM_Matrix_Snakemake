@@ -274,6 +274,25 @@ def materialize_config(
     return merged
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def catalog_source_path(config: dict, name: str) -> Path:
+    """Return data-catalog entry `name`'s path under paths.root, read from the YAML without hydromt.
+
+    The catalogs are paths.hydromt_data_catalog (one or a list, relative to the repository); a later
+    catalog wins on a name in several, as in get_data_catalog.
+    """
+    catalogs = config["paths"]["hydromt_data_catalog"]
+    entry = None
+    for catalog in [catalogs] if isinstance(catalogs, (str, Path)) else catalogs:
+        with open(_REPO_ROOT / catalog, encoding="utf-8") as f:
+            entry = (yaml.safe_load(f) or {}).get(name, entry)
+    if entry is None:
+        raise KeyError(f"data catalog entry {name!r} is in none of {catalogs}")
+    return Path(config["paths"]["root"]) / entry["path"]
+
+
 def get_data_catalog(
     catalog_path: str | Path | list[str | Path],
     logger_name: str = "snakemake_workflow",

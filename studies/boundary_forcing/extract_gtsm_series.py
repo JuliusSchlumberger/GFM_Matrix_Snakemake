@@ -3,7 +3,7 @@
 Monthly files hold all ~43,000 stations in chunks of 8,000-22,000 stations, so a subset needs
 every file read in full; contiguous station runs are read as one hyperslab (as GCFM_UUdev
 workflow/src/gtsm.py). Stations: the GTSM indices in --stations-csv (column gtsm_index); the files
-are read from config storm_tide_product.gtsm_dir.
+are read from the data catalog entry gtsm_era5_surge.
 Series are stored station-major as int16 mm (`load_series`), so one station reads contiguously:
 10,000 stations x 19 y of 10-min tide is ~22 GB, which does not fit in memory as float32.
 
@@ -26,7 +26,7 @@ sys.path.insert(0, str(REPO / "src"))
 from logs import configure_logging  # noqa: E402
 from gtsm_series import FOLDERS, extract_series, station_series  # noqa: E402, F401 (re-exported)
 from gtsm_series import load_series as _load_series  # noqa: E402
-from study_paths import config_input  # noqa: E402
+from study_paths import catalog_path  # noqa: E402
 
 
 def load_series(out: Path, variable: str) -> tuple[pd.DataFrame, pd.DatetimeIndex, np.ndarray]:
@@ -44,7 +44,7 @@ def main() -> None:
     args = parser.parse_args()
     out = Path(args.out_dir)
     stations = pd.read_csv(args.stations_csv)
-    extract_series(config_input("storm_tide_product", "gtsm_dir"), stations.gtsm_index.to_numpy(),
+    extract_series(catalog_path("gtsm_era5_surge"), stations.gtsm_index.to_numpy(),
                    out / f"gtsm_{args.variable}", args.workers, args.variable)
 
 

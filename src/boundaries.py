@@ -16,7 +16,7 @@ from rasterio.windows import Window, from_bounds
 from scipy import ndimage
 from shapely.geometry import box
 
-from config_utils import retry_transient_io
+from config_utils import catalog_source_path, retry_transient_io
 from flood_model import effective_dem, local_msl_grid
 from lake_river_surface import water_surface
 from local_msl import MDT_STATIONS_FILENAME, msl_station_levels
@@ -329,7 +329,7 @@ def storm_tide_hydrograph_path(config: dict) -> Path:
     one RP100 hydrograph per station (`event_volume.load_coast_hg` reads both).
     """
     if storm_tide_source(config) == "coast_rp":
-        return Path(config["boundary_conditions"]["coast_hg_path"])
+        return catalog_source_path(config, "coast_hg")
     return Path(config["boundary_conditions"]["storm_tide_product_dir"]) / PRODUCT_HYDROGRAPHS_FILENAME
 
 

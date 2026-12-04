@@ -44,7 +44,7 @@ gauges whose COAST-RP station has a dominant TC part.
    noise). Gauge RP100 MAE 0.202 m (75 years) against 0.195 m (46 years), TC-dominated 0.364 against
    0.361 m. Early/late RP10 skew-surge ratio median 1.00 (TC part 1.04, no TC part 0.985): no
    pre-1979 storm deficit in ERA5. Production uses 1950-2024 (store, FES basis and IBTrACS mask from
-   1950; IBTrACS is less complete before the satellite era; `storm_tide_product.ibtracs_path` is the
+   1950; IBTrACS is less complete before the satellite era; the data catalog's `ibtracs` is the
    full `ibtracs.ALL.list.v04r01.csv`). The gauge ratios r stay on 1979-2024 (the gauges' GTSM store
    and hourly basis).
 5. Tile interpolation (`tile_interpolation`, `coastline_nodes`): coastline seeds interpolating

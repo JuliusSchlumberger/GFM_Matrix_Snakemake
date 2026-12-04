@@ -1,7 +1,7 @@
 """Step 1: read the GESLA 4.1 records of the paired sites into compact per-site arrays.
 
 Kept: samples from FIRST_YEAR on with the use-in-analysis flag 1 and QC flag 1 (correct) or
-2 (interpolated), from the files in config storm_tide_product.gesla_dir. Times are shifted to UTC
+2 (interpolated), from the files of the data catalog entry gesla. Times are shifted to UTC
 with the header's TIME ZONE HOURS. Levels stay in
 the gauge's own datum (chart datum, national datum, ...); every analysis removes a local MSL.
 
@@ -22,14 +22,14 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from gesla import extract_record  # noqa: E402
-from study_paths import config_input  # noqa: E402
+from study_paths import catalog_path  # noqa: E402
 
 FIRST_YEAR = 1979  # start of the GTSM ERA5 surge series
 
 
 def read_site(args) -> dict:
     file_name, tz_hr, out = args
-    return extract_record(config_input("storm_tide_product", "gesla_dir"), file_name, tz_hr,
+    return extract_record(catalog_path("gesla"), file_name, tz_hr,
                           Path(out) / "gesla" / f"{file_name}.npz")
 
 

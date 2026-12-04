@@ -121,10 +121,9 @@ boundary_conditions:
   #     COAST-RP's TC part; one hydrograph per RP (run_preparation.py storm_tide_product, which
   #     writes storm_tide_product_dir; studies/boundary_forcing/INPUT_ANALYSIS.md §8.4-8.5)
   #   coast_rp: COAST-RP levels (data catalog `coast_rp`) and COAST-HG's RP100 hydrograph for
-  #     every RP (coast_hg_path)
+  #     every RP (data catalog `coast_hg`)
   storm_tide_source: "gfm_product"
   storm_tide_product_dir: "{processed_inputs_dir}/storm_tide_product"
-  coast_hg_path: "{root}/inputs/COAST_HG/COAST-HG_RP100.nc"
 
   # IPCC AR6 regional SLR projection (SSP-RCP code) and confidence level used to
   # build the SLR fingerprints. Not an SLR level: those are waterlevel_names below.
@@ -187,15 +186,11 @@ boundary_conditions:
   # lower-hop neighbours' wet cells in the overlap, once those neighbours have run.
 
 # ── STORM-TIDE PRODUCT (storm_tide_source: gfm_product) ───────────────────────
-# Used by: preparation/prepare_storm_tide_product.py. Raw inputs; COAST-RP and FES2014 come from
-# the data catalog (`coast_rp`, `fes2014_ocean_tide`). Intermediates and the two product files
-# go to boundary_conditions.storm_tide_product_dir. Constants: src/storm_tide_product.py.
+# Used by: preparation/prepare_storm_tide_product.py. The raw inputs come from the data catalog
+# (coast_rp, fes2014_ocean_tide, fes2022_ocean_tide, gesla, gtsm_era5_surge, ibtracs,
+# land_polygons). Intermediates and the two product files go to
+# boundary_conditions.storm_tide_product_dir. Constants: src/storm_tide_product.py.
 storm_tide_product:
-  gesla_dir: "{root}/inputs/GESLA4.1_ALL"           # GESLA-4.1 data files + GESLA4-1_ALL.csv
-  gtsm_dir: "{root}/inputs/GTSM_storm_tide_hourly"  # GTSM-ERA5 storm_surge_residual/*.nc, hourly
-  fes2022_dir: "{root}/inputs/fes2022b/ocean_tide_extrapolated"  # *.nc.xz, decompressed once
-  # NOAA IBTrACS v04r01: cyclone mask of the ETC fit and the cyclone basin of the COAST-RP_TC shift
-  ibtracs_path: "{root}/inputs/IBTrACS/ibtracs.ALL.list.v04r01.csv"
   # ~30 GB derived from the raw inputs: GTSM series regrouped per station (18 GB), FES2022
   # decompressed (5 GB), GESLA records (4 GB), tide bases; shared with the HPC.
   cache_dir: "{processed_inputs_dir}/storm_tide_product/cache"

@@ -274,8 +274,8 @@ in full) and two passes over the stations.
 
 `snakemake_workflow/config/config.yml`:
 - `boundary_conditions.storm_tide_source` (`gfm_product` | `coast_rp`), `storm_tide_product_dir`;
-- `storm_tide_product`: `gesla_dir`, `gtsm_dir`, `fes2022_dir`, `ibtracs_path`, `cache_dir`,
-  `workers`; COAST-RP and FES2014 come from the data catalog (`coast_rp`, `fes2014_ocean_tide`);
+- `storm_tide_product`: `cache_dir`, `workers`; the raw inputs come from the data catalog (`coast_rp`,
+  `fes2014_ocean_tide`, `fes2022_ocean_tide`, `gesla`, `gtsm_era5_surge`, `ibtracs`, `land_polygons`);
 - `simulation.flooding.knn` / `idw_power` (station interpolation) and `simulation.flooding.volume_cap`.
 
 Method constants are module-level in the source, not config, so that the product is defined by

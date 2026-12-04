@@ -99,8 +99,7 @@ def test_sfincs_config_paths_expand_as_src_does(tmp_path: Path) -> None:
            "simulation": {"model_outputs": "{run_root}/model_outputs",
                           "preprocessing_inputs_dir": "{processed_inputs_dir}/tiling/tile_inputs"},
            "boundary_conditions": {"storm_tide_source": "gfm_product",
-                                   "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
-                                   "coast_hg_path": "{root}/inputs/COAST-HG.nc"}}
+                                   "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product"}}
     for preprocessing_inputs_dir in ("{processed_inputs_dir}/tiling/tile_inputs", None):
         cfg["simulation"]["preprocessing_inputs_dir"] = preprocessing_inputs_dir
         path = tmp_path / "config.yml"
@@ -114,10 +113,11 @@ def test_sfincs_config_paths_expand_as_src_does(tmp_path: Path) -> None:
 
 
 def test_sfincs_boundary_inputs_of_the_config_are_src_boundaries(tmp_path: Path) -> None:
-    paths = {"root": "/data", "processed_inputs_dir": "{root}/processed_inputs"}
+    paths = {"root": "/data", "processed_inputs_dir": "{root}/processed_inputs",
+             "hydromt_data_catalog": "snakemake_workflow/config/data_catalog_gfm.yml"}
     for source, convert_mdt, static_level_m in (("gfm_product", True, None), ("coast_rp", False, 0.42)):
         bc = {"storm_tide_source": source, "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
-              "coast_hg_path": "{root}/inputs/COAST-HG.nc", "waterlevel_nc_dir": "{processed_inputs_dir}/levels",
+              "waterlevel_nc_dir": "{processed_inputs_dir}/levels",
               "nc_filename_template": "levels.nc", "nc_variable_template": "level",
               "mdt_correction": {"convert_conventions": convert_mdt}, "static_level_m": static_level_m}
         path = tmp_path / "config.yml"

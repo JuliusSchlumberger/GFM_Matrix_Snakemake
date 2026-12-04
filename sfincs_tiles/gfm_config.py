@@ -99,7 +99,7 @@ def storm_tide_hydrograph_path(config_path: Path) -> Path:
     cfg, subs = _config_and_substitutions(config_path)
     source = cfg["boundary_conditions"]["storm_tide_source"]
     if source == "coast_rp":
-        return Path(expand(cfg["boundary_conditions"]["coast_hg_path"], subs))
+        return resolve_catalog_path(DATA_CATALOG, Path(subs["root"]), "coast_hg")
     if source != "gfm_product":
         raise ValueError(f"boundary_conditions.storm_tide_source must be gfm_product or coast_rp, not {source!r}")
     return Path(expand(cfg["boundary_conditions"]["storm_tide_product_dir"], subs)) / PRODUCT_HYDROGRAPHS_FILENAME

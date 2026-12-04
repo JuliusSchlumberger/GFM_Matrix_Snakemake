@@ -2,8 +2,8 @@
 
 GTSM stations are all ~43,000 output points of the tide files; COAST-RP and COAST-HG each have
 their own station rows (not aligned with each other). Distances are great-circle, in km. Inputs:
-the GTSM tide file under config storm_tide_product.gtsm_dir, data-catalog entry coast_rp and
-config boundary_conditions.coast_hg_path.
+the GTSM tide file under data-catalog entry gtsm_era5_surge, and the entries coast_rp and
+coast_hg.
 
 Writes <out-dir>/pairs.parquet and <out-dir>/gtsm_stations.csv (the GTSM indices to extract).
 
@@ -22,10 +22,10 @@ import pandas as pd
 from sklearn.neighbors import BallTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from study_paths import catalog_path, config_input  # noqa: E402
+from study_paths import catalog_path  # noqa: E402
 from earth import EARTH_RADIUS_KM  # noqa: E402
 
-GTSM_TIDE_FILE = Path("tidal_elevation") / "historical_tide_2000_01_v1.nc"  # in storm_tide_product.gtsm_dir
+GTSM_TIDE_FILE = Path("tidal_elevation") / "historical_tide_2000_01_v1.nc"  # under data catalog gtsm_era5_surge
 
 
 def station_lonlat(path: Path) -> np.ndarray:
@@ -50,8 +50,8 @@ def main() -> None:
     sites = pd.read_parquet(args.gesla_sites).reset_index(drop=True)
     q = sites[["lon", "lat"]].to_numpy(dtype=float)
     pairs = sites[["file_name", "site_name", "country", "lon", "lat", "n_years", "datum_information"]].copy()
-    inputs = (("gtsm", config_input("storm_tide_product", "gtsm_dir") / GTSM_TIDE_FILE),
-              ("coast_rp", catalog_path("coast_rp")), ("coast_hg", config_input("boundary_conditions", "coast_hg_path")))
+    inputs = (("gtsm", catalog_path("gtsm_era5_surge") / GTSM_TIDE_FILE),
+              ("coast_rp", catalog_path("coast_rp")), ("coast_hg", catalog_path("coast_hg")))
     for name, path in inputs:
         ll = station_lonlat(path)
         i, d = nearest(ll, q)

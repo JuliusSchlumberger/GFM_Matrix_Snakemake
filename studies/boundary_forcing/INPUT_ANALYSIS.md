@@ -1421,8 +1421,8 @@ must be filtered regardless.
 ## 10. Reproducing
 
 From the repo root in the `gfm` env: `python studies/boundary_forcing/<script>` (each script's
-docstring has its further arguments). Raw inputs (config `storm_tide_product`,
-`boundary_conditions.coast_hg_path` and the data catalog) are read only; the scripts write under
+docstring has its further arguments). Raw inputs (the data catalog) are read only; the scripts
+write under
 `<study>` and the given `--out-dir`.
 
 0. Inputs in `<study>`: the AR6 reference regions in `inputs/` (`regions.py`) and

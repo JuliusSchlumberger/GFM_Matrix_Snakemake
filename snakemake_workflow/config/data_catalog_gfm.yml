@@ -61,8 +61,7 @@ coast_hg:
       hydrograph_average_tide_signal and hydrograph_spring_tide_signal (same RP100
       surge, two tidal phases); water level in m. The hydrograph shape of every model
       (volume cap, SFINCS forcing) when boundary_conditions.storm_tide_source is coast_rp;
-      the storm-tide product brings its own hydrographs. Read from
-      boundary_conditions.coast_hg_path.
+      the storm-tide product brings its own hydrographs.
     vertical_reference: Local mean sea level (no MDT). Only the shape around the peak
       is used; each hydrograph is shifted to the level it forces (event_volume.load_coast_hg,
       build_coast_forcing.peak_relative_shapes).
@@ -597,3 +596,95 @@ fes2014_ocean_tide:
     paper_ref: Lyard et al. (2021), FES2014 global ocean tide atlas - design and performance,
       Ocean Sci. 17, 615-649.
     paper_doi: 10.5194/os-17-615-2021
+
+fes2022_ocean_tide:
+  data_type: GeoDataset
+  driver: netcdf
+  # Directory: one xz-compressed NetCDF per constituent, decompressed once into the product cache
+  # (tide_prediction.ensure_local_fes) and read with pyTMD.
+  path: inputs/fes2022b/ocean_tide_extrapolated
+  crs: 4326
+  filesystem: local
+  meta:
+    category: ocean
+    description: >
+      FES2022b ocean tide atlas, extrapolated onto the coast, 34 constituents on a 1/30 deg grid.
+      Default astronomical tide of the storm-tide product at its stations, coastline nodes and
+      gauges (docs/storm_tide_hydrographs.md).
+    source_author: F. H. Lyard, L. Carrere, M. Cancet et al. (LEGOS, NOVELTIS, CLS, CNES; AVISO+)
+    source_url: https://www.aviso.altimetry.fr/en/data/products/auxiliary-products/global-tide-fes.html
+    source_access: free registration (AVISO+ account)
+    source_notes: >
+      Download the extrapolated ocean tide of FES2022b (`ocean_tide_extrapolated/*.nc.xz`) into
+      `inputs/fes2022b/ocean_tide_extrapolated/` and keep the files compressed.
+    source_version: FES2022b
+    source_license: AVISO+ licence agreement (free, registration required)
+
+gesla:
+  data_type: DataFrame
+  driver: csv
+  # Directory: one file per gauge record and the metadata table GESLA4-1_ALL.csv (src/gesla.py);
+  # data_type/driver only satisfy the catalog parser.
+  path: inputs/GESLA4.1_ALL
+  meta:
+    category: ocean
+    description: >
+      GESLA-4.1 (Global Extreme Sea Level Analysis): higher-frequency sea-level records of tide
+      gauges worldwide with the metadata table GESLA4-1_ALL.csv. The storm-tide product's gauges:
+      the surge ratio and the amplitude correction of the FES tide (docs/storm_tide_hydrographs.md).
+    source_author: I. D. Haigh et al. (GESLA)
+    source_url: https://doi.org/10.5194/essd-2026-809
+    source_access: "[ASSERTED] free download from the GESLA website after accepting its conditions of
+      use - NEEDS VERIFICATION"
+    source_notes: >
+      Download the full set ("ALL") of GESLA-4.1 and unpack the record files and GESLA4-1_ALL.csv into
+      `inputs/GESLA4.1_ALL/`.
+    source_version: "4.1"
+    source_license: "[ASSERTED] GESLA conditions of use; the contributing agencies' own terms apply
+      - NEEDS VERIFICATION"
+
+gtsm_era5_surge:
+  data_type: GeoDataset
+  driver: netcdf
+  # Directory: storm_surge_residual/*.nc (hourly) and tidal_elevation/ (10 min), unpacked by
+  # preparation/sync_gtsm_water_levels.py; data_type/driver only satisfy the catalog parser.
+  path: inputs/GTSM_storm_tide_hourly
+  crs: 4326
+  filesystem: local
+  meta:
+    category: ocean
+    description: >
+      GTSM-ERA5 storm-surge residual, hourly 1950-2024 at the ~43,000 GTSM output points: the
+      storm-tide product's surge series. tidal_elevation, GTSM's tide-only run, is read by the
+      boundary-forcing study only.
+    source_author: S. Muis et al. (Deltares, VU Amsterdam; Copernicus Climate Change Service)
+    source_url: https://cds.climate.copernicus.eu/datasets/sis-water-level-change-timeseries-cmip6
+    source_access: free registration (Copernicus CDS account and API key)
+    source_notes: >
+      `python preparation/sync_gtsm_water_levels.py` downloads and unpacks the years into
+      `inputs/GTSM_storm_tide_hourly/` (resumable; needs a ~/.cdsapirc).
+    source_version: reanalysis v3, 1950-2024
+    source_license: "[ASSERTED] Licence to use Copernicus products - NEEDS VERIFICATION"
+    paper_ref: Muis et al. (2020), A high-resolution global dataset of extreme sea levels, tides,
+      and storm surges, including future projections, Front. Mar. Sci. 7, 263.
+    paper_doi: 10.3389/fmars.2020.00263
+
+ibtracs:
+  data_type: DataFrame
+  driver: csv
+  path: inputs/IBTrACS/ibtracs.ALL.list.v04r01.csv
+  meta:
+    category: ocean
+    description: >
+      IBTrACS v04r01, the best tracks of every basin (CSV). The storm-tide product's cyclone mask on
+      the extratropical fit and the cyclone basin of each tropical-cyclone station.
+    source_author: K. R. Knapp et al. (NOAA NCEI)
+    source_url: https://www.ncei.noaa.gov/products/international-best-track-archive
+    source_access: open download
+    source_notes: >
+      Download `ibtracs.ALL.list.v04r01.csv` (all storms, CSV) into `inputs/IBTrACS/`.
+    source_version: v04r01
+    source_license: "[ASSERTED] NOAA NCEI, free and unrestricted - NEEDS VERIFICATION"
+    paper_ref: Knapp et al. (2010), The International Best Track Archive for Climate Stewardship
+      (IBTrACS), Bull. Amer. Meteor. Soc. 91, 363-376.
+    paper_doi: 10.1175/2009BAMS2755.1

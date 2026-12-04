@@ -3,7 +3,7 @@
 Production with COAST-HG uses its RP100 average-tide hydrograph for every RP; the level product
 has one hydrograph per RP. Both are measured as in `generator_validation.profile_measures`
 (hourly +-72 h profile around the maximum, normalised by it; T(f) = hours within f x peak of the
-peak). COAST-HG: config boundary_conditions.coast_hg_path. Writes <out-dir>/durations.parquet (one
+peak). COAST-HG: data catalog coast_hg. Writes <out-dir>/durations.parquet (one
 row per station: COAST-HG average and spring, and the product at each RP).
 
 Usage:
@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from logs import configure_logging  # noqa: E402
 from storm_tide_product import RPS  # noqa: E402
 from generator_validation import hourly_profile, profile_measures  # noqa: E402
-from study_paths import config_input, study_dir  # noqa: E402
+from study_paths import catalog_path, study_dir  # noqa: E402
 
 MEASURES = ("t025_hr", "t05_hr")
 CHUNK = 2000
@@ -48,7 +48,7 @@ def main() -> None:
     lev = pd.read_parquet(out / "levels.parquet", columns=["station_id", "lon", "lat", "mhws_m"])
     hyd = np.load(out / "hydrographs.npy", mmap_mode="r")
     rows = [dict() for _ in range(len(lev))]
-    with xr.open_dataset(config_input("boundary_conditions", "coast_hg_path")) as hg:
+    with xr.open_dataset(catalog_path("coast_hg")) as hg:
         assert (hg.station_id.values.astype(str) == lev.station_id.to_numpy().astype(str)).all()
         for start in range(0, len(lev), CHUNK):
             sl = slice(start, start + CHUNK)

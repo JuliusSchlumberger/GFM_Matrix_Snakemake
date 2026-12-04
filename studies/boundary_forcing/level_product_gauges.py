@@ -29,7 +29,7 @@ from sklearn.neighbors import BallTree
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import catalog_source_path, get_data_catalog, load_config  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
 from logs import configure_logging  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
@@ -121,7 +121,7 @@ class GaugeCheck:
     def tc_hours(self, record: str = PRODUCTION_RECORD, **mask) -> dict:
         with_tc = self.picked[self.picked.station_id.isin(self.tc_levels.index)]
         _, _, start, n_hours = self.records[record]
-        return stp.tc_hours(with_tc, n_hours, Path(self.cfg["storm_tide_product"]["ibtracs_path"]), start, **mask)
+        return stp.tc_hours(with_tc, n_hours, catalog_source_path(self.cfg, "ibtracs"), start, **mask)
 
     def inputs(self, tide_corrected: bool = True, **station_keys) -> list[dict]:
         """Station inputs with the gauge-left-out tide factor (or none) and `station_keys` applied."""
@@ -140,7 +140,7 @@ class GaugeCheck:
         _, _, start, n_hours = self.records[record]
         with_tc = self.stations.loc[stations]
         with_tc = with_tc[with_tc.station_id.isin(self.tc_levels.index)]
-        ibtracs = Path(self.cfg["storm_tide_product"]["ibtracs_path"])
+        ibtracs = catalog_source_path(self.cfg, "ibtracs")
         hours = stp.tc_hours(with_tc, n_hours, ibtracs, start) if len(with_tc) else {}
         shape = self.lev.gpd_shape if pooled_shape is None else pooled_shape
         out = []
@@ -242,7 +242,7 @@ def main() -> None:
     parser.add_argument("--out-dir", default=None, help="output directory (default: <study>/product_checks)")
     parser.add_argument("--sources-dir", default=None, help="default: <study>/level_sources")
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--override", default=None, help="YAML merged over the config (e.g. a local ibtracs_path)")
+    parser.add_argument("--override", default=None, help="YAML merged over the config (e.g. another paths.root)")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     out = Path(args.product_dir)
