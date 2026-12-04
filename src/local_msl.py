@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import xarray as xr
 
-# Written by preparation/prepare_boundary_conditions.py into paths.processed_inputs_dir.
+# Written by preparation/prepare_boundary_conditions.py into boundary_conditions.station_inputs_dir.
 MDT_STATIONS_FILENAME = "MDT_mapped_on_coastal_points.nc"
 MDT_SHIFT_VARIABLE = "MDT_convention_shift"
 BASELINE_OFFSET_VARIABLE = "SLR_baseline_offset"

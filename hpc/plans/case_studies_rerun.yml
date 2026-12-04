@@ -4,7 +4,7 @@
 # current tiling/tile_grid.gpkg, written over the one its config reads -> preprocess, simulate and
 # postprocess (one gfm_hpc chain) -> check-run -> its analysis scripts. The runs write into their
 # own run roots (paths.run_root); deltas_boundary_conditions, the one destructive step, deletes and
-# rebuilds water-level files, some shared with production (see there).
+# rebuilds each SSP's water-level and station files under its run root.
 #   python hpc/harness.py run --plan hpc/plans/case_studies_rerun.yml --allow-destructive
 #   python hpc/harness.py mark-done --plan hpc/plans/case_studies_rerun.yml deltas   # start a case study
 name: case_studies_rerun
@@ -40,10 +40,8 @@ steps:
       SUBSET=$(key deltas_ssp126 tile_grid.path)
       "$PY" preparation/build_delta_tile_subset.py --config "$PRODUCTION" --out "$SUBSET"
 
-  # Each SSP's own water levels (boundary_conditions.waterlevel_nc_dir), deleted and rebuilt. The
-  # step also deletes and rebuilds the SSP's intermediates in the shared <processed_inputs_dir>:
-  # the preprocessed storm-tide levels, MDT_mapped_on_coastal_points.nc and the SLR_base and
-  # SLR_fingerprints files, ssp245's under production's names.
+  # Each SSP's own water levels and station files (boundary_conditions.waterlevel_nc_dir and
+  # station_inputs_dir, under its run root), deleted and rebuilt.
   - id: deltas_boundary_conditions
     after: [deltas_materialize]
     destructive: true

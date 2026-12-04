@@ -5,7 +5,7 @@ analysis/ folder (default <study>/level_sources). fig12-fig31: the level product
 boundary_conditions.storm_tide_product_dir) and the study's checks of it in --check-dir (default
 <study>/product_checks); fig24 instead reads the boundary_conditions files of both
 storm_tide_source runs (COAST-RP_preprocessed.nc, GFM_storm_tide_levels_preprocessed.nc,
-MDT_mapped_on_coastal_points.nc) in --processed-dir (default paths.processed_inputs_dir).
+MDT_mapped_on_coastal_points.nc) in --processed-dir (default boundary_conditions.station_inputs_dir).
 Writes figNN_*.png + figNN_*.txt: the methods-text figures, named by its numbering (figS2_...),
 into --out-dir (default {paths.figures_root}/input_forcing_qa), all others into --study-figures-dir
 (default <study>/figures). Figures carry no titles; everything a reader needs to decode them is in
@@ -2283,7 +2283,7 @@ def main() -> None:
     parser.add_argument("--check-dir", default=None,
                         help="checks of the level product (fig12-fig31); default: <study>/product_checks")
     parser.add_argument("--processed-dir", default=None,
-                        help="processed_inputs with the boundary_conditions files (fig24); default: paths.processed_inputs_dir")
+                        help="the boundary_conditions station files (fig24); default: boundary_conditions.station_inputs_dir")
     parser.add_argument("--only", nargs="*", choices=sorted({**FIGURES, **PRODUCT_FIGURES, **PROCESSED_FIGURES}),
                         default=None)
     args = parser.parse_args()
@@ -2293,7 +2293,7 @@ def main() -> None:
     study_figures = Path(args.study_figures_dir) if args.study_figures_dir else study / "figures"
     product = ProductDirs(Path(cfg["boundary_conditions"]["storm_tide_product_dir"]),
                           Path(args.check_dir) if args.check_dir else study / "product_checks")
-    processed = Path(args.processed_dir) if args.processed_dir else Path(cfg["paths"]["processed_inputs_dir"])
+    processed = Path(args.processed_dir) if args.processed_dir else Path(cfg["boundary_conditions"]["station_inputs_dir"])
     dest.mkdir(parents=True, exist_ok=True)
     study_figures.mkdir(parents=True, exist_ok=True)
     apply_style()

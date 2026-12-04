@@ -106,6 +106,10 @@ tile_grid:
 # Used by: prepare_boundary_conditions.py (scenario files), extract_boundaries.py (per-tile stations).
 boundary_conditions:
   waterlevel_nc_dir: "{processed_inputs_dir}/WL_scenarios"
+  # Per-station files the scenario files are built from (preprocessed storm-tide levels, MDT,
+  # SLR fingerprints); the static level reads the MDT file. SSP-dependent: a scenario with its
+  # own slr_projection sets its own directory.
+  station_inputs_dir: "{processed_inputs_dir}"
   # true: the scenario's stations_{RP}_{SLR}.gpkg caches are written outside the workflow
   # (local design levels, preparation/cache_local_waterlevel_stations.py) and are never rebuilt
   # from waterlevel_nc_dir; set together with stations_cache_dir.

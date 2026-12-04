@@ -130,8 +130,9 @@ def msl_inputs(config_path: Path) -> tuple[Path, bool, float | None]:
     from local_msl import MDT_STATIONS_FILENAME
 
     cfg, subs = _config_and_substitutions(config_path)
-    static_level_m = cfg["boundary_conditions"]["static_level_m"]
-    return (Path(subs["processed_inputs_dir"]) / MDT_STATIONS_FILENAME, mdt_converted(config_path),
+    bc = cfg["boundary_conditions"]
+    static_level_m = bc["static_level_m"]
+    return (Path(expand(bc["station_inputs_dir"], subs)) / MDT_STATIONS_FILENAME, mdt_converted(config_path),
             None if static_level_m is None else float(static_level_m))
 
 

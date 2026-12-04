@@ -63,3 +63,28 @@ def test_river_depth_is_counted_from_local_msl() -> None:
     np.testing.assert_allclose(at_msl[river], 0.6, atol=1e-6)
     land = mask == 0
     np.testing.assert_allclose(at_msl[land], at_zero[land])  # land depth does not depend on it
+
+
+def test_each_slr_projection_reads_its_own_mdt_file() -> None:
+    # The MDT file carries the SLR offset of one slr_projection; production's is shared by its
+    # twins, every other projection builds and reads its own.
+    from boundaries import static_level_inputs
+    from config_utils import _expand_paths, materialize_config, path_substitutions
+
+    config_dir = Path(__file__).resolve().parents[2] / "snakemake_workflow" / "config"
+
+    def scenario(layers: list) -> dict:
+        config = materialize_config(config_dir / "config.yml", layers)
+        config["paths"]["root"] = "/r"
+        return _expand_paths(config, path_substitutions(config["paths"]))
+
+    production = scenario([])
+    assert production["boundary_conditions"]["station_inputs_dir"] == production["paths"]["processed_inputs_dir"]
+    mdt_files = {static_level_inputs(production)["mdt_path"]}
+    for name in ("deltas_ssp126", "deltas_ssp245"):
+        config = scenario([config_dir / f"{name}.yml"])
+        bc, run_root = config["boundary_conditions"], config["paths"]["run_root"]
+        for key in ("station_inputs_dir", "waterlevel_nc_dir", "stations_cache_dir"):
+            assert bc[key].startswith(run_root + "/"), (name, key)
+        mdt_files.add(static_level_inputs(config)["mdt_path"])
+    assert len(mdt_files) == 3

@@ -346,7 +346,7 @@ def static_level_inputs(config: dict) -> dict:
         "waterlevel_nc_dir": bc["waterlevel_nc_dir"],
         "nc_filename_template": bc["nc_filename_template"],
         "nc_variable_template": bc["nc_variable_template"],
-        "mdt_path": str(Path(config["paths"]["processed_inputs_dir"]) / MDT_STATIONS_FILENAME),
+        "mdt_path": str(Path(bc["station_inputs_dir"]) / MDT_STATIONS_FILENAME),
         "convert_mdt": mdt_converted(config),
     }
 

@@ -398,7 +398,7 @@ def run(config: dict, force: bool = True) -> None:
     # Catalog path is the confidence_output_files root.
     slr_dir      = Path(catalog.get_source("ipcc_ar6_slr_projections").path) / f"{confidence}_confidence"
 
-    proc_dir     = Path(config["paths"]["processed_inputs_dir"])
+    proc_dir     = Path(wl_cfg["station_inputs_dir"])
     out_dir      = Path(wl_cfg["waterlevel_nc_dir"])
 
     retry_transient_io(proc_dir.mkdir, parents=True, exist_ok=True)

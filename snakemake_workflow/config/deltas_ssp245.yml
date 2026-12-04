@@ -17,8 +17,9 @@ visualization:
 boundary_conditions:
   slr_projection: "ssp245"
   waterlevel_nc_dir: "{run_root}/processed_inputs/WL_scenarios"
-  # Own station caches: the shared {processed_inputs_dir}/WL_scenarios_cache holds production's
-  # levels under the same file names.
+  # Own MDT and SLR station files (their SLR offset follows slr_projection) and station caches:
+  # the shared ones hold production's under the same file names.
+  station_inputs_dir: "{run_root}/processed_inputs"
   stations_cache_dir: "{run_root}/processed_inputs/WL_scenarios_cache"
   return_periods: [100]
   waterlevel_names: ["SLR_0", "SLR_500", "SLR_1000", "SLR_1500", "SLR_2000"]
