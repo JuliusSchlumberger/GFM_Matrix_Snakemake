@@ -370,3 +370,10 @@ def test_a_failed_step_removed_from_the_plan_neither_stops_the_run_nor_is_retrie
     assert harness.load_step_states(plan)["gone"] == {"status": "failed"}
     with pytest.raises(SystemExit, match="no failed"):
         harness.retry(plan, None)
+
+
+def test_check_proj_accepts_a_proj_that_reads_its_database(capsys) -> None:
+    import check_proj
+
+    check_proj.main()
+    assert capsys.readouterr().out.startswith("PROJ ok")

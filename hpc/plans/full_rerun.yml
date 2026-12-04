@@ -23,9 +23,16 @@ preamble: |
   SFINCS_POST="--profile-set sfincs_post.time=1-00:00:00"
 
 steps:
+  # A job's environment reads the PROJ database: GDAL and pyproj apply the OSGB36 datum shift.
+  - id: check_proj
+    job: {profile: default, time: "0-00:10:00"}
+    run: |
+      "$PY" hpc/check_proj.py
+
   # ── storm-tide product (2026-11-08 decisions, basin shifts fitted in the build) ──
   # Rebuilds the storm-tide product and production's WL_scenarios in place of the current ones.
   - id: product
+    after: [check_proj]
     destructive: true
     run: gfm_hpc product --submit
 
