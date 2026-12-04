@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from logs import configure_logging  # noqa: E402
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from flood_model import local_msl_grid  # noqa: E402
+from rasters import grid_spacing_m  # noqa: E402
 from lake_river_surface import (  # noqa: E402
     LAND_CODE, OCEAN_CODE, lake_river_cells,
 )
@@ -42,12 +43,8 @@ GEBCO_COAST_CLIP_M = 200.0  # GEBCO discarded and interpolated within this of la
 GEBCO_COAST_CLIP_MAX_SEARCH_DISTANCE_PX = 50  # margin over the ~7 px (200 m / ~30 m) gap
 
 
-def _cell_size_m(transform, lat_deg: float) -> tuple[float, float]:
-    return abs(transform.a) * 111320.0 * np.cos(np.radians(lat_deg)), abs(transform.e) * 110540.0
-
-
 def _fill_coastal_transition_elevation(
-    gebco_corrected: np.ndarray, land_lake_river: np.ndarray, ocean: np.ndarray, transform, lat_deg: float,
+    gebco_corrected: np.ndarray, land_lake_river: np.ndarray, ocean: np.ndarray, cell_size_m: tuple[float, float],
     clip_m: float = GEBCO_COAST_CLIP_M,
     interp_max_search_distance_px: float = GEBCO_COAST_CLIP_MAX_SEARCH_DISTANCE_PX,
 ) -> tuple[np.ndarray, dict]:
@@ -57,7 +54,7 @@ def _fill_coastal_transition_elevation(
         return gebco_corrected, {"n_coastal_transition_cells": 0}
 
     land = ~ocean & ~np.isnan(land_lake_river)  # land_lake_river is finite everywhere land/lake/river
-    px_w_m, px_h_m = _cell_size_m(transform, lat_deg)
+    px_w_m, px_h_m = cell_size_m
     dist_to_land_m = distance_transform_edt(~land, sampling=(px_h_m, px_w_m))
 
     near_coast_ocean = ocean & (dist_to_land_m <= clip_m)
@@ -103,7 +100,6 @@ def build_combined_elevation(
         transform = src.transform
         crs = src.crs
         shape = src.shape
-        bounds = src.bounds
     dem_m = np.where(dem_cm == dem_nodata, np.nan, dem_cm.astype(np.float64) / 100.0)
 
     with retry_transient_io(rasterio.open, mask_path) as src:
@@ -131,7 +127,6 @@ def build_combined_elevation(
     msl_m = local_msl_grid(shape, transform, *msl_stations, k=knn, idw_power=idw_power, crs=crs).astype(np.float64)
     gebco_corrected = np.clip(gebco_arr, min_bathymetry_m, max_ocean_elevation_m) + msl_m
 
-    cy = (bounds.bottom + bounds.top) / 2.0
     lake_river_elevation, _, surface_info = compute_tile_lake_river_surface(
         dem_path, mask_path, msl_stations, k=knn, idw_power=idw_power, settings=surface_settings)
 
@@ -140,7 +135,7 @@ def build_combined_elevation(
     land_lake_river = np.where(lake_river, lake_river_elevation, land_floored)
 
     gebco_corrected, coastal_transition_info = _fill_coastal_transition_elevation(
-        gebco_corrected, land_lake_river, ocean, transform, lat_deg=cy,
+        gebco_corrected, land_lake_river, ocean, grid_spacing_m(transform, crs, shape[0]),
     )
     combined = np.where(ocean, gebco_corrected, land_lake_river)
 
