@@ -246,8 +246,8 @@ def main() -> None:
     fig, axes = plt.subplots(1, 2, figsize=(plots_cfg["figsize"][0] * 2, plots_cfg["figsize"][1]), sharey=True)
 
     for ax, cat, transform, catalog, title, metrics in [
-        (axes[0], local_cat_4326, local_t_4326, local_gfm_catalog, "Local input (EA LIDAR + EA boundary)", local_metrics),
-        (axes[1], global_cat, global_t, global_gfm_catalog, "Global input (DeltaDTM + COAST-RP)", global_metrics),
+        (axes[0], local_cat_4326, local_t_4326, local_gfm_catalog, "Local input", local_metrics),
+        (axes[1], global_cat, global_t, global_gfm_catalog, "Global input", global_metrics),
     ]:
         tmp_path = Path(tempfile.gettempdir()) / f"plot_local_vs_global_agreement_{abs(hash(title))}.tif"
         profile = {
