@@ -177,34 +177,47 @@ def seed_level_idw(
 
 
 def straight_line_level(
-    shape: tuple[int, int],
     rows: np.ndarray,
     cols: np.ndarray,
     values: np.ndarray,
     attenuation_m_per_m: float,
     cell_dx_m: float,
     cell_dy_m: float,
+    at_rows: np.ndarray,
+    at_cols: np.ndarray,
     bin_m: float = WATERLEVEL_EPSILON_M,
 ) -> np.ndarray:
-    """Return max over seeds of (seed level - attenuation x straight-line distance), m.
+    """Return max over seeds of (seed level - attenuation x straight-line distance) at the cells, m.
 
-    Seeds are binned by level, and each bin's Euclidean distance transform (cells of cell_dx_m by
-    cell_dy_m) gives its nearest seed, at that seed's exact level: a cell comes out at most `bin_m`
-    low, where a farther seed of the same bin is higher.
+    Seeds are binned by level, and each bin's nearest seed to a cell (cells of cell_dx_m by
+    cell_dy_m) counts at that seed's exact level: a cell comes out at most `bin_m` low, where a
+    farther seed of the same bin is higher.
     """
     values = np.asarray(values, dtype=np.float64)
+    points = np.column_stack([at_rows * cell_dy_m, at_cols * cell_dx_m])
+    level = np.full(len(points), -np.inf)
     bins = np.floor((values - values.min()) / bin_m).astype(np.int64)
-    level = np.full(shape, -np.inf)
     for b in np.unique(bins):
         sel = bins == b
-        free = np.ones(shape, dtype=bool)
-        free[rows[sel], cols[sel]] = False
-        dist, (near_r, near_c) = ndimage.distance_transform_edt(free, sampling=(cell_dy_m, cell_dx_m),
-                                                             return_indices=True)
-        seed_value = np.full(shape, np.nan)
-        seed_value[rows[sel], cols[sel]] = values[sel]
-        np.maximum(level, seed_value[near_r, near_c] - attenuation_m_per_m * dist, out=level)
+        dist, nearest = cKDTree(np.column_stack([rows[sel] * cell_dy_m, cols[sel] * cell_dx_m])).query(points)
+        np.maximum(level, values[sel][nearest] - attenuation_m_per_m * dist, out=level)
     return level
+
+
+def straight_line_reach(
+    dem: np.ndarray, mask: np.ndarray, coastline: np.ndarray, rows: np.ndarray, cols: np.ndarray, top_m: float,
+    attenuation_m_per_m: float, cell_dx_m: float, cell_dy_m: float, ocean_code: int,
+) -> np.ndarray:
+    """Mark the cells a straight-line level from these seeds (highest `top_m`) can flood.
+
+    No seed reaches a cell higher than `top_m` less the attenuation over the distance to its nearest
+    seed, and a flooded cell must connect to the coast through flooded cells: cells outside stay dry.
+    """
+    free = np.ones(dem.shape, dtype=bool)
+    free[rows, cols] = False
+    nearest_m = ndimage.distance_transform_edt(free, sampling=(cell_dy_m, cell_dx_m))
+    return prune_to_coast_connected((top_m - attenuation_m_per_m * nearest_m > dem) & (mask != ocean_code),
+                                    coastline)
 
 
 def static_inundation(
@@ -452,8 +465,8 @@ def flood_depth_dense(
     `model` (FLOOD_MODELS) other than "eikonal" replaces the solve by a level field from the same
     seeds (static seeds included): "bathtub" and "bathtub_connected" take `seed_level_idw`
     (k, idw_power), the latter kept where connected to the coastline; "straight_line" takes
-    `straight_line_level` at `attenuation_m_per_m` (seed levels binned to `waterlevel_epsilon_m`),
-    connected. `friction` is unused there; the volume cap is refused for the unconnected "bathtub".
+    `straight_line_level` at `attenuation_m_per_m` (seed levels binned to `waterlevel_epsilon_m`) on
+    the cells of `straight_line_reach`, connected. `friction` is unused there; the volume cap is refused for the unconnected "bathtub".
     """
     if model not in FLOOD_MODELS:
         raise ValueError(f"flood_depth_dense: model {model!r} not in {FLOOD_MODELS}")
@@ -515,8 +528,13 @@ def flood_depth_dense(
     if model != "eikonal":
         rows, cols = np.asarray(coastline_rows), np.asarray(coastline_cols)
         if model == "straight_line":
-            level = straight_line_level(dem.shape, rows, cols, initial, attenuation_m_per_m, cell_dx_m, cell_dy_m,
-                                        waterlevel_epsilon_m)
+            # Only the cells it can flood; the rest stay below their ground (-inf).
+            reach_r, reach_c = np.nonzero(straight_line_reach(
+                dem, mask, coastline, rows, cols, float(np.max(initial)), attenuation_m_per_m, cell_dx_m, cell_dy_m,
+                ocean_code))
+            level = np.full(dem.shape, -np.inf)
+            level[reach_r, reach_c] = straight_line_level(rows, cols, initial, attenuation_m_per_m, cell_dx_m,
+                                                          cell_dy_m, reach_r, reach_c, waterlevel_epsilon_m)
         else:
             level = seed_level_idw(dem.shape, rows, cols, initial, k, idw_power, cell_dx_m, cell_dy_m)
         wet = (level > dem) & (mask != ocean_code)

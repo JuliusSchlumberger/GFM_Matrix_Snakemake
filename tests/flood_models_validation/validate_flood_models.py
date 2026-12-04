@@ -32,8 +32,8 @@ def test_straight_line_level_matches_brute_force_within_a_bin() -> None:
     shape = (25, 35)
     rows, cols = rng.integers(0, shape[0], 12), rng.integers(0, shape[1], 12)
     values = rng.uniform(1.0, 2.0, 12)
-    level = straight_line_level(shape, rows, cols, values, 2e-3, 30.0, 30.0, bin_m=0.01)
     rr, cc = np.indices(shape)
+    level = straight_line_level(rows, cols, values, 2e-3, 30.0, 30.0, rr.ravel(), cc.ravel(), bin_m=0.01).reshape(shape)
     d = np.hypot(rr[..., None] - rows, cc[..., None] - cols) * 30.0
     exact = (values - 2e-3 * d).max(axis=-1)
     assert np.all(level <= exact + 1e-9)
@@ -41,10 +41,10 @@ def test_straight_line_level_matches_brute_force_within_a_bin() -> None:
 
 
 def test_straight_line_distance_uses_the_cell_width_and_height() -> None:
-    level = straight_line_level((21, 21), np.array([10]), np.array([10]), np.array([1.0]), 1e-3, 15.0, 30.0,
-                                bin_m=0.01)
-    assert level[10, 20] == pytest.approx(1.0 - 1e-3 * 10 * 15.0)
-    assert level[20, 10] == pytest.approx(1.0 - 1e-3 * 10 * 30.0)
+    east, south = straight_line_level(np.array([10]), np.array([10]), np.array([1.0]), 1e-3, 15.0, 30.0,
+                                      np.array([10, 20]), np.array([20, 10]), bin_m=0.01)
+    assert east == pytest.approx(1.0 - 1e-3 * 10 * 15.0)
+    assert south == pytest.approx(1.0 - 1e-3 * 10 * 30.0)
 
 
 def test_seed_level_idw_is_the_seed_value_on_a_flat_coast() -> None:
