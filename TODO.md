@@ -53,6 +53,7 @@ Not yet checked systematically; report first, fix on approval.
 
 ## Before and around the HPC rerun
 
+- [ ] Storm-tide product build: station failures now stop a stage unless they are ValueError, IndexError, ArithmeticError or a SciPy fit error (`_STATION_ERRORS`, src/storm_tide_product.py:~108); a KeyError or a corrupt record .npz stops the ~6 h build. Untried on a full build: watch `full_rerun.yml`'s `product` step.
 - [ ] `case_studies_rerun.yml` `deltas_boundary_conditions`: the deltas configs keep production's `paths.processed_inputs_dir`, so its forced `boundary_conditions` rewrites production's `GFM_storm_tide_levels_preprocessed.nc`, `MDT_mapped_on_coastal_points.nc` (its `SLR_baseline_offset` scaled per SSP, ssp245's last) and `SLR_*_<ssp>_*` (prepare_boundary_conditions.py:401-468). Check whether tile preprocessing reads the shared MDT file (deltas_ssp126 would get ssp245's offset); give the deltas their own processed-inputs folder; never run it during production preprocessing.
 - [ ] choose_parameters (`hpc/plans/full_rerun.yml:71`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
 - [ ] Local validation variants (`hpc/plans/local_validation.yml:26,42`): materialize with `--selection <variant_selection.json>` (`materialize_configs.py:50`) so each variant runs at its own calibrated parameter, not config.yml's.
@@ -139,6 +140,7 @@ Not yet checked systematically; report first, fix on approval.
 
 ## Exposure and adaptation
 
+- [ ] Still silent on missing inputs: `analysis/plot_world_map.py:~93-95` skips a missing `EAI_<ssp>_<year>` column with a message; the SSP overlays of the burning-ember `top_countries` and `per_scenario` figures are left out when their inputs are missing.
 - [ ] `protection.default_rp: 5` (config.yml:383) for geogunits without FLOPROS values vs the RP2 minimum: keep 5?
 - [ ] The flood-fraction rule never exposes saturated cells: where the design event floods the whole cell (ff = 1), no larger event or SLR exceeds it, so the cell stays protected (Bangkok: 33 % of the population in the design floodplain); the water-level rule has no such flaw.
 - [ ] The water-level rule with a binary breach is harsh under SLR: the median RP100 standard fails every year by ~0.25 m SLR (RP1000 by ~0.4 m) and the defence then counts as fully breached (Bangkok: protecting at the +1 m design equals no adaptation from +1.5 m); add freeboard or an overtopping volume before adopting it.
