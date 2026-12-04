@@ -36,7 +36,7 @@ PRODUCT, COAST_RP = "new, r left out", "COAST-RP"
 LETTER_PT = 9
 # tide factor through water / within 25 km: classes symmetric in log, round ratios
 FACTOR_BREAKS = (0.67, 0.8, 0.9, 0.95, 1.05, 1.1, 1.25, 1.5)
-TIDE_RULES = {"25 km (production)": "within 25 km", "along water (GEBCO)": "through GEBCO water",
+TIDE_RULES = {"within 25 km": "within 25 km", "along water (GEBCO)": "through GEBCO water",
               "along water (OSM)": "through OSM water", "FES amplitude within x1.2": "similar FES amplitude"}
 TIDE_GROUPS = (("TC group", "all", "all gauges"), ("region", "N.W.North-America (NWN)", "N.W. North America"),
                ("region", "W.North-America (WNA)", "W. North America"),
@@ -214,10 +214,11 @@ def tide_neighbours(tables: Path, out_dir: Path) -> None:
     fs.panel_letters(ax_map, "a", fontsize=LETTER_PT)
     ax_lev, ax_amp = fig.add_subplot(grid[1, 0]), fig.add_subplot(grid[1, 1])
     y = np.arange(len(TIDE_GROUPS))
+    mae = {}
     for k, (rule, name) in enumerate(TIDE_RULES.items()):
         color, marker = fs.TIDE_NEIGHBOUR_STYLES[name]
-        vals = [levels[(levels.split == s) & (levels.gauges == g) & (levels.rp == 100) & (levels.level == rule)]
-                .mae.iloc[0] for s, g, _ in TIDE_GROUPS]
+        vals = mae[rule] = [levels[(levels.split == s) & (levels.gauges == g) & (levels.rp == 100)
+                                   & (levels.level == rule)].mae.iloc[0] for s, g, _ in TIDE_GROUPS]
         ax_lev.scatter(vals, y + (k - 1.5) * 0.14, color=color, marker=marker, s=14, zorder=3, label=name)
         a = amp[(amp.tide == rule)].set_index("gauges").mae_rel
         ax_amp.scatter(100 * a[["all", "gauge amplitude > 2 m"]], [0 + (k - 1.5) * 0.14, 1 + (k - 1.5) * 0.14],
@@ -239,9 +240,11 @@ def tide_neighbours(tables: Path, out_dir: Path) -> None:
     path = out_dir / "gauge_validation_tide_neighbours.png"
     fs.save_figure(fig, path)
     plt.close(fig)
+    worse_mm = 1000 * max(o - w for o, w in zip(mae["along water (OSM)"], mae["within 25 km"]))
     _caption(path, [
         "Correcting the FES tide only with tide gauges reached through water (production) improves the fjord coasts",
-        "and makes no region worse; through GEBCO water the gain comes with failures where its cells close inlets.",
+        ("and makes no region worse" if worse_mm <= 0 else f"and makes no region more than {worse_mm:.0f} mm worse")
+        + "; through GEBCO water the gain comes with failures where its cells close inlets.",
         "(a) Ratio of each product station's tide factor with gauges reached through water outside the OSM land",
         f"polygons (production) to the factor with all gauges within 25 km; the {int(changed.sum())} of {len(st)}",
         "stations where it changes, larger changes drawn on top (blue: lowered, orange: raised); Equal Earth",

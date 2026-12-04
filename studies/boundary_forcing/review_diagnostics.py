@@ -442,7 +442,7 @@ def _neighbour_factors(points: np.ndarray, fes_amp_points: np.ndarray, g_lonlat:
         keep = ~np.isin(i, exclude[j]) & np.isfinite(log_ratio[i])
         i = i[keep]
         similar = np.abs(np.log(g_fes_amp[i] / fes_amp_points[j]))
-        rules = {"25 km (production)": np.ones(len(i), bool)}
+        rules = {"within 25 km": np.ones(len(i), bool)}
         for name, water_window in waters.items():
             rules[f"along water ({name})"] = np.isfinite(_along_km(water_window, points[j], g_lonlat[i],
                                                                    tdc.CORRECTION_KM))
@@ -525,7 +525,7 @@ def tide_neighbours(check: GaugeCheck, dest: Path, workers: int) -> None:
     st_factors.index = check.meta.file_name.to_numpy()
     st_factors.to_parquet(root / "station_factors.parquet")
     table, cols = None, {}
-    level_rules = ["25 km (production)", "along water (GEBCO)", "along water (OSM)",
+    level_rules = ["within 25 km", "along water (GEBCO)", "along water (OSM)",
                    f"FES amplitude within x{TIDE_SIMILAR_RULE:g}"]
     for n, name in enumerate(level_rules):
         sub = copy.copy(check)

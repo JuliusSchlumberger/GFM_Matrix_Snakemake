@@ -70,11 +70,12 @@ def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product-dir", type=Path, required=True)
-    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, default=None, help="default: <study>/product_checks")
     parser.add_argument("--sources-dir", type=Path, default=None, help="default: <study>/level_sources")
     parser.add_argument("--tag", default="_1950", help="generator_validation.py run that holds the gauge events")
     args = parser.parse_args()
     args.sources_dir = args.sources_dir or study_dir() / "level_sources"
+    args.out_dir = args.out_dir or study_dir() / "product_checks"
     args.out_dir.mkdir(parents=True, exist_ok=True)
     scores = product_scores(args.product_dir, args.sources_dir, args.tag)
     scores.to_parquet(args.out_dir / "gauge_scores.parquet")

@@ -1280,7 +1280,7 @@ where they have a physical reason and score at least as well; none is tuned to t
 | rule | production | alternatives (scored) | outcome |
 |---|---|---|---|
 | COAST-RP_TC raise | one shift over all basins (0.22 m) | no raise; per basin, fitted on the other basins or on its own; a factor on COAST-RP_TC above its RP2 tide floor | per-basin fits gain nothing out of sample; the factor is worse at RP100 |
-| tide-factor neighbours | tide gauges within 25 km reached through water outside the OSM land polygons | all within 25 km; through GEBCO water; FES amplitude within x1.1-1.5 | through OSM water: fjords better, nothing worse |
+| tide-factor neighbours | tide gauges within 25 km reached through water outside the OSM land polygons | all within 25 km; through GEBCO water; FES amplitude within x1.1-1.5 | through OSM water: fjords better, no region more than 5 mm worse (E. North America, RP100 MAE 0.352 vs 0.347 m) |
 | IBTrACS mask | 300 km, ±24 h, 34 kt, all track points | without extratropical points; no mask (§8.6) | keep |
 | surge ratio r | r at RP10 for every RP; power law on S10 where sparse | r at RP2 / RP50; power law with depth, shelf and range; median r; r = 1 | keep |
 | record | 1950-2024 | 1979-2024 | keep |
@@ -1460,15 +1460,15 @@ Then, each with `--out-dir <study>/level_sources` (18 and 19 read it as `--sourc
     `boundary_conditions.storm_tide_product_dir`)
 21. §8.4-8.6, the checks of that product, into `<study>/product_checks`: `level_product_gauges.py`,
     `level_product_qa.py`, `product_gauge_scores.py`, `station_interpolation.py` and
-    `product_durations.py` with `--product-dir <storm_tide_product_dir> --out-dir
-    <study>/product_checks`; `open_guesses.py cap despike tc_mask fes_rule peaks long_record
+    `product_durations.py` with `--product-dir <storm_tide_product_dir>` (their default
+    `--out-dir`); `open_guesses.py cap despike tc_mask fes_rule peaks long_record
     pooled_shape tide_correction tile_interpolation --product-dir <storm_tide_product_dir>
     --out-dir <study>/product_checks/open_guesses`; after
     step 22's `tide_neighbours`, `boundary_uncertainty.py --check-dir <study>/product_checks
     --tide-dir <dir>/tide_neighbours`. Then `make_boundary_forcing_figures.py` for fig12-fig31: it
     reads the product from the config and the checks from `<study>/product_checks`; fig24 reads the
     boundary files of both `storm_tide_source` runs in `--processed-dir` (default
-    `paths.processed_inputs_dir`).
+    `boundary_conditions.station_inputs_dir`).
 22. §8.7, each with `--product-dir <storm_tide_product_dir> --out-dir <dir>` (the study's runs
     are in `<study>/builds/`): `level_product_gauges.py`; `open_guesses.py ingredients`;
     `review_diagnostics.py basin_fit_cv tc_raise shift_bootstrap tc_mask_et tide_neighbours
