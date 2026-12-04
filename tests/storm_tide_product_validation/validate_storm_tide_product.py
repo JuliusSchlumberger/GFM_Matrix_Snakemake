@@ -1,5 +1,6 @@
 """Synthetic checks of the storm-tide product's rules and the storm-tide source switch."""
 
+import logging
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -385,3 +386,36 @@ def test_tc_shift_fit_applies_the_all_basin_shift_and_reports_the_basin_left_out
     table = pd.read_csv(tmp_path / "tc_shifts.csv", keep_default_na=False)
     assert table.basin.tolist() == ["all", "NA", "WP"] and table.gauges.tolist() == [2, 1, 1]
     assert table.shift_m.tolist() == pytest.approx([0.2, 0.1, 0.3])
+
+
+def _records_without_series(chunk, *args, **kwargs):
+    return ((st, None, None, None, None) for st in chunk)
+
+
+def test_a_station_whose_numbers_fail_is_reported_and_a_read_error_stops_the_stage() -> None:
+    import storm_tide_product as stp
+
+    def profile(st, *_):
+        if st["station"] == 2:
+            raise ValueError("no excess above the threshold")
+        return 0, np.zeros(len(SHAPE_GRID))
+
+    def unreadable(*_):
+        raise OSError(5, "Input/output error")
+
+    chunk = [{"station": k} for k in (1, 2, 3)]
+    with patch("storm_tide_product.station_records", _records_without_series), \
+            patch("storm_tide_product.shape_profile", profile):
+        out, failed = stp._profile_task((chunk, [], {}, None))
+    assert [s for s, *_ in out] == [1, 3] and failed == [(2, "ValueError: no excess above the threshold")]
+    with patch("storm_tide_product.station_records", _records_without_series), \
+            patch("storm_tide_product.station_product", unreadable), pytest.raises(OSError):
+        stp._station_task((chunk, [], {}, None))
+
+
+def test_failed_stations_are_logged_with_their_count_and_ids(caplog: pytest.LogCaptureFixture) -> None:
+    import storm_tide_product as stp
+    with caplog.at_level(logging.WARNING, logger="storm_tide_product"):
+        stp._report_failures([(4, "ValueError: x"), (9, "IndexError: y")], "station", "have no shape profile")
+    assert "failed station 4: ValueError: x" in caplog.text
+    assert "2 station(s) failed and have no shape profile: [4, 9]" in caplog.text

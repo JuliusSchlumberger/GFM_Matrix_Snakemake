@@ -23,6 +23,7 @@ import pandas as pd
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
+from logs import configure_logging  # noqa: E402
 from gtsm_series import FOLDERS, extract_series, station_series  # noqa: E402, F401 (re-exported)
 from gtsm_series import load_series as _load_series  # noqa: E402
 from study_paths import config_input  # noqa: E402
@@ -34,6 +35,7 @@ def load_series(out: Path, variable: str) -> tuple[pd.DataFrame, pd.DatetimeInde
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--stations-csv", required=True)

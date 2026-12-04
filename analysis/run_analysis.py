@@ -1,10 +1,9 @@
 """Run the post-simulation analysis pipeline steps enabled by config.yml analysis.*.
 
 Each step runs in its own subprocess, so a crash does not abort later steps unless
---fail-fast. Switches: compute_exposure, compute_flood_totals (raw per-country totals for
-flood_extent_validation), plot_burning_ember, plot_timeseries, plot_tipping_points,
-plot_extended_pathways, plot_slr_vs_population, plot_world_maps (slow globally). All
-figures go directly into --fig-dir.
+--fail-fast. Switches: compute_exposure, compute_flood_totals (raw per-country totals),
+plot_burning_ember, plot_timeseries, plot_tipping_points, plot_extended_pathways,
+plot_slr_vs_population, plot_world_maps (slow globally). All figures go directly into --fig-dir.
 
 Usage:
     python analysis/run_analysis.py \\
@@ -54,6 +53,26 @@ _STEPS = [
 ]
 
 
+def skip_reasons(switches: dict, args: argparse.Namespace) -> dict[str, str]:
+    """Return why each skipped step is skipped (results key -> reason); steps not listed run."""
+    skip_flags = {"exposure": ("--skip-exposure", args.skip_exposure),
+                  "flood_totals": ("--skip-flood-totals", args.skip_flood_totals),
+                  "world_maps": ("--skip-world-maps", args.skip_world_maps)}
+    reasons = {}
+    for key, switch, _script, kind, *_ in _STEPS:
+        why = [] if switches[switch] else [f"analysis.{switch} = false"]
+        if args.only_exposure and kind == "plot":
+            why.append("--only-exposure")
+        if args.only_plots and kind == "compute":
+            why.append("--only-plots")
+        flag, given = skip_flags.get(key, (None, False))
+        if given:
+            why.append(flag)
+        if why:
+            reasons[key] = ", ".join(why)
+    return reasons
+
+
 def main() -> None:
     """Run the enabled analysis steps; exit 1 if any step failed."""
     parser = argparse.ArgumentParser(description=__doc__,
@@ -67,8 +86,11 @@ def main() -> None:
                         help="figures root directory (default: visualization.output_dir)")
     parser.add_argument("--fail-fast", action="store_true",
                         help="abort on first failed step")
-    parser.add_argument("--only-exposure",    action="store_true")
-    parser.add_argument("--only-plots",       action="store_true")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--only-exposure", action="store_true",
+                      help="skip the plot steps; the compute steps keep their analysis.* switch")
+    only.add_argument("--only-plots", action="store_true",
+                      help="skip the compute steps (exposure, flood totals)")
     parser.add_argument("--skip-exposure",    action="store_true")
     parser.add_argument("--skip-flood-totals", action="store_true",
                         help="skip compute_flood_totals.py even if analysis.compute_flood_totals is true "
@@ -86,27 +108,16 @@ def main() -> None:
     exp_dir = Path(args.expdir or f"{merged_out}/exposure")
     fig_dir = Path(args.fig_dir or viz["output_dir"])
 
-    sw = cfg["analysis"]
-    enabled = {key: sw[switch] for key, switch, *_ in _STEPS}
-    if args.only_exposure:  # flood totals keep their config switch
-        for key, _sw, _script, kind, *_ in _STEPS:
-            if kind == "plot":
-                enabled[key] = False
-    if args.only_plots or args.skip_exposure:
-        enabled["exposure"] = False
-    if args.skip_flood_totals:
-        enabled["flood_totals"] = False
-    if args.skip_world_maps:
-        enabled["world_maps"] = False
+    reasons = skip_reasons(cfg["analysis"], args)
 
     cfg_arg = ["--config", str(config_path)]
 
     results: dict[str, bool] = {}
     t_start = time.time()
 
-    for key, switch, script, kind, title, skip_label in _STEPS:
-        if not enabled[key]:
-            print(f"\n  [ SKIP ] {skip_label} (analysis.{switch} = false)")
+    for key, _switch, script, kind, title, skip_label in _STEPS:
+        if key in reasons:
+            print(f"\n  [ SKIP ] {skip_label} ({reasons[key]})")
             continue
         io_args = ["--out-dir", str(exp_dir)] if kind == "compute" else ["--expdir", str(exp_dir), "--out-dir", str(fig_dir)]
         results[key] = _run(SCRIPTS_DIR / script, cfg_arg + io_args, title, args.fail_fast)

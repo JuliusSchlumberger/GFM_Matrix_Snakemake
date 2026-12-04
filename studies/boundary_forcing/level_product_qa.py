@@ -22,6 +22,7 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 from config_utils import load_config  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from gtsm_series import load_series, station_series  # noqa: E402
 from skew_surge import HW_PROMINENCE, despike, high_waters, skew_surges  # noqa: E402
 from tide_prediction import fes2022_model, on_hourly_grid, predict, seasonal_columns  # noqa: E402
@@ -35,6 +36,7 @@ TOP_N = 300
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product-dir", required=True)
     parser.add_argument("--dest-dir", default=None, help="output directory (default: <study>/product_checks)")

@@ -56,6 +56,7 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_utils import get_data_catalog, load_config  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from gtsm_series import station_series  # noqa: E402
 from level_product_gauges import GAUGE_RPS, PRODUCTION_RECORD, GaugeCheck, breakdown_groups, scores  # noqa: E402
 import skew_surge as ss  # noqa: E402
@@ -887,6 +888,7 @@ def shape_noise(check: GaugeCheck, dest: Path, workers: int) -> None:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stages", nargs="+", choices=("cap", "despike", "tc_mask", "fes_rule", "peaks", "shape_noise",
                                                        "r_variants", "long_record", "pooled_shape", "tide_correction",

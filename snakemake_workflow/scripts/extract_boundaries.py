@@ -9,7 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from boundaries import extract_tile_boundaries, save_tile_boundaries  # noqa: E402
 from config_utils import retry_transient_io  # noqa: E402
+from logs import configure_logging  # noqa: E402
 
+configure_logging()
 bc_cfg = snakemake.params.bc_cfg  # noqa: F821
 tile = retry_transient_io(gpd.read_file, snakemake.input.tile_geometry)  # noqa: F821
 caches = dict(zip(snakemake.params.scenarios, snakemake.input.stations_caches))  # noqa: F821

@@ -1,7 +1,7 @@
 """Write one single-node job for compute_flood_totals.py + analysis plots; entry point `generate()`.
 
 Runs compute_flood_totals.py (one thread per core of the flood_totals profile) then
-run_analysis.py --only-plots --skip-flood-totals in one job. One node suffices: the work is
+run_analysis.py --only-plots in one job. One node suffices: the work is
 I/O-bound reads of existing per-chunk files, so a wide thread pool saturates useful concurrency.
 
 Usage:
@@ -38,7 +38,7 @@ def add_flood_totals_job(chain: JobChain, linux_config: dict, after: list[str]) 
         '"$GFM_PY" analysis/compute_flood_totals.py --config "$LOCAL_CONFIGFILE" --out-dir "$OUTDIR"',
         "",
         'echo "=== run_analysis.py --only-plots (flood totals already done above) ==="',
-        '"$GFM_PY" analysis/run_analysis.py --config "$LOCAL_CONFIGFILE" --only-plots --skip-flood-totals',
+        '"$GFM_PY" analysis/run_analysis.py --config "$LOCAL_CONFIGFILE" --only-plots',
     ], after=after, needs_success=True, helpers=("stage_config",))
     return NAME
 

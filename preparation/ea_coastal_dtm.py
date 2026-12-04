@@ -158,14 +158,18 @@ def _get_coverage(session, minx, miny, maxx, maxy):
     return session.get(WCS_SERVER, params=params, timeout=300)
 
 
-def download_wcs(tiles, outdir):
+def download_wcs(tiles, outdir) -> list[str]:
     """One WCS GetCoverage request per tile, paced to stay under the server's
     burst-rate limit, with backoff-and-retry on 429 (unlike a genuine
     "no coverage here" 404, a 429 is transient and must not be treated as a
     permanent skip - that silently drops real coastal tiles).
+
+    Returns the tiles that failed (request error, still rate-limited, a non-GeoTIFF
+    answer other than a 404); a rerun fetches only what is not on disk.
     """
     session = requests.Session()
     last_request_t = 0.0
+    failed = []
     for _, t in tiles.iterrows():
         dst = outdir / f"{t.tile}.tif"
         if dst.exists():
@@ -179,7 +183,8 @@ def download_wcs(tiles, outdir):
             try:
                 r = _get_coverage(session, minx, miny, maxx, maxy)
             except requests.RequestException as ex:
-                print("skip", dst.name, f"request failed: {ex}", file=sys.stderr)
+                print("FAIL", dst.name, f"request failed: {ex}", file=sys.stderr)
+                failed.append(t.tile)
                 break
             finally:
                 last_request_t = time.monotonic()
@@ -190,11 +195,15 @@ def download_wcs(tiles, outdir):
                           f"(attempt {attempt + 1}/{_RATE_LIMIT_RETRIES})", file=sys.stderr)
                     time.sleep(_RATE_LIMIT_BACKOFF_S)
                     continue
-                print("skip", dst.name, "still rate-limited after retries - will "
-                      "retry on next run", file=sys.stderr)
+                print("FAIL", dst.name, "still rate-limited after retries", file=sys.stderr)
+                failed.append(t.tile)
+                break
+            if r.status_code == 404:
+                print("skip", dst.name, "no coverage (404)", file=sys.stderr)
                 break
             if r.status_code != 200 or not r.content.startswith((b"II*\x00", b"MM\x00*")):
-                print("skip", dst.name, r.status_code, r.content[:200], file=sys.stderr)
+                print("FAIL", dst.name, r.status_code, r.content[:200], file=sys.stderr)
+                failed.append(t.tile)
                 break
 
             # retry_transient_io: an SMB blip on the shared P:\ root raises
@@ -204,6 +213,14 @@ def download_wcs(tiles, outdir):
             retry_transient_io(dst.write_bytes, r.content)
             print("got", dst.name)
             break
+    return failed
+
+
+def _raise_if_failed(failed: list[str]) -> None:
+    # A VRT over a partial tile set would read as complete coverage.
+    if failed:
+        raise RuntimeError(f"{len(failed)} tile download(s) failed, rerun to fetch them (tiles on disk are kept): "
+                           f"{', '.join(failed)}")
 
 
 # ----------------------------------------------------------------- mosaic --
@@ -261,7 +278,7 @@ def run(config: dict) -> None:
 
     tiles = gpd.read_file(tiles_path).to_crs(BNG)
     prune_stale_tiles(tiles, out_root)
-    download_wcs(tiles, out_root)
+    _raise_if_failed(download_wcs(tiles, out_root))
     mosaic(out_root)
 
 
@@ -293,7 +310,7 @@ def main():
         outdir = Path(args.outdir)
         outdir.mkdir(parents=True, exist_ok=True)
         prune_stale_tiles(tiles, outdir)
-        download_wcs(tiles, outdir)
+        _raise_if_failed(download_wcs(tiles, outdir))
     else:
         mosaic(Path(args.outdir))
 

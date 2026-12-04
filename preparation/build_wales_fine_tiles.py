@@ -34,6 +34,7 @@ from shapely.geometry import box as shapely_box
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import atomic_write, get_data_catalog, load_config, retry_transient_io  # noqa: E402
 from connectivity_tiling import ConnectivityConfig, Domain, assign_tile_id, compute_hop_distances  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from tiles import _scan_mask_dir, fine_tiling_paths  # noqa: E402
 import validation as v  # noqa: E402
 
@@ -190,6 +191,7 @@ def run(config: dict, region: str) -> None:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--region", required=True, choices=["wales", "severn_estuary", "menai_strait"],

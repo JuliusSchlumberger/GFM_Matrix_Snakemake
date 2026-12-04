@@ -1,5 +1,6 @@
 """Functions for extracting water-level boundary points for a tile and scenario."""
 
+import logging
 import math
 import os
 from pathlib import Path
@@ -22,6 +23,8 @@ from local_msl import MDT_STATIONS_FILENAME, msl_station_levels
 from merge import EIKONAL_NODATA, decode_waterdepth_array
 from rasters import WATERLEVEL_NODATA_INT16, decode_dem_cm, encode_waterlevel_cm, read_lake_river_surface
 from tiles import _scan_mask_dir, mosaic_water_fraction_downsampled
+
+logger = logging.getLogger(__name__)
 
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
 
@@ -168,11 +171,8 @@ def filter_stations_by_ocean_connectivity(
 
     n_dropped = int((~keep).sum())
     if n_dropped:
-        print(
-            f"  ocean-connectivity filter: dropped {n_dropped}/{len(stations)} candidate "
-            f"station(s) not ocean-connected to this tile at ~{target_resolution_m:.0f}m resolution",
-            flush=True,
-        )
+        logger.info("  ocean-connectivity filter: dropped %d/%d candidate station(s) not ocean-connected "
+                    "to this tile at ~%.0fm resolution", n_dropped, len(stations), target_resolution_m)
     return stations[keep].reset_index(drop=True)
 
 

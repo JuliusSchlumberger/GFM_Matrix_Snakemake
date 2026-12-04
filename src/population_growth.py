@@ -5,12 +5,15 @@ Factors are cumulative relative to the 2020 baseline (2020 = 1.0; 1.15 = +15 %).
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 import warnings
+
+logger = logging.getLogger(__name__)
 
 
 # Countries absent from or named differently in Natural Earth lowres.
@@ -122,8 +125,8 @@ def load_ssp_growth_factors(
     for names, what in ((unmatched, "could not be mapped to ISO-3"), (no_base, f"have no {base_year} population")):
         if names:
             unique = sorted(set(names))
-            print(f"population_growth: {len(unique)} country name(s) {what} and were skipped:\n  "
-                  + "\n  ".join(unique))
+            logger.warning("population_growth: %d country name(s) %s and were skipped:\n  %s",
+                           len(unique), what, "\n  ".join(unique))
 
     df = pd.DataFrame(records)
     df = df.set_index(["scenario", "ISO"])

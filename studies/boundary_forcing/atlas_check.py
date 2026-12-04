@@ -27,6 +27,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fes_tide_stats import STEP_MIN, prediction_basis  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from tide_prediction import fes2014_model, grouped_constants  # noqa: E402
 from tide_prediction import levels  # noqa: E402
 from study_paths import catalog_path, study_dir  # noqa: E402
@@ -91,6 +92,7 @@ def gauge_table(out: Path, workers: int) -> pd.DataFrame:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--workers", type=int, default=4)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import logging
 import os
 import time
 from functools import partial
@@ -13,6 +14,8 @@ import yaml
 
 if TYPE_CHECKING:
     import hydromt
+
+logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
@@ -52,11 +55,8 @@ def retry_transient_io(fn: Callable[..., _T], *args, retries: int = 4, delay_s: 
         except _TRANSIENT_IO_EXCEPTIONS as e:
             last_err = e
             if attempt < retries:
-                print(
-                    f"[retry {attempt}/{retries - 1}] {getattr(fn, '__name__', fn)} failed: {e} "
-                    f"- retrying in {delay_s:.0f}s",
-                    flush=True,
-                )
+                logger.warning("[retry %d/%d] %s failed: %s - retrying in %.0fs",
+                               attempt, retries - 1, getattr(fn, "__name__", fn), e, delay_s)
                 time.sleep(delay_s)
     raise last_err
 
@@ -135,7 +135,7 @@ def path_ready(path: str | Path) -> bool:
             last_err = e
         if pause_s is None:
             break
-        print(f"[retry] {path}: {last_err} - shared data root unreachable? retrying in {pause_s:.0f}s", flush=True)
+        logger.warning("[retry] %s: %s - shared data root unreachable? retrying in %.0fs", path, last_err, pause_s)
         time.sleep(pause_s)
     raise OSError(f"{path}: no parent directory answers ({last_err}); is the shared data root mounted?") from last_err
 
@@ -292,8 +292,7 @@ def get_data_catalog(
     import hydromt
     from hydromt.log import setuplog
 
-    logger = setuplog(logger_name, log_level=10)
-    catalog = hydromt.DataCatalog(logger=logger)
+    catalog = hydromt.DataCatalog(logger=setuplog(logger_name, log_level=10))
     paths = [catalog_path] if isinstance(catalog_path, (str, Path)) else catalog_path
     for p in paths:
         catalog.from_yml(str(p), root=str(root) if root is not None else None)

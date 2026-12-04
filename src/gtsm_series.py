@@ -6,6 +6,7 @@ mm, station-major, so one station reads contiguously (23,000 stations x 46 y hou
 Main entry: `extract_series`; `load_series` / `station_series` read it.
 """
 
+import logging
 from pathlib import Path
 
 import netCDF4
@@ -13,6 +14,8 @@ import numpy as np
 import pandas as pd
 
 from process_pool import process_pool
+
+logger = logging.getLogger(__name__)
 
 # Surge from 1979, the ERA5 period of COAST-RP and HGRAPHER-RP; tide: every downloaded year.
 FOLDERS = {"surge": ("storm_surge_residual", "reanalysis_surge_hourly_*_v3.nc", "surge", 1979),
@@ -97,7 +100,7 @@ def extract_series(gtsm_dir: Path, gtsm_indices: np.ndarray, store: Path, worker
             times.append(time[keep])
             pos += int(keep.sum())
             if k % 24 == 0:
-                print(f"  {k + 1}/{len(files)} files", flush=True)
+                logger.info("  %d/%d files", k + 1, len(files))
     series.flush()
     del series
     if pos == sum(lengths):
@@ -114,4 +117,4 @@ def extract_series(gtsm_dir: Path, gtsm_indices: np.ndarray, store: Path, worker
     np.save(store / "time.npy", np.concatenate(times))
     pd.DataFrame({"gtsm_index": unique_idx, "gtsm_station": ids[unique_idx], "lon": lonlat[unique_idx, 0],
                   "lat": lonlat[unique_idx, 1]}).to_parquet(store / "stations.parquet")
-    print(f"{len(unique_idx)} stations, {len(files)} files, {pos} steps", flush=True)
+    logger.info("%d stations, %d files, %d steps", len(unique_idx), len(files), pos)

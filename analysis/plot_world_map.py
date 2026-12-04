@@ -74,8 +74,7 @@ def main() -> None:
         eai_by_label[label] = pd.read_csv(csv_path, index_col=0)
 
     if not eai_by_label:
-        print(f"No exposure_*_ssp.csv files found in {exp_dir}")
-        sys.exit(0)
+        sys.exit(f"No exposure_*_ssp.csv files found in {exp_dir}")
 
     # Shared vmax across all maps for a consistent colour scale.
     global_vmax = 0.0

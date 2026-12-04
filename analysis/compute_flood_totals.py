@@ -3,8 +3,7 @@
 Raw model output: no RP integration, FLOPROS protection or adaptation; at the single
 exposure.exceedance_threshold_m the flood-fraction chunks (~1 km population grid) are
 built at. Countries are assigned via the WRI geogunit-107 raster + FLOPROS ISO lookup,
-as in compute_exposure_analysis.py. validate_country.py reads these CSVs for country-wide
-totals instead of re-deriving them from raw depth.
+as in compute_exposure_analysis.py.
 
 Writes {outdir}/flood_totals/flood_totals_{ISO}.csv.
 
@@ -77,7 +76,7 @@ def main() -> None:
     parser.add_argument("--out-dir", required=True)
     parser.add_argument(
         "--workers", type=int, default=None,
-        help="chunks processed concurrently via a thread pool (default 1 = serial). Each chunk's "
+        help="chunks processed concurrently via a thread pool (default: every available core). Each chunk's "
              "own work is ~45 small, independent rasterio reads over the network share - I/O-wait "
              "bound, not CPU-bound (same reasoning run_simulation_batch.py already uses for its own "
              "thread pool) - so this is a genuine speedup, not oversubscription, up to the real "

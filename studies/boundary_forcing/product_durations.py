@@ -21,6 +21,7 @@ import xarray as xr
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from logs import configure_logging  # noqa: E402
 from storm_tide_product import RPS  # noqa: E402
 from generator_validation import hourly_profile, profile_measures  # noqa: E402
 from study_paths import config_input, study_dir  # noqa: E402
@@ -37,6 +38,7 @@ def _measures(series: np.ndarray) -> dict:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--dest-dir", default=None, help="output directory (default: <study>/product_checks)")

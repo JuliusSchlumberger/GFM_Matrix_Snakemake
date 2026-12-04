@@ -9,6 +9,7 @@ semidiurnal and diurnal regimes are both measured; the factor scales every FES c
 tide_correction`; the water rule: `review_diagnostics.py tide_neighbours`.
 """
 
+import logging
 from pathlib import Path
 
 import geopandas as gpd
@@ -20,9 +21,12 @@ from sklearn.neighbors import BallTree
 
 import tide_prediction as tp
 from along_water import along_water_distances, land_water_window, window_bounds
+from config_utils import retry_transient_io
 from process_pool import process_pool
 
 from gesla import EARTH_RADIUS_KM, GOOD_QC, deduplicate, read_metadata
+
+logger = logging.getLogger(__name__)
 
 TIDE_SPEEDS = {"m2": 28.9841042, "s2": 30.0, "n2": 28.4397295, "k1": 15.0410686, "o1": 13.9430356}
 FIT_SPEEDS = {**TIDE_SPEEDS, "m4": 57.9682084}  # M4 is fitted so shallow-water distortion does not leak into M2
@@ -64,15 +68,15 @@ def tide_sites(gesla_dir: Path) -> pd.DataFrame:
     return df[ok].reset_index(drop=True)
 
 
-def first_valid_days(path: Path, days: float) -> tuple[pd.Series, np.ndarray] | None:
-    """Times and levels of the valid samples (use 1, GOOD_QC) in the first `days` after the first one.
+class MalformedRecord(ValueError):
+    """A GESLA file whose rows do not parse as date, time and numbers."""
 
-    Read in chunks until that span is covered, so the span does not depend on the sampling step.
-    """
+
+def _valid_chunks(path: Path, days: float) -> tuple[list[pd.Series], list[np.ndarray]]:
     times, levels = [], []
-    try:
-        for df in pd.read_csv(path, comment="#", sep=r"\s+", header=None, names=["date", "time", "z", "qc", "use"],
-                              dtype={"date": str, "time": str}, chunksize=READ_CHUNK_ROWS):
+    with pd.read_csv(path, comment="#", sep=r"\s+", header=None, names=["date", "time", "z", "qc", "use"],
+                     dtype={"date": str, "time": str}, chunksize=READ_CHUNK_ROWS) as chunks:
+        for df in chunks:
             df = df[(df.use == 1) & df.qc.isin(GOOD_QC)]
             if not len(df):
                 continue
@@ -80,8 +84,20 @@ def first_valid_days(path: Path, days: float) -> tuple[pd.Series, np.ndarray] | 
             levels.append(df.z.to_numpy(float))
             if (times[-1].iloc[-1] - times[0].iloc[0]) / pd.Timedelta(days=1) > days:
                 break
-    except (OSError, ValueError, pd.errors.ParserError):
-        return None
+    return times, levels
+
+
+def first_valid_days(path: Path, days: float) -> tuple[pd.Series, np.ndarray] | None:
+    """Times and levels of the valid samples (use 1, GOOD_QC) in the first `days` after the first one.
+
+    Read in chunks until that span is covered, so the span does not depend on the sampling step.
+    None without a valid sample. Rows that do not parse raise MalformedRecord; a read error that
+    outlasts `retry_transient_io`'s retries raises.
+    """
+    try:
+        times, levels = retry_transient_io(_valid_chunks, path, days)
+    except ValueError as err:  # pandas' ParserError is a ValueError
+        raise MalformedRecord(f"{path}: {err}") from err
     if not times:
         return None
     t, z = pd.concat(times, ignore_index=True), np.concatenate(levels)
@@ -111,17 +127,32 @@ def fit_record(path: Path) -> dict | None:
             "floor_share": float(np.mean(z < floor + 0.05)), "range_m": float(np.ptp(np.quantile(z, [0.001, 0.999])))}
 
 
-def _fit_task(args) -> list:
+def _fit_task(args) -> tuple[list, list[str]]:
     gesla_dir, names = args
-    return [fit_record(Path(gesla_dir) / n) for n in names]
+    fits, malformed = [], []
+    for n in names:
+        try:
+            fits.append(fit_record(Path(gesla_dir) / n))
+        except MalformedRecord:
+            fits.append(None)
+            malformed.append(n)
+    return fits, malformed
 
 
 def gauge_tides(gesla_dir: Path, sites: pd.DataFrame, workers: int) -> pd.DataFrame:
-    """One row per site with a fit: file_name, lon, lat, amp_<constituent>_m and the record checks."""
+    """One row per site with a fit: file_name, lon, lat, amp_<constituent>_m and the record checks.
+
+    A MalformedRecord is left out and counted in a logged warning.
+    """
     names = sites.file_name.tolist()
     tasks = [(str(gesla_dir), names[i:i + CHUNK]) for i in range(0, len(names), CHUNK)]
     with process_pool(workers) as pool:
-        fits = [f for chunk in pool.map(_fit_task, tasks) for f in chunk]
+        results = list(pool.map(_fit_task, tasks))
+    fits = [f for chunk, _ in results for f in chunk]
+    malformed = [n for _, bad in results for n in bad]
+    if malformed:
+        logger.warning("%d GESLA record(s) do not parse and are left out of the tide fits: %s%s", len(malformed),
+                       malformed[:20], " ..." if len(malformed) > 20 else "")
     rows = [{"file_name": n, "lon": float(s.lon), "lat": float(s.lat), "n_years": s.n_years, **f}
             for n, (_, s), f in zip(names, sites.iterrows(), fits) if f is not None]
     return pd.DataFrame(rows)

@@ -36,6 +36,7 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_gtsm_series import load_series, station_series  # noqa: E402
 from fes_tide_stats import FES_MODEL, STEP_MIN, ensure_local_fes  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from tide_prediction import (  # noqa: E402
     cached_basis, fit_constants, hourly_times, levels, on_hourly_grid)
 from tide_prediction import grouped_constants as fes_constants  # noqa: E402
@@ -96,6 +97,7 @@ def _annual(x: np.ndarray, year: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--workers", type=int, default=3)

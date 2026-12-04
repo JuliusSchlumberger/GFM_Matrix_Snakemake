@@ -81,6 +81,7 @@ from cell_hydrograph import (  # noqa: E402
     to_10min,
 )
 from extract_gtsm_series import station_series  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from gtsm_series import load_series  # noqa: E402
 from levels_tides import fes_cache  # noqa: E402
 from tide_prediction import HOURLY_START  # noqa: E402
@@ -320,6 +321,7 @@ def acceptance(scores: pd.DataFrame, sites: pd.DataFrame) -> pd.DataFrame:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--workers", type=int, default=3)

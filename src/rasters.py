@@ -5,6 +5,7 @@ Tiles are exact rectangles, so clipping with `bbox=...` needs no extra geometry 
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import shutil
@@ -31,6 +32,8 @@ from merge import WATERDEPTH_NODATA_INT16, WATERDEPTH_SCALE, decode_waterdepth_a
 
 if TYPE_CHECKING:
     import hydromt
+
+logger = logging.getLogger(__name__)
 
 # DeltaDTM is valid up to 30 m, so int16 cm (+-327.67 m) has ample headroom; the
 # 99 m gap-fill sentinel sits above any real value and inside int16's range.
@@ -89,13 +92,9 @@ def encode_dem_cm(dem_m: np.ndarray) -> np.ndarray:
     hi_m = np.iinfo(np.int16).max / DEM_SCALE  # 327.67
     n_clipped = int(np.sum((dem_m < lo_m) | (dem_m > hi_m)))
     if n_clipped:
-        print(
-            f"  DEM_VALUE_CLIPPED_TO_INT16_RANGE: {n_clipped} cell(s) outside "
-            f"[{lo_m:g}, {hi_m:g}] m (actual range [{float(dem_m.min()):g}, "
-            f"{float(dem_m.max()):g}] m) clipped before int16-cm encoding - "
-            "see encode_dem_cm's docstring.",
-            flush=True,
-        )
+        logger.warning("  DEM_VALUE_CLIPPED_TO_INT16_RANGE: %d cell(s) outside [%g, %g] m (actual range [%g, %g] m) "
+                       "clipped before int16-cm encoding - see encode_dem_cm's docstring.",
+                       n_clipped, lo_m, hi_m, float(dem_m.min()), float(dem_m.max()))
     dem_m = np.clip(dem_m, lo_m, hi_m)
     return _encode_int16(dem_m, DEM_SCALE, "DEM", f"within DeltaDTM's <=30m validity envelope + the {DEM_NODATA_M}m gap-fill sentinel")
 
@@ -468,11 +467,9 @@ def extract_local_dem_mask(
         dem_raw_vals, da_raw.raster.nodata, global_mask_vals, flat_fill_value=flat_fill_value,
     )
     if diag["n_defaulted_to_ocean"]:
-        print(
-            f"  derive_local_water_mask: {diag['n_edge_components']} edge-touching water "
-            f"candidate component(s), {diag['n_defaulted_to_ocean']} with no ocean/lake/river "
-            "vote - defaulted to ocean.", flush=True,
-        )
+        logger.warning("  derive_local_water_mask: %d edge-touching water candidate component(s), %d with no "
+                       "ocean/lake/river vote - defaulted to ocean.",
+                       diag["n_edge_components"], diag["n_defaulted_to_ocean"])
     return dem.copy(data=mask_vals.reshape(dem.shape))
 
 
@@ -560,11 +557,9 @@ def extract_dem(
             raw_vals_for_mask, da.raster.nodata, global_mask_vals, flat_fill_value=flat_fill_value,
         )
         if diag["n_defaulted_to_ocean"]:
-            print(
-                f"  derive_local_water_mask: {diag['n_edge_components']} edge-touching water "
-                f"candidate component(s), {diag['n_defaulted_to_ocean']} with no ocean/lake/river "
-                "vote - defaulted to ocean.", flush=True,
-            )
+            logger.warning("  derive_local_water_mask: %d edge-touching water candidate component(s), %d with no "
+                           "ocean/lake/river vote - defaulted to ocean.",
+                           diag["n_edge_components"], diag["n_defaulted_to_ocean"])
     else:
         da_mask = data_catalog.get_rasterdataset(mask_source, bbox=bbox)
         da_mask.raster.set_nodata(255)  # uint8 nodata; mirrors extract_dem_mask

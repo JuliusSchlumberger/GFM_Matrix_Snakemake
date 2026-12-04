@@ -5,6 +5,7 @@ nodal corrections and inferred minor constituents is built once (`tide_basis`, c
 `pyTMD.compute.tide_elevations` to 1e-8 m) and tide = B_re @ hc.real + B_im @ hc.imag.
 """
 
+import logging
 import lzma
 import shutil
 from pathlib import Path
@@ -19,6 +20,8 @@ import timescale.time
 from sklearn.neighbors import BallTree
 
 from tide_statistics import high_water_statistics
+
+logger = logging.getLogger(__name__)
 
 FES2022_MODEL = "FES2022_extrapolated"
 FES2014_MODEL = "FES2014_extrapolated"
@@ -122,7 +125,7 @@ def extract_constants(model, groups: list[np.ndarray], method: str = "spline") -
                                                 crop=True, buffer=CROP_BUFFER_DEG, method=method,
                                                 extrapolate=True, cutoff=CUTOFF_KM)
                 out[:, k] = np.ma.filled(amp[:, 0] * np.exp(-1j * ph[:, 0] * np.pi / 180.0), np.nan)
-            print(f"  constituent {k + 1}/{len(model.model_file)}", flush=True)
+            logger.info("  constituent %d/%d", k + 1, len(model.model_file))
     finally:
         fes.read_netcdf_file = original
     return np.vstack(hc)

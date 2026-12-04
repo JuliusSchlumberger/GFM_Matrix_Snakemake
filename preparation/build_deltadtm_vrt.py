@@ -18,7 +18,7 @@ from pathlib import Path
 from osgeo import gdal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from config_utils import atomic_write, get_data_catalog, retry_transient_io  # noqa: E402
+from config_utils import atomic_write, get_data_catalog, path_ready, retry_transient_io  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -146,10 +146,12 @@ def _build_vrt(
     straggler_attempts: int = 4,
     retry_delay_s: float = 5.0,
 ) -> None:
+    # path_ready tells a missing folder from an unreachable share; glob() returns [] for both.
+    if not path_ready(tile_dir):
+        raise FileNotFoundError(f"tile folder {tile_dir} does not exist - cannot build {dest_path.name}")
     tif_paths = sorted(tile_dir.glob("*.tif"))
     if not tif_paths:
-        print(f"  No tiles found in {tile_dir} - skipping {dest_path.name}")
-        return
+        raise FileNotFoundError(f"no *.tif tiles in {tile_dir} - cannot build {dest_path.name}")
     expected_names = {p.name for p in tif_paths}
 
     print(f"  Building {dest_path.name} from {len(tif_paths)} tile(s)...")
@@ -264,5 +266,5 @@ def run(config: dict) -> None:
     _build_vrt(mask_vrt_path.parent, mask_vrt_path, resample_alg="nearest", vrt_nodata=255)
 
     print("\nDone.")
-    print(f"DEM VRT:  {dem_vrt_path.resolve() if dem_vrt_path.exists() else '(no DEM tiles found)'}")
-    print(f"Mask VRT: {mask_vrt_path.resolve() if mask_vrt_path.exists() else '(no mask tiles found)'}")
+    print(f"DEM VRT:  {dem_vrt_path.resolve()}")
+    print(f"Mask VRT: {mask_vrt_path.resolve()}")

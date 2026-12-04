@@ -1,5 +1,6 @@
 """Plot pipeline rasters: merged results with contextual coastlines, per-tile quick-looks."""
 
+import logging
 from pathlib import Path
 
 import geopandas as gpd
@@ -15,6 +16,8 @@ from config_utils import retry_transient_io
 from merge import open_depth
 from process_pool import available_cpus
 
+logger = logging.getLogger(__name__)
+
 _KM_PER_DEG = 111.32
 _DELTADTM_LAND_CODE = 0  # inputs/DeltaDTM_masks/deltadtm_mask.vrt convention: 0=land, 1=ocean, 2=lake, 3=river
 
@@ -22,19 +25,13 @@ _DELTADTM_LAND_CODE = 0  # inputs/DeltaDTM_masks/deltadtm_mask.vrt convention: 0
 def land_polygons_from_deltadtm_mask(data_catalog_root: str | Path, bounds: tuple[float, float, float, float]) -> gpd.GeoDataFrame:
     """Vectorize DeltaDTM mask land cells (value 0) within `bounds` (EPSG:4326).
 
-    Cosmetic plot background only: never raises; returns an empty GeoDataFrame if
-    the VRT is unreadable or the window has no land.
+    Empty GeoDataFrame where the window has no land; an unreadable mask VRT raises.
     """
     mask_vrt = Path(data_catalog_root) / "inputs" / "DeltaDTM_masks" / "deltadtm_mask.vrt"
-    try:
-        with retry_transient_io(rasterio.open, mask_vrt) as src:
-            window = from_bounds(*bounds, transform=src.transform)
-            arr = src.read(1, window=window, boundless=True, fill_value=255)
-            transform = src.window_transform(window)
-    except Exception as exc:
-        print(f"WARNING: land_polygons_from_deltadtm_mask read failed ({type(exc).__name__}: {exc}) - "
-              f"plotting without the coastline background layer", flush=True)
-        return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+    with retry_transient_io(rasterio.open, mask_vrt) as src:
+        window = from_bounds(*bounds, transform=src.transform)
+        arr = src.read(1, window=window, boundless=True, fill_value=255)
+        transform = src.window_transform(window)
 
     land = (arr == _DELTADTM_LAND_CODE).astype(np.uint8)
     if not land.any():
@@ -72,8 +69,11 @@ def cached_land_polygons(data_catalog_root: str | Path, bounds: tuple[float, flo
                 cached_key, gdf = pickle.load(f)
             if cached_key == key_src:
                 return gdf
-        except Exception as exc:  # corrupt/unreadable entry: recompute and overwrite
-            print(f"WARNING: ignoring unreadable land-polygon cache {cache_path} ({type(exc).__name__}: {exc})", flush=True)
+        # A truncated or corrupt pickle, or one whose classes this environment cannot import: recompute
+        # and overwrite. These are the errors the pickle docs list for a failed load.
+        except (OSError, EOFError, IndexError, AttributeError, ImportError, pickle.UnpicklingError) as exc:
+            logger.warning("WARNING: ignoring unreadable land-polygon cache %s (%s: %s)",
+                           cache_path, type(exc).__name__, exc)
 
     gdf = land_polygons_from_deltadtm_mask(data_catalog_root, bounds)
     if len(gdf):
@@ -84,7 +84,7 @@ def cached_land_polygons(data_catalog_root: str | Path, bounds: tuple[float, flo
                 pickle.dump((key_src, gdf), f, protocol=pickle.HIGHEST_PROTOCOL)
             os.replace(tmp, cache_path)
         except OSError as exc:  # caching is an optimisation only - never fail the plot over it
-            print(f"WARNING: could not write land-polygon cache {cache_path} ({exc})", flush=True)
+            logger.warning("WARNING: could not write land-polygon cache %s (%s)", cache_path, exc)
     return gdf
 
 

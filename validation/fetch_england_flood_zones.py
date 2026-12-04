@@ -47,6 +47,13 @@ def _tiles(bbox, step):
         x += step
 
 
+def _transient(e: requests.exceptions.RequestException) -> bool:
+    if isinstance(e, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+        return True
+    response = e.response if isinstance(e, requests.exceptions.HTTPError) else None
+    return response is not None and (response.status_code == 429 or response.status_code >= 500)
+
+
 def _get_with_retry(url, params, max_attempts=6, delay=10):
     # "next" pagination links redirect to another backend host
     # (api-k8s-dsp-prod.agrimetrics.co.uk) with transient DNS failures.
@@ -56,7 +63,7 @@ def _get_with_retry(url, params, max_attempts=6, delay=10):
             r.raise_for_status()
             return r.json()
         except requests.exceptions.RequestException as e:
-            if attempt == max_attempts:
+            if attempt == max_attempts or not _transient(e):
                 raise
             print(f"    [retry {attempt}/{max_attempts}] {e.__class__.__name__}: {e} - retrying in {delay}s...", flush=True)
             time.sleep(delay)
@@ -125,8 +132,8 @@ def main(out_dir: str, cache_dir: str) -> None:
                 all_parts.append(gdf)
 
     if failed_tiles:
-        print(f"\n{len(failed_tiles)} tile(s) failed and were skipped: {failed_tiles}", flush=True)
-        print("Re-run this script to retry just those (everything else is cached).", flush=True)
+        raise SystemExit(f"{len(failed_tiles)} tile(s) failed: {failed_tiles}. Re-run this script to retry just "
+                         "those (everything else is cached); no flood-zone file was written.")
 
     gdf = pd.concat(all_parts, ignore_index=True) if all_parts else gpd.GeoDataFrame()
     print(f"\nTotal coastal-relevant features (sea / river and sea, modelled): {len(gdf)}", flush=True)

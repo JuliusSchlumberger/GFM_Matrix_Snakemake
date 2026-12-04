@@ -31,12 +31,14 @@ studies/boundary_forcing/boundary_forcing_input_analysis.md §9. Stages are run 
 preparation/prepare_storm_tide_product.py.
 """
 
+import logging
 from pathlib import Path
 
 import netCDF4
 import numpy as np
 import pandas as pd
 import xarray as xr
+from scipy.stats import FitError
 from sklearn.neighbors import BallTree
 
 from gesla import extract_record
@@ -51,6 +53,8 @@ from storm_tide_hydrograph import (
 from tide_prediction import (
     FES2022_OK_M, HOURLY_END, HOURLY_START, STEP_MIN, fit_constants, hour_years, levels, on_hourly_grid, predict,
     remove_annual_means)
+
+logger = logging.getLogger(__name__)
 
 RPS = (2, 5, 10, 25, 50, 100, 250, 500, 1000)
 EARTH_RADIUS_KM = 6371.0
@@ -101,6 +105,10 @@ BLEND_QUANTILES = np.linspace(0.0, 1.0, 2001)
 MODEL_FIELDS = ("u", "p_u", "shape", "scale", "theta")
 NODE_LEVEL_SOURCE = "coastline_node"
 FAILED_LEVEL_SOURCE = "failed"  # the station's build raised; the levels file carries COAST-RP's levels
+# A station's or gauge's own numbers failing (too few cycles or events, a degenerate GPD fit; numpy's
+# LinAlgError is a ValueError): it is reported and left out. Read errors and any other exception
+# stop the stage.
+_STATION_ERRORS = (ValueError, IndexError, ArithmeticError, FitError)
 
 
 def coast_rp_levels(path: Path) -> pd.DataFrame:
@@ -234,34 +242,50 @@ def _ratio_site(site: dict, records: Path, surge, surge_idx: np.ndarray, pos: di
             "ratio_fes": level["gauge"] / level["gtsmfes"], f"gauge_rp{REFERENCE_RP}_m": reference}
 
 
-def _ratio_task(args) -> list[dict]:
+def _error_text(err: Exception) -> str:
+    return f"{type(err).__name__}: {err}"
+
+
+def _report_failures(failed: list[tuple], what: str, consequence: str) -> None:
+    for item, err in failed:
+        logger.warning("  failed %s %s: %s", what, item, err)
+    if failed:
+        ids = [item for item, _ in failed]
+        logger.warning("%d %s(s) failed and %s: %s%s", len(ids), what, consequence, ids[:20],
+                       " ..." if len(ids) > 20 else "")
+
+
+def _ratio_task(args) -> tuple[list[dict], list[tuple]]:
     sites, records, store, hourly = args
     b_re, b_im = (np.load(p, mmap_mode="r") for p in hourly)
     surge_st, surge_time, surge = load_series(Path(store))
     pos = dict(zip(surge_st.gtsm_index, range(len(surge_st))))
     surge_idx, _ = on_hourly_grid(surge_time.to_numpy(), np.zeros(len(surge_time)))
-    rows = []
+    rows, failed = [], []
     for site in sites:
         try:
             r = _ratio_site(site, Path(records), surge, surge_idx, pos, b_re, b_im)
-        except Exception as err:  # one bad record must not stop the pool; it is reported and skipped
-            print(f"  skipped {site['file_name']}: {type(err).__name__}: {err}", flush=True)
+        except _STATION_ERRORS as err:
+            failed.append((site["file_name"], _error_text(err)))
             continue
         if r is not None:
             rows.append(r)
-    return rows
+    return rows, failed
 
 
 def gauge_ratios(sites: list[dict], records: Path, store: Path, hourly: tuple[Path, Path], workers: int) -> pd.DataFrame:
     """ratio_fes = gauge / GTSM-on-FES skew surge at RATIO_RP per gauge (dicts: file_name,
-    gtsm_index, hc_gauge, hc_fes, the latter two without Sa/Ssa)."""
+    gtsm_index, hc_gauge, hc_fes, the latter two without Sa/Ssa). A gauge whose numbers fail
+    (_STATION_ERRORS) is logged and left out."""
     chunks = [(sites[i:i + TASK_SIZE // 2], str(records), str(store), hourly)
               for i in range(0, len(sites), TASK_SIZE // 2)]
-    rows = []
+    rows, failed = [], []
     with process_pool(workers) as pool:
-        for k, r in enumerate(pool.map(_ratio_task, chunks)):
+        for k, (r, f) in enumerate(pool.map(_ratio_task, chunks)):
             rows += r
-            print(f"  {min((k + 1) * (TASK_SIZE // 2), len(sites))}/{len(sites)} gauges", flush=True)
+            failed += f
+            logger.info("  %d/%d gauges", min((k + 1) * (TASK_SIZE // 2), len(sites)), len(sites))
+    _report_failures(failed, "gauge", "have no ratio")
     return pd.DataFrame(rows).set_index("file_name")
 
 
@@ -363,9 +387,9 @@ def loo_basin_fit(trials, err: np.ndarray, basin: np.ndarray) -> tuple[dict, flo
     return per, all_value
 
 
-def _trial_task(args) -> list:
+def _trial_task(args) -> tuple[list, list[tuple]]:
     chunk, stores, bases, start, trials = args
-    out = []
+    out, failed = [], []
     for st, g, th, t10, years in station_records(chunk, stores, bases, start):
         try:
             row, _, corrected, _ = station_surge_model(st, g, th, years)
@@ -375,9 +399,9 @@ def _trial_task(args) -> list:
                 z = [rp_levels(None, corrected, t10, tc_input_levels({**st, "tc_shift_m": v}))[f"rp{REFERENCE_RP}_m"]
                      for v in trials]
             out.append((st["station"], z))
-        except Exception as err:  # one bad station must not stop the pool; it is reported and skipped
-            print(f"  skipped station {st['station']}: {type(err).__name__}: {err}", flush=True)
-    return out
+        except _STATION_ERRORS as err:
+            failed.append((st["station"], _error_text(err)))
+    return out, failed
 
 
 def trial_levels(todo: list[dict], stores, bases: dict, workers: int, trials=TC_TRIAL_SHIFTS_M,
@@ -385,13 +409,16 @@ def trial_levels(todo: list[dict], stores, bases: dict, workers: int, trials=TC_
     """REFERENCE_RP level (m) per station input (rows, by "station") and trial COAST-RP_TC shift (columns).
 
     Each trial replaces the input's own "tc_shift_m"; GTSM-QA stations keep COAST-RP's level.
+    A station whose numbers fail (_STATION_ERRORS) is logged and has no row.
     """
     tasks = [(todo[i:i + TASK_SIZE], _stores(stores), bases, start, tuple(trials))
              for i in range(0, len(todo), TASK_SIZE)]
-    rows = {}
+    rows, failed = {}, []
     with process_pool(workers) as pool:
-        for res in pool.map(_trial_task, tasks):
+        for res, f in pool.map(_trial_task, tasks):
             rows.update(dict(res))
+            failed += f
+    _report_failures(failed, "station", "have no trial levels")
     return pd.DataFrame.from_dict(rows, orient="index", columns=list(trials)).sort_index()
 
 
@@ -682,9 +709,8 @@ def _station_task(args):
     for st, g, th, t10, years in station_records(*args):
         try:
             results.append(station_product(st, g, th, t10, years))
-        except Exception as err:  # one bad station must not stop the pool; it is reported and marked failed
-            print(f"  failed station {st['station']}: {type(err).__name__}: {err}", flush=True)
-            failed.append(st["station"])
+        except _STATION_ERRORS as err:
+            failed.append((st["station"], _error_text(err)))
     return results, failed
 
 
@@ -693,28 +719,31 @@ def _stores(stores) -> list[str]:
 
 
 def _profile_task(args):
-    out = []
+    out, failed = [], []
     for st, g, th, _, years in station_records(*args, nodal=False):
         try:
             out.append((st["station"], *shape_profile(st, g, th, years)))
-        except Exception as err:  # one bad station must not stop the pool; it is reported and skipped
-            print(f"  skipped station {st['station']}: {type(err).__name__}: {err}", flush=True)
-    return out
+        except _STATION_ERRORS as err:
+            failed.append((st["station"], _error_text(err)))
+    return out, failed
 
 
 def build_profiles(todo: list[dict], stores, bases: dict, workers: int,
                    start: np.datetime64 = HOURLY_START) -> pd.DataFrame:
     """GTSM jump count and SHAPE_GRID profile log-likelihood ("profile", array) per station input, by station.
 
-    `stores`, `bases` and `start` as in `station_records`.
+    `stores`, `bases` and `start` as in `station_records`. A station whose numbers fail
+    (_STATION_ERRORS) is logged and has no row.
     """
     tasks = [(todo[i:i + TASK_SIZE], _stores(stores), bases, start) for i in range(0, len(todo), TASK_SIZE)]
-    rows = []
+    rows, failed = [], []
     with process_pool(workers) as pool:
-        for k, res in enumerate(pool.map(_profile_task, tasks)):
+        for k, (res, f) in enumerate(pool.map(_profile_task, tasks)):
             rows += [{"station": s, "gtsm_jumps": j, "profile": p} for s, j, p in res]
+            failed += f
             if k % 20 == 0:
-                print(f"  {min((k + 1) * TASK_SIZE, len(todo))}/{len(todo)} station profiles", flush=True)
+                logger.info("  %d/%d station profiles", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
+    _report_failures(failed, "station", "have no shape profile")
     return pd.DataFrame(rows).set_index("station").sort_index()
 
 
@@ -723,13 +752,15 @@ def build_stations(todo: list[dict], stores, bases: dict, hyd: np.ndarray, worke
     """Run `station_product` for every station input in `todo`, writing hyd[row] (and models[row]) in place.
 
     `stores` (one store or several), `bases` and `start` as in `station_records`. A station whose
-    build raises gets a row with only level_source FAILED_LEVEL_SOURCE and keeps NaN hydrographs.
+    numbers fail (_STATION_ERRORS) is logged and gets a row with only level_source
+    FAILED_LEVEL_SOURCE and keeps NaN hydrographs.
     """
     tasks = [(todo[i:i + TASK_SIZE], _stores(stores), bases, start) for i in range(0, len(todo), TASK_SIZE)]
-    rows, info = [], []
+    rows, info, failed = [], [], []
     with process_pool(workers) as pool:
-        for k, (res, failed) in enumerate(pool.map(_station_task, tasks)):
-            rows += [{"station": s, "level_source": FAILED_LEVEL_SOURCE} for s in failed]
+        for k, (res, f) in enumerate(pool.map(_station_task, tasks)):
+            rows += [{"station": s, "level_source": FAILED_LEVEL_SOURCE} for s, _ in f]
+            failed += f
             for row, h, i, vector in res:
                 rows.append(row)
                 info += i
@@ -737,7 +768,8 @@ def build_stations(todo: list[dict], stores, bases: dict, hyd: np.ndarray, worke
                 if models is not None:
                     models[row["station"]] = vector
             if k % 20 == 0:
-                print(f"  {min((k + 1) * TASK_SIZE, len(todo))}/{len(todo)} stations", flush=True)
+                logger.info("  %d/%d stations", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
+    _report_failures(failed, "station", f"take COAST-RP's levels (level_source {FAILED_LEVEL_SOURCE})")
     return rows, info
 
 
@@ -770,7 +802,7 @@ def build_nodes(todo: list[dict], models_path: Path, bases: dict, workers: int) 
         for k, res in enumerate(pool.map(_node_task, tasks)):
             rows += res
             if k % 200 == 0:
-                print(f"  {min((k + 1) * TASK_SIZE, len(todo))}/{len(todo)} nodes", flush=True)
+                logger.info("  %d/%d nodes", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
     return pd.DataFrame(rows).set_index("node").sort_index()
 
 
@@ -828,8 +860,8 @@ def export_levels(lev: pd.DataFrame, coast_rp_path: Path, dest: Path, nodes: pd.
     tmp = dest.with_suffix(".nc.part")
     ds.to_netcdf(tmp)
     tmp.replace(dest)
-    print(f"{dest.name}: {len(lev)} stations, {int((source == 'coast_rp').sum())} with COAST-RP levels, "
-          f"{n_nodes} coastline nodes", flush=True)
+    logger.info("%s: %d stations, %d with COAST-RP levels, %d coastline nodes",
+                dest.name, len(lev), int((source == "coast_rp").sum()), n_nodes)
 
 
 def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path) -> None:
@@ -849,4 +881,4 @@ def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path) -> None:
     tmp = dest.with_suffix(".nc.part")
     ds.to_netcdf(tmp, encoding=enc)
     tmp.replace(dest)
-    print(f"{dest.name}: {hyd.shape}", flush=True)
+    logger.info("%s: %s", dest.name, hyd.shape)

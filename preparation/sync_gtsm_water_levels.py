@@ -130,4 +130,5 @@ def run(config: dict) -> None:
                 target.unlink()
 
     if failed:
-        raise RuntimeError(f"{len(failed)} archive(s) corrupt, re-run to fetch again: {', '.join(failed)}")
+        raise RuntimeError(f"{len(failed)} archive(s) not fetched or corrupt, re-run to fetch again: "
+                           f"{', '.join(failed)}")

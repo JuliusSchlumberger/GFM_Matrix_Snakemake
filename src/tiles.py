@@ -1,5 +1,6 @@
 """Load the tile grid and mosaic DeltaDTM mask coverage onto a bbox window."""
 
+import logging
 import os
 import time
 from pathlib import Path
@@ -14,6 +15,8 @@ from shapely.geometry import box as shapely_box
 
 from config_utils import retry_transient_io
 
+logger = logging.getLogger(__name__)
+
 _RASTER_OPEN_RETRIES = 4
 _RASTER_OPEN_RETRY_DELAY_S = 5.0
 
@@ -27,9 +30,8 @@ def _open_mask_tile(path: Path, **open_kwargs):
         except rasterio.errors.RasterioIOError as e:
             last_err = e
             if attempt < _RASTER_OPEN_RETRIES:
-                print(f"    [retry {attempt}/{_RASTER_OPEN_RETRIES - 1}] "
-                      f"failed to open {path}: {e} - retrying in {_RASTER_OPEN_RETRY_DELAY_S:.0f}s",
-                      flush=True)
+                logger.warning("    [retry %d/%d] failed to open %s: %s - retrying in %.0fs",
+                               attempt, _RASTER_OPEN_RETRIES - 1, path, e, _RASTER_OPEN_RETRY_DELAY_S)
                 time.sleep(_RASTER_OPEN_RETRY_DELAY_S)
     raise last_err
 

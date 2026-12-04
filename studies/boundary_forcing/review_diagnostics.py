@@ -61,6 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from along_water import along_water_distances, land_water_window, window_bounds  # noqa: E402
 from config_utils import get_data_catalog, load_config  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from gtsm_series import gtsm_stations, load_series, station_series  # noqa: E402
 from level_product_gauges import (  # noqa: E402
     GAUGE_RPS,
@@ -957,6 +958,7 @@ STAGES = {"tc_raise": tc_raise, "basin_fit_cv": basin_fit_cv, "tc_mask_et": tc_m
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stages", nargs="+", choices=list(STAGES))
     parser.add_argument("--product-dir", required=True)

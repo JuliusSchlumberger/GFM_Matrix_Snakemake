@@ -35,6 +35,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_gtsm_series import load_series, station_series  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from tide_prediction import HOURLY_END, HOURLY_START, on_hourly_grid  # noqa: E402
 from study_paths import config_input  # noqa: E402
 
@@ -162,6 +163,7 @@ def coast_hg_events(pairs: pd.DataFrame, levels: dict) -> tuple[list[dict], list
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--workers", type=int, default=3)

@@ -35,6 +35,7 @@ from pyproj import Transformer
 from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from logs import configure_logging  # noqa: E402
 from boundaries import msl_stations, static_level_inputs  # noqa: E402
 from config_utils import atomic_write  # noqa: E402
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
@@ -231,6 +232,7 @@ def sfincs_volume_cap(sfincs_dir: Path, crs, cap_config: dict) -> VolumeCap:
 
 def main() -> None:
     """Run the calibration runs (or the --run list) for one tile, skipping existing outputs."""
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tile-id", required=True)
     parser.add_argument("--config", required=True, help="config.yml or the base dir's resolved_config.yml")

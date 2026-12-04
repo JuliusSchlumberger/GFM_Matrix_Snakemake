@@ -339,43 +339,51 @@ def main() -> None:
     country_vmax = float(viz["country_eai_vmax"])
 
     figs = viz["burning_ember_figures"]
+    top_cfg = viz["top_countries_ember"]
+    sel_cfg = viz["ember_country_selection"]
+    set_cfg = viz["ember_country_set"]
+    ext_cfg = viz["extended_pathways"]
+    want_selection = bool(sel_cfg.get("countries")) and figs["selection"]
+    want_country_set = bool(set_cfg.get("countries")) and figs["country_set"]
+    baseline = scenario_files["baseline"]
+    baseline_figures = [name for name, wanted in (("top_countries", figs["top_countries"]),
+                                                  ("selection", want_selection), ("country_set", want_country_set),
+                                                  ("per_scenario", figs["per_scenario"])) if wanted]
+    missing = [f"{baseline} ({', '.join(baseline_figures)})"] if baseline_figures and not baseline.exists() else []
+    if want_country_set and growth_df is None:
+        missing.append(f"{xlsx_path} (country_set)")
+    if want_country_set and not (traj_path and Path(traj_path).exists()):
+        missing.append(f"{traj_path or 'visualization.slr_trajectories_csv (not set)'} (country_set)")
+    if missing:
+        sys.exit("Inputs of enabled burning-ember figures are missing:\n  " + "\n  ".join(missing))
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
 
-    top_cfg = viz["top_countries_ember"]
-    if scenario_files["baseline"].exists() and figs["top_countries"]:
+    if figs["top_countries"]:
         n_top = int(top_cfg["n"])
         plot_top_countries_ember(
-            scenario_files["baseline"], iso_to_name, viz, out_dir / f"burning_ember_top{n_top}_baseline.png",
+            baseline, iso_to_name, viz, out_dir / f"burning_ember_top{n_top}_baseline.png",
             n=n_top, ncols=int(top_cfg["ncols"]), vmax=float(top_cfg["vmax"]),
             rank_slr_mm=float(top_cfg["rank_slr_mm"]),
             growth_df=growth_df if top_cfg["ssp_pathways"] else None,
             slr_traj_full=traj_full if traj_path and Path(traj_path).exists() else None,
             ssps=ssps, ssp_rcp_codes=viz["ssp_rcp_codes"],
         )
-    if scenario_files["baseline"].exists():
-        sel_cfg = viz["ember_country_selection"]
-        if sel_cfg.get("countries") and figs["selection"]:
-            plot_country_selection_ember(scenario_files["baseline"], iso_to_name, viz,
-                                         out_dir / "burning_ember_selection_baseline.png", sel_cfg["countries"],
-                                         ncols=int(sel_cfg["ncols"]),
-                                         n_contours=int(sel_cfg["n_contours"]))
-        set_cfg = viz["ember_country_set"]
-        ext_cfg = viz["extended_pathways"]
-        if (set_cfg.get("countries") and figs["country_set"] and growth_df is not None
-                and traj_path and Path(traj_path).exists()):
-            plot_country_set_ember(
-                scenario_files["baseline"], iso_to_name, viz, out_dir / "burning_ember_country_set_baseline.png",
-                set_cfg["countries"], growth_df, traj_full, list(ext_cfg["ssps"]),
-                ext_cfg.get("variants") or {"stabilise": {"mode": "constant"}},
-                to_year=int(ext_cfg["to_year"]), ncols=int(set_cfg["ncols"]),
-                vmax=float(set_cfg["vmax"]), window=set_cfg.get("display"),
-                ssp_rcp_codes=viz["ssp_rcp_codes"])
+    if want_selection:
+        plot_country_selection_ember(baseline, iso_to_name, viz,
+                                     out_dir / "burning_ember_selection_baseline.png", sel_cfg["countries"],
+                                     ncols=int(sel_cfg["ncols"]),
+                                     n_contours=int(sel_cfg["n_contours"]))
+    if want_country_set:
+        plot_country_set_ember(
+            baseline, iso_to_name, viz, out_dir / "burning_ember_country_set_baseline.png",
+            set_cfg["countries"], growth_df, traj_full, list(ext_cfg["ssps"]),
+            ext_cfg.get("variants") or {"stabilise": {"mode": "constant"}},
+            to_year=int(ext_cfg["to_year"]), ncols=int(set_cfg["ncols"]),
+            vmax=float(set_cfg["vmax"]), window=set_cfg.get("display"),
+            ssp_rcp_codes=viz["ssp_rcp_codes"])
 
+    # Every entry exists: the baseline is checked above, the others are listed only when present.
     for scenario_label, growth_matrix_path in (scenario_files.items() if figs["per_scenario"] else []):
-        if not growth_matrix_path.exists():
-            print(f"  Skipping {scenario_label}: missing {growth_matrix_path.name}.")
-            continue
-
         eai_grid, slr_mm_grid, growth_fracs = load_growth_matrix_csv(growth_matrix_path, window=viz.get("ember_display"))
         growth_rates = np.array(growth_fracs)
 

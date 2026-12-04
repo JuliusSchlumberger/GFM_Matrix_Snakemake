@@ -46,6 +46,7 @@ from _figure_style import (  # noqa: E402
     save_figure, style_axes_muted,
 )
 from config_utils import load_config  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from tide_prediction import VERSION_DIFF_M, VERSION_RATIO, version_flag  # noqa: E402
 from regions import ar6_regions  # noqa: E402
 from skew_surge import SPIKE_M  # noqa: E402
@@ -2271,6 +2272,7 @@ def _rename_outputs(dest: Path, name: str, stem: str) -> None:
         path.unlink()
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--out-dir", default=None, help="level-source tables (fig01-fig11); default: <study>/level_sources")

@@ -80,6 +80,11 @@ def main() -> None:
     vmax_m = float(plots_cfg["waterdepth_vmax_m"])
 
     merged_dir = Path(cfg["postprocessing"]["merged_outputs"])
+    vrt_paths = [merged_dir / f"waterdepth_{args.return_period}_{slr}.vrt" for slr in slr_order]
+    missing = [str(p) for p in vrt_paths if not p.exists()]
+    if missing:
+        sys.exit("Merged depth VRT(s) missing - run the Snakemake postprocess target first:\n  "
+                 + "\n  ".join(missing))
     out_dir = Path(args.out_dir) if args.out_dir else Path(cfg["visualization"]["output_dir"])
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
 
@@ -95,11 +100,7 @@ def main() -> None:
         axes = [axes]
 
     image = None
-    for ax, slr in zip(axes, slr_order):
-        vrt_path = merged_dir / f"waterdepth_{args.return_period}_{slr}.vrt"
-        if not vrt_path.exists():
-            ax.set_title(f"{slr}\n(missing)")
-            continue
+    for ax, slr, vrt_path in zip(axes, slr_order, vrt_paths):
         with open_depth(vrt_path) as src:
             window = from_bounds(*bounds, transform=src.transform)
             data = src.read(1, window=window, boundless=True, fill_value=src.nodata or 0.0)

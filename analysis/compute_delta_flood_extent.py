@@ -28,7 +28,7 @@ from rasterio.windows import Window
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import delta_study_dirs  # noqa: E402
-from config_utils import load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, path_ready, retry_transient_io  # noqa: E402
 from merge import EIKONAL_NODATA, _make_chunk_transform, _open_overlapping_tiles, _tile_id_from_path  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from rasters import decode_waterdepth_cm, polygon_domain_mask  # noqa: E402
@@ -83,16 +83,16 @@ def merge_in_memory(model_outputs: Path, slr: str, out_w: int, out_h: int,
     Same rule as merge.merge_tile_rasters_chunk (tiles overlap; summing double
     counts). Safe in memory only because a delta bbox is small (Amazon ~287M px
     at 30 m). int16-cm tiles are decoded, so their 'not computed' value is nodata, not
-    flooded. NaN where no tile reaches a cell; None if no tile has this SLR.
+    flooded. NaN where no tile reaches a cell; None if `geometry` holds no tile. A tile
+    without this SLR's raster (it has SLR_0's) raises FileNotFoundError.
     """
     best = np.full((out_h, out_w), -np.inf, dtype="float64")
     covered = np.zeros((out_h, out_w), dtype=bool)
     any_found = False
     for tile_id, row_off, col_off, n_rows, n_cols, src_r0, src_c0 in geometry:
         path = model_outputs / str(tile_id) / "results" / f"waterdepth_{RETURN_PERIOD}_{slr}.tif"
-        if not path.exists():
-            print(f"    WARNING: {path} missing (had SLR_0 but not {slr}) - excluded from this merge", flush=True)
-            continue
+        if not path_ready(path):
+            raise FileNotFoundError(f"{path} missing: tile {tile_id} has its SLR_0 result but not {slr}")
         any_found = True
         with rasterio.open(path) as src:
             raw = src.read(1, window=Window(src_c0, src_r0, n_cols, n_rows))

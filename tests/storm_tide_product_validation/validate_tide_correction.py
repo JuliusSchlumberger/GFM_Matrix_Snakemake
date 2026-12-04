@@ -95,3 +95,25 @@ def test_fit_span_does_not_depend_on_the_sampling_step(tmp_path: Path, monkeypat
         span_days = (t.iloc[-1] - t.iloc[0]) / pd.Timedelta(days=1)
         assert 2.0 - step / 1440 - 1e-9 <= span_days <= 2.0
         assert len(t) == len(z)
+
+
+def test_a_read_error_that_outlasts_the_retries_raises(tmp_path: Path, monkeypatch) -> None:
+    attempts = []
+
+    def unreadable(*args, **kwargs):
+        attempts.append(args)
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(tc.pd, "read_csv", unreadable)
+    with pytest.raises(OSError):
+        tc.first_valid_days(_gesla_file(tmp_path / "rec", 15, 3.0), 2.0)
+    assert len(attempts) == 4  # retry_transient_io's default attempts
+
+
+def test_a_record_that_does_not_parse_is_counted_and_left_out(tmp_path: Path) -> None:
+    _gesla_file(tmp_path / "short", 15, 3.0)  # parses, but shorter than MIN_DAYS: no fit
+    (tmp_path / "garbled").write_text("# header\n2000/01/01 00:00:00 not_a_level 1 1\n")
+    with pytest.raises(tc.MalformedRecord):
+        tc.first_valid_days(tmp_path / "garbled", 2.0)
+    fits, malformed = tc._fit_task((str(tmp_path), ["short", "garbled"]))
+    assert fits == [None, None] and malformed == ["garbled"]

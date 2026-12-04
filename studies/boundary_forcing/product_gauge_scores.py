@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generator_validation import RANGE_BINS, TARGET_RPS, hourly_profile, profile_measures  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from storm_tide_product import RPS  # noqa: E402
 from study_paths import study_dir  # noqa: E402
 
@@ -66,6 +67,7 @@ def acceptance(scores: pd.DataFrame, sites: pd.DataFrame) -> pd.DataFrame:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product-dir", type=Path, required=True)
     parser.add_argument("--dest-dir", type=Path, required=True)

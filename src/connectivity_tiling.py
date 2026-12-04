@@ -10,6 +10,7 @@ exposure is handled by each domain's own boundary forcing), 2 connected componen
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import time
@@ -27,6 +28,8 @@ from shapely.geometry import box
 
 from config_utils import retry_transient_io
 from tiles import _clamp_window, _coord_str, _degree_tiles_for_bbox, _open_mask_tile
+
+logger = logging.getLogger(__name__)
 
 _DEG_TO_NATIVE_PX = 3600.0  # DeltaDTM 1 arcsec; fallback when no indexed tile covers a latitude row
 _KM_PER_DEG = 111.32
@@ -537,7 +540,7 @@ def merge_small_domains_tiered(
     for d in domains:
         by_component.setdefault(d.component_id, []).append(d)
 
-    print(f"  merge: {len(domains)} domain(s) across {len(by_component)} component(s)", flush=True)
+    logger.info("  merge: %d domain(s) across %d component(s)", len(domains), len(by_component))
     t0 = time.time()
     result: list[Domain] = []
     for progress_i, (component_id, group) in enumerate(sorted(by_component.items(), key=lambda kv: -len(kv[1]))):
@@ -547,11 +550,8 @@ def merge_small_domains_tiered(
         )
         result.extend(merged_group)
         if n_before >= 10 or (progress_i + 1) % 100 == 0 or (progress_i + 1) == len(by_component):
-            print(
-                f"  [merge {progress_i + 1}/{len(by_component)}] component_id={component_id}: "
-                f"{n_before} -> {len(merged_group)} domain(s), t={time.time() - t0:.0f}s total",
-                flush=True,
-            )
+            logger.info("  [merge %d/%d] component_id=%s: %d -> %d domain(s), t=%.0fs total", progress_i + 1,
+                        len(by_component), component_id, n_before, len(merged_group), time.time() - t0)
     return result
 
 
@@ -586,7 +586,7 @@ def compute_hop_distances(
     domains with no path to ocean, which must be dropped before simulation.
     """
     n = len(domains)
-    print(f"  compute_hop_distances: checking ocean adjacency for {n} domain(s)...", flush=True)
+    logger.info("  compute_hop_distances: checking ocean adjacency for %d domain(s)...", n)
     t0 = time.time()
     touches_ocean = []
     # Many nearby domains share the same underlying 1deg mask tile; keep handles open
@@ -600,14 +600,11 @@ def compute_hop_distances(
                 elapsed = time.time() - t0
                 rate = (i + 1) / elapsed if elapsed > 0 else 0
                 eta_s = (n - (i + 1)) / rate if rate > 0 else float("nan")
-                print(
-                    f"  PROGRESS: {i + 1}/{n} domain(s) checked ({100 * (i + 1) / n:.1f}%) "
-                    f"elapsed={elapsed:.0f}s ETA={eta_s / 60:.1f} min",
-                    flush=True,
-                )
+                logger.info("  PROGRESS: %d/%d domain(s) checked (%.1f%%) elapsed=%.0fs ETA=%.1f min",
+                            i + 1, n, 100 * (i + 1) / n, elapsed, eta_s / 60)
     finally:
         close_open_cache(open_cache)
-    print(f"  ocean-adjacency check done, t={time.time() - t0:.0f}s - building domain-adjacency graph...", flush=True)
+    logger.info("  ocean-adjacency check done, t=%.0fs - building domain-adjacency graph...", time.time() - t0)
 
     t1 = time.time()
     adjacency: list[list[int]] = [[] for _ in range(n)]
@@ -618,7 +615,7 @@ def compute_hop_distances(
             if _bbox_touches(domains[i].bbox, domains[j].bbox):
                 adjacency[i].append(j)
                 adjacency[j].append(i)
-    print(f"  domain-adjacency graph done, t={time.time() - t1:.0f}s", flush=True)
+    logger.info("  domain-adjacency graph done, t=%.0fs", time.time() - t1)
 
     hop: list[int | None] = [None] * n
     dq: deque[int] = deque()

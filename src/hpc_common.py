@@ -261,7 +261,7 @@ def retry_wrapper_lines() -> list[str]:
     """
     return [
         "run_snakemake_with_retry() {",
-        "  local attempt=1 max_attempts=10 delay=30",
+        "  local attempt=1 max_attempts=3 delay=30",
         '  while [ "$attempt" -le "$max_attempts" ]; do',
         '    if "$@"; then',
         "      return 0",

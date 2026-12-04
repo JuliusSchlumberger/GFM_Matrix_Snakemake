@@ -307,3 +307,22 @@ def test_hop1_output_older_than_its_neighbours_output_is_not_current(tmp_path) -
         assert not runner.output_current(out3, "RP100", SLR)
     with TileScenarioRunner("1", **_runner_kwargs(tmp_path, 1)) as runner:
         assert runner.output_current(out1, "RP100", SLR)  # hop 0: no seeds to be older than
+
+
+def test_a_truncated_output_is_unreadable_and_any_other_error_raises(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "waterdepth.tif"
+    with rasterio.open(path, "w", driver="GTiff", dtype="int16", count=1, height=64, width=64, crs="EPSG:4326",
+                       transform=Affine(0.001, 0, 10.0, 0, -0.001, 50.0)) as dst:
+        dst.write(np.ones((64, 64), dtype=np.int16), 1)
+    assert eikonal_runner.output_readable(path)
+    assert not eikonal_runner.output_readable(tmp_path / "missing.tif")
+    truncated = tmp_path / "truncated.tif"
+    truncated.write_bytes(path.read_bytes()[:200])  # a job killed mid-write
+    assert not eikonal_runner.output_readable(truncated)
+
+    def broken(*args, **kwargs):
+        raise TypeError("a bug, not a truncated file")
+
+    monkeypatch.setattr(eikonal_runner.rasterio, "open", broken)
+    with pytest.raises(TypeError):
+        eikonal_runner.output_readable(path)

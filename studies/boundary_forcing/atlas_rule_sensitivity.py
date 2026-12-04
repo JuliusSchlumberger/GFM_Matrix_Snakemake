@@ -29,6 +29,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from atlas_check import BASINS  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from tide_prediction import version_flag  # noqa: E402
 
 RATIOS = (1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0, 2.5, 3.0)
@@ -89,6 +90,7 @@ def band_table(g: pd.DataFrame) -> pd.DataFrame:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
     args = parser.parse_args()

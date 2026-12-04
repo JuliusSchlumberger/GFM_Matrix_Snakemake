@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retry_io import retry_transient_io  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from logs import configure_logging  # noqa: E402
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from flood_model import local_msl_grid  # noqa: E402
 from lake_river_surface import (  # noqa: E402
@@ -171,6 +172,7 @@ def write_elevation(out_path: Path, combined: np.ndarray, info: dict) -> None:
 
 def main() -> None:
     """Build and write elevation_combined.tif for one tile."""
+    configure_logging()
     import argparse
 
     import yaml

@@ -47,6 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_gtsm_series import load_series, station_series  # noqa: E402
 from fes_tide_stats import STEP_MIN as FES_STEP_MIN  # noqa: E402
 from levels_tides import SEASONAL, fes_cache  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from tide_prediction import HOURLY_START, on_hourly_grid, remove_annual_means  # noqa: E402
 from skew_surge import (  # noqa: E402
     HW_PROMINENCE, high_waters, scaled, skew_level, skew_surges, surge_model, tide_peaks, total_level)
@@ -170,6 +171,7 @@ def _stats(x: pd.Series) -> pd.Series:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--workers", type=int, default=3)

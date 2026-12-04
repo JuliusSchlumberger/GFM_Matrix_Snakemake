@@ -4,6 +4,7 @@ Used by both run_eikonal.py (Snakemake) and run_eikonal_cli.py (HPC).
 """
 
 import json
+import logging
 import math
 import os
 import shutil
@@ -40,6 +41,8 @@ from rasters import (
     save_waterdepth_raster,
 )
 from tiles import load_tile_grid, lower_hop_neighbours
+
+logger = logging.getLogger(__name__)
 
 
 def run_eikonal_python(dem_path: str | Path, mask_path: str | Path, friction_path: str | Path,
@@ -361,7 +364,7 @@ def output_readable(output_path: str | Path) -> bool:
         with rasterio.open(output_path) as src:
             src.read(1, window=((0, 1), (0, 1)))
         return True
-    except Exception:
+    except (rasterio.errors.RasterioIOError, OSError):
         return False
 
 
@@ -643,14 +646,14 @@ def log_run_timing(
     path.write_text(json.dumps(record))
 
 
-def print_simulation_progress(
+def log_simulation_progress(
     model_outputs_dir: str | Path,
     oom_dir: str | Path,
     skipped_dir: str | Path,
     tile_ids: list[int],
     n_scenarios_per_tile: int,
 ) -> None:
-    """Print a tally of tile outcomes across the grid; O(n_tiles), call per finished tile."""
+    """Log a tally of tile outcomes across the grid; O(n_tiles), call per finished tile."""
     n_simulated = n_oom = n_no_stations = n_incomplete = 0
     for tile_id in tile_ids:
         if not tile_output_complete(model_outputs_dir, tile_id, n_scenarios_per_tile):
@@ -661,9 +664,5 @@ def print_simulation_progress(
             n_no_stations += 1
         else:
             n_simulated += 1
-    print(
-        f"[tile progress] {n_simulated} simulated, {n_oom} OOM'd, "
-        f"{n_no_stations} no-stations, {n_incomplete} still running "
-        f"(of {len(tile_ids)} total tiles)",
-        flush=True,
-    )
+    logger.info("[tile progress] %d simulated, %d OOM'd, %d no-stations, %d still running (of %d total tiles)",
+                n_simulated, n_oom, n_no_stations, n_incomplete, len(tile_ids))

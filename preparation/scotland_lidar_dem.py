@@ -122,17 +122,28 @@ def fetch(session: requests.Session, key: str, dst: Path, size: int | None = Non
     return "ok"
 
 
-def download(sel: list[tuple[str, int]], outdir: Path, workers: int = 6) -> None:
+def download(sel: list[tuple[str, int]], outdir: Path, workers: int = 6) -> list[str]:
+    """Fetch the selected keys into outdir; return the keys whose download failed."""
     outdir.mkdir(parents=True, exist_ok=True)
     total = sum(s for _, s in sel) / 1e9
     print(f"{len(sel)} files, {total:.2f} GB -> {outdir}", file=sys.stderr, flush=True)
+    failed = []
     with ThreadPoolExecutor(workers) as ex:
         futs = {ex.submit(fetch, requests.Session(), k, outdir / Path(k).name, s): k for k, s in sel}
         for i, f in enumerate(as_completed(futs), 1):
             try:
                 print(f"[{i}/{len(sel)}] {f.result()} {Path(futs[f]).name}", flush=True)
-            except Exception as e:
+            except (requests.RequestException, OSError) as e:
                 print(f"[{i}/{len(sel)}] FAIL {futs[f]}: {e}", file=sys.stderr, flush=True)
+                failed.append(futs[f])
+    return sorted(failed)
+
+
+def _raise_if_failed(failed: list[str]) -> None:
+    # A VRT over a partial tile set would read as complete coverage.
+    if failed:
+        raise RuntimeError(f"{len(failed)} tile download(s) failed, rerun to fetch them (tiles on disk are kept): "
+                           f"{', '.join(failed)}")
 
 
 # ----------------------------------------------------------------- mosaic --
@@ -183,13 +194,15 @@ def run(config: dict) -> None:
     retry_transient_io(out_root.mkdir, parents=True, exist_ok=True)
 
     session = requests.Session()
+    failed = []
     for phase in PHASES:
         print(f"=== {phase} ===", file=sys.stderr, flush=True)
         keys = list_keys(f"lidar/{phase}/dtm/27700/gridded/", session)
         sel = select_by_bbox(keys, bbox_27700)
         print(f"  {len(sel)}/{len(keys)} tiles intersect {_REGION}", file=sys.stderr, flush=True)
-        download(sel, out_root, workers=6)
+        failed += download(sel, out_root, workers=6)
 
+    _raise_if_failed(failed)
     mosaic(out_root, out_root / "firth_of_forth_dtm.vrt")
 
 
@@ -239,7 +252,7 @@ def main() -> None:
         for k, s in sel_all:
             print(f"{s / 1e6:9.1f} MB  {k}")
         return
-    download(sel_all, outdir, args.workers)
+    _raise_if_failed(download(sel_all, outdir, args.workers))
 
 
 if __name__ == "__main__":

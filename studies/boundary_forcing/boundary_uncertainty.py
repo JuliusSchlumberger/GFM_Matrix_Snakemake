@@ -35,6 +35,7 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from regions import ar6_regions  # noqa: E402
 from config_utils import load_config  # noqa: E402
+from logs import configure_logging  # noqa: E402
 from storm_tide_product import EARTH_RADIUS_KM, MIN_NEIGHBOURS  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
 from study_paths import study_dir  # noqa: E402
@@ -267,6 +268,7 @@ def _summary(df: pd.DataFrame, err: str, by: str) -> pd.DataFrame:
 
 
 def main() -> None:
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check-dir", required=True, help="gauge_check.parquet and durations.parquet of the product")
     parser.add_argument("--tide-dir", required=True, help="amplitude.parquet of review_diagnostics.py tide_neighbours")
