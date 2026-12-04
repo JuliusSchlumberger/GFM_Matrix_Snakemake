@@ -434,8 +434,9 @@ def test_full_rerun_plan_keeps_its_step_ids() -> None:
     plan = harness.load_plan(fx.REPO / "hpc" / "plans" / "full_rerun.yml")
     steps = {s["id"]: s for s in plan["steps"]}
     assert list(steps) == [
-        "product", "materialize", "production_preprocess", "check_production_inputs", "reset_sfincs", "sfincs_sweep",
-        "choose_parameters", "rematerialize", "approve_production", "production_run"]
+        "check_proj", "product", "materialize", "production_preprocess", "check_production_inputs", "reset_sfincs",
+        "sfincs_sweep", "choose_parameters", "rematerialize", "approve_production", "production_run"]
+    assert steps["product"]["after"] == ["check_proj"]
     assert {s for s in steps if steps[s].get("destructive")} == {"product", "reset_sfincs"}
     assert "check_production_inputs" in steps["sfincs_sweep"]["after"]
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
