@@ -25,8 +25,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   41,760 jobs, ~35 core-hours).
 - [ ] SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
   under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
-- [ ] More validation copies: `validate_country.py:251-277` repeats `_scoring._BenchmarkScorer.score`; the two-raster FZ2 band is in both `validate_england_fz2_band.py:80-128` and `rescore_1km_fp_buffer.py` (~140-165); the window idiom is inline at `validate_country.py:241`, `validate_england_fz2_band.py:88`, `validate_sf_bay.py:224,373,395`.
-- [ ] DeltaDTM mask codes as literals or defaults in src: `connectivity_tiling.py:253`, `flood_model.py:256`, `rasters.py:219,575`; `ocean_code=1` / `land_code=0` / `lake_code=2` / `river_code=3` defaults at `eikonal_runner.py:138`, `flood_model.py:214,249,263,407`, `rasters.py:306-307,348-349,378-381`, `tiles.py:226` (the values come from `tile_generation` in config; `lake_river_surface` defines them once).
+- [ ] `validation/validate_sf_bay.py:224,373,395` open their windows their own way (rounded before clipping;
+  373 not clipped), unlike `_scoring._bbox_window`: sharing it would change SF Bay scores. Decide.
+- [ ] Mask codes: config.yml `tile_generation.ocean_code` / `river_code` repeat `lake_river_surface`'s
+  OCEAN_CODE / RIVER_CODE with no test pinning them; the mask nodata 255 is a literal in ~10 places in
+  `src/rasters.py` and `src/tiles.py` (sfincs_tiles names it NODATA_CODE).
 
 ## Final sweep
 
