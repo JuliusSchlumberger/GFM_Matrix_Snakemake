@@ -13,11 +13,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 (`--allow-destructive`; deltas, Bangkok; the global-input twins are local_validation.yml's).
 - [ ] After the product rebuild: delete the extracted GTSM copies (74 GB; the 94 zips stay). After the
   cleanup ran: delete `hpc/plans/data_root_cleanup.yml`.
-- [ ] Local `.cleanup_baseline/` (81 GB): the study folders already copied to
-  `<data_root>/investigations/` can go (`review_critiques`, `vertical_datum_check`, `exposure_depth`,
-  `coast_boundary`, `channel_test_carved_preview`, `carve_real_tiles`, `ls_real_tiles`,
-  `lake_river_surface_production`, `wide_lakes`, `hop_static`); most of the rest is the boundary-forcing
-  working data (Boundary forcing, below); keep `dryrun_bangkok/` and the dry-run baselines.
+- [ ] Local `.cleanup_baseline/` (53 GB unique): every study folder is on `<data_root>/investigations/` (checked
+  file for file; review_critiques and vertical_datum_check as keep-sets without their regenerable rasters),
+  the boundary-forcing keep-set too (675 MB, `investigations/boundary_forcing/`). Delete everything but
+  `dryrun_bangkok/` and the `snakemake_*bangkok*.txt` dry-run baselines (needs the user: the deletion is
+  blocked for Claude).
 
 ## Review leftovers
 
@@ -32,11 +32,7 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   case_studies/{bangkok,deltas}/) and the CLI naming pass.
 - [ ] SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
   under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
-- [ ] The removed SFINCS line mode is still named in the other session's files (`docs/storm_tide_hydrographs.md:267`,
-  `boundary_test/INPUT_ANALYSIS.md:1126`) and in `handoff_tide_corrected_duration_boundary.md:9-10,112,208`.
 - [ ] `preparation/build_tile_subset_by_id.py` has no caller and no doc mention: keep as a CLI tool or delete.
-- [ ] `review_critiques/calibration_experiments.py` stays until `boundary_test/fes_tide_stats.py:35,65-80`
-  stops importing its `load_tile`.
 - [ ] Worktree `wt_671e96b` (another session's scratchpad, one local change): remove when that session ends.
 
 ## Final sweep
@@ -99,11 +95,13 @@ Not yet checked systematically; report first, fix on approval.
 
 ## Boundary forcing
 
-- [ ] FES2022 at fjord and estuary heads: a detection rule for heads where neither atlas fits (Cobequid Bay MHWS 14.5 m, Bahia Lomas 15.5-16.3 m, a Colorado-delta node 15.4 m; too high at Juneau, the Salish Sea, Port Phillip; too low in the upper St Lawrence) before FES levels go into forcing (`boundary_test/INPUT_ANALYSIS.md` §3, §8).
+- [ ] Open from the study's implementation plan: TC Gaussian width (fixed 8 h HWHM or scaled by the TC/ETC RP100 ratio); CHS chart datum -> CGVD2013 at Saint John and the source of N_CGG2013; QA of FES MHWS at basin heads (see the FES2022 heads item); not yet on disk: the Daigle 2020 PDF, the CAN-EWLAT bundle, UK CFB 2018.
+- [ ] Study scripts `level_product_gauges.py`, `level_product_qa.py`, `station_interpolation.py`, `product_durations.py` write to `<study>/product_checks` by default; `INPUT_ANALYSIS.md` §10 passes it explicitly too.
+- [ ] FES2022 at fjord and estuary heads: a detection rule for heads where neither atlas fits (Cobequid Bay MHWS 14.5 m, Bahia Lomas 15.5-16.3 m, a Colorado-delta node 15.4 m; too high at Juneau, the Salish Sea, Port Phillip; too low in the upper St Lawrence) before FES levels go into forcing (`studies/boundary_forcing/INPUT_ANALYSIS.md` §3, §8).
 - [ ] FES version rule (`consistent_version_flag`, src/tide_prediction.py:259): apply the gauge veto to the rule itself, not only to its growth (wrong flag at the Saguenay mouth, id_coast_glob_11746); 41 flagged stations have no gauge within 150 km.
 - [ ] GTSM's tide is 7-8 % too large (S2 +20 %, M2 +6 % vs GESLA): check the GTSM v3 validation (radiational S2, SAL) and the tide run's MSL epoch (data suggest 1986-2005 plus ~2.6 mm/yr); decide how the surge part is treated before replacing only the tide (H1).
-- [ ] TC stations: STORM-forced GTSM (test 10) for the cyclone tail and TC hydrograph shapes (the product has none: donor-gauge / Gaussian shapes); COAST-RP_TC stays ~0.10 m low at RP100; rerun `boundary_test/open_guesses.py tc_mask tc_scale` when test 10 replaces the TC part.
-- [ ] Return periods above 250 y: flag RP250-1000 as extrapolated; extend `RPS` (`boundary_test/surge_correction.py:54`) to 1000 and compare the convolution's GPD tail with COAST-RP's.
+- [ ] TC stations: STORM-forced GTSM (test 10) for the cyclone tail and TC hydrograph shapes (the product has none: donor-gauge / Gaussian shapes); COAST-RP_TC stays ~0.10 m low at RP100; rerun `studies/boundary_forcing/open_guesses.py tc_mask tc_scale` when test 10 replaces the TC part.
+- [ ] Return periods above 250 y: flag RP250-1000 as extrapolated; extend `RPS` (`studies/boundary_forcing/surge_correction.py:54`) to 1000 and compare the convolution's GPD tail with COAST-RP's.
 - [ ] Per-station 5-95 % band above RP100 (review decision 1): not built.
 - [ ] Coastline nodes have no hydrograph (the volume cap takes the nearest station's, which stays near its peak too long at estuary heads) and blend stations by distance across isthmuses (Chignecto: Fundy and Northumberland Strait): node hydrographs, node levels at the SFINCS boundary; test one Fundy tile against GeoNB.
 - [ ] National design levels (WBI, CFB, Daigle 2020) in the level validation, if data are available.
@@ -112,13 +110,11 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] The 29 extreme tide factors after kriging (< 0.5 or > 2; Khepupara 3.6 next to the gauge, Moulmein, Teknaf, Requa): check against official tidal datums (NOAA, CHS, BOM) and decide per site.
 - [ ] Product hydrographs of 445 stations (RP100, north of 60 S) exceed their time-0 level by > 1 cm elsewhere in the window (max 0.86 m over all RPs), so `time_within_peak` and the common shape reference use an off-centre peak; check the high-water selection of `station_hydrographs` (src/storm_tide_product.py:632).
 - [ ] South Bay forcing nodes: FES2022 M2 is 1.5-1.6 m south of 37.52 N (NOAA 0.92-0.95 m); the 25 km median factor reached 0.83-0.96 (Dumbarton needs 0.68): check the kriged factor there; 13,905 nodes with FES2022 > 1.5 x FES2014 have no gauge within 25 km.
-- [ ] `docs/gauge_validation_tide_neighbours.txt` and `boundary_test/INPUT_ANALYSIS.md` §8.8 say the through-water rule makes no region worse; E. North America is 5 mm worse (RP100 MAE 0.352 vs 0.347 m).
-- [ ] "25 km (production)" labels the all-gauges-within-25 km tide rule, but production uses the through-water (OSM) rule: `docs/figure_scripts/plot_gauge_validation.py:38`, `boundary_test/review_diagnostics.py:438,521`.
-- [ ] `boundary_test/sill_experiment.py:183` and `surge_tail_check.py:65` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); fig31 needs the rebuilt product's durations.
-- [ ] `boundary_test/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
-- [ ] `boundary_test/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `analysis/_figure_style.py`; `msl_sensitivity.py:28` imports them.
-- [ ] Study layout: the code to `studies/boundary_forcing/`, its defaults from `.cleanup_baseline/` to `<data_root>/investigations/boundary_forcing/` (`git grep -n cleanup_baseline boundary_test`); `boundary_test/input_analysis_data/` (22 CSV) and `docs/gauge_validation_*` (listed in `boundary_test/INPUT_ANALYSIS.md`; the plot script writes `figS4_cyclone_raise`, not `tc_raise`) move there too, and `docs/figure_scripts/*` default to `figures/input_forcing_qa`. Of its local working data in `.cleanup_baseline/` (~78 GB: `level_product`, `level_sources`, `storm_tide_product`, `fes20*_cache`, `ibtracs*`, `phase*`) only figures and summary tables move; the rest is deleted.
-
+- [ ] `<investigations>/boundary_forcing/figures/gauge_validation_tide_neighbours.txt` and `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.7 say the through-water rule makes no region worse; E. North America is 5 mm worse (RP100 MAE 0.352 vs 0.347 m).
+- [ ] "25 km (production)" labels the all-gauges-within-25 km tide rule, but production uses the through-water (OSM) rule: `studies/boundary_forcing/plot_gauge_validation.py:38`, `studies/boundary_forcing/review_diagnostics.py:438,521`.
+- [ ] `studies/boundary_forcing/sill_experiment.py:183` and `surge_tail_check.py:65` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); fig31 needs the rebuilt product's durations.
+- [ ] `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
+- [ ] `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `analysis/_figure_style.py`; `msl_sensitivity.py:28` imports them.
 ## Local-input validation
 
 - [ ] The EA and NRW flood zones ignore defences (docs/methods_04b_MapsValidation.md:179), the 1-2 m DEMs resolve them: decide the comparison (EA Risk of Flooding from Rivers and Sea, which accounts for defences, or a run with defences removed from the DEM); a spot check at 2-3 defended sites (Canvey Island, an Essex or Lincolnshire wall) would confirm.
