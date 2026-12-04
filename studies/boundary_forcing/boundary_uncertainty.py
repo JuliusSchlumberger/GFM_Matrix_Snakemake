@@ -4,7 +4,7 @@ Entry point: main(). Reads the product of `run_preparation.py storm_tide_product
 level_product_gauges.py's gauge_check.parquet, product_durations.py's durations.parquet and the
 long_record table of open_guesses.py (--check-dir), and the gauge-left-out tide factors of review_diagnostics.py tide_neighbours
 (--tide-dir); writes <check-dir>/open_guesses/uncertainty/ for make_boundary_forcing_figures.py
-fig29-fig31 (its --product-dir is --check-dir).
+fig29-fig31 (its --check-dir is the same folder).
 
 RP100 level components (m, one standard error or a typical absolute error, per station):
   sampling_station  GPD tail, shape free, own 1950-2024 masked fit: delta method on the return
