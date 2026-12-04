@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import load_config, retry_transient_io  # noqa: E402
+from config_utils import catalog_source_path, load_config, retry_transient_io  # noqa: E402
 from analysis_figures import (  # noqa: E402
     build_geo109_to_iso_lookup,
     plot_world_map,
@@ -52,9 +52,10 @@ def main() -> None:
     dpi = int(viz["dpi"])
     cmap = viz["cmap_ember"]
 
-    geo109_nc = f"{cfg['paths']['root']}/inputs/WRI/geogunit_109_all.nc"
-    geo107_nc = f"{cfg['paths']['root']}/inputs/WRI/geogunit_107_all.nc"
-    flopros_xlsx = f"{cfg['paths']['root']}/inputs/protection_levels/FLOPROS_NL_geogunit_107.xlsx"
+    # Forward slashes: the paths go into GDAL "netcdf:<path>:<variable>" names.
+    geo109_nc = catalog_source_path(cfg, "geogunit_country_units").as_posix()
+    geo107_nc = catalog_source_path(cfg, "geogunit_protection_units").as_posix()
+    flopros_xlsx = catalog_source_path(cfg, "flopros_protection_standards").as_posix()
     lookup_cache = out_dir / "geo109_iso_lookup.csv"
 
     if lookup_cache.exists():
@@ -75,23 +76,18 @@ def main() -> None:
 
     if not eai_by_label:
         sys.exit(f"No exposure_*_ssp.csv files found in {exp_dir}")
+    columns = [f"EAI_{ssp}_{yr}" for ssp in args.ssps for yr in args.years]
+    absent = [f"{label}: {col}" for label, eai_df in eai_by_label.items() for col in columns if col not in eai_df.columns]
+    if absent:
+        sys.exit(f"Exposure tables in {exp_dir} lack the requested SSP/year columns: {absent}")
 
     # Shared vmax across all maps for a consistent colour scale.
-    global_vmax = 0.0
-    for eai_df in eai_by_label.values():
-        for ssp in args.ssps:
-            for yr in args.years:
-                col = f"EAI_{ssp}_{yr}"
-                if col in eai_df.columns:
-                    global_vmax = max(global_vmax, float(eai_df[col].max()))
+    global_vmax = max(float(eai_df[col].max()) for eai_df in eai_by_label.values() for col in columns)
 
     for label, eai_df in eai_by_label.items():
         for ssp in args.ssps:
             for yr in args.years:
                 col = f"EAI_{ssp}_{yr}"
-                if col not in eai_df.columns:
-                    print(f"  {label}: {col} not available — skipping.")
-                    continue
                 title = f"{label} | {ssp} | {yr}"
                 fig = plot_world_map(
                     eai_df[col], geo109_nc, geo109_to_iso,

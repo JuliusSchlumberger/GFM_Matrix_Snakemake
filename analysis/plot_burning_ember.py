@@ -49,13 +49,9 @@ def _ssp_growth_for_isos(growth_df, iso_codes: list[str], ssp: str, year: int) -
 def _build_ssp_growth(
     growth_df, slr_traj, ssps: list[str], isos: list[str], mean: bool,
 ) -> dict[str, pd.Series]:
-    # mean=True averages over isos (aggregates); False uses isos[0].
+    # mean=True averages over isos (aggregates); False uses isos[0]. main() checked every ssp's trajectory.
     result: dict[str, pd.Series] = {}
-    if slr_traj is None or growth_df is None:
-        return result
     for ssp in ssps:
-        if ssp not in slr_traj.columns:
-            continue
         yrs = sorted(c for c in slr_traj.index if isinstance(c, (int, float)))
         if mean:
             result[ssp] = pd.Series(
@@ -302,24 +298,10 @@ def main() -> None:
     exp_dir = Path(args.expdir)
     out_dir = Path(args.out_dir or viz["output_dir"])
 
-    # p50 drives the overlay line; p17/p50/p83 the uncertainty subplot.
-    traj_path = viz["slr_trajectories_csv"]
-    slr_traj = None
-    slr_uncertainty: dict[str, pd.DataFrame] = {}
-    if traj_path and Path(traj_path).exists():
-        traj_full = load_slr_trajectories(traj_path)
-        p50_cols = {c: c.replace("_p50", "") for c in traj_full.columns if c.endswith("_p50")}
-        slr_traj = traj_full[list(p50_cols)].rename(columns=p50_cols)
-        for ssp in ssps:
-            cols = {f"{ssp}_p17": "p17", f"{ssp}_p50": "p50", f"{ssp}_p83": "p83"}
-            present = {c: n for c, n in cols.items() if c in traj_full.columns}
-            if len(present) == 3:
-                slr_uncertainty[ssp] = traj_full[list(present)].rename(columns=present)
-
+    traj_path = Path(viz["slr_trajectories_csv"])
     # Overlay only; the heatmap background comes from the growth_matrix CSV.
     catalog = load_data_catalog(cfg)
     xlsx_path = Path(catalog.get_source("ssp_population_growth_factors").path)
-    growth_df = load_ssp_growth_factors(xlsx_path) if xlsx_path.exists() else None
 
     dpi = int(viz["dpi"])
 
@@ -347,14 +329,30 @@ def main() -> None:
     baseline_figures = [name for name, wanted in (("top_countries", figs["top_countries"]),
                                                   ("selection", want_selection), ("country_set", want_country_set),
                                                   ("per_scenario", figs["per_scenario"])) if wanted]
+    # The figures with SSP pathway overlays (and the uncertainty subplot of per_scenario).
+    overlay_figures = [name for name, wanted in (("top_countries", figs["top_countries"] and top_cfg["ssp_pathways"]),
+                                                 ("country_set", want_country_set),
+                                                 ("per_scenario", figs["per_scenario"])) if wanted]
     missing = [f"{baseline} ({', '.join(baseline_figures)})"] if baseline_figures and not baseline.exists() else []
-    if want_country_set and growth_df is None:
-        missing.append(f"{xlsx_path} (country_set)")
-    if want_country_set and not (traj_path and Path(traj_path).exists()):
-        missing.append(f"{traj_path or 'visualization.slr_trajectories_csv (not set)'} (country_set)")
+    if overlay_figures:
+        missing += [f"{p} ({', '.join(overlay_figures)})" for p in (traj_path, xlsx_path) if not p.exists()]
     if missing:
         sys.exit("Inputs of enabled burning-ember figures are missing:\n  " + "\n  ".join(missing))
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
+
+    # p50 drives the overlay line; p17/p50/p83 the uncertainty subplot.
+    traj_full = slr_traj = growth_df = None
+    slr_uncertainty: dict[str, pd.DataFrame] = {}
+    if overlay_figures:
+        traj_full = load_slr_trajectories(traj_path)
+        absent = [f"{ssp}_{p}" for ssp in ssps for p in ("p17", "p50", "p83") if f"{ssp}_{p}" not in traj_full.columns]
+        if absent:
+            sys.exit(f"{traj_path} lacks the trajectories {absent} of population_growth.ssps")
+        p50_cols = {c: c.replace("_p50", "") for c in traj_full.columns if c.endswith("_p50")}
+        slr_traj = traj_full[list(p50_cols)].rename(columns=p50_cols)
+        slr_uncertainty = {ssp: traj_full[[f"{ssp}_{p}" for p in ("p17", "p50", "p83")]].set_axis(
+            ["p17", "p50", "p83"], axis=1) for ssp in ssps}
+        growth_df = load_ssp_growth_factors(xlsx_path)
 
     if figs["top_countries"]:
         n_top = int(top_cfg["n"])
@@ -362,8 +360,7 @@ def main() -> None:
             baseline, iso_to_name, viz, out_dir / f"burning_ember_top{n_top}_baseline.png",
             n=n_top, ncols=int(top_cfg["ncols"]), vmax=float(top_cfg["vmax"]),
             rank_slr_mm=float(top_cfg["rank_slr_mm"]),
-            growth_df=growth_df if top_cfg["ssp_pathways"] else None,
-            slr_traj_full=traj_full if traj_path and Path(traj_path).exists() else None,
+            growth_df=growth_df if top_cfg["ssp_pathways"] else None, slr_traj_full=traj_full,
             ssps=ssps, ssp_rcp_codes=viz["ssp_rcp_codes"],
         )
     if want_selection:
