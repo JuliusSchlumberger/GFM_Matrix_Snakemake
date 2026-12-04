@@ -28,8 +28,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] Flood fraction in the merge pass (needs the exposure grid before the merge; 2.6 GB per job, within
   the 7 GB/core budget; saves one read per chunk) and one merge process per chunk (~3 s start-up x
   41,760 jobs, ~35 core-hours).
-- [ ] Code moves (figure_style into src/, input builders into preparation/, monitors into hpc/monitor/,
-  case_studies/{bangkok,deltas}/) and the CLI naming pass.
 - [ ] SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
   under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
 - [ ] `preparation/build_tile_subset_by_id.py` has no caller and no doc mention: keep as a CLI tool or delete.
@@ -69,7 +67,7 @@ Not yet checked systematically; report first, fix on approval.
 ## Flood model and solver
 
 - [ ] Skip dry hops: once every tile of a hop is dry for a scenario, all higher hops are dry (seeds come only from lower hops); write them with `write_zero_waterdepth` (src/eikonal_runner.py:329) instead of solving, e.g. in `run_simulation_batch.py` (hops >= 2 in one job). England RP100 / SLR_0: hops 9-13 (66 tiles) dry (docs/findings/eikonal_solver.md).
-- [ ] Local multi-hop `snakemake simulate` can run a hop>=1 tile before its neighbours and fail (`run_eikonal` in `simulation.smk` declares no neighbour outputs); run wave by wave (`run_delta_floodmaps.py:43` `run_simulate_stage`) or declare the inputs.
+- [ ] Local multi-hop `snakemake simulate` can run a hop>=1 tile before its neighbours and fail (`run_eikonal` in `simulation.smk` declares no neighbour outputs); run wave by wave (`case_studies/global_deltas/run_delta_floodmaps.py:43` `run_simulate_stage`) or declare the inputs.
 - [ ] IJsselmeer and Markermeer are ocean-coded and joined to the North Sea in the native mask (tile 1677, `docs/findings/sfincs_coast_boundary.md:113`), so their shores get storm-tide seeds (~3.6 m RP100); find the leak (diagonal across the dams or a sluice gap) and check other dammed water (Haringvliet, Zeeland, Thames barrier) before the production run.
 - [ ] Lake/river sea connection between tiles of equal hop: a hop-0 tile's river whose sea connection lies in another hop-0 tile keeps the filled surface (`lake_river_surface._from_sea`, src/lake_river_surface.py:137); quantify on the grid before deciding (docs/findings/lake_river_surface.md).
 - [ ] Storm tide along statically inundated channels (`static_inundation`, src/flood_model.py:212): do channel cells keep the nearest coastline seed's level, or carry the storm tide attenuated at water friction? Bangkok 1194 SLR_1000: +139 km2 flooded land (docs/findings/lake_river_surface.md).
@@ -95,7 +93,7 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] 150 of the 1,500 calibration tiles blend +-72 h and +-120 h stations and simulate only +-72 h (`common_window`, sfincs_tiles/build_coast_forcing.py:157); a seam-free +-120 h needs the product to build +-120 h series for the neighbours of long-surge stations.
 - [ ] Forcing points take the eikonal seed level of their nearest coastline cell (`level_at_nearest_seed`, build_coast_forcing.py:195); an offshore point can pick another stretch of coast (up to 6 cm below the nearest station; 2 % of 739 stations > 2 cm low in tiles 796/927/1248/1972/2862). Small; consider the stations' IDW at the point.
 - [ ] 20-31 % of the waterlevel-boundary cells (msk 2) touch the active domain only diagonally, so their zs stays at zsini all run (tiles 796/927/1248/1972/2862); no effect on the solution, but `plot_sfincs_tile_diagnostics._zsmax_lonlat` can read one as a false 2 m dip.
-- [ ] `constrained_layout not applied because axes sizes collapsed to zero` during `run_calibration_sweep_analysis.py` (raised at the savefig of `analysis/_figure_style.py:149`): identify the figure and fix its layout.
+- [ ] `constrained_layout not applied because axes sizes collapsed to zero` during `run_calibration_sweep_analysis.py` (raised at the savefig of `src/figure_style.py:148`): identify the figure and fix its layout.
 - [ ] `docs/drafts/methods_sfincs_setup.md:14,60`: settle the open question with the channel test: the surface is the lowest land within ~250 m, not bank-full, and the river-network overestimate rests on the missing discharge only (docs/findings/lake_river_surface.md). Its lake/river surface (:5-10, :60: SFINCS on the bank-derived surface, the bathtubs flat at MSL) is now `monotone` for SFINCS and every flood model.
 
 ## Boundary forcing
@@ -119,7 +117,7 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] "25 km (production)" labels the all-gauges-within-25 km tide rule, but production uses the through-water (OSM) rule: `studies/boundary_forcing/plot_gauge_validation.py:38`, `studies/boundary_forcing/review_diagnostics.py:438,521`.
 - [ ] `studies/boundary_forcing/sill_experiment.py:183` and `surge_tail_check.py:65` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); fig31 needs the rebuilt product's durations.
 - [ ] `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
-- [ ] `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `analysis/_figure_style.py`; `msl_sensitivity.py:28` imports them.
+- [ ] `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
 ## Local-input validation
 
 - [ ] The EA and NRW flood zones ignore defences (docs/methods_04b_MapsValidation.md:179), the 1-2 m DEMs resolve them: decide the comparison (EA Risk of Flooding from Rivers and Sea, which accounts for defences, or a run with defences removed from the DEM); a spot check at 2-3 defended sites (Canvey Island, an Essex or Lincolnshire wall) would confirm.
@@ -153,12 +151,12 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] `docs/methods_02_flood_depth.md`: §4.1 (:262) seeds by IDW-squared of the 15 nearest stations, config has `knn: 5`, `idw_power: 3`; §4.5 (:417) says permanent open water is excluded, the code excludes only ocean (src/flood_model.py:560), lakes and rivers count.
 - [ ] `docs/methods_01_tile_processing_and_waterlevels.md`: §3 (:103) seeds hop>=1 tiles "along their shared edge" (the code uses the whole overlap); §4 lacks the coastline nodes and the 2020 baseline offset.
 - [ ] `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.
-- [ ] `generate_hpc_postprocess_job.py:131` and `run_bangkok_case_study.bat:67` pass `--rerun-triggers mtime`, overriding the profile's params and input triggers; CLAUDE.md (Commands) describes only the profile.
+- [ ] `generate_hpc_postprocess_job.py:131` passes `--rerun-triggers=mtime`, overriding the profile's params and input triggers; CLAUDE.md (Commands) describes only the profile.
 
 ## Figures
 
-- [ ] `add_land` (project CLAUDE.md, Figures) does not exist in `analysis/_figure_style.py`; maps draw land by hand (`LAND_COLOR`, `draw_caption_box`).
-- [ ] `MEASURE_COLORS` vs `MEASURE_PAIR_COLORS` (`analysis/_figure_style.py:73,84`) give one measure two hues ("avoid" green in one, blue in the other): merge the hues or accept two measure-colour identities for two figure families.
+- [ ] Maps draw land their own way, not with `add_land` (`src/figure_style.py:235`, DeltaDTM land): cartopy Natural Earth `LAND` (`sfincs_tiles/plot_validation_results.py:106`, `case_studies/global_deltas/plot_delta_flood_map.py:64`, `studies/boundary_forcing/plot_gauge_validation.py:204`), a mask raster (`validation/plot_agreement_map.py:127`). Switching changes the land source, so it is a restyle: decide per figure. `preparation/plot_domain_maps.py:33` defines its own `LAND_COLOR` (#d8d8d4 vs #cfcfcf).
+- [ ] `MEASURE_COLORS` vs `MEASURE_PAIR_COLORS` (`src/figure_style.py:72,83`) give one measure two hues ("avoid" green in one, blue in the other): merge the hues or accept two measure-colour identities for two figure families.
 
 ## Not planned
 
