@@ -64,7 +64,7 @@ adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
 
 ## Data
 Inputs/outputs live under `<data_root>` (= `paths.root`; this machine's mounts: CLAUDE.local.md);
-layout in `docs/output_restructure_plan.md`. Never write to, move, or delete anything under
+layout in `docs/layout.md`. Never write to, move, or delete anything under
 `<data_root>` or the model output directories; moves and deletions there are harness plan steps
 the user runs. The repo holds code only: study data and figures live under `<data_root>`
 (`investigations/<topic>/`, `figures/`).

@@ -12,7 +12,7 @@ friction against the hydrodynamic model SFINCS.
 
 ## What it produces
 
-| Output | Resolution | Location (`<run_root>` = `<data_root>/main_production`; all: [layout](docs/output_restructure_plan.md)) |
+| Output | Resolution | Location (`<run_root>` = `<data_root>/main_production`; all: [layout](docs/layout.md)) |
 |---|---|---|
 | Flood depth per tile and per 5° chunk | ~30 m (1 arcsec, DeltaDTM grid) | `<run_root>/model_outputs/`, `<run_root>/merged_results/chunks/` |
 | Flood fraction on the population grid | ~1 km (30 arcsec) | `<run_root>/merged_results/chunks/flood_fraction/` |
@@ -101,7 +101,7 @@ software environment change, not when a script is edited.
 
 - [docs/install.md](docs/install.md): environments (`gfm`, `hydromt-sfincs-dev`) and tests
 - [docs/data.md](docs/data.md): input datasets, versions, sources, licences and access
-- [docs/output_restructure_plan.md](docs/output_restructure_plan.md): the data root layout, run roots and tile subsets
+- [docs/layout.md](docs/layout.md): the data root layout, run roots and tile subsets
 - [docs/running.md](docs/running.md): preparation, the Snakemake DAG, analysis, validation
 - [docs/hpc.md](docs/hpc.md): running on a SLURM cluster
 - Methods: [tile processing and water levels](docs/methods_01_tile_processing_and_waterlevels.md),

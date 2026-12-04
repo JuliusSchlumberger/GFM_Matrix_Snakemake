@@ -49,7 +49,7 @@ export GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialize
 Without arguments it rebuilds every scenario in its `SCENARIOS` list: Bangkok, the two delta runs and the local- and global-input validation cases.
 `*_materialized.yml` are generated: rerun the script after editing `config.yml`, `config_local.yml` or the override, never hand-edit them.
 Only Snakemake reads `GFM_CONFIG_PATH`; without it, Snakemake uses `config.yml` + `config_local.yml`, and the Python scripts take the config as `--config <config.yml>`.
-A scenario writes its outputs below its run root `<data_root>/<paths.run>` and its figures to `<data_root>/figures/<paths.run>`; its override sets `paths.run` and `tile_grid.path` ([layout](output_restructure_plan.md)).
+A scenario writes its outputs below its run root `<data_root>/<paths.run>` and its figures to `<data_root>/figures/<paths.run>`; its override sets `paths.run` and `tile_grid.path` ([layout](layout.md)).
 
 ## 3. Snakemake DAG
 

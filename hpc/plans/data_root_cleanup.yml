@@ -1,4 +1,4 @@
-# One-off reorganisation of <data_root> into the config-derived layout (docs/output_restructure_plan.md),
+# One-off reorganisation of <data_root> into the config-derived layout (docs/layout.md),
 # before the full rerun (full_rerun.yml, then case_studies_rerun.yml). Order: sizes -> copies of what
 # stays -> moves of the inputs the rerun reuses -> deletions of old-grid outputs, closed studies and
 # superseded copies -> sizes. Every step that moves or deletes data is destructive and runs only with

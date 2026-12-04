@@ -6,7 +6,7 @@ their numbers: `docs/findings/`.
 ## Data-root cleanup and the full rerun
 
 On the HPC, in this order and with nothing run in between: `hpc/plans/data_root_cleanup.yml`
-(`--allow-destructive`; moves into the layout of docs/output_restructure_plan.md, deletes old-grid
+(`--allow-destructive`; moves into the layout of docs/layout.md, deletes old-grid
 runs, closed studies and superseded copies), then `hpc/plans/full_rerun.yml` from a fresh state
 (`--allow-destructive`: product -> production inputs, checked -> SFINCS sweep -> choose_parameters ->
 local_validation.yml at its gate -> production_run), then `hpc/plans/case_studies_rerun.yml`

@@ -9,7 +9,7 @@ the script instead of editing this file.
 
 The downloads sit where the catalogs' `path:` entries say (the Path column), mostly under
 `<data_root>/inputs/`; derived inputs, run outputs and figures follow
-[output_restructure_plan.md](output_restructure_plan.md). Authors, papers,
+[layout.md](layout.md). Authors, papers,
 vertical references and field descriptions are in each entry's `meta` block.
 Override `validation.benchmark_root` (like any key) in `config_local.yml`.
 
