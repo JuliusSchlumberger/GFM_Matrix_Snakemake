@@ -27,6 +27,7 @@ from rasterio.windows import bounds as window_bounds
 from shapely.geometry import box
 
 from config_utils import retry_transient_io
+from lake_river_surface import LAND_CODE
 from tiles import _clamp_window, _coord_str, _degree_tiles_for_bbox, _open_mask_tile
 from earth import KM_PER_DEG, M_PER_DEG
 
@@ -250,7 +251,7 @@ def build_connectivity_graph(
         if result is None:
             return False
         mask_samples, dem_samples, _ = result
-        is_land = mask_samples == 0
+        is_land = mask_samples == LAND_CODE
         dem_valid = dem_samples != -9999.0
         floodable = is_land & dem_valid & (dem_samples < cfg.elev_threshold_m)
         return bool(floodable.any())

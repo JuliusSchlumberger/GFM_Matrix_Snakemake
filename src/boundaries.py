@@ -18,7 +18,7 @@ from shapely.geometry import box
 
 from config_utils import catalog_source_path, retry_transient_io
 from flood_model import effective_dem, local_msl_grid
-from lake_river_surface import water_surface
+from lake_river_surface import OCEAN_CODE, water_surface
 from local_msl import MDT_STATIONS_FILENAME, msl_station_levels
 from merge import EIKONAL_NODATA, decode_waterdepth_array
 from rasters import WATERLEVEL_NODATA_INT16, decode_dem_cm, encode_waterlevel_cm, read_lake_river_surface
@@ -135,7 +135,7 @@ def filter_stations_by_ocean_connectivity(
     )
 
     mask_index = _scan_mask_dir(Path(mask_dir))
-    result = mosaic_water_fraction_downsampled(envelope, mask_index, target_resolution_m)
+    result = mosaic_water_fraction_downsampled(envelope, mask_index, target_resolution_m, OCEAN_CODE)
     if result is None:
         return stations  # no DeltaDTM coverage anywhere in the envelope - can't determine connectivity
     water_fraction, transform = result

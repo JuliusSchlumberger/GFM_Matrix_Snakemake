@@ -26,7 +26,7 @@ from rasterio.windows import Window, from_bounds
 from scipy import ndimage
 
 from config_utils import atomic_write, retry_transient_io
-from lake_river_surface import SURFACE_TAG_PREFIX, surface_tags
+from lake_river_surface import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE, SURFACE_TAG_PREFIX, surface_tags
 
 from merge import WATERDEPTH_NODATA_INT16, WATERDEPTH_SCALE, decode_waterdepth_array
 
@@ -216,7 +216,7 @@ def compute_model_bbox(
         dem_vals = da.values.squeeze()
 
         # No mask coverage (255) counts as land, as in extract_dem.
-        is_land = (mask_vals == 0) | (mask_vals == 255)
+        is_land = (mask_vals == LAND_CODE) | (mask_vals == 255)
         dem_valid = dem_vals != da.raster.nodata
         confirmed_high_land = is_land & dem_valid & (dem_vals >= elevation_threshold_m)
         valid = ~confirmed_high_land
@@ -303,8 +303,8 @@ def resolve_offshore_mask_gaps_via_gebco(
     nodata_sentinel: int,
     gebco_vals: np.ndarray,
     gebco_nodata: float,
-    ocean_code: int = 1,
-    land_code: int = 0,
+    ocean_code: int = OCEAN_CODE,
+    land_code: int = LAND_CODE,
 ) -> tuple[np.ndarray, dict]:
     """Reclassify mask nodata cells to ocean where GEBCO and connectivity agree.
 
@@ -345,8 +345,8 @@ def resolve_offshore_mask_gaps_via_gebco(
 
 def relabel_small_isolated_ocean_patches(
     mask_vals: np.ndarray,
-    ocean_code: int = 1,
-    lake_code: int = 2,
+    ocean_code: int = OCEAN_CODE,
+    lake_code: int = LAKE_CODE,
     min_cells: int = 30,
 ) -> tuple[np.ndarray, dict]:
     """Relabel ocean components smaller than `min_cells` (4-connected) to `lake_code`.
@@ -375,10 +375,10 @@ def derive_local_water_mask(
     dem_raw: np.ndarray,
     nodata: float,
     global_mask_on_grid: np.ndarray,
-    ocean_code: int = 1,
-    lake_code: int = 2,
-    river_code: int = 3,
-    land_code: int = 0,
+    ocean_code: int = OCEAN_CODE,
+    lake_code: int = LAKE_CODE,
+    river_code: int = RIVER_CODE,
+    land_code: int = LAND_CODE,
     flat_fill_value: float | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Classify a local DEM tile's mask from its own water footprint, not the global mask.
@@ -571,8 +571,7 @@ def extract_dem(
             mask_vals, 255, gebco_vals, da_gebco.raster.nodata,
         )
 
-    # Mask codes: 0 land, 1 ocean, 2 lake, 3 river.
-    is_land = mask_vals == 0
+    is_land = mask_vals == LAND_CODE
 
     dem_vals = da.values.reshape(mask_vals.shape)
     fill = _compute_dem_gap_fill(

@@ -16,7 +16,7 @@ from sklearn.neighbors import BallTree
 
 from eikonal import solve_eikonal
 from event_volume import VolumeCap
-from lake_river_surface import LAND_CODE, lake_river_cells
+from lake_river_surface import LAND_CODE, OCEAN_CODE, lake_river_cells
 from earth import EARTH_RADIUS_M
 
 
@@ -225,7 +225,6 @@ def static_inundation(
     mask: np.ndarray,
     static_level: np.ndarray,
     sources: np.ndarray,
-    ocean_code: int = 1,
 ) -> np.ndarray:
     """Mark land, lake and river cells below the static level connected to `sources` through such cells.
 
@@ -260,21 +259,21 @@ def _with_static_seeds(
             np.concatenate([initial, values]))
 
 
-def coastline_mask(mask: np.ndarray, ocean_code: int = 1, river_code: int | None = None) -> np.ndarray:
+def coastline_mask(mask: np.ndarray, ocean_code: int, river_code: int | None = None) -> np.ndarray:
     """Mark ocean cells of the tile's edge-connected ocean adjacent to land/river.
 
     Keeps only 8-connected ocean components touching the array edge, so DeltaDTM
     inland "ocean" speckle (ponds, aquaculture, thermokarst) is never seeded.
     `river_code=None` restricts adjacency to land only.
     """
-    landlike = mask == 0
+    landlike = mask == LAND_CODE
     if river_code is not None:
         landlike = landlike | (mask == river_code)
     dilated_landlike = ndimage.binary_dilation(landlike, structure=_STRUCTURE_8)
     return dilated_landlike & open_sea_mask(mask, ocean_code)
 
 
-def open_sea_mask(mask: np.ndarray, ocean_code: int = 1, seeds: np.ndarray | None = None) -> np.ndarray:
+def open_sea_mask(mask: np.ndarray, ocean_code: int, seeds: np.ndarray | None = None) -> np.ndarray:
     """Mark ocean cells in 8-connected ocean components touching the array edge or a `seeds` cell."""
     components, _n = ndimage.label(mask == ocean_code, structure=_STRUCTURE_8)
     open_labels = [components[0, :], components[-1, :], components[:, 0], components[:, -1]]
@@ -418,7 +417,7 @@ def flood_depth_dense(
     k: int = 5,
     idw_power: float | None = None,
     variable: str = "waterlevel",
-    ocean_code: int = 1,
+    ocean_code: int = OCEAN_CODE,
     river_code: int | None = None,
     waterlevel_epsilon_m: float = WATERLEVEL_EPSILON_M,
     static_level: np.ndarray | None = None,
@@ -513,7 +512,7 @@ def flood_depth_dense(
 
     static_wet = None
     if static_level is not None:
-        static_wet = static_inundation(dem, mask, static_level, coastline, ocean_code)
+        static_wet = static_inundation(dem, mask, static_level, coastline)
         if static_wet.any():
             coastline_rows, coastline_cols, initial = _with_static_seeds(static_wet, static_level, coastline_rows,
                                                                          coastline_cols, initial)

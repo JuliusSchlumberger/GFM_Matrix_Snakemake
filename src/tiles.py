@@ -229,7 +229,7 @@ def mosaic_water_fraction_downsampled(
     bbox: tuple[float, float, float, float],
     mask_index: dict[str, Path],
     target_resolution_m: float,
-    ocean_code: int = 1,
+    ocean_code: int,
 ) -> tuple[np.ndarray, Affine] | None:
     """Mosaic DeltaDTM mask for ``bbox`` and downsample to a coarse ocean fraction.
 

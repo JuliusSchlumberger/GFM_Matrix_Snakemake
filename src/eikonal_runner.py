@@ -135,7 +135,7 @@ def solve_tile(
     seed_rows: np.ndarray | None = None,
     seed_cols: np.ndarray | None = None,
     seed_values: np.ndarray | None = None,
-    ocean_code: int = 1,
+    ocean_code: int,
     river_code: int | None = None,
     waterlevel_epsilon_m: float = WATERLEVEL_EPSILON_M,
     friction_scale_factor: float,
