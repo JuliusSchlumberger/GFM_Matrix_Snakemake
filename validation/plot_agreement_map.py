@@ -29,9 +29,8 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
 from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     LAND_COLOR as _LAND_COLOR,
     LAND_LABEL as _LAND_LABEL,
     WATER_COLOR as _WATER_COLOR,

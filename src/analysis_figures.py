@@ -7,7 +7,6 @@ Inputs: exposure_{label}_base.csv (cols SLR_{mm}), exposure_{label}_growth_matri
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -19,14 +18,13 @@ from scipy.interpolate import pchip_interpolate
 
 from config_utils import retry_transient_io
 
-# SSP colour/line-style/marker defaults live in the style module (analysis/_figure_style.py,
-# CLAUDE.md "Style module"), not here - re-exported under their old names since several
-# scripts already import them from this module.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from _figure_style import SSP_COLORS as _DEFAULT_SLR_COLORS  # noqa: E402
-from _figure_style import SSP_LINESTYLES as _DEFAULT_SSP_LINESTYLES  # noqa: E402
-from _figure_style import SSP_MARKERS as _DEFAULT_SSP_MARKERS  # noqa: E402
-from _figure_style import MEASURE_COLORS as _DEFAULT_MEASURE_COLORS  # noqa: E402
+# SSP colour/line-style/marker defaults live in the style module (src/figure_style.py,
+# CLAUDE.md "Style module"), not here - re-exported under the _DEFAULT_* names several
+# scripts import from this module.
+from figure_style import SSP_COLORS as _DEFAULT_SLR_COLORS
+from figure_style import SSP_LINESTYLES as _DEFAULT_SSP_LINESTYLES
+from figure_style import SSP_MARKERS as _DEFAULT_SSP_MARKERS
+from figure_style import MEASURE_COLORS as _DEFAULT_MEASURE_COLORS
 
 
 CONTINENTS = ["Africa", "Asia", "Europe", "North America", "South America", "Oceania"]

@@ -1,4 +1,4 @@
-"""Text progress bar and ``--watch`` loop shared by the top-level check_*_progress.py monitors.
+"""Text progress bar and ``--watch`` loop shared by the hpc/monitor/check_*_progress.py monitors.
 
 The monitors only count files on the shared output tree (read-only) and print one
 report, or reprint it on an interval while a cluster batch runs.

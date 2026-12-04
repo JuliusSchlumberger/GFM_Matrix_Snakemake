@@ -4,7 +4,7 @@ Reads SLR_{code}_wg1.csv from the `ipcc_ar6_slr_wg1_csv` source, with codes from
 visualization.ssp_rcp_codes, and writes columns {SSP}_p17/_p50/_p83 indexed by year.
 
 Usage:
-    python analysis/extract_slr_trajectories.py \\
+    python preparation/extract_slr_trajectories.py \\
         [--config snakemake_workflow/config/config.yml] \\
         [--out <processed_inputs>/slr_trajectories_global_median.csv]
 """

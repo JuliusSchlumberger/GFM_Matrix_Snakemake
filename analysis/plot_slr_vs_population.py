@@ -32,7 +32,7 @@ from analysis_figures import (  # noqa: E402
     CONTINENTS, build_growth_matrix_from_grid, iso_to_continent, load_growth_matrix_csv, load_slr_trajectories,
     ssp_rcp_label,
 )
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     CONTINENT_COLORS, DOUBLE_COLUMN_MM, MM_PER_INCH, SLR_POP_DECOMPOSITION_COLORS,
     apply_style, panel_letters, save_figure, write_caption,
 )

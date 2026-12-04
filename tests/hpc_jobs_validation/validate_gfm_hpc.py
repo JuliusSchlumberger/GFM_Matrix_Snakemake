@@ -401,14 +401,14 @@ def test_validate_runs_groups_with_config_placeholders(tmp_path, monkeypatch) ->
     with open(cfg.parent / "config_local.yml", "a", encoding="utf-8") as f:
         yaml.safe_dump({"validation": {"runs": {
             "a": [["validation/x.py", "--config", "{config}", "--out", "{root}/v"]],
-            "b": [["validation/y.py", "--global-config", "{config:other}", "--rp", "RP100"]]}}}, f)
+            "b": [["validation/y.py", "--global-config", "{config:other}", "--return-period", "RP100"]]}}}, f)
     monkeypatch.setattr(gfm_hpc, "scenario_config", lambda name, variant=None: tmp_path / f"{name}.yml")
     monkeypatch.setattr(gfm_hpc, "hpc_view", lambda path: f"/view/{Path(path).name}")
     ran = []
     monkeypatch.setattr(gfm_hpc, "_python", lambda *a: ran.append([str(x) for x in a]))
     gfm_hpc.main(["validate", "--config", str(cfg)])
     assert ran == [["validation/x.py", "--config", "/view/config.yml", "--out", f"{fx.LINUX_ROOT}/v"],
-                   ["validation/y.py", "--global-config", "/view/other.yml", "--rp", "RP100"]]
+                   ["validation/y.py", "--global-config", "/view/other.yml", "--return-period", "RP100"]]
     ran.clear()
     gfm_hpc.main(["validate", "--config", str(cfg), "--only", "b"])
     assert [r[0] for r in ran] == ["validation/y.py"]
@@ -496,9 +496,15 @@ def test_case_studies_plan_runs_each_case_study_behind_its_gate() -> None:
     for case in ("deltas", "bangkok"):
         chain = [f"{case}_{step}" for step in ("materialize", "subset", "run", "check", "analysis")]
         assert all(a in steps[b]["after"] for a, b in zip(chain, chain[1:]))
-    scripts = re.findall(r"(?:analysis|preparation|snakemake_workflow/scripts)/\w+\.py", path.read_text())
-    assert {"analysis/compute_delta_flood_extent.py", "analysis/plot_bangkok_case_flood_map.py"} <= set(scripts)
+    scripts = re.findall(r"(?:analysis|case_studies/\w+|preparation|snakemake_workflow/scripts)/\w+\.py",
+                         path.read_text())
+    assert {"case_studies/global_deltas/compute_delta_flood_extent.py",
+            "case_studies/bangkok/plot_bangkok_case_flood_map.py"} <= set(scripts)
     assert all((fx.REPO / s).exists() for s in scripts)
+
+
+def test_every_progress_monitor_path_exists() -> None:
+    assert all((fx.REPO / script).is_file() for script in gfm_hpc.PROGRESS.values())
 
 
 def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:

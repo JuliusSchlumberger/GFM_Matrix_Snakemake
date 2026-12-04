@@ -19,15 +19,15 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
 from _common import _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
 from config_utils import atomic_write, load_config, merged_waterlevel_names, retry_transient_io, return_period_label  # noqa: E402
 from exposure_analysis import _safe  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from rasters import polygon_domain_mask  # noqa: E402
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def main() -> None:

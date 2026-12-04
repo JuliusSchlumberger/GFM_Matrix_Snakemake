@@ -64,12 +64,12 @@ def run(config: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--in", dest="src", required=True, help="raw USGS10m download (NAD83 geographic)")
+    parser.add_argument("--in", dest="in_path", required=True, help="raw USGS10m download (NAD83 geographic)")
     parser.add_argument("--out", required=True, help="reprojected output path")
     parser.add_argument("--epsg", type=int, default=_DST_EPSG)
     parser.add_argument("--res", type=float, default=_DST_RES_M)
     args = parser.parse_args()
-    reproject(Path(args.src), Path(args.out), args.epsg, args.res)
+    reproject(Path(args.in_path), Path(args.out), args.epsg, args.res)
 
 
 if __name__ == "__main__":

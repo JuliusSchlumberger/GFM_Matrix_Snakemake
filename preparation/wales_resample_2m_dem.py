@@ -8,7 +8,7 @@ separate NRW-published 2m product to fetch - so the 2m version is produced
 here by resampling the 1m COG with gdalwarp (-r average), not downloaded.
 
 Usage:
-  python wales_resample_2m_dem.py --src /path/to/wales_dtm_32bit_cog.tif --out /path/to/wales_dtm_2m_cog.tif
+  python wales_resample_2m_dem.py --in /path/to/wales_dtm_32bit_cog.tif --out /path/to/wales_dtm_2m_cog.tif
   python run_preparation.py wales_resample_2m_dem --config snakemake_workflow/config/config.yml
 """
 import argparse
@@ -63,13 +63,13 @@ def run(config: dict) -> None:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", required=True, type=Path)
+    ap.add_argument("--in", dest="in_path", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     args = ap.parse_args()
     if args.out.exists():
         print(f"{args.out} already exists - skipping.")
         sys.exit(0)
-    resample(args.src, args.out)
+    resample(args.in_path, args.out)
 
 
 if __name__ == "__main__":

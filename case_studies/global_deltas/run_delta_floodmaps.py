@@ -6,11 +6,11 @@ hop_distance waves: a hop>=1 tile whose lower-hop neighbours are not yet done
 fails without output. A failing stage stops its scenario.
 
 Usage:
-    python run_delta_floodmaps.py                          # both scenarios, all stages
-    python run_delta_floodmaps.py --scenarios ssp126        # just one
-    python run_delta_floodmaps.py --cores 4 --mem-mb 24000
-    python run_delta_floodmaps.py --skip-boundary-conditions --stages preprocess simulate
-    python run_delta_floodmaps.py --stages postprocess       # re-run just one stage
+    python case_studies/global_deltas/run_delta_floodmaps.py                       # both scenarios, all stages
+    python case_studies/global_deltas/run_delta_floodmaps.py --scenarios ssp126    # just one
+    python case_studies/global_deltas/run_delta_floodmaps.py --cores 4 --mem-mb 24000
+    python case_studies/global_deltas/run_delta_floodmaps.py --skip-boundary-conditions --stages preprocess simulate
+    python case_studies/global_deltas/run_delta_floodmaps.py --stages postprocess  # re-run just one stage
 """
 
 import argparse
@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "snakemake_workflow" / "config"
 
 ALL_SCENARIOS = ["ssp126", "ssp245"]

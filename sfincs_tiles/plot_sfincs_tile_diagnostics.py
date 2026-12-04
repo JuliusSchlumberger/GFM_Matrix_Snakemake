@@ -47,8 +47,7 @@ from plot_worst_tiles_panel import (  # noqa: E402
 from subgrid_coast import LAND_CODE, OCEAN_CODE  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     BOUNDARY_CELL_COLOR, SFINCS_COLOR, WATER_COLOR, WATER_LABEL, apply_style, draw_caption_box, panel_letters,
     save_figure,
 )

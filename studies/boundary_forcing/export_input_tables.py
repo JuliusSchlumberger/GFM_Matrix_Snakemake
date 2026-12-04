@@ -1,6 +1,6 @@
 """Export the per-site data behind INPUT_ANALYSIS.md as CSVs, plus markdown sample tables.
 
-Quality sites only. Files (in --dest, default <study>/tables/):
+Quality sites only. Files (in --out-dir, default <study>/tables/):
   sites_levels.csv    MHWS / spring range of GESLA, GTSM and FES2022 and their ratios
                       (the data of fig01_tide_mhws_scatter and fig02_tide_mhws_ratio_maps)
   sites_extremes.csv  GEV return levels (GESLA, GTSM) with 90% intervals, COAST-RP and its
@@ -9,7 +9,7 @@ Quality sites only. Files (in --dest, default <study>/tables/):
   tables.md           regional summary, a stratified sample of sites_levels and the FES misses
 
 Usage:
-    python studies/boundary_forcing/export_input_tables.py --out-dir <study>/level_sources
+    python studies/boundary_forcing/export_input_tables.py --sources-dir <study>/level_sources
 """
 
 import argparse
@@ -66,11 +66,11 @@ def md_table(df: pd.DataFrame) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--dest", default=None, help="default: <study>/tables")
+    parser.add_argument("--sources-dir", required=True)
+    parser.add_argument("--out-dir", default=None, help="default: <study>/tables")
     args = parser.parse_args()
-    out = Path(args.out_dir)
-    dest = Path(args.dest) if args.dest else study_dir() / "tables"
+    out = Path(args.sources_dir)
+    dest = Path(args.out_dir) if args.out_dir else study_dir() / "tables"
     dest.mkdir(parents=True, exist_ok=True)
     sites = pd.read_csv(out / "analysis" / "levels_sites.csv", index_col=0)
     lv = levels(sites)

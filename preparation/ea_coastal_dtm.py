@@ -9,8 +9,8 @@ Download the EA LIDAR Composite DTM 2m (2022) for coastal England.
 
 Usage (standalone CLI, staged):
   python ea_coastal_dtm.py tiles --land england.gpkg --buffer 30000 --out tiles.gpkg
-  python ea_coastal_dtm.py download --tiles tiles.gpkg --outdir dtm
-  python ea_coastal_dtm.py mosaic --outdir dtm
+  python ea_coastal_dtm.py download --tiles tiles.gpkg --out-dir dtm
+  python ea_coastal_dtm.py mosaic --out-dir dtm
 
 Usage (repo pipeline, all three stages into inputs/validation/England/new_inputs/lidar_dem):
   python run_preparation.py ea_coastal_dtm --config snakemake_workflow/config/config.yml
@@ -295,10 +295,10 @@ def main():
 
     b = sub.add_parser("download")
     b.add_argument("--tiles", default="coastal_tiles.gpkg")
-    b.add_argument("--outdir", default="dtm")
+    b.add_argument("--out-dir", default="dtm")
 
     c = sub.add_parser("mosaic")
-    c.add_argument("--outdir", default="dtm")
+    c.add_argument("--out-dir", default="dtm")
 
     args = ap.parse_args()
     if args.cmd == "tiles":
@@ -307,12 +307,12 @@ def main():
         print(f"{len(tiles)} coastal tiles -> {args.out}")
     elif args.cmd == "download":
         tiles = gpd.read_file(args.tiles).to_crs(BNG)
-        outdir = Path(args.outdir)
+        outdir = Path(args.out_dir)
         outdir.mkdir(parents=True, exist_ok=True)
         prune_stale_tiles(tiles, outdir)
         _raise_if_failed(download_wcs(tiles, outdir))
     else:
-        mosaic(Path(args.outdir))
+        mosaic(Path(args.out_dir))
 
 
 if __name__ == "__main__":

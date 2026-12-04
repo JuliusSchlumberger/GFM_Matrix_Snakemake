@@ -232,6 +232,22 @@ def draw_caption_box(ax: plt.Axes, lines: list[str] | str, loc: str = "upper lef
     )
 
 
+def add_land(ax: plt.Axes, data_root: str | Path, bounds: tuple[float, float, float, float],
+             cache_dir: str | Path, zorder: float = 0, **plot_kwargs) -> None:
+    """Draw the DeltaDTM land within `bounds` in LAND_COLOR beneath a map's data.
+
+    `bounds` are lon/lat (EPSG:4326). The polygons are `pipeline_plots.cached_land_polygons`'s:
+    the DeltaDTM mask under `data_root`, cached in `cache_dir`. `plot_kwargs` go to
+    GeoDataFrame.plot, e.g. `transform=ccrs.PlateCarree()` on a cartopy GeoAxes.
+    """
+    # Imported here so that importing the style module does not load the raster stack.
+    from pipeline_plots import cached_land_polygons
+
+    land = cached_land_polygons(data_root, bounds, cache_dir)
+    if len(land):
+        land.plot(ax=ax, color=LAND_COLOR, edgecolor="none", zorder=zorder, **plot_kwargs)
+
+
 def write_caption(figure_path: Path, lines: list[str]) -> None:
     """Write `lines` to a `.txt` file next to `figure_path` (CLAUDE.md "Figures")."""
     Path(figure_path).with_suffix(".txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

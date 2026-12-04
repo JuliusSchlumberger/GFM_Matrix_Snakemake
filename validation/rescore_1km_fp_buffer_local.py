@@ -147,8 +147,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
     parser.add_argument("--benchmark-key", default="england_ea_floodzone3_sea")
-    parser.add_argument("--country-iso", default="GBR")
-    parser.add_argument("--rps", nargs="+", default=["RP100", "RP250"])
+    parser.add_argument("--country", default="GBR")
+    parser.add_argument("--return-periods", nargs="+", default=["RP100", "RP250"])
     parser.add_argument("--region", default=None,
                         help="named region bounding the scoring window - required if the "
                              "benchmark has more than one (e.g. wales_nrw_floodzone_seas)")
@@ -172,15 +172,15 @@ def main() -> None:
     full_sindex = full_gdf.sindex
 
     native_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "local_native"
-    with retry_transient_io(rasterio.open, native_dir / f"waterdepth_{args.rps[0]}_{slr}.vrt") as probe:
+    with retry_transient_io(rasterio.open, native_dir / f"waterdepth_{args.return_periods[0]}_{slr}.vrt") as probe:
         native_crs = probe.crs
 
     rows = []
-    for rp in args.rps:
+    for rp in args.return_periods:
         print(f"=== {rp} ===", flush=True)
         row = _score_one_rp(
             rp, slr, cfg, gfm_catalog, native_crs, native_dir, spec, full_gdf, full_sindex,
-            args.country_iso, args.region,
+            args.country, args.region,
         )
         if row is not None:
             rows.append(row)

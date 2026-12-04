@@ -10,12 +10,12 @@ reference is the gauge's own skew-surge convolution of test 9 (`surge_correction
 on the gauge tide). Reads the product directory of `run_preparation.py storm_tide_product` and its
 cache. `open_guesses.py` reuses `GaugeCheck` for variants of the product's rules.
 
-Writes <dest-dir>/gauge_check.parquet, gauge_check_summary.csv and gauge_check_breakdown.csv
-(by region and by gauge spring tidal range); dest-dir defaults to <study>/product_checks.
+Writes <out-dir>/gauge_check.parquet, gauge_check_summary.csv and gauge_check_breakdown.csv
+(by region and by gauge spring tidal range); out-dir defaults to <study>/product_checks.
 
 Usage:
     python studies/boundary_forcing/level_product_gauges.py --product-dir <storm_tide_product_dir> \
-        [--dest-dir <dir>] [--sources-dir <study>/level_sources] [--config ...] [--override local.yml]
+        [--out-dir <dir>] [--sources-dir <study>/level_sources] [--config ...] [--override local.yml]
 """
 
 import argparse
@@ -239,14 +239,14 @@ def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product-dir", required=True)
-    parser.add_argument("--dest-dir", default=None, help="output directory (default: <study>/product_checks)")
+    parser.add_argument("--out-dir", default=None, help="output directory (default: <study>/product_checks)")
     parser.add_argument("--sources-dir", default=None, help="default: <study>/level_sources")
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--override", default=None, help="YAML merged over the config (e.g. a local ibtracs_path)")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     out = Path(args.product_dir)
-    dest = Path(args.dest_dir) if args.dest_dir else study_dir(args.config) / "product_checks"
+    dest = Path(args.out_dir) if args.out_dir else study_dir(args.config) / "product_checks"
     dest.mkdir(parents=True, exist_ok=True)
     sources = Path(args.sources_dir) if args.sources_dir else study_dir(args.config) / "level_sources"
     check = GaugeCheck(out, sources, load_config(args.config, args.override))

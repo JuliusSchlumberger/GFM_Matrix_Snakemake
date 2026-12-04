@@ -26,13 +26,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_utils import load_config  # noqa: E402
-from _common import delta_study_dirs  # noqa: E402
-from _figure_style import LAND_COLOR  # noqa: E402
+from delta_paths import delta_study_dirs  # noqa: E402
+from figure_style import LAND_COLOR  # noqa: E402
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 COAST_COLOR = "#b8b8b3"
 
 

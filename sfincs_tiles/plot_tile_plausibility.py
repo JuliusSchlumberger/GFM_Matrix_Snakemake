@@ -43,8 +43,7 @@ from flood_agreement import WET_THRESHOLD_M, metrics_from_counts  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, GRID, INK, MM_PER_INCH, MUTED, apply_style, panel_letters, save_figure, write_caption,
 )
 

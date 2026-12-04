@@ -3,11 +3,11 @@
 Production with COAST-HG uses its RP100 average-tide hydrograph for every RP; the level product
 has one hydrograph per RP. Both are measured as in `generator_validation.profile_measures`
 (hourly +-72 h profile around the maximum, normalised by it; T(f) = hours within f x peak of the
-peak). COAST-HG: config boundary_conditions.coast_hg_path. Writes <dest-dir>/durations.parquet (one
+peak). COAST-HG: config boundary_conditions.coast_hg_path. Writes <out-dir>/durations.parquet (one
 row per station: COAST-HG average and spring, and the product at each RP).
 
 Usage:
-    python studies/boundary_forcing/product_durations.py --out-dir <storm_tide_product_dir> [--dest-dir <dir>]
+    python studies/boundary_forcing/product_durations.py --product-dir <storm_tide_product_dir> [--out-dir <dir>]
 """
 
 import argparse
@@ -40,11 +40,11 @@ def _measures(series: np.ndarray) -> dict:
 def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--dest-dir", default=None, help="output directory (default: <study>/product_checks)")
+    parser.add_argument("--product-dir", required=True)
+    parser.add_argument("--out-dir", default=None, help="output directory (default: <study>/product_checks)")
     args = parser.parse_args()
-    out = Path(args.out_dir)
-    dest = Path(args.dest_dir) if args.dest_dir else study_dir() / "product_checks"
+    out = Path(args.product_dir)
+    dest = Path(args.out_dir) if args.out_dir else study_dir() / "product_checks"
     lev = pd.read_parquet(out / "levels.parquet", columns=["station_id", "lon", "lat", "mhws_m"])
     hyd = np.load(out / "hydrographs.npy", mmap_mode="r")
     rows = [dict() for _ in range(len(lev))]

@@ -469,20 +469,20 @@ def main() -> None:
              "(e.g. a country-validation run over a handful of tiles) that was never run "
              "through merge_chunk, see that function's own docstring.",
     )
-    parser.add_argument("--rp", default=None,
+    parser.add_argument("--return-period", default=None,
                         help="override validation.return_period (e.g. RP250) - default "
                              "uses the config's own value")
-    parser.add_argument("--slr", default=None,
+    parser.add_argument("--waterlevel-name", default=None,
                         help="override validation.waterlevel_name - default uses the "
                              "config's own value")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     val_cfg = cfg["validation"]
-    if args.rp is not None:
-        val_cfg["return_period"] = args.rp
-    if args.slr is not None:
-        val_cfg["waterlevel_name"] = args.slr
+    if args.return_period is not None:
+        val_cfg["return_period"] = args.return_period
+    if args.waterlevel_name is not None:
+        val_cfg["waterlevel_name"] = args.waterlevel_name
 
     _catalog_paths = cfg["paths"]["hydromt_data_catalog"]
     if isinstance(_catalog_paths, str):

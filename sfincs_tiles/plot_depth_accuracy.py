@@ -39,8 +39,7 @@ from gfm_config import load_config, read_figures_root, read_root  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from process_pool import available_cpus  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, MM_PER_INCH, MUTED, apply_style, panel_letters, save_figure, write_caption,
 )
 

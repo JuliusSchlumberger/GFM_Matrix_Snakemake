@@ -1,6 +1,6 @@
 """Diagnostics of the storm-tide product's open choices on production's inputs (INPUT_ANALYSIS.md §8.7).
 
-Stages (each writes <dest-dir>/<stage>/ parquet and csv tables):
+Stages (each writes <out-dir>/<stage>/ parquet and csv tables):
   tc_raise     the COAST-RP_TC raise in three forms, each one parameter per basin fitted at RP100
                on the TC-dominated gauges (basin left out, or the basin's own gauges), scored at RP
                2-100: shift (production), scale of the whole level, and scale of the level above
@@ -37,7 +37,7 @@ Gauge reference and r / tide factor left out as in `level_product_gauges.GaugeCh
 
 Usage:
     python studies/boundary_forcing/review_diagnostics.py <stage> [...] --product-dir <storm_tide_product_dir> \
-        --dest-dir <dir> [--sources-dir <study>/level_sources] [--override local.yml] [--workers 4]
+        --out-dir <dir> [--sources-dir <study>/level_sources] [--override local.yml] [--workers 4]
 """
 
 import argparse
@@ -962,13 +962,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stages", nargs="+", choices=list(STAGES))
     parser.add_argument("--product-dir", required=True)
-    parser.add_argument("--dest-dir", required=True)
+    parser.add_argument("--out-dir", required=True)
     parser.add_argument("--sources-dir", default=None, help="default: <study>/level_sources")
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--override", default=None)
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
-    dest = Path(args.dest_dir)
+    dest = Path(args.out_dir)
     dest.mkdir(parents=True, exist_ok=True)
     sources = Path(args.sources_dir) if args.sources_dir else study_dir(args.config) / "level_sources"
     check = GaugeCheck(Path(args.product_dir), sources, load_config(args.config, args.override))

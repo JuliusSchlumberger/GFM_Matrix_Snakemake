@@ -112,7 +112,7 @@ ipcc_ar6_slr_projections:
 ipcc_ar6_slr_wg1_csv:
   data_type: DataFrame
   driver: csv
-  # Directory root: analysis/extract_slr_trajectories.py reads SLR_{code}_wg1.csv
+  # Directory root: preparation/extract_slr_trajectories.py reads SLR_{code}_wg1.csv
   # per code (visualization.ssp_rcp_codes) with pandas; data_type/driver only
   # satisfy the catalog parser.
   path: inputs/SLR
@@ -124,7 +124,7 @@ ipcc_ar6_slr_wg1_csv:
       (SLR_{code}_wg1.csv), year-indexed with p17/p50/p83 columns in metres,
       taken from the global projections of the same AR6 record (ar6.zip) as
       ipcc_ar6_slr_projections. Feeds visualization.slr_trajectories_csv via
-      analysis/extract_slr_trajectories.py.
+      preparation/extract_slr_trajectories.py.
     source_author: G.G. Garner, T. Hermans, R.E. Kopp, A.B.A. Slangen et al. / IPCC AR6 WG1
     source_url: https://zenodo.org/records/5914710
     source_access: open download

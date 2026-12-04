@@ -1,6 +1,6 @@
 """Copy the gauge-validation tables of INPUT_ANALYSIS.md §8.7 into <study>/tables/gauge_validation/.
 
-Reads the --dest-dir outputs of the §10 step 22 scripts: level_product_gauges.py (--levels-dir),
+Reads the --out-dir outputs of the §10 step 22 scripts: level_product_gauges.py (--levels-dir),
 open_guesses.py ingredients (--ingredients-dir, its ingredients/ folder), review_diagnostics.py
 (--review-dir, one folder per stage) and its shift_bootstrap stage on production's shift-fit
 gauges (--bootstrap-dir); and production's levels, tide gauges and COAST-RP_TC shifts
@@ -11,7 +11,7 @@ with keep_default_na=False ("NA" is the North Atlantic basin).
 Usage:
     python studies/boundary_forcing/export_gauge_validation.py --levels-dir <dir> --ingredients-dir <dir>
         --review-dir <dir> --bootstrap-dir <dir> --product-dir <storm_tide_product_dir>
-        [--dest <study>/tables/gauge_validation]
+        [--out-dir <study>/tables/gauge_validation]
 """
 
 import argparse
@@ -59,11 +59,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("levels-dir", "ingredients-dir", "review-dir", "bootstrap-dir", "product-dir"):
         parser.add_argument(f"--{name}", required=True)
-    parser.add_argument("--dest", default=None, help="default: <study>/tables/gauge_validation")
+    parser.add_argument("--out-dir", default=None, help="default: <study>/tables/gauge_validation")
     args = parser.parse_args()
     sources = {name: Path(getattr(args, arg)) / rel for name, (arg, rel) in COPIES.items()}
     product = Path(args.product_dir)
-    dest = Path(args.dest) if args.dest else study_dir() / "tables" / "gauge_validation"
+    dest = Path(args.out_dir) if args.out_dir else study_dir() / "tables" / "gauge_validation"
     tide_gauges = product / "gauges" / "tide_gauges.parquet"
     missing = [str(p) for p in [*sources.values(), product / "levels.parquet", tide_gauges] if not p.exists()]
     if missing:

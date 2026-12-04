@@ -27,8 +27,8 @@ import pandas as pd  # noqa: E402
 from matplotlib.patches import FancyBboxPatch  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO / "src"), str(REPO / "analysis")]
-import _figure_style as fs  # noqa: E402
+sys.path.insert(0, str(REPO / "src"))
+import figure_style as fs  # noqa: E402
 from logs import configure_logging  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
 from config_utils import load_config  # noqa: E402

@@ -23,11 +23,11 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 from rasterio.windows import from_bounds
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from config_utils import get_data_catalog, load_config, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from merge import open_depth  # noqa: E402
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 _BUFFER_DEG = 0.15
 
 # Copernicus Land Cover 100m codes (inputs/Copernicus/lu_to_roughness_lookup.csv)

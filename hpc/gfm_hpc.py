@@ -27,8 +27,10 @@ CONFIG_DIR = REPO / "snakemake_workflow" / "config"
 for _sub in ("src", "snakemake_workflow/scripts", "sfincs_tiles"):
     sys.path.insert(0, str(REPO / _sub))
 
-PROGRESS = {"preprocess": "check_preprocess_progress.py", "simulate": "check_simulation_progress.py",
-            "postprocess": "check_postprocess_progress.py", "sfincs": "sfincs_tiles/check_calibration_progress.py"}
+PROGRESS = {"preprocess": "hpc/monitor/check_preprocess_progress.py",
+            "simulate": "hpc/monitor/check_simulation_progress.py",
+            "postprocess": "hpc/monitor/check_postprocess_progress.py",
+            "sfincs": "sfincs_tiles/check_calibration_progress.py"}
 # check-run's exit code for an incomplete run, kept apart from the 1 of an error.
 RUN_INCOMPLETE = 3
 
@@ -369,7 +371,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--submit", action="store_true", help="as a job (profile validation)")
     add_profile_set_argument(p)
 
-    p = sub.add_parser("progress", help="the check_*_progress.py monitors (extra options pass through)")
+    p = sub.add_parser("progress", help="the progress monitors hpc/monitor/check_*_progress.py and "
+                                        "sfincs_tiles/check_calibration_progress.py (extra options pass through)")
     p.add_argument("pipeline", choices=list(PROGRESS))
     _scenario_args(p)
     p.add_argument("--watch", default=None, metavar="SECONDS")

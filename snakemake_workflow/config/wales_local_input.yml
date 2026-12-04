@@ -60,13 +60,13 @@ validation:
       - ["validation/rescore_1km_fp_buffer_local.py", "--config", "{config}",
          "--benchmark-key", "wales_nrw_floodzone_seas", "--region", "wales"]
       - ["validation/validate_country.py", "--config", "{config:wales_global_input{variant}}", "--country", "GBR",
-         "--rp", "RP100", "--slr", "SLR_0"]
+         "--return-period", "RP100", "--waterlevel-name", "SLR_0"]
       - ["validation/plot_local_vs_global_agreement.py", "--local-config", "{config}",
          "--global-config", "{config:wales_global_input{variant}}", "--benchmark-key", "wales_nrw_floodzone_seas",
          "--region", "severn_estuary", "--return-period", "RP100",
          "--out", "{run_root}/validation/agreement_severn_RP100_SLR_0.png"]
       - ["validation/validate_country.py", "--config", "{config:wales_global_input{variant}}", "--country", "GBR",
-         "--rp", "RP250", "--slr", "SLR_0"]
+         "--return-period", "RP250", "--waterlevel-name", "SLR_0"]
       - ["validation/plot_local_vs_global_agreement.py", "--local-config", "{config}",
          "--global-config", "{config:wales_global_input{variant}}", "--benchmark-key", "wales_nrw_floodzone_seas",
          "--region", "severn_estuary", "--return-period", "RP250",

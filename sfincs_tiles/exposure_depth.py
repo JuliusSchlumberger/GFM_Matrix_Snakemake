@@ -29,8 +29,7 @@ from exposure_depth_pass import DENSITY_LABELS, DEPTH_EDGES, add_common_argument
 from flood_agreement import DIFF_EDGES, SFINCS_CLASS_LABELS, diff_stats  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from _figure_style import apply_style, panel_letters, save_figure  # noqa: E402
+from figure_style import apply_style, panel_letters, save_figure  # noqa: E402
 
 
 FRINGE_M = 0.3  # an own-only cell shallower than this counts as fringe disagreement

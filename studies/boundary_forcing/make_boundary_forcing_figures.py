@@ -1,19 +1,19 @@
 """Draw the figures of the boundary-forcing input analysis, each with a .txt description.
 
-Reads the tables of the study scripts (INPUT_ANALYSIS.md §10). fig01-fig11: --out-dir and its
+Reads the tables of the study scripts (INPUT_ANALYSIS.md §10). fig01-fig11: --sources-dir and its
 analysis/ folder (default <study>/level_sources). fig12-fig31: the level product (config
-boundary_conditions.storm_tide_product_dir) and the study's checks of it in --product-dir (default
+boundary_conditions.storm_tide_product_dir) and the study's checks of it in --check-dir (default
 <study>/product_checks); fig24 instead reads the boundary_conditions files of both
 storm_tide_source runs (COAST-RP_preprocessed.nc, GFM_storm_tide_levels_preprocessed.nc,
 MDT_mapped_on_coastal_points.nc) in --processed-dir (default paths.processed_inputs_dir).
 Writes figNN_*.png + figNN_*.txt: the methods-text figures, named by its numbering (figS2_...),
-into --dest (default {paths.figures_root}/input_forcing_qa), all others into --study-figures-dir
+into --out-dir (default {paths.figures_root}/input_forcing_qa), all others into --study-figures-dir
 (default <study>/figures). Figures carry no titles; everything a reader needs to decode them is in
 the description file.
 
 Usage:
     python studies/boundary_forcing/make_boundary_forcing_figures.py [--only fig01 fig07]
-        [--out-dir <dir>] [--product-dir <dir>] [--processed-dir <dir>] [--dest <dir>]
+        [--sources-dir <dir>] [--check-dir <dir>] [--processed-dir <dir>] [--out-dir <dir>]
         [--study-figures-dir <dir>]
 """
 
@@ -40,8 +40,7 @@ from sklearn.neighbors import BallTree  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(REPO / "analysis"))
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, GRID, INK, LAND_COLOR, MM_PER_INCH, MUTED, apply_style, draw_caption_box, panel_letters,
     save_figure, style_axes_muted,
 )
@@ -2275,11 +2274,12 @@ def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--out-dir", default=None, help="level-source tables (fig01-fig11); default: <study>/level_sources")
-    parser.add_argument("--dest", default=None,
+    parser.add_argument("--sources-dir", default=None,
+                        help="level-source tables (fig01-fig11); default: <study>/level_sources")
+    parser.add_argument("--out-dir", default=None,
                         help="methods-text figures; default: {paths.figures_root}/input_forcing_qa")
     parser.add_argument("--study-figures-dir", default=None, help="all other figures; default: <study>/figures")
-    parser.add_argument("--product-dir", default=None,
+    parser.add_argument("--check-dir", default=None,
                         help="checks of the level product (fig12-fig31); default: <study>/product_checks")
     parser.add_argument("--processed-dir", default=None,
                         help="processed_inputs with the boundary_conditions files (fig24); default: paths.processed_inputs_dir")
@@ -2287,11 +2287,11 @@ def main() -> None:
                         default=None)
     args = parser.parse_args()
     cfg, study = load_config(args.config), study_dir(args.config)
-    out = Path(args.out_dir) if args.out_dir else study / "level_sources"
-    dest = Path(args.dest) if args.dest else Path(cfg["paths"]["figures_root"]) / "input_forcing_qa"
+    out = Path(args.sources_dir) if args.sources_dir else study / "level_sources"
+    dest = Path(args.out_dir) if args.out_dir else Path(cfg["paths"]["figures_root"]) / "input_forcing_qa"
     study_figures = Path(args.study_figures_dir) if args.study_figures_dir else study / "figures"
     product = ProductDirs(Path(cfg["boundary_conditions"]["storm_tide_product_dir"]),
-                          Path(args.product_dir) if args.product_dir else study / "product_checks")
+                          Path(args.check_dir) if args.check_dir else study / "product_checks")
     processed = Path(args.processed_dir) if args.processed_dir else Path(cfg["paths"]["processed_inputs_dir"])
     dest.mkdir(parents=True, exist_ok=True)
     study_figures.mkdir(parents=True, exist_ok=True)

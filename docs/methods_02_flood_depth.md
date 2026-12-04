@@ -133,14 +133,14 @@ Figure 1 runs every entry of `FLOOD_MODELS` on one synthetic scenario
 third time at a land-cover-derived rate and at that same rate with the storm-volume cap
 (`event_volume.VolumeCap`, correction C, §2.4). It is arranged as a single column of
 three static-input panels (a)-(c) beside a 3-row-by-2-column grid of six result panels
-(d)-(i), styled per the general CLAUDE.md's section 9 via `analysis/_figure_style.py`:
+(d)-(i), styled per the general CLAUDE.md's section 9 via `src/figure_style.py`:
 no titles, each panel numbered (a)-(i) just outside its top-left corner
 (`panel_letters`), a 180 mm final width set once and never rescaled, and the full
 description - what each panel, colour and marker means - lives in the companion
 `flood_variant_comparison.txt` (`write_caption`), not on the image itself. Saved as both
-PNG (300 dpi) and PDF (fonts embedded) via `_figure_style.save_figure`. Elevation (a)
+PNG (300 dpi) and PDF (fonts embedded) via `figure_style.save_figure`. Elevation (a)
 uses Greens and flood depth (d)-(i) uses Blues - single-hue, colour-blind-safe
-sequential ramps, one fixed per variable in `_figure_style.py` (section 9 allows these
+sequential ramps, one fixed per variable in `figure_style.py` (section 9 allows these
 alongside viridis/cividis/Crameri/cmocean for a single magnitude variable per panel).
 Land cover (b) instead uses conventional land-use-map colours (`LANDCOVER_COLORS`): tan
 for tidal flat, khaki for grassland/cropland, ochre for shrubland, forest green for
@@ -152,7 +152,7 @@ class (tidal flat) to the darkest (forest) reads as a strictly increasing attenu
 order even though the underlying friction values themselves are unevenly spaced (an
 11x range across 4 classes - mapping them to their own raw fractional position on the
 ramp would instead bunch the two higher classes together at the dark end). Land/water
-context colours (not part of any scale) reuse `_figure_style.LAND_COLOR`/`WATER_COLOR`,
+context colours (not part of any scale) reuse `figure_style.LAND_COLOR`/`WATER_COLOR`,
 the same convention as the flood-extent agreement maps. `SHOW_COLORBARS` is an explicit,
 documented override (`False` here) of
 section 9's default of one shared colour bar per panel group: depth is read off

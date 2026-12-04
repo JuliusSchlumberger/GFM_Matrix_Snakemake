@@ -279,7 +279,7 @@ def main() -> None:
     parser.add_argument("--local-config", required=True)
     parser.add_argument("--global-config", required=True)
     parser.add_argument("--benchmark-key", default="england_ea_floodzone3_sea")
-    parser.add_argument("--country-iso", default="GBR")
+    parser.add_argument("--country", default="GBR")
     parser.add_argument("--region", default=None,
                         help="named region bounding the scoring window - required if the "
                              "benchmark has more than one (e.g. wales_nrw_floodzone_seas)")
@@ -308,12 +308,12 @@ def main() -> None:
     rp = args.return_period
     print(f"Scoring+classifying local ({rp})...", flush=True)
     local_cat, local_t, local_crs, local_metrics = _category_and_metrics_local(
-        local_cfg, local_gfm_catalog, bench_catalog, rp, args.benchmark_key, args.country_iso, args.region, args.bbox,
+        local_cfg, local_gfm_catalog, bench_catalog, rp, args.benchmark_key, args.country, args.region, args.bbox,
     )
     print(f"  local: {local_metrics}")
     print(f"Scoring+classifying global ({rp})...", flush=True)
     global_cat, global_t, global_crs, global_metrics = _category_and_metrics_global(
-        global_cfg, global_gfm_catalog, bench_catalog, rp, args.benchmark_key, args.country_iso, args.region, args.bbox,
+        global_cfg, global_gfm_catalog, bench_catalog, rp, args.benchmark_key, args.country, args.region, args.bbox,
     )
     print(f"  global: {global_metrics}")
 
@@ -343,7 +343,7 @@ def main() -> None:
     axes[0].set_ylabel("Latitude")
 
     region_label = args.region if args.region is not None else "default region"
-    fig.suptitle(f"{args.country_iso} agreement vs {args.benchmark_key}, {rp}, SLR_0 ({region_label})", fontsize=12)
+    fig.suptitle(f"{args.country} agreement vs {args.benchmark_key}, {rp}, SLR_0 ({region_label})", fontsize=12)
     fig.subplots_adjust(wspace=0.04, bottom=0.2, top=0.88)
     fig.legend(handles=_legend_handles(colors, {
         "agree": "Agree (both wet)", "under": "Model under-predicts", "over": "Model over-predicts",

@@ -7,12 +7,12 @@ error between stations bounds the interpolation error at the coastline cells bet
 Production also restricts the neighbours to the tile's ocean component; that is not reproduced
 here. Stations below PRODUCTION_MIN_LAT are left out, as in the preparation.
 
-Writes <dest-dir>/interpolation.csv (scheme x RP), interpolation_spacing.csv (MAE by distance to
+Writes <out-dir>/interpolation.csv (scheme x RP), interpolation_spacing.csv (MAE by distance to
 the nearest other station) and interpolation_outliers.csv (stations whose RP100 is more than
 OUTLIER_M from the k = 5, p = 2 prediction).
 
 Usage:
-    python studies/boundary_forcing/station_interpolation.py --out-dir <storm_tide_product_dir> [--dest-dir <dir>]
+    python studies/boundary_forcing/station_interpolation.py --product-dir <storm_tide_product_dir> [--out-dir <dir>]
 """
 
 import argparse
@@ -43,11 +43,11 @@ def loo_predictions(lonlat: np.ndarray, values: np.ndarray, k: int, power: float
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--dest-dir", default=None, help="output directory (default: <study>/product_checks)")
+    parser.add_argument("--product-dir", required=True)
+    parser.add_argument("--out-dir", default=None, help="output directory (default: <study>/product_checks)")
     args = parser.parse_args()
-    out = Path(args.out_dir)
-    dest = Path(args.dest_dir) if args.dest_dir else study_dir() / "product_checks"
+    out = Path(args.product_dir)
+    dest = Path(args.out_dir) if args.out_dir else study_dir() / "product_checks"
     lev = pd.read_parquet(out / "levels.parquet")
     lev = lev[(lev.lat > PRODUCTION_MIN_LAT) & lev[[f"rp{rp}_m" for rp in TEST_RPS]].notna().all(axis=1)]
     lonlat = lev[["lon", "lat"]].to_numpy(dtype=float)

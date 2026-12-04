@@ -462,7 +462,7 @@ with the MDT in the DEM's level surface and tide system (below).
 - COAST-RP is relative to model MSL and MDT is a 1993-2012 mean, so storm tide + MDT is the sea
   level of about 2003.
 - The analysis reads the SLR axis against AR6 global-mean trajectories rebased to 2020
-  (`analysis/extract_slr_trajectories.py`), and population is a 2020 baseline.
+  (`preparation/extract_slr_trajectories.py`), and population is a 2020 baseline.
 - `baseline_offset` closes that gap. It is AR6's global-mean rise from 1995-2014 to 2020 (0.049 m,
   median, equal across SSPs; `boundary_conditions.slr_baseline_offset_m`), spread regionally with
   the same fingerprint scaling as the SLR scenarios. SLR_0 is therefore the 2020 sea level.
@@ -1423,7 +1423,7 @@ must be filtered regardless.
 From the repo root in the `gfm` env: `python studies/boundary_forcing/<script>` (each script's
 docstring has its further arguments). Raw inputs (config `storm_tide_product`,
 `boundary_conditions.coast_hg_path` and the data catalog) are read only; the scripts write under
-`<study>` and the given `--dest-dir`.
+`<study>` and the given `--out-dir`.
 
 0. Inputs in `<study>`: the AR6 reference regions in `inputs/` (`regions.py`) and
    `gesla_inventory.py --out-dir <study>/inventory` (`gesla_sites.parquet`).
@@ -1431,7 +1431,7 @@ docstring has its further arguments). Raw inputs (config `storm_tide_product`,
    frozen inputs, built from the SFINCS calibration tiles by `fes_tide_stats.py` and
    `extract_gtsm_series.py --tiles-csv` (in git at 804b11a).
 
-Then, each with `--out-dir <study>/level_sources`:
+Then, each with `--out-dir <study>/level_sources` (18 and 19 read it as `--sources-dir`):
 1. `levels_pairs.py --gesla-sites <study>/inventory/gesla_sites.parquet`
 2. `extract_gtsm_series.py --stations-csv <study>/level_sources/gtsm_stations.csv`, with
    `--variable surge` and with `--variable tide`
@@ -1459,17 +1459,17 @@ Then, each with `--out-dir <study>/level_sources`:
 20. `preparation/run_preparation.py storm_tide_product` (§8.4; ~6 h on 4 workers, into
     `boundary_conditions.storm_tide_product_dir`)
 21. §8.4-8.6, the checks of that product, into `<study>/product_checks`: `level_product_gauges.py`,
-    `level_product_qa.py` and `product_gauge_scores.py` with `--product-dir <storm_tide_product_dir>
-    --dest-dir <study>/product_checks`; `station_interpolation.py` and `product_durations.py` with
-    `--out-dir <storm_tide_product_dir> --dest-dir <study>/product_checks`; `open_guesses.py cap
-    despike tc_mask fes_rule peaks long_record pooled_shape tide_correction tile_interpolation
-    --product-dir <storm_tide_product_dir> --dest-dir <study>/product_checks/open_guesses`; after
+    `level_product_qa.py`, `product_gauge_scores.py`, `station_interpolation.py` and
+    `product_durations.py` with `--product-dir <storm_tide_product_dir> --out-dir
+    <study>/product_checks`; `open_guesses.py cap despike tc_mask fes_rule peaks long_record
+    pooled_shape tide_correction tile_interpolation --product-dir <storm_tide_product_dir>
+    --out-dir <study>/product_checks/open_guesses`; after
     step 22's `tide_neighbours`, `boundary_uncertainty.py --check-dir <study>/product_checks
     --tide-dir <dir>/tide_neighbours`. Then `make_boundary_forcing_figures.py` for fig12-fig31: it
     reads the product from the config and the checks from `<study>/product_checks`; fig24 reads the
     boundary files of both `storm_tide_source` runs in `--processed-dir` (default
     `paths.processed_inputs_dir`).
-22. §8.7, each with `--product-dir <storm_tide_product_dir> --dest-dir <dir>` (the study's runs
+22. §8.7, each with `--product-dir <storm_tide_product_dir> --out-dir <dir>` (the study's runs
     are in `<study>/builds/`): `level_product_gauges.py`; `open_guesses.py ingredients`;
     `review_diagnostics.py basin_fit_cv tc_raise shift_bootstrap tc_mask_et tide_neighbours
     gauge_series gauge_analysis despike_tracks` (`gauge_analysis` reads `gauge_series`'s output).

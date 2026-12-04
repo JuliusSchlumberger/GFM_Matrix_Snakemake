@@ -59,7 +59,7 @@ adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
   sfincs_* skipped); `pytest -m slow`, `pytest -m needs_data` run those. A default-run test
   over 30 s fails (`GFM_SLOW_TEST_S` overrides). In `hydromt-sfincs-dev`: `pytest tests/sfincs_*`.
 - Lint: `ruff check .` must stay clean.
-- Progress monitors (`check_*_progress.py`, `sfincs_tiles/check_calibration_progress.py`):
+- Progress monitors (`hpc/monitor/check_*_progress.py`, `sfincs_tiles/check_calibration_progress.py`):
   the user runs these themselves, usually on the HPC. Give the command, don't run it.
 
 ## Data
@@ -102,7 +102,7 @@ the user runs. The repo holds code only: study data and figures live under `<dat
 
 General rules: §9 of the general CLAUDE.md. Project specifics:
 
-- Style module: `analysis/_figure_style` (style, sizes, fonts, project colour
+- Style module: `src/figure_style` (style, sizes, fonts, project colour
   assignments, save helper).
 - No titles or subtitles; annotations kept to a minimum (axis labels, colour
   bars).

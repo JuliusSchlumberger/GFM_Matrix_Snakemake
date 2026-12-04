@@ -2,7 +2,7 @@
 # the 49 deltas (preparation/build_delta_tile_subset.py). Volga (Id=44) has no tile: the Caspian is
 # not ocean in DeltaDTM's mask, so there is no COAST-RP forcing. Its own per-tile inputs and
 # WL_scenarios (not shared with production or deltas_ssp245); the cross-SSP table and figures sit
-# one level above the run roots (analysis/compute_delta_flood_extent.py).
+# one level above the run roots (case_studies/global_deltas/compute_delta_flood_extent.py).
 
 paths:
   run: "case_studies/global_deltas/ssp126"

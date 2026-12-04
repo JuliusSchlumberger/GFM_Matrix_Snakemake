@@ -25,6 +25,13 @@ Steps, in order (also the names of the `preparation.*` switches in `config.yml`)
 Without a STEP it runs the steps enabled under `preparation.*` (default: all); naming steps runs exactly those.
 A failed step is reported and the rest continue unless `--fail-fast`.
 
+Two builders run by hand, outside `run_preparation.py`:
+
+| Script | Writes |
+|---|---|
+| `preparation/extract_slr_trajectories.py [--config <config.yml>] [--out <csv>]` | the AR6 global-mean SLR trajectories per SSP that the analysis reads (`visualization.slr_trajectories_csv`) |
+| `preparation/make_population_scenario_maps.py --data-root <data_root> --out-dir <dir> [--quicklook]` | SSP population maps: WorldPop 2020 counts x per-country SSP growth factors |
+
 ## 2. Scenario configs
 
 A scenario is an override file `snakemake_workflow/config/<scenario>.yml` layered on `config.yml` + `config_local.yml`; it sets only its tile set, output locations, scenario scope and deliverables, so every scenario runs the model as `config.yml` sets it.
@@ -74,7 +81,7 @@ A tile with `hop_distance >= 1` is seeded from the outputs of its lower-hop neig
 All hop-0 tiles must finish before hop-1 tiles start, and so on.
 A multi-hop `snakemake simulate` can start a hop-1 job too early; that job fails without output, Snakemake then starts no new jobs (unless `--keep-going`), and rerunning `simulate` completes it.
 
-To run one hop at a time, request its output files as targets instead of `simulate`, and wait for each call to finish (`run_delta_floodmaps.py` does this per `hop_distance`).
+To run one hop at a time, request its output files as targets instead of `simulate`, and wait for each call to finish (`case_studies/global_deltas/run_delta_floodmaps.py` does this per `hop_distance`).
 Each tile's `hop_distance` is a column of the tile grid (`tile_grid.path`):
 
 ```
@@ -99,9 +106,9 @@ GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialized.yml s
 Read-only, safe to run any time (locally or on the cluster):
 
 ```
-python check_preprocess_progress.py [--config <config.yml>] [--watch SECONDS]
-python check_simulation_progress.py [--config <config.yml>] [--watch SECONDS]
-python check_postprocess_progress.py [--config <config.yml>] [--watch SECONDS]
+python hpc/monitor/check_preprocess_progress.py [--config <config.yml>] [--watch SECONDS]
+python hpc/monitor/check_simulation_progress.py [--config <config.yml>] [--watch SECONDS]
+python hpc/monitor/check_postprocess_progress.py [--config <config.yml>] [--watch SECONDS]
 python sfincs_tiles/check_calibration_progress.py [--list-failed] [--watch SECONDS]
 ```
 
@@ -126,38 +133,25 @@ Runtime, memory and disk figures for this case are not documented; ask the proje
    snakemake preprocess --cores 3 --resources mem_mb=8000
    ```
 4. Simulate hop 0, then hop 1, with the two target commands under [Hop ordering](#hop-ordering) (or rerun `snakemake simulate --cores 3` until it completes).
-   `python check_simulation_progress.py --config $GFM_CONFIG_PATH` then reports all 405 waterdepth files.
+   `python hpc/monitor/check_simulation_progress.py --config $GFM_CONFIG_PATH` then reports all 405 waterdepth files.
 5. Postprocess, case-polygon exposure and plots:
    ```
    snakemake postprocess --cores 3
-   python analysis/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH \
+   python case_studies/bangkok/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH \
        --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile
-   python analysis/plot_bangkok_exposure_vs_rp.py \
+   python case_studies/bangkok/plot_bangkok_exposure_vs_rp.py \
        --exposure-csv <run_root>/merged_results/exposure/bangkok_case_exposure.csv \
        --out-dir <data_root>/figures/case_studies/bangkok/chao_phraya/global_input
-   python analysis/plot_bangkok_case_flood_map.py --config $GFM_CONFIG_PATH \
+   python case_studies/bangkok/plot_bangkok_case_flood_map.py --config $GFM_CONFIG_PATH \
        --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile \
        --return-period RP100
-   python analysis/plot_bangkok_eai_timeseries.py --config $GFM_CONFIG_PATH \
+   python case_studies/bangkok/plot_bangkok_eai_timeseries.py --config $GFM_CONFIG_PATH \
        --exposure-csv <run_root>/merged_results/exposure/bangkok_case_exposure.csv
    ```
 
 No step writes the case polygon `<run_root>/bangkok_chao_phraya_domain.gpkg` (layer `bangkok_tile`, one polygon in EPSG:4326 spanning lon 99.79-101.23, lat 13.03-14.77); obtain it from the project maintainers or supply your own single-polygon layer.
 
-On Windows, `run_bangkok_case_study.bat` runs steps 4-5 in one go, stopping at the first failure:
-
-```
-set "GFM_ENV=<env>"
-run_bangkok_case_study.bat
-```
-```
-set "GFM_ENV=C:\Users\me\miniforge3\envs\gfm"
-run_bangkok_case_study.bat
-```
-
-`GFM_ENV` is the env directory holding `python.exe` and `Scripts\snakemake.exe`.
-The batch file simulates with `run_simulation_batch.py` and expects, besides the materialized config, `<run_root>/resolved_config.yml` (the fully path-expanded config) and `dispatch/wave0_triples.csv` / `wave1_triples.csv` (one `tile_id,return_period,waterlevel_name` per line, no header) there; set `STUDY_ROOT` to use another study directory.
-No command in the repo writes these three files; without them, use steps 4-5 above.
+On the HPC, `hpc/plans/case_studies_rerun.yml` runs the whole case study behind its `bangkok` gate ([hpc.md](hpc.md)).
 
 ## 5. Analysis
 
@@ -196,16 +190,16 @@ RP100 flood maps for the global deltas under ssp126 and ssp245, from the delta p
 
 ```
 python preparation/build_delta_tile_subset.py
-python run_delta_floodmaps.py [--scenarios ssp126 ssp245] [--stages ...] [--cores 4] [--mem-mb <MB>] [--skip-boundary-conditions]
+python case_studies/global_deltas/run_delta_floodmaps.py [--scenarios ssp126 ssp245] [--stages ...] [--cores 4] [--mem-mb <MB>] [--skip-boundary-conditions]
 ```
 
 The delta results are flood hazard only: no protection standards are applied. From the simulated tiles, per delta, scenario and SLR level (all RP100):
 
 ```
-python analysis/compute_delta_flood_extent.py [--scenarios ssp126 ssp245] [--delta-ids <id> ...] [--out <csv>]
-python analysis/add_slr_year_column.py [--csv <csv>]
-python analysis/plot_delta_affected_fraction_timeseries.py [--csv <csv>] [--out <png>]
-python analysis/plot_delta_flood_map.py [--csv <csv>] [--out-dir <dir>]
+python case_studies/global_deltas/compute_delta_flood_extent.py [--scenarios ssp126 ssp245] [--delta-ids <id> ...] [--out <csv>]
+python case_studies/global_deltas/add_slr_year_column.py [--csv <csv>]
+python case_studies/global_deltas/plot_delta_affected_fraction_timeseries.py [--csv <csv>] [--out <png>]
+python case_studies/global_deltas/plot_delta_flood_map.py [--csv <csv>] [--out-dir <dir>]
 ```
 
 The runs' roots are `<data_root>/case_studies/global_deltas/ssp126` and `.../ssp245`; by default the table goes one level above them and the figures to `<data_root>/figures/case_studies/global_deltas/`:

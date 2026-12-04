@@ -2,12 +2,12 @@
 
 The station nearest each quality gauge (same GTSM point) is compared with the gauge's annual maxima of
 the same RP window, as in the acceptance test; a case (spring-range class x RP) passes when the medians
-of T(0.25), T(0.5) and nb24 lie within TOLERANCE of the gauges'. Writes <dest-dir>/gauge_scores.parquet
+of T(0.25), T(0.5) and nb24 lie within TOLERANCE of the gauges'. Writes <out-dir>/gauge_scores.parquet
 and gauge_acceptance.csv.
 
 Usage:
-    python studies/boundary_forcing/product_gauge_scores.py --product-dir <storm_tide_product_dir> --dest-dir <dir>
-        [--out-dir <study>/level_sources] [--tag _1950]
+    python studies/boundary_forcing/product_gauge_scores.py --product-dir <storm_tide_product_dir> --out-dir <dir>
+        [--sources-dir <study>/level_sources] [--tag _1950]
 """
 
 import argparse
@@ -70,17 +70,17 @@ def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product-dir", type=Path, required=True)
-    parser.add_argument("--dest-dir", type=Path, required=True)
-    parser.add_argument("--out-dir", type=Path, default=None, help="default: <study>/level_sources")
+    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--sources-dir", type=Path, default=None, help="default: <study>/level_sources")
     parser.add_argument("--tag", default="_1950", help="generator_validation.py run that holds the gauge events")
     args = parser.parse_args()
-    args.out_dir = args.out_dir or study_dir() / "level_sources"
-    args.dest_dir.mkdir(parents=True, exist_ok=True)
-    scores = product_scores(args.product_dir, args.out_dir, args.tag)
-    scores.to_parquet(args.dest_dir / "gauge_scores.parquet")
-    sites = pd.read_csv(args.out_dir / "analysis" / "levels_sites.csv", index_col=0)
+    args.sources_dir = args.sources_dir or study_dir() / "level_sources"
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    scores = product_scores(args.product_dir, args.sources_dir, args.tag)
+    scores.to_parquet(args.out_dir / "gauge_scores.parquet")
+    sites = pd.read_csv(args.sources_dir / "analysis" / "levels_sites.csv", index_col=0)
     table = acceptance(scores, sites)
-    table.to_csv(args.dest_dir / "gauge_acceptance.csv", index=False, float_format="%.4g")
+    table.to_csv(args.out_dir / "gauge_acceptance.csv", index=False, float_format="%.4g")
     print(f"{scores.file_name.nunique()} gauges, {int(table.passed.sum())} of {len(table)} cases pass")
     print(table[["range_class", "rp", "n_sites", *(f"{m}_ratio" for m in MEASURES), "ex090_ratio", "passed"]]
           .round(3).to_string())

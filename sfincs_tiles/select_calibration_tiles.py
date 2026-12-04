@@ -13,7 +13,7 @@ import geopandas as gpd
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from calibration_paths import ANALYSIS_DIR, FIGURES_DIR  # noqa: E402
 from gfm_config import read_figures_root, tile_grid_path  # noqa: E402
 
@@ -66,7 +66,7 @@ def _plot_map(tiles: gpd.GeoDataFrame, all_tiles: gpd.GeoDataFrame, out: Path) -
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from _figure_style import DOUBLE_COLUMN_MM, LAND_COLOR, MM_PER_INCH, apply_style, save_figure, write_caption
+    from figure_style import DOUBLE_COLUMN_MM, LAND_COLOR, MM_PER_INCH, apply_style, save_figure, write_caption
 
     apply_style()
     width_in = DOUBLE_COLUMN_MM / MM_PER_INCH

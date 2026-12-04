@@ -192,20 +192,6 @@ def apply_country_shares(
     return out_flat.reshape(capacity.shape)
 
 
-def _redistribute_by_country(
-    per_cell_amount: np.ndarray,
-    capacity: np.ndarray,
-    geo_ids: np.ndarray,
-    iso_lookup: dict[int, str],
-) -> np.ndarray:
-    # redistributed = country_total_amount * capacity / country_total_capacity;
-    # 0 for countries with zero total amount or capacity.
-    iso_index = _build_iso_index(geo_ids, iso_lookup)
-    total_amt, total_cap = country_sums(per_cell_amount, capacity, geo_ids, iso_lookup, iso_index)
-    share = {iso: total_amt[iso] / total_cap[iso] for iso in total_cap if total_cap[iso] > 0.0}
-    return apply_country_shares(capacity, share, geo_ids, iso_lookup, iso_index)
-
-
 def design_return_period_grid(
     geo_ids: np.ndarray,
     rp_applied: dict[int, int],
@@ -265,27 +251,6 @@ def protect_exposure_grid(
     return np.where(exposed_mask, ff_s * population, 0.0)
 
 
-def compute_retreat_capacity(
-    adapt_prot_frac: np.ndarray,
-    population: np.ndarray,
-    geo_ids: np.ndarray,
-    iso_lookup: dict[int, str],
-) -> np.ndarray:
-    """Compute effective population after retreat for one design grid.
-
-    ``eff_pop = (1 - apf) * population + redistributed(apf * population)``, with
-    retreaters redistributed within the country proportional to ``1 - apf``.
-    Independent of the evaluated (RP, SLR): compute once per slr_intensity.
-    """
-    apf = _safe(adapt_prot_frac)
-
-    retreating = apf * population
-    safe_cap_area = np.maximum(0.0, 1.0 - apf)
-
-    redistributed = _redistribute_by_country(retreating, safe_cap_area, geo_ids, iso_lookup)
-    return population * (1.0 - apf) + redistributed
-
-
 def compute_retreat(
     ff: np.ndarray,
     adapt_prot_frac: np.ndarray,
@@ -302,28 +267,6 @@ def compute_retreat(
     safe_frac = np.maximum(1e-10, 1.0 - apf)
     adapted_ff = np.minimum(1.0, np.maximum(0.0, ff_s - apf) / safe_frac)
     return adapted_ff * eff_pop
-
-
-def compute_avoid_redirected(
-    adapt_prot_frac: np.ndarray,
-    population: np.ndarray,
-    growth_factor: "float | np.ndarray",
-    geo_ids: np.ndarray,
-    iso_lookup: dict[int, str],
-) -> np.ndarray:
-    """Compute the redirected-growth grid for one (design grid, growth factor) pair.
-
-    ``apf * population * max(0, g - 1)`` redistributed within the country
-    proportional to ``1 - apf``. Independent of the evaluated (RP, SLR): compute
-    once per (slr_intensity, ssp, year). `growth_factor` 1 = no growth.
-    """
-    apf = _safe(adapt_prot_frac)
-    g = np.broadcast_to(np.asarray(growth_factor, dtype="float64"), population.shape)
-
-    avoiding = apf * population * np.maximum(0.0, g - 1.0)
-    safe_cap_area = np.maximum(0.0, 1.0 - apf)
-
-    return _redistribute_by_country(avoiding, safe_cap_area, geo_ids, iso_lookup)
 
 
 def compute_avoid(

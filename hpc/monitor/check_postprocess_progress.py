@@ -3,7 +3,7 @@
 Phases are SLURM-dependency gated: 0% means "waiting", not "stuck".
 
 Usage:
-    python check_postprocess_progress.py [--config path/to/config.yml] [--watch SECONDS]
+    python hpc/monitor/check_postprocess_progress.py [--config path/to/config.yml] [--watch SECONDS]
 """
 
 import argparse
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from config_utils import load_config, merged_waterlevel_names  # noqa: E402
 from progress_report import progress_bar, run_report  # noqa: E402
 from tiles import build_chunk_grid, load_tile_grid  # noqa: E402
@@ -25,7 +25,7 @@ def _print_line(label: str, done: int, expected: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    _default_cfg = str(Path(__file__).resolve().parent / "snakemake_workflow" / "config" / "config.yml")
+    _default_cfg = str(Path(__file__).resolve().parents[2] / "snakemake_workflow" / "config" / "config.yml")
     parser.add_argument("--config", default=_default_cfg, help=f"path to config.yml (default: {_default_cfg})")
     parser.add_argument("--watch", type=float, default=None, metavar="SECONDS",
                          help="re-check and reprint every SECONDS until interrupted (Ctrl+C), "

@@ -1,4 +1,4 @@
-"""Check inputs/make_population_scenario_maps.py against the pipeline modules on synthetic inputs."""
+"""Check preparation/make_population_scenario_maps.py against the pipeline modules on synthetic inputs."""
 
 import importlib.util
 import sys
@@ -20,7 +20,7 @@ import population_growth  # noqa: E402
 from exposure_analysis import _build_iso_index, scatter_country_values  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
-    "make_population_scenario_maps", REPO_ROOT / "inputs" / "make_population_scenario_maps.py")
+    "make_population_scenario_maps", REPO_ROOT / "preparation" / "make_population_scenario_maps.py")
 maps = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(maps)
 

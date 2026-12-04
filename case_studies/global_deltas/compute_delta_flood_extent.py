@@ -25,15 +25,15 @@ import pandas as pd
 import rasterio
 from rasterio.windows import Window
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import delta_study_dirs  # noqa: E402
+from delta_paths import delta_study_dirs  # noqa: E402
 from config_utils import load_config, path_ready, retry_transient_io  # noqa: E402
 from merge import EIKONAL_NODATA, _make_chunk_transform, _open_overlapping_tiles, _tile_id_from_path  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from rasters import decode_waterdepth_cm, polygon_domain_mask  # noqa: E402
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 RETURN_PERIOD = "RP100"
 SCENARIOS_DEFAULT = ["ssp126", "ssp245"]
 VOLGA_ID = 44  # zero tile coverage in both scenarios

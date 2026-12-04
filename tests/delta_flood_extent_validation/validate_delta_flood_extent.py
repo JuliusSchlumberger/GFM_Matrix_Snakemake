@@ -8,7 +8,7 @@ import pytest
 import rasterio
 from affine import Affine
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "case_studies" / "global_deltas"))
 import compute_delta_flood_extent as cdfe  # noqa: E402
 
 

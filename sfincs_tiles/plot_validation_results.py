@@ -30,8 +30,7 @@ from flood_agreement import metrics_from_counts  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, LAND_COLOR, MM_PER_INCH, SEQUENTIAL_CMAP, apply_style, save_figure,
     write_caption,
 )

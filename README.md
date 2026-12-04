@@ -59,7 +59,7 @@ python preparation/select_country_tiles.py --footprint $CASE --name bangkok_chao
 snakemake preprocess --cores 3 --resources mem_mb=8000
 snakemake simulate --cores 3                 # hop-0 tiles must finish first: rerun until complete
 snakemake postprocess --cores 3
-python analysis/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH --case-polygon-gpkg $CASE
+python case_studies/bangkok/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH --case-polygon-gpkg $CASE
 ```
 
 The full global grid runs on a SLURM cluster: [docs/hpc.md](docs/hpc.md).
@@ -71,14 +71,14 @@ The full global grid runs on a SLURM cluster: [docs/hpc.md](docs/hpc.md).
 | `src/` | shared library: tiling, eikonal solver, merging, exposure, validation |
 | `preparation/` | global inputs: tile grid, boundary conditions, DeltaDTM mosaics |
 | `snakemake_workflow/` | Snakemake rules and scripts, configs, HPC job generators |
-| `analysis/` | exposure, adaptation pathways, figures, delta case study |
+| `analysis/` | exposure, adaptation pathways, figures |
+| `case_studies/` | Bangkok / Chao Phraya and global deltas ([docs/running.md](docs/running.md)) |
 | `validation/` | comparison with national flood maps and the SF Bay benchmark |
 | `sfincs_tiles/` | SFINCS calibration of the eikonal friction (cluster) |
-| `hpc/` | cluster front door `gfm_hpc.py`, core-budget harness and its plans ([docs/hpc.md](docs/hpc.md)) |
+| `hpc/` | cluster front door `gfm_hpc.py`, core-budget harness and its plans, progress monitors `monitor/` ([docs/hpc.md](docs/hpc.md)) |
 | `tests/` | pytest suites |
 | `docs/` | methods, data, install, running and HPC guides |
 | `profiles/` | Snakemake profile loaded by default |
-| repository root | `run_delta_floodmaps.py`, `check_*_progress.py`, `run_bangkok_case_study.bat` ([docs/running.md](docs/running.md)) |
 
 ## Configuration
 

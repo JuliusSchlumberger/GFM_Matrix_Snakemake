@@ -20,10 +20,9 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
 from eikonal import UNREACHED_T, solve_eikonal  # noqa: E402
 from flood_model import flood_depth_dense  # noqa: E402
-import _figure_style  # noqa: E402
+import figure_style  # noqa: E402
 
 OUT_PATH = Path(__file__).resolve().parents[1] / "eikonal_example_fast_marching.png"
 
@@ -36,7 +35,7 @@ ROUGH_ROWS, ROUGH_COLS = slice(2, 14), slice(48, 70)
 RIDGE_ROW, BREACH_ROW = 30, 43  # transects of panel (e)
 STAGE_SHARES = (0.25, 0.6, 1.0)  # share of the finally accepted cells shown in (a)-(c)
 
-LAND_COLOR = _figure_style.LAND_COLOR
+LAND_COLOR = figure_style.LAND_COLOR
 DYKE_COLOR = "#4a4a46"
 FRONT_COLOR = "#F0E442"  # Okabe-Ito yellow
 STOPPED_COLOR = "#D55E00"  # Okabe-Ito vermillion
@@ -96,7 +95,7 @@ def _map_axes(ax: plt.Axes) -> None:
 
 
 def make_figure() -> None:
-    _figure_style.apply_style()
+    figure_style.apply_style()
     ground, friction, seed_levels, dyke = build_scene()
     seed_rows, seed_cols = np.arange(N_ROWS), np.zeros(N_ROWS, int)
     seed = np.zeros(ground.shape, bool)
@@ -111,7 +110,7 @@ def make_figure() -> None:
     assert np.array_equal(depth > 0, wet_final & (level > ground))
     assert (level[dyke] < ground[dyke]).all()  # the cheap crest carries no water
 
-    fig = plt.figure(figsize=(_figure_style.DOUBLE_COLUMN_MM / _figure_style.MM_PER_INCH, 4.55))
+    fig = plt.figure(figsize=(figure_style.DOUBLE_COLUMN_MM / figure_style.MM_PER_INCH, 4.55))
     top = fig.add_gridspec(1, 3, wspace=0.08, left=0.02, right=0.93, top=0.95, bottom=0.60)
     bottom = fig.add_gridspec(1, 2, width_ratios=[1.0, 1.6], wspace=0.22, left=0.02, right=0.98, top=0.42,
                               bottom=0.10)
@@ -130,7 +129,7 @@ def make_figure() -> None:
             ax.plot(c, r, ls="none", marker=marker, ms=1.4, mew=0.35, color="black")
         _map_axes(ax)
         label = "final" if share == 1.0 else f"level ≥ {threshold:.2f} m"
-        _figure_style.panel_letters(ax, letter, fontsize=LETTER_FONTSIZE, label=label)
+        figure_style.panel_letters(ax, letter, fontsize=LETTER_FONTSIZE, label=label)
     cbar = fig.colorbar(im, ax=stage_axes, orientation="vertical", fraction=0.025, pad=0.01, extend="both")
     cbar.set_label("Water level (m)", fontsize=LABEL_FONTSIZE)
     cbar.ax.tick_params(labelsize=LABEL_FONTSIZE)
@@ -155,7 +154,7 @@ def make_figure() -> None:
     ax_d.add_patch(plt.Rectangle((ROUGH_COLS.start - 0.5, ROUGH_ROWS.start - 0.5), ROUGH_COLS.stop - ROUGH_COLS.start,
                                  ROUGH_ROWS.stop - ROUGH_ROWS.start, fill=False, lw=0.6, ls=":", color="black"))
     _map_axes(ax_d)
-    _figure_style.panel_letters(ax_d, "d", fontsize=LETTER_FONTSIZE)
+    figure_style.panel_letters(ax_d, "d", fontsize=LETTER_FONTSIZE)
     cbar_d = fig.colorbar(im_d, ax=ax_d, orientation="horizontal", fraction=0.06, pad=0.04)
     cbar_d.set_label("Flood depth (m)", fontsize=LABEL_FONTSIZE)
     cbar_d.ax.tick_params(labelsize=LABEL_FONTSIZE)
@@ -163,10 +162,10 @@ def make_figure() -> None:
     ax_e = fig.add_subplot(bottom[0, 1])
     distance_km = np.arange(N_COLS) * CELL_M / 1000.0
     ax_e.fill_between(distance_km, 0, ground[RIDGE_ROW], step="mid", color=LAND_COLOR, lw=0)
-    ax_e.step(distance_km, ground[BREACH_ROW], where="mid", color=_figure_style.MUTED, lw=0.6, ls="--")
+    ax_e.step(distance_km, ground[BREACH_ROW], where="mid", color=figure_style.MUTED, lw=0.6, ls="--")
     for row, style in ((RIDGE_ROW, "-"), (BREACH_ROW, "--")):
         wet_level = np.where(wet_final[row], level[row], np.nan)
-        ax_e.plot(distance_km, wet_level, color=_figure_style.SFINCS_COLOR, lw=1.0, ls=style)
+        ax_e.plot(distance_km, wet_level, color=figure_style.SFINCS_COLOR, lw=1.0, ls=style)
     ax_e.set_xlim(0, distance_km[-1])
     ax_e.set_ylim(0, 3.2)
     ax_e.set_xticks(np.arange(0, 2.71, 0.5))
@@ -175,12 +174,12 @@ def make_figure() -> None:
     ax_e.set_ylabel("Elevation (m)", fontsize=LABEL_FONTSIZE)
     ax_e.tick_params(labelsize=LABEL_FONTSIZE)
     ax_e.spines[["top", "right"]].set_visible(False)
-    _figure_style.panel_letters(ax_e, "e", fontsize=LETTER_FONTSIZE)
+    figure_style.panel_letters(ax_e, "e", fontsize=LETTER_FONTSIZE)
 
-    _figure_style.save_figure(fig, OUT_PATH)
+    figure_style.save_figure(fig, OUT_PATH)
     plt.close(fig)
     wet_behind = wet_final[:, DYKE_COLS.stop:]
-    _figure_style.write_caption(OUT_PATH, [
+    figure_style.write_caption(OUT_PATH, [
         "Fast marching floods cells in order of decreasing water level and stops the water at "
         "the first dry cell, so a friction-cheap route over high ground carries no water.",
         f"Synthetic {N_ROWS} x {N_COLS} grid of {CELL_M:g} m cells (not a real tile), solved by the production "

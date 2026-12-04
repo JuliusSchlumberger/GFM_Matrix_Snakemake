@@ -7,7 +7,7 @@ pond), path-following vs straight-line attenuation (the sill detour), a land-cov
 on the land-cover-driven eikonal result. The land cover here is a synthetic four-class
 mosaic (build_landcover), not real land-cover data, coloured with conventional land-use-map
 colours - see that function's docstring and LANDCOVER_COLORS. Panel letters, caption file,
-colours, sizing and save settings all follow analysis/_figure_style.py, per the general
+colours, sizing and save settings all follow src/figure_style.py, per the general
 CLAUDE.md's section 9 - no in-image titles or descriptive text (that lives in the companion
 .txt file instead), single-hue sequential colour maps per variable (plus the land-cover
 palette, and a rank-ordered Oranges recolouring of those same classes for friction -
@@ -31,8 +31,7 @@ from matplotlib.colors import BoundaryNorm, ListedColormap, Normalize
 from matplotlib.patches import FancyBboxPatch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-import _figure_style  # noqa: E402
+import figure_style  # noqa: E402
 from event_volume import VolumeCap  # noqa: E402
 from flood_model import flood_depth_dense  # noqa: E402
 
@@ -187,7 +186,7 @@ def build_landcover(n_rows: int, n_cols: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 OFFSHORE_BOUNDARY_COL = 5  # column the surge level is imposed at - within the ocean mask, at
-# elevation 0; marked by a plain red line on the elevation panel (no text - see _figure_style)
+# elevation 0; marked by a plain red line on the elevation panel (no text - see figure_style)
 
 
 def _seeds(n_rows: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -258,18 +257,18 @@ def _elevation_cmap_norm(vmax: float = ELEVATION_VMAX_M) -> tuple[ListedColormap
     flat colour.
 
     Without a colourbar (SHOW_COLORBARS=False), below/above 0 is meant to read as a plain
-    categorical water/land split (_figure_style.WATER_COLOR), not a quantitative scale either
+    categorical water/land split (figure_style.WATER_COLOR), not a quantitative scale either
     side.
     """
-    cmap = ListedColormap(plt.get_cmap(_figure_style.SEQUENTIAL_CMAP_ELEVATION)(np.linspace(0.15, 0.95, 256)))
-    cmap.set_under(_figure_style.WATER_COLOR)
+    cmap = ListedColormap(plt.get_cmap(figure_style.SEQUENTIAL_CMAP_ELEVATION)(np.linspace(0.15, 0.95, 256)))
+    cmap.set_under(figure_style.WATER_COLOR)
     return cmap, Normalize(vmin=0.0, vmax=vmax, clip=False)
 
 
 def _depth_cmap_norm(vmax: float) -> tuple[ListedColormap, BoundaryNorm]:
     n_bins = max(1, int(np.ceil(vmax / DEPTH_BIN_M)))
     bounds = np.arange(0, (n_bins + 1) * DEPTH_BIN_M, DEPTH_BIN_M)
-    cmap = ListedColormap(plt.get_cmap(_figure_style.SEQUENTIAL_CMAP_DEPTH)(np.linspace(0.15, 0.95, n_bins)))
+    cmap = ListedColormap(plt.get_cmap(figure_style.SEQUENTIAL_CMAP_DEPTH)(np.linspace(0.15, 0.95, n_bins)))
     return cmap, BoundaryNorm(bounds, cmap.N)
 
 
@@ -283,7 +282,7 @@ def _friction_class_cmap(n_classes: int) -> ListedColormap:
     an unambiguous, strictly increasing light-to-dark reading, at the cost of not being a
     literal magnitude scale (it is ordinal, like the land-cover classes it's derived from).
     """
-    return ListedColormap(plt.get_cmap(_figure_style.SEQUENTIAL_CMAP_FRICTION)(np.linspace(0.2, 0.95, n_classes)))
+    return ListedColormap(plt.get_cmap(figure_style.SEQUENTIAL_CMAP_FRICTION)(np.linspace(0.2, 0.95, n_classes)))
 
 
 def _mark_offshore_boundary(ax) -> None:
@@ -304,7 +303,7 @@ def _hide_axes_frame(ax) -> None:
 
 def _draw_depth(ax, mask: np.ndarray, wd: np.ndarray, cmap, norm):
     water = np.where(mask == 1, 1, 0)
-    ax.imshow(water, cmap=ListedColormap([_figure_style.LAND_COLOR, _figure_style.WATER_COLOR]), vmin=0, vmax=1)
+    ax.imshow(water, cmap=ListedColormap([figure_style.LAND_COLOR, figure_style.WATER_COLOR]), vmin=0, vmax=1)
     depth = np.where(mask == 1, np.nan, wd)
     depth = np.where(depth <= 0, np.nan, depth)
     im = ax.imshow(depth, cmap=cmap, norm=norm)
@@ -325,7 +324,7 @@ def _draw_depth(ax, mask: np.ndarray, wd: np.ndarray, cmap, norm):
 def _draw_landcover(ax, mask: np.ndarray, landcover_class: np.ndarray) -> None:
     """Qualitative land-cover panel - LANDCOVER_COLORS, one per class, ocean masked out."""
     cmap = ListedColormap(LANDCOVER_COLORS)
-    cmap.set_bad(_figure_style.WATER_COLOR)
+    cmap.set_bad(figure_style.WATER_COLOR)
     classes = np.where(mask == 1, np.nan, landcover_class)
     ax.imshow(classes, cmap=cmap, vmin=0, vmax=len(LANDCOVER_COLORS) - 1)
     _mark_offshore_boundary(ax)
@@ -344,7 +343,7 @@ def _group_bbox(axes_list, pad: float = 0.012, pad_top: float = 0.0) -> tuple[fl
 def _draw_group_box(fig, axes_list, pad_top: float) -> None:
     """A filled light-grey panel behind a group of panels - no label, no edge.
 
-    pad_top must clear the panel letters of the group's top row (_figure_style.panel_letters
+    pad_top must clear the panel letters of the group's top row (figure_style.panel_letters
     sits just above its axes), or the box's top edge cuts through them.
     """
     x0, y0, w, h = _group_bbox(axes_list, pad_top=pad_top)
@@ -356,7 +355,7 @@ def _draw_group_box(fig, axes_list, pad_top: float) -> None:
 
 
 def _write_figure_caption() -> None:
-    _figure_style.write_caption(OUT_PATH, [
+    figure_style.write_caption(OUT_PATH, [
         "The FLOOD_MODELS variants (src/flood_model.py) disagree sharply once a scenario has a",
         "disconnected basin, a detour around an obstacle, and a land-cover-driven split in",
         "propagation cost, which is the sanity check and the explanation this figure exists to",
@@ -417,7 +416,7 @@ def _write_figure_caption() -> None:
 
 
 def make_figure() -> None:
-    _figure_style.apply_style()
+    figure_style.apply_style()
     dem, mask, friction = build_variant_scenario()
     landcover_class, friction_landcover = build_landcover(N_ROWS, N_COLS)
     base = run_base_variants(dem, mask, friction, friction_landcover)
@@ -460,7 +459,7 @@ def make_figure() -> None:
     # figsize's aspect ratio matches each panel's (N_ROWS/N_COLS) so imshow's equal-aspect
     # scaling doesn't shrink panels inside their allotted axes box. Width is this figure's
     # final, printed size (section 9 "design at final size") - never rescaled afterwards.
-    fig_width = _figure_style.DOUBLE_COLUMN_MM / _figure_style.MM_PER_INCH
+    fig_width = figure_style.DOUBLE_COLUMN_MM / figure_style.MM_PER_INCH
     fig_height = col_width * fig_width / ((N_COLS / N_ROWS) * row_height)
     fig = plt.figure(figsize=(fig_width, fig_height))
 
@@ -478,7 +477,7 @@ def make_figure() -> None:
     ax_eik_lc_cap = _axes(2, 2)
 
     elev_cmap, elev_norm = _elevation_cmap_norm()
-    elev_cmap.set_bad(_figure_style.WATER_COLOR)  # ocean cells sit at dem==0, same as the pond's
+    elev_cmap.set_bad(figure_style.WATER_COLOR)  # ocean cells sit at dem==0, same as the pond's
     # shoreline - mask them out rather than let them read as the land ramp's start colour
     ax_dem.imshow(np.where(mask == 1, np.nan, dem), cmap=elev_cmap, norm=elev_norm)
     _mark_offshore_boundary(ax_dem)
@@ -486,7 +485,7 @@ def make_figure() -> None:
 
     _draw_landcover(ax_landcover, mask, landcover_class)
 
-    friction_class_cmap.set_bad(_figure_style.WATER_COLOR)
+    friction_class_cmap.set_bad(figure_style.WATER_COLOR)
     ax_landcover_fric.imshow(np.where(mask == 1, np.nan, landcover_class), cmap=friction_class_cmap,
                              vmin=0, vmax=len(LANDCOVER_COLORS) - 1)
     _mark_offshore_boundary(ax_landcover_fric)
@@ -530,9 +529,9 @@ def make_figure() -> None:
         (ax_dem, ax_landcover, ax_landcover_fric, ax_bt, ax_btc, ax_sl, ax_eik, ax_eik_lc, ax_eik_lc_cap),
         "abcdefghi",
     ):
-        _figure_style.panel_letters(ax, letter, fontsize=LETTER_FONTSIZE)
+        figure_style.panel_letters(ax, letter, fontsize=LETTER_FONTSIZE)
 
-    _figure_style.save_figure(fig, OUT_PATH)
+    figure_style.save_figure(fig, OUT_PATH)
     plt.close(fig)
     _write_figure_caption()
     print(f"Wrote {OUT_PATH.with_suffix('.png')}, {OUT_PATH.with_suffix('.pdf')} "

@@ -1,6 +1,6 @@
 """Sensitivity of the storm-tide product to its rules: each stage varies one rule of production.
 
-Stages (each writes <dest-dir>/<stage>*.parquet for the figure script):
+Stages (each writes <out-dir>/<stage>*.parquet for the figure script):
   cap       the GPD shape: production's 300 km pooled shape against each station's own maximum-
             likelihood shape without a cap and capped at 0.5 / 0.35 / 0.25 / 0.2; at the ratio gauges
             (r and tide factor left out) and RP100 / RP1000 at stations with a heavy own shape
@@ -39,7 +39,7 @@ convolution of the gauge's own skew surges on its own tide.
 
 Usage:
     python studies/boundary_forcing/open_guesses.py <stage> [...] --product-dir <storm_tide_product_dir> \
-        --dest-dir <dir> [--sources-dir <study>/level_sources] [--override local.yml] [--workers 4]
+        --out-dir <dir> [--sources-dir <study>/level_sources] [--override local.yml] [--workers 4]
 """
 
 import argparse
@@ -894,14 +894,14 @@ def main() -> None:
                                                        "r_variants", "long_record", "pooled_shape", "tide_correction",
                                                        "tile_interpolation", "coastline_nodes", "ingredients"))
     parser.add_argument("--product-dir", required=True)
-    parser.add_argument("--dest-dir", required=True, help="output directory")
+    parser.add_argument("--out-dir", required=True, help="output directory")
     parser.add_argument("--sources-dir", default=None, help="default: <study>/level_sources")
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--override", default=None)
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     out = Path(args.product_dir)
-    dest = Path(args.dest_dir)
+    dest = Path(args.out_dir)
     dest.mkdir(parents=True, exist_ok=True)
     sources = Path(args.sources_dir) if args.sources_dir else study_dir(args.config) / "level_sources"
     check = GaugeCheck(out, sources, load_config(args.config, args.override))

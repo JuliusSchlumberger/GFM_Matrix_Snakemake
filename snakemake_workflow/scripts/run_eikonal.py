@@ -2,7 +2,8 @@
 
 A not-yet-computed hop>=1 neighbour fails the job without output. The rule does
 not declare neighbour outputs as inputs, so run multi-hop grids wave by wave
-(as run_delta_floodmaps.py and the HPC wave barriers do) or rerun until done.
+(as case_studies/global_deltas/run_delta_floodmaps.py and the HPC wave barriers do) or
+rerun until done.
 """
 
 import os

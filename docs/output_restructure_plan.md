@@ -61,7 +61,7 @@ config.yml sets `paths.run: main_production`; a scenario override sets its own `
 - **Cross-run outputs**: the global-deltas table `delta_flood_extent.csv` sits one level above the
   two deltas run roots, its figures one level above their figure folders; the England-Wales
   local-vs-global exposure table in `<england local_input run root>/validation/local_vs_global_exposure/`.
-- `analysis/validate_adaptation_measures.py` writes to `investigations/adaptation_measures/`.
+- `studies/adaptation_measures/validate_adaptation_measures.py` writes to `investigations/adaptation_measures/`.
 
 ## Placeholders
 

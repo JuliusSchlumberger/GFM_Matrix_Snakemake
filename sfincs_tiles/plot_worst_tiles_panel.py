@@ -34,8 +34,7 @@ from sfincs_grid import active_on_subgrid  # noqa: E402
 from subgrid_coast import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     AGREE_COLOR, A_ONLY_COLOR, B_ONLY_COLOR, DOUBLE_COLUMN_MM, LAND_COLOR, LAND_LABEL, MM_PER_INCH, WATER_COLOR,
     WATER_LABEL, apply_style, draw_caption_box, orient_north_up, panel_letters, save_figure, write_caption,
 )

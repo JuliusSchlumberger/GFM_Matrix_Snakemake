@@ -4,7 +4,7 @@ Standalone diagnostic (not in the DAG). EAI is the formula output at one severit
 level per SLR step (no RP integration); the whole grid is one "country".
 
 Usage:
-    python analysis/validate_adaptation_measures.py [--config <config.yml>] [--out-dir <dir>]
+    python studies/adaptation_measures/validate_adaptation_measures.py [--config <config.yml>] [--out-dir <dir>]
 """
 
 import argparse
@@ -17,13 +17,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy import ndimage
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from config_utils import load_config, retry_transient_io  # noqa: E402
 from exposure_analysis import (  # noqa: E402
+    _build_iso_index,
+    _safe,
+    apply_country_shares,
     compute_avoid,
-    compute_avoid_redirected,
     compute_retreat,
-    compute_retreat_capacity,
+    country_sums,
     protect_exposure_grid,
 )
 from analysis_figures import plot_burning_ember  # noqa: E402
@@ -67,6 +69,63 @@ FIGURE_COLUMNS = {"baseline": "No adaptation", "protect": "Protect", "avoid": "A
 # One "country": retreat/avoid redistribution pools across the whole grid.
 _GEO_IDS = np.zeros((GRID_SIZE, GRID_SIZE), dtype="int32")
 _ISO_LOOKUP = {0: "SYN"}
+
+
+def _redistribute_by_country(
+    per_cell_amount: np.ndarray,
+    capacity: np.ndarray,
+    geo_ids: np.ndarray,
+    iso_lookup: dict[int, str],
+) -> np.ndarray:
+    # redistributed = country_total_amount * capacity / country_total_capacity;
+    # 0 for countries with zero total amount or capacity.
+    iso_index = _build_iso_index(geo_ids, iso_lookup)
+    total_amt, total_cap = country_sums(per_cell_amount, capacity, geo_ids, iso_lookup, iso_index)
+    share = {iso: total_amt[iso] / total_cap[iso] for iso in total_cap if total_cap[iso] > 0.0}
+    return apply_country_shares(capacity, share, geo_ids, iso_lookup, iso_index)
+
+
+def compute_retreat_capacity(
+    adapt_prot_frac: np.ndarray,
+    population: np.ndarray,
+    geo_ids: np.ndarray,
+    iso_lookup: dict[int, str],
+) -> np.ndarray:
+    """Compute effective population after retreat for one design grid.
+
+    ``eff_pop = (1 - apf) * population + redistributed(apf * population)``, with
+    retreaters redistributed within the country proportional to ``1 - apf``.
+    Independent of the evaluated (RP, SLR): compute once per slr_intensity.
+    """
+    apf = _safe(adapt_prot_frac)
+
+    retreating = apf * population
+    safe_cap_area = np.maximum(0.0, 1.0 - apf)
+
+    redistributed = _redistribute_by_country(retreating, safe_cap_area, geo_ids, iso_lookup)
+    return population * (1.0 - apf) + redistributed
+
+
+def compute_avoid_redirected(
+    adapt_prot_frac: np.ndarray,
+    population: np.ndarray,
+    growth_factor: "float | np.ndarray",
+    geo_ids: np.ndarray,
+    iso_lookup: dict[int, str],
+) -> np.ndarray:
+    """Compute the redirected-growth grid for one (design grid, growth factor) pair.
+
+    ``apf * population * max(0, g - 1)`` redistributed within the country
+    proportional to ``1 - apf``. Independent of the evaluated (RP, SLR): compute
+    once per (slr_intensity, ssp, year). `growth_factor` 1 = no growth.
+    """
+    apf = _safe(adapt_prot_frac)
+    g = np.broadcast_to(np.asarray(growth_factor, dtype="float64"), population.shape)
+
+    avoiding = apf * population * np.maximum(0.0, g - 1.0)
+    safe_cap_area = np.maximum(0.0, 1.0 - apf)
+
+    return _redistribute_by_country(avoiding, safe_cap_area, geo_ids, iso_lookup)
 
 
 def generate_population(rng: np.random.Generator) -> np.ndarray:
@@ -204,7 +263,7 @@ def plot_conceptual_grid(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1] / "snakemake_workflow" / "config" / "config.yml"))
+    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[2] / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--out-dir", default=None,
                         help="output directory (default: {investigations_root}/adaptation_measures)")
     args = parser.parse_args()

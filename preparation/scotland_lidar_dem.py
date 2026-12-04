@@ -12,8 +12,8 @@ irrelevant to this repo's Firth of Forth use).
 
 Usage (standalone CLI):
   python scotland_lidar_dem.py list --phase phase-4
-  python scotland_lidar_dem.py download --bbox-27700 280000 695000 300000 710000 --outdir forth_dtm
-  python scotland_lidar_dem.py mosaic --indir forth_dtm --out forth_dtm.vrt
+  python scotland_lidar_dem.py download --bbox-27700 280000 695000 300000 710000 --out-dir forth_dtm
+  python scotland_lidar_dem.py mosaic --in-dir forth_dtm --out forth_dtm.vrt
 
 Usage (repo pipeline, Firth of Forth only - the region already defined in
 scotland_sepa_coastal_m's own catalog entry - into
@@ -219,17 +219,17 @@ def main() -> None:
     d.add_argument("--phase", choices=PHASES, nargs="+", default=PHASES)
     d.add_argument("--bbox-27700", nargs=4, type=float, metavar=("MINX", "MINY", "MAXX", "MAXY"),
                    help="EPSG:27700 bbox; omit to download a phase in full")
-    d.add_argument("--outdir", default="scotland_dtm")
+    d.add_argument("--out-dir", default="scotland_dtm")
     d.add_argument("--workers", type=int, default=6)
-    d.add_argument("--dry", action="store_true", help="list selection only")
+    d.add_argument("--dry-run", action="store_true", help="list selection only")
 
     m = sub.add_parser("mosaic")
-    m.add_argument("--indir", default="scotland_dtm")
+    m.add_argument("--in-dir", default="scotland_dtm")
     m.add_argument("--out", default="scotland_dtm.vrt")
 
     args = ap.parse_args()
     if args.cmd == "mosaic":
-        mosaic(Path(args.indir), Path(args.out))
+        mosaic(Path(args.in_dir), Path(args.out))
         return
 
     session = requests.Session()
@@ -240,7 +240,7 @@ def main() -> None:
         print(f"\n{len(keys)} tiles, {sum(s for _, s in keys) / 1e9:.2f} GB", file=sys.stderr)
         return
 
-    outdir = Path(args.outdir)
+    outdir = Path(args.out_dir)
     outdir.mkdir(parents=True, exist_ok=True)
     sel_all: list[tuple[str, int]] = []
     for phase in args.phase:
@@ -248,7 +248,7 @@ def main() -> None:
         sel = select_by_bbox(keys, tuple(args.bbox_27700)) if args.bbox_27700 else keys
         print(f"  {phase}: {len(sel)}/{len(keys)} tiles selected", file=sys.stderr)
         sel_all += sel
-    if args.dry:
+    if args.dry_run:
         for k, s in sel_all:
             print(f"{s / 1e6:9.1f} MB  {k}")
         return

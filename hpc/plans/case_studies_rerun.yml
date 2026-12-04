@@ -64,15 +64,16 @@ steps:
     run: |
       for s in $DELTAS; do gfm_hpc check-run --scenario "$s"; done
 
-  # The table and figures sit one level above the two run roots (analysis/_common.delta_study_dirs).
+  # The table and figures sit one level above the two run roots
+  # (case_studies/global_deltas/delta_paths.delta_study_dirs).
   - id: deltas_analysis
     after: [deltas_check]
     job: {profile: validation, time: "1-00:00:00"}
     run: |
-      "$PY" analysis/compute_delta_flood_extent.py --scenarios ssp126 ssp245
-      "$PY" analysis/add_slr_year_column.py
-      "$PY" analysis/plot_delta_flood_map.py
-      "$PY" analysis/plot_delta_affected_fraction_timeseries.py
+      "$PY" case_studies/global_deltas/compute_delta_flood_extent.py --scenarios ssp126 ssp245
+      "$PY" case_studies/global_deltas/add_slr_year_column.py
+      "$PY" case_studies/global_deltas/plot_delta_flood_map.py
+      "$PY" case_studies/global_deltas/plot_delta_affected_fraction_timeseries.py
 
   # ── Bangkok / Chao Phraya: every RP x SLR level on the tiles covering the case polygon ──
   - id: bangkok
@@ -104,7 +105,7 @@ steps:
     after: [bangkok_run]
     run: gfm_hpc check-run --scenario bangkok_chao_phraya
 
-  # run_bangkok_case_study.bat's steps 5b-6c.
+  # The case-polygon exposure and figures (docs/running.md §4, step 5).
   - id: bangkok_analysis
     after: [bangkok_check]
     job: {profile: validation, time: "0-12:00:00"}
@@ -113,9 +114,9 @@ steps:
       CASE="$(key bangkok_chao_phraya paths.run_root)/bangkok_chao_phraya_domain.gpkg"
       EXPOSURE="$(key bangkok_chao_phraya postprocessing.merged_outputs)/exposure/bangkok_case_exposure.csv"
       FIGURES=$(key bangkok_chao_phraya visualization.output_dir)
-      "$PY" analysis/compute_bangkok_case_exposure.py --config "$CFG" \
+      "$PY" case_studies/bangkok/compute_bangkok_case_exposure.py --config "$CFG" \
         --case-polygon-gpkg "$CASE" --case-polygon-layer bangkok_tile
-      "$PY" analysis/plot_bangkok_exposure_vs_rp.py --exposure-csv "$EXPOSURE" --out-dir "$FIGURES"
-      "$PY" analysis/plot_bangkok_case_flood_map.py --config "$CFG" \
+      "$PY" case_studies/bangkok/plot_bangkok_exposure_vs_rp.py --exposure-csv "$EXPOSURE" --out-dir "$FIGURES"
+      "$PY" case_studies/bangkok/plot_bangkok_case_flood_map.py --config "$CFG" \
         --case-polygon-gpkg "$CASE" --case-polygon-layer bangkok_tile --return-period RP100
-      "$PY" analysis/plot_bangkok_eai_timeseries.py --config "$CFG" --exposure-csv "$EXPOSURE"
+      "$PY" case_studies/bangkok/plot_bangkok_eai_timeseries.py --config "$CFG" --exposure-csv "$EXPOSURE"

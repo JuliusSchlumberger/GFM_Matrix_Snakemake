@@ -21,9 +21,8 @@ import pandas as pd  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 from population_growth import _build_name_to_iso  # noqa: E402
-from _figure_style import (  # noqa: E402
+from figure_style import (  # noqa: E402
     BASELINE_TRACK_COLOR, MEASURE_PAIR_COLORS, apply_style, panel_letters, save_figure, write_caption,
 )
 
