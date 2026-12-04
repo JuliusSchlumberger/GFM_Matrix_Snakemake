@@ -89,8 +89,7 @@ rule plot_merged_results:
     params:
         pp_cfg=config["postprocessing"],
         threshold_m=config["exposure"]["exceedance_threshold_m"],
-        data_catalog=config["paths"]["hydromt_data_catalog"],
-        data_catalog_root=config["paths"]["root"],
+        deltadtm_mask=_data_catalog.get_source("deltadtm_mask").path,
         model_outputs=config["simulation"]["model_outputs"],
         tile_grid_path=config["tile_grid"]["path"],
     script:

@@ -24,7 +24,7 @@ with retry_transient_io(rasterio.open, snakemake.input.waterdepth) as src:  # no
 # Land-polygon background from the DeltaDTM mask; identical for every scenario
 # of a study, so cached next to the plots.
 coastlines = cached_land_polygons(  # noqa: F821
-    snakemake.params.data_catalog_root, tuple(bounds),  # noqa: F821
+    snakemake.params.deltadtm_mask, tuple(bounds),  # noqa: F821
     cache_dir=Path(snakemake.output.waterdepth_plot).parent / ".land_polygons_cache",  # noqa: F821
 )
 

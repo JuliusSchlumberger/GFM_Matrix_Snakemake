@@ -22,12 +22,11 @@ logger = logging.getLogger(__name__)
 
 
 
-def land_polygons_from_deltadtm_mask(data_catalog_root: str | Path, bounds: tuple[float, float, float, float]) -> gpd.GeoDataFrame:
-    """Vectorize DeltaDTM mask land cells (value 0) within `bounds` (EPSG:4326).
+def land_polygons_from_deltadtm_mask(mask_vrt: str | Path, bounds: tuple[float, float, float, float]) -> gpd.GeoDataFrame:
+    """Vectorize the land cells of DeltaDTM mask `mask_vrt` within `bounds` (EPSG:4326).
 
     Empty GeoDataFrame where the window has no land; an unreadable mask VRT raises.
     """
-    mask_vrt = Path(data_catalog_root) / "inputs" / "DeltaDTM_masks" / "deltadtm_mask.vrt"
     with retry_transient_io(rasterio.open, mask_vrt) as src:
         window = from_bounds(*bounds, transform=src.transform)
         arr = src.read(1, window=window, boundless=True, fill_value=255)
@@ -41,7 +40,7 @@ def land_polygons_from_deltadtm_mask(data_catalog_root: str | Path, bounds: tupl
     return gpd.GeoDataFrame(geometry=geoms, crs="EPSG:4326")
 
 
-def cached_land_polygons(data_catalog_root: str | Path, bounds: tuple[float, float, float, float],
+def cached_land_polygons(mask_vrt: str | Path, bounds: tuple[float, float, float, float],
                          cache_dir: str | Path) -> gpd.GeoDataFrame:
     """Return `land_polygons_from_deltadtm_mask`, pickled on disk per (bounds, mask VRT).
 
@@ -53,7 +52,7 @@ def cached_land_polygons(data_catalog_root: str | Path, bounds: tuple[float, flo
     import os
     import pickle
 
-    mask_vrt = Path(data_catalog_root) / "inputs" / "DeltaDTM_masks" / "deltadtm_mask.vrt"
+    mask_vrt = Path(mask_vrt)
     try:
         st = mask_vrt.stat()
         stamp = f"{st.st_size}:{st.st_mtime_ns}"
@@ -75,7 +74,7 @@ def cached_land_polygons(data_catalog_root: str | Path, bounds: tuple[float, flo
             logger.warning("WARNING: ignoring unreadable land-polygon cache %s (%s: %s)",
                            cache_path, type(exc).__name__, exc)
 
-    gdf = land_polygons_from_deltadtm_mask(data_catalog_root, bounds)
+    gdf = land_polygons_from_deltadtm_mask(mask_vrt, bounds)
     if len(gdf):
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
