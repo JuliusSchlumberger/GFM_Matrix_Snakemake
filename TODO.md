@@ -27,7 +27,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
 - [ ] More validation copies: `validate_country.py:251-277` repeats `_scoring._BenchmarkScorer.score`; the two-raster FZ2 band is in both `validate_england_fz2_band.py:80-128` and `rescore_1km_fp_buffer.py` (~140-165); the window idiom is inline at `validate_country.py:241`, `validate_england_fz2_band.py:88`, `validate_sf_bay.py:224,373,395`.
 - [ ] DeltaDTM mask codes as literals or defaults in src: `connectivity_tiling.py:253`, `flood_model.py:256`, `rasters.py:219,575`; `ocean_code=1` / `land_code=0` / `lake_code=2` / `river_code=3` defaults at `eikonal_runner.py:138`, `flood_model.py:214,249,263,407`, `rasters.py:306-307,348-349,378-381`, `tiles.py:226` (the values come from `tile_generation` in config; `lake_river_surface` defines them once).
-- [ ] Scenario configs spell out other runs' paths: the global-input twins' `simulation.model_outputs: "{root}/main_production{variant}/model_outputs"` (`england/sf_bay/wales_global_input.yml:15`) repeat production's `paths.run`; `england_local_input.yml:75-77` repeats three other scenarios' validation dirs. Derive them: a `{run_root:NAME}` token in `gfm_hpc.expand_run` (beside `{config:NAME}`) and a production-run placeholder in `path_substitutions` (src and `sfincs_tiles/gfm_config.py`, pinned by the parity test).
 
 ## Final sweep
 
@@ -66,7 +65,6 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] Lake/river sea connection between tiles of equal hop: a hop-0 tile's river whose sea connection lies in another hop-0 tile keeps the filled surface (`lake_river_surface._from_sea`, src/lake_river_surface.py:137); quantify on the grid before deciding (docs/findings/lake_river_surface.md).
 - [ ] Storm tide along statically inundated channels (`static_inundation`, src/flood_model.py:212): do channel cells keep the nearest coastline seed's level, or carry the storm tide attenuated at water friction? Bangkok 1194 SLR_1000: +139 km2 flooded land (docs/findings/lake_river_surface.md).
 - [ ] Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `<data_root>/investigations/lake_river_surface/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
-- [ ] Two cell sizes for one surface: `_cell_size_m` (sfincs_tiles/build_elevation.py:43, 111320 cos(lat) / 110540 m per degree) vs `grid_spacing_m` (src/rasters.py:46, geodesic); the 500 m window can differ by 1 px. Minor.
 - [ ] Permanent inundation in the EAI (decided: include it): anchor the exceedance curve at p = 1 with the
   static-flood extent, through the cells' flooded share (`n_static_wet_cells`, src/flood_model.py:531; EAI
   src/exposure_analysis.py:35), and report it separately (docs/findings/review_critiques.md).
@@ -77,25 +75,19 @@ Not yet checked systematically; report first, fix on approval.
 
 ## SFINCS calibration
 
-- [ ] `build_sfincs_tile()` keeps `resolution_m`, `subgrid_nr_*` and `rotated` as keyword parameters that now only take their defaults (sfincs_tiles/build_sfincs_tile.py).
-- [ ] `docs/findings/exposure_depth.md` keeps CoSMoS depth results (~:139-149, :180-237) of the deleted `validation/sf_bay_depth_reliability.py`: name the commit that holds it (40bfc8e).
 - [ ] No test covers SFINCS forcing near +-180 deg: the calibration leaves out tiles crossing it (`select_calibration_tiles.touches_antimeridian`), not those ending just short of it. A synthetic coast-mode case in `tests/sfincs_*`.
 - [ ] No test checks that a coast boundary cell's series peaks at its seed level (MDT added, not subtracted) and that a two-station blend lies between its stations (`build_coast_forcing.blended_shapes`, `production_seed_levels`).
-- [ ] Calibration runs have no static (two-component) level (`sfincs_tiles/run_calibration_models.py:9-10`); at SLR_0 it is MDT + 0.049 m. docs/methods_04a_SFINCSvalidation.md does not say so.
 - [ ] Volume-cap ground in lake/river cells: the calibration passes the SFINCS subgrid bed
   (`run_calibration_models.py:344`), production the tile dem.tif (`src/flood_model.py:511`), so the `_cap`
   runs depend on SFINCS's channel bed. User: the volume should come from each seeding coastline, including
   where a river mouth meets the ocean, whose ground needs the filled lake/river surface.
 - [ ] 150 of the 1,500 calibration tiles blend +-72 h and +-120 h stations and simulate only +-72 h (`common_window`, sfincs_tiles/build_coast_forcing.py:157); a seam-free +-120 h needs the product to build +-120 h series for the neighbours of long-surge stations.
 - [ ] Forcing points take the eikonal seed level of their nearest coastline cell (`level_at_nearest_seed`, build_coast_forcing.py:195); an offshore point can pick another stretch of coast (up to 6 cm below the nearest station; 2 % of 739 stations > 2 cm low in tiles 796/927/1248/1972/2862). Small; consider the stations' IDW at the point.
-- [ ] 20-31 % of the waterlevel-boundary cells (msk 2) touch the active domain only diagonally, so their zs stays at zsini all run (tiles 796/927/1248/1972/2862); no effect on the solution, but `plot_sfincs_tile_diagnostics._zsmax_lonlat` can read one as a false 2 m dip.
 - [ ] `constrained_layout not applied because axes sizes collapsed to zero` during `run_calibration_sweep_analysis.py` (raised at the savefig of `src/figure_style.py:148`): identify the figure and fix its layout.
-- [ ] `docs/drafts/methods_sfincs_setup.md:14,60`: settle the open question with the channel test: the surface is the lowest land within ~250 m, not bank-full, and the river-network overestimate rests on the missing discharge only (docs/findings/lake_river_surface.md). Its lake/river surface (:5-10, :60: SFINCS on the bank-derived surface, the bathtubs flat at MSL) is now `monotone` for SFINCS and every flood model.
 
 ## Boundary forcing
 
 - [ ] Open from the study's implementation plan: TC Gaussian width (fixed 8 h HWHM or scaled by the TC/ETC RP100 ratio); CHS chart datum -> CGVD2013 at Saint John and the source of N_CGG2013; QA of FES MHWS at basin heads (see the FES2022 heads item); not yet on disk: the Daigle 2020 PDF, the CAN-EWLAT bundle, UK CFB 2018.
-- [ ] Study scripts `level_product_gauges.py`, `level_product_qa.py`, `station_interpolation.py`, `product_durations.py` write to `<study>/product_checks` by default; `INPUT_ANALYSIS.md` §10 passes it explicitly too.
 - [ ] FES2022 at fjord and estuary heads: a detection rule for heads where neither atlas fits (Cobequid Bay MHWS 14.5 m, Bahia Lomas 15.5-16.3 m, a Colorado-delta node 15.4 m; too high at Juneau, the Salish Sea, Port Phillip; too low in the upper St Lawrence) before FES levels go into forcing (`studies/boundary_forcing/INPUT_ANALYSIS.md` §3, §8).
 - [ ] FES version rule (`consistent_version_flag`, src/tide_prediction.py:259): apply the gauge veto to the rule itself, not only to its growth (wrong flag at the Saguenay mouth, id_coast_glob_11746); 41 flagged stations have no gauge within 150 km.
 - [ ] GTSM's tide is 7-8 % too large (S2 +20 %, M2 +6 % vs GESLA): check the GTSM v3 validation (radiational S2, SAL) and the tide run's MSL epoch (data suggest 1986-2005 plus ~2.6 mm/yr); decide how the surge part is treated before replacing only the tide (H1).
@@ -109,8 +101,6 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] The 29 extreme tide factors after kriging (< 0.5 or > 2; Khepupara 3.6 next to the gauge, Moulmein, Teknaf, Requa): check against official tidal datums (NOAA, CHS, BOM) and decide per site.
 - [ ] Product hydrographs of 445 stations (RP100, north of 60 S) exceed their time-0 level by > 1 cm elsewhere in the window (max 0.86 m over all RPs), so `time_within_peak` and the common shape reference use an off-centre peak; check the high-water selection of `station_hydrographs` (src/storm_tide_product.py:632).
 - [ ] South Bay forcing nodes: FES2022 M2 is 1.5-1.6 m south of 37.52 N (NOAA 0.92-0.95 m); the 25 km median factor reached 0.83-0.96 (Dumbarton needs 0.68): check the kriged factor there; 13,905 nodes with FES2022 > 1.5 x FES2014 have no gauge within 25 km.
-- [ ] `<investigations>/boundary_forcing/figures/gauge_validation_tide_neighbours.txt` and `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.7 say the through-water rule makes no region worse; E. North America is 5 mm worse (RP100 MAE 0.352 vs 0.347 m).
-- [ ] "25 km (production)" labels the all-gauges-within-25 km tide rule, but production uses the through-water (OSM) rule: `studies/boundary_forcing/plot_gauge_validation.py:38`, `studies/boundary_forcing/review_diagnostics.py:438,521`.
 - [ ] `studies/boundary_forcing/sill_experiment.py:183` and `surge_tail_check.py:65` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); fig31 needs the rebuilt product's durations.
 - [ ] `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
 - [ ] `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
@@ -134,7 +124,6 @@ Not yet checked systematically; report first, fix on approval.
   catalog needs England's config, but `--production-tile-id` (the one-off Isles of Scilly test) reads
   production's grid from the same config: drop that mode? Needs the user.
 - [ ] `preparation/build_wales_fine_tiles.py:63` reads the 1 m COG by a literal path; no catalog entry.
-- [ ] `validation/plot_local_vs_global_agreement.py:328` titles the local panel "Local input (EA LIDAR + EA boundary)" for every scenario.
 
 ## Exposure and adaptation
 
@@ -142,13 +131,10 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] The water-level rule with a binary breach is harsh under SLR: the median RP100 standard fails every year by ~0.25 m SLR (RP1000 by ~0.4 m) and the defence then counts as fully breached (Bangkok: protecting at the +1 m design equals no adaptation from +1.5 m); add freeboard or an overtopping volume before adopting it.
 - [ ] `analysis/compute_exposure_analysis.py:~470-489` reads the SLR trajectories and the SSP growth factors
   only when present: a missing file goes unnoticed.
-- [ ] `analysis/_common.py:75` names the old WorldPop grid's nodata (-3.4e38); the catalog's R2025A population uses -99999.
 
 ## Docs
 
 - [ ] After the SFINCS rerun: `docs/methods_04a_SFINCSvalidation.md:26,50,53` give per-tile statistics of the 1,500-tile run (boundary cells, nearest-shape share, hydrograph windows); recount them on the 2,860 tiles.
-- [ ] `docs/methods_02_flood_depth.md`: §4.1 (:262) seeds by IDW-squared of the 15 nearest stations, config has `knn: 5`, `idw_power: 3`; §4.5 (:417) says permanent open water is excluded, the code excludes only ocean (src/flood_model.py:560), lakes and rivers count.
-- [ ] `docs/methods_01_tile_processing_and_waterlevels.md` §4 does not describe the storm-tide product's coastline nodes (`src/coastline_nodes.py`, `storm_tide_product.export_levels`): whether and how they reach the eikonal seeds.
 - [ ] `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.
 
 
