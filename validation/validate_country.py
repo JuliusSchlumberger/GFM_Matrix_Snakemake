@@ -38,14 +38,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import (  # noqa: E402
     _chunks_overlapping_bbox,
 )
+from _scoring import _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-
-# Ordered so Resampling.max gives priority over > under > agree > dry when coarsening.
-_CAT_DRY = 0
-_CAT_AGREE = 1
-_CAT_UNDER = 2
-_CAT_OVER = 3
 
 # Regions larger than this (px, either side) are coarsened to plots.resolution_m;
 # sub-regions stay native because MAX-resampling overstates disagreement.
@@ -87,15 +82,6 @@ def _new_acc() -> dict[str, float]:
         **dict.fromkeys(v.MAJORITY_COUNTS, 0.0),
         **{f"{c}_{w}": 0.0 for w in v.EXPOSURE_WEIGHTS for c in ("tp", "fp", "fn", "tn")},
     }
-
-
-def _find_benchmark_keys(catalog, country_iso: str) -> list[str]:
-    keys = []
-    for key in catalog.sources.keys():
-        meta = catalog.get_source(key).meta or {}
-        if meta.get("country_iso") == country_iso and meta.get("hazard_type") == "coastal":
-            keys.append(key)
-    return sorted(keys)
 
 
 _BLENDED_REGION = "ALL"
@@ -209,7 +195,7 @@ def validate_country_national_coverage(
         s = v.load_benchmark_spec(bench_catalog, key)
         return s.variable == "extent" and s.coverage != "partial"
 
-    benchmark_keys = [key for key in _find_benchmark_keys(bench_catalog, country_iso) if _is_national_extent(key)]
+    benchmark_keys = [key for key in v.find_benchmark_keys(bench_catalog, [country_iso]) if _is_national_extent(key)]
     if not benchmark_keys:
         return pd.DataFrame()
 
@@ -427,7 +413,7 @@ def _write_agreement_raster(
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
     out_path = out_dir / f"{metric}_{country_iso}_{region_name}_{rp}_{slr}.tif"
     profile = {
-        "driver": "GTiff", "dtype": "uint8", "count": 1, "nodata": 255,
+        "driver": "GTiff", "dtype": "uint8", "count": 1, "nodata": _CAT_NODATA,
         "crs": "EPSG:4326", "transform": out_transform,
         "width": out_w, "height": out_h, "compress": "lzw",
     }

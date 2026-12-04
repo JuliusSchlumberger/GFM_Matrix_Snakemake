@@ -1,10 +1,14 @@
-"""One writer for every generated SLURM job: resource profiles, header, env, packing, submit chain."""
+"""One writer for every generated SLURM job: resource profiles, header, env, packing, submit chain, staging."""
 
 from __future__ import annotations
 
 import json
+import os
 import posixpath
+import shutil
 from pathlib import Path
+
+from config_utils import retry_transient_io
 
 PROFILE_FIELDS = ("partition", "account", "time", "mem", "cpus_per_task")
 # A job's parallelism is its processes (process_pool.available_cpus); one BLAS/OpenMP thread each
@@ -340,6 +344,16 @@ def stage_tile_grid_lines() -> list[str]:
         "  return 1",
         "}",
     ]
+
+
+def _stage_file_locally(src_path: str) -> str:
+    # GDAL's SQLite lock on a GeoPackage on the shared data root can hang a cluster compute node
+    # indefinitely; reading a node-local copy avoids it. The caller deletes the copy.
+    stage_dir = os.path.join(os.environ.get("TMPDIR", "/tmp"), "gfm_staged_inputs")
+    os.makedirs(stage_dir, exist_ok=True)
+    dst = os.path.join(stage_dir, f"{os.getpid()}_{os.path.basename(src_path)}")
+    retry_transient_io(shutil.copy2, src_path, dst)
+    return dst
 
 
 _HELPERS = {"retry": retry_wrapper_lines, "stage_config": stage_configfile_lines, "stage_tile_grid": stage_tile_grid_lines}

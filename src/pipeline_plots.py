@@ -13,13 +13,13 @@ from rasterio.enums import Resampling
 from rasterio.windows import from_bounds
 
 from config_utils import retry_transient_io
+from lake_river_surface import LAND_CODE
 from merge import open_depth
 from process_pool import available_cpus
 
 logger = logging.getLogger(__name__)
 
 _KM_PER_DEG = 111.32
-_DELTADTM_LAND_CODE = 0  # inputs/DeltaDTM_masks/deltadtm_mask.vrt convention: 0=land, 1=ocean, 2=lake, 3=river
 
 
 def land_polygons_from_deltadtm_mask(data_catalog_root: str | Path, bounds: tuple[float, float, float, float]) -> gpd.GeoDataFrame:
@@ -33,7 +33,7 @@ def land_polygons_from_deltadtm_mask(data_catalog_root: str | Path, bounds: tupl
         arr = src.read(1, window=window, boundless=True, fill_value=255)
         transform = src.window_transform(window)
 
-    land = (arr == _DELTADTM_LAND_CODE).astype(np.uint8)
+    land = (arr == LAND_CODE).astype(np.uint8)
     if not land.any():
         return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
     shapes = rasterio.features.shapes(land, mask=land.astype(bool), transform=transform)

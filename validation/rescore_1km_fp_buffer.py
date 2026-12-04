@@ -30,11 +30,8 @@ import argparse
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import rasterio
-import rasterio.windows
-from scipy import ndimage
 from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -45,33 +42,9 @@ import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox  # noqa: E402
+from _scoring import _UK_ISO, _BenchmarkScorer, _bbox_window, _confusion_buffered, _iter_blocks  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_COUNTRY_ISO = "GBR"
-_FP_BUFFER_KM = 1.0
-_KM_PER_DEG = 111.32  # matches src/pipeline_plots.py's own constant
-
-
-def _fp_buffer_mask(fraction: np.ndarray, out_transform, buffer_km: float) -> np.ndarray:
-    """True within `buffer_km` (real metres) of any benchmark-wet cell (fraction > 0)."""
-    bench_wet = fraction > 1e-9
-    if not bench_wet.any():
-        return np.zeros(fraction.shape, dtype=bool)
-    if bench_wet.all():
-        return np.ones(fraction.shape, dtype=bool)
-    lat_center = out_transform.f + (fraction.shape[0] / 2.0) * out_transform.e
-    dy_km = abs(out_transform.e) * _KM_PER_DEG
-    dx_km = abs(np.cos(np.radians(lat_center)) * out_transform.a) * _KM_PER_DEG
-    dist_km = ndimage.distance_transform_edt(~bench_wet, sampling=(dy_km, dx_km))
-    return dist_km <= buffer_km
-
-
-def _confusion_buffered(model_wet, fraction, domain_mask, weight, out_transform):
-    """(tp, fp, fn, tn): unbuffered tp/fn/tn, fp restricted to the 1 km buffer."""
-    tp, fp_unbuffered, fn, tn = v.confusion_counts_soft(model_wet, fraction, domain_mask, weight)
-    buf = _fp_buffer_mask(fraction, out_transform, _FP_BUFFER_KM)
-    _, fp, _, _ = v.confusion_counts_soft(model_wet, fraction, domain_mask & buf, weight)
-    return tp, fp, fn, tn, fp_unbuffered
 
 
 class _Acc:
@@ -99,22 +72,15 @@ class _Acc:
 
 def _score_england_fz3(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
     benchmark_key = "england_ea_floodzone3_sea"
-    primary_threshold_m = float(val_cfg["primary_threshold_m"])
-    supersample = int(val_cfg["benchmark_supersample"])
     pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
-    block_size = 8192
     merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
-    permanent_water_source = val_cfg["permanent_water_source"]
-    permanent_water_codes = val_cfg["permanent_water_codes"]
-    geogunit_source = val_cfg["geogunit_source"]
-    iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
     full_gdf = v.load_benchmark_4326(bench_catalog, spec)
     if full_gdf.empty:
         print(f"{benchmark_key}: empty after filtering - skipped.")
         return []
-    full_sindex = full_gdf.sindex
+    scorer = _BenchmarkScorer(val_cfg, gfm_catalog, _UK_ISO, spec, full_gdf)
     region, region_bbox = next(iter(spec.regions.items()))
 
     rows = []
@@ -124,45 +90,24 @@ def _score_england_fz3(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[di
         n_processed = 0
         for chunk_path in chunk_paths:
             with open_depth(chunk_path) as src:
-                chunk_window = rasterio.windows.from_bounds(*region_bbox, transform=src.transform)
-                chunk_window = chunk_window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-                chunk_window = chunk_window.round_offsets().round_lengths()
+                chunk_window = _bbox_window(src, region_bbox)
                 if chunk_window.width <= 0 or chunk_window.height <= 0:
                     continue
                 chunk_has_data = False
-                for row_off in range(0, chunk_window.height, block_size):
-                    bh = min(block_size, chunk_window.height - row_off)
-                    for col_off in range(0, chunk_window.width, block_size):
-                        bw = min(block_size, chunk_window.width - col_off)
-                        block_window = rasterio.windows.Window(
-                            chunk_window.col_off + col_off, chunk_window.row_off + row_off, bw, bh,
-                        )
-                        depth = src.read(1, window=block_window)
-                        out_transform = src.window_transform(block_window)
-                        model_domain = v.model_domain_mask(depth, nodata=-9999.0)
-                        if not model_domain.any():
-                            continue
-                        chunk_has_data = True
-                        bbox = list(rasterio.transform.array_bounds(depth.shape[0], depth.shape[1], out_transform))
-                        candidate_idx = list(full_sindex.query(box(*bbox), predicate="intersects"))
-                        fraction = v.benchmark_fraction_from_vector(
-                            full_gdf.iloc[candidate_idx], out_transform, "EPSG:4326", depth.shape,
-                            supersample=supersample,
-                        )
-                        not_water, domain_mask = v.window_scoring_domain(
-                            gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-                            iso_lookup, _COUNTRY_ISO, bbox, out_transform, model_domain,
-                            geogunit_ids=spec.geogunit_ids,
-                        )
-                        model_wet = model_domain & (depth > primary_threshold_m) & not_water
-                        area_km2 = pixel_area_km2_grid(out_transform, depth.shape[1], depth.shape[0])
-                        acc.add(*_confusion_buffered(model_wet, fraction, domain_mask, area_km2, out_transform))
+                for _, _, depth, out_transform in _iter_blocks(src, chunk_window):
+                    block = scorer.score(depth, out_transform, nodata=-9999.0)
+                    if block is None:
+                        continue
+                    chunk_has_data = True
+                    area_km2 = pixel_area_km2_grid(out_transform, depth.shape[1], depth.shape[0])
+                    acc.add(*_confusion_buffered(block.model_wet, block.fraction, block.domain_mask, area_km2,
+                                                 out_transform, geographic=True))
             if chunk_has_data:
                 n_processed += 1
             print(f"    FZ3 {rp} chunk {chunk_path.name}: done", flush=True)
         print(f"  FZ3 {rp}: {n_processed}/{len(chunk_paths)} chunk(s) had real model data.")
         if n_processed:
-            rows.append({**acc.row(f"England FZ3 ({rp})"), "benchmark": "england_ea_floodzone3_sea"})
+            rows.append({**acc.row(f"England FZ3 ({rp})"), "benchmark": benchmark_key})
     return rows
 
 
@@ -195,9 +140,7 @@ def _score_england_fz2_band(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> li
         if not inner_path.exists():
             continue
         with open_depth(outer_path) as src:
-            window = rasterio.windows.from_bounds(*region_bbox, transform=src.transform)
-            window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-            window = window.round_offsets().round_lengths()
+            window = _bbox_window(src, region_bbox)
             if window.width <= 0 or window.height <= 0:
                 continue
             depth_outer = src.read(1, window=window)
@@ -216,13 +159,13 @@ def _score_england_fz2_band(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> li
         )
         not_water, domain_mask = v.window_scoring_domain(
             gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-            iso_lookup, _COUNTRY_ISO, bbox, out_transform, model_domain, geogunit_ids=spec.geogunit_ids,
+            iso_lookup, _UK_ISO, bbox, out_transform, model_domain, geogunit_ids=spec.geogunit_ids,
         )
         wet_outer = model_domain & (depth_outer > primary_threshold_m) & not_water
         wet_inner = model_domain & (depth_inner > primary_threshold_m) & not_water
         model_band = wet_outer & ~wet_inner
         area_km2 = pixel_area_km2_grid(out_transform, depth_outer.shape[1], depth_outer.shape[0])
-        acc.add(*_confusion_buffered(model_band, fraction, domain_mask, area_km2, out_transform))
+        acc.add(*_confusion_buffered(model_band, fraction, domain_mask, area_km2, out_transform, geographic=True))
         print(f"    FZ2 band chunk {chunk_id}: done", flush=True)
     print(f"  FZ2 band: {n_processed}/{len(outer_paths)} chunk(s) had real model data in both RPs.")
     if not n_processed:
@@ -232,21 +175,15 @@ def _score_england_fz2_band(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> li
 
 def _score_wales(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
     benchmark_key = "wales_nrw_floodzone_seas"
-    primary_threshold_m = float(val_cfg["primary_threshold_m"])
-    supersample = int(val_cfg["benchmark_supersample"])
     pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
     merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
-    permanent_water_source = val_cfg["permanent_water_source"]
-    permanent_water_codes = val_cfg["permanent_water_codes"]
-    geogunit_source = val_cfg["geogunit_source"]
-    iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
     full_gdf = v.load_benchmark_4326(bench_catalog, spec)
     if full_gdf.empty:
         print(f"{benchmark_key}: empty after filtering - skipped.")
         return []
-    full_sindex = full_gdf.sindex
+    scorer = _BenchmarkScorer(val_cfg, gfm_catalog, _UK_ISO, spec, full_gdf)
 
     rows = []
     for rp in ("RP100", "RP250"):
@@ -256,29 +193,18 @@ def _score_wales(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
             n_processed = 0
             for chunk_path in chunk_paths:
                 with open_depth(chunk_path) as src:
-                    window = rasterio.windows.from_bounds(*region_bbox, transform=src.transform)
-                    window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-                    window = window.round_offsets().round_lengths()
+                    window = _bbox_window(src, region_bbox)
                     if window.width <= 0 or window.height <= 0:
                         continue
                     depth = src.read(1, window=window)
                     out_transform = src.window_transform(window)
-                model_domain = v.model_domain_mask(depth, nodata=-9999.0)
-                if not model_domain.any():
+                block = scorer.score(depth, out_transform, nodata=-9999.0)
+                if block is None:
                     continue
                 n_processed += 1
-                bbox = list(rasterio.transform.array_bounds(depth.shape[0], depth.shape[1], out_transform))
-                candidate_idx = list(full_sindex.query(box(*bbox), predicate="intersects"))
-                fraction = v.benchmark_fraction_from_vector(
-                    full_gdf.iloc[candidate_idx], out_transform, "EPSG:4326", depth.shape, supersample=supersample,
-                )
-                not_water, domain_mask = v.window_scoring_domain(
-                    gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-                    iso_lookup, _COUNTRY_ISO, bbox, out_transform, model_domain, geogunit_ids=spec.geogunit_ids,
-                )
-                model_wet = model_domain & (depth > primary_threshold_m) & not_water
                 area_km2 = pixel_area_km2_grid(out_transform, depth.shape[1], depth.shape[0])
-                acc.add(*_confusion_buffered(model_wet, fraction, domain_mask, area_km2, out_transform))
+                acc.add(*_confusion_buffered(block.model_wet, block.fraction, block.domain_mask, area_km2,
+                                             out_transform, geographic=True))
             print(f"  Wales {region} {rp}: {n_processed}/{len(chunk_paths)} chunk(s) had real model data.")
             if n_processed:
                 rows.append({**acc.row(f"Wales - {region} ({rp})"), "benchmark": benchmark_key})

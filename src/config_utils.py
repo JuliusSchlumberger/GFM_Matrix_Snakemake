@@ -152,7 +152,7 @@ def _deep_merge(base: dict, override: dict) -> dict:
 
 
 def _expand_paths(obj: Any, substitutions: dict[str, str]) -> Any:
-    # Also imported by the root Snakefile, so both expand paths identically.
+    # Also imported by the root Snakefile and flood_variants, so all expand paths identically.
     if isinstance(obj, str):
         for key, val in substitutions.items():
             obj = obj.replace(f"{{{key}}}", val)

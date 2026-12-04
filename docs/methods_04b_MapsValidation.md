@@ -12,7 +12,7 @@ Not part of the Snakemake DAG — standalone entry points, run manually after th
 
 ## Benchmark catalog
 
-`snakemake_workflow/config/data_catalog_validation.yml` (path set by `validation.benchmark_catalog`, data root by `validation.benchmark_root` in `config.yml`) holds one entry per benchmark dataset. `_find_benchmark_keys()` scans every entry for `meta.country_iso`/`meta.hazard_type == "coastal"` — adding a dataset is a catalog entry, not a code branch. Each entry's `meta` block (`BenchmarkSpec`, `src/validation.py`):
+`snakemake_workflow/config/data_catalog_validation.yml` (path set by `validation.benchmark_catalog`, data root by `validation.benchmark_root` in `config.yml`) holds one entry per benchmark dataset. `find_benchmark_keys()` scans every entry for `meta.country_iso`/`meta.hazard_type == "coastal"` — adding a dataset is a catalog entry, not a code branch. Each entry's `meta` block (`BenchmarkSpec`, `src/validation.py`):
 
 - `data_type`: `GeoDataFrame` (vector polygons) — every kept benchmark.
 - `variable`: `extent`.

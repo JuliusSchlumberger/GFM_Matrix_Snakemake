@@ -29,10 +29,10 @@ import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox  # noqa: E402
+from _scoring import _UK_ISO  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _BENCHMARK_KEY = "england_ea_floodzone2_sea"
-_COUNTRY_ISO = "GBR"
 _RP_INNER = "RP100"
 _RP_OUTER = "RP1000"
 
@@ -109,7 +109,7 @@ def main() -> None:
 
         not_water, domain_mask = v.window_scoring_domain(
             gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-            iso_lookup, _COUNTRY_ISO, bbox, out_transform, model_domain,
+            iso_lookup, _UK_ISO, bbox, out_transform, model_domain,
             geogunit_ids=spec.geogunit_ids,
         )
 
@@ -145,7 +145,7 @@ def main() -> None:
 
 def write_result(row: dict, output_dir: str | Path, slr: str) -> Path:
     """Write the band row to its standalone metrics CSV; the RP part is "RP100-RP1000"."""
-    out_path = v.standalone_metrics_path(output_dir, _COUNTRY_ISO, _BENCHMARK_KEY,
+    out_path = v.standalone_metrics_path(output_dir, _UK_ISO, _BENCHMARK_KEY,
                                          f"{row['band_inner_rp']}-{row['band_outer_rp']}", slr)
     retry_transient_io(out_path.parent.mkdir, parents=True, exist_ok=True)
     atomic_write(out_path, lambda f: pd.DataFrame([row]).to_csv(f, index=False), mode="w", encoding="utf-8", newline="")

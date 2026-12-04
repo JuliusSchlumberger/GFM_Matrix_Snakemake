@@ -22,7 +22,6 @@ Usage:
 import argparse
 import os
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -35,6 +34,7 @@ from config_utils import atomic_write, load_config, load_hpc_config, merged_wate
 from hpc_common import (  # noqa: E402
     SNAKEMAKE,
     JobChain,
+    _stage_file_locally,
     add_profile_set_argument,
     apply_profile_sets,
     even_split,
@@ -45,17 +45,6 @@ from hpc_common import (  # noqa: E402
 from generate_hpc_exposure_jobs import add_exposure_jobs, add_exposure_resume_jobs  # noqa: E402
 from generate_hpc_flood_totals_and_plots_job import add_flood_totals_job  # noqa: E402
 from tiles import build_chunk_grid  # noqa: E402
-
-
-def _stage_file_locally(src_path: str) -> str:
-    # Node-local copy: reading off the shared data root from a cluster compute node can hang on the
-    # GDAL/SQLite lock. Only this read is redirected; linux_config's
-    # tile_grid.path must stay the real path since downstream scripts embed it.
-    stage_dir = os.path.join(os.environ.get("TMPDIR", "/tmp"), "gfm_staged_inputs")
-    os.makedirs(stage_dir, exist_ok=True)
-    dst = os.path.join(stage_dir, f"{os.getpid()}_{os.path.basename(src_path)}")
-    retry_transient_io(shutil.copy2, src_path, dst)
-    return dst
 
 
 def _split_by_chunk(
@@ -156,7 +145,8 @@ def generate(config_path: str | Path, *, resume: bool = False, flood_totals: boo
     linux_resolved_config = f"{linux_jobs_dir}/resolved_config.yml"
     linux_tile_grid = linux_config["tile_grid"]["path"]
 
-    # Local view for the tile-grid read; Linux view for embedded target paths.
+    # Local view for the tile-grid read, staged; Linux view for embedded target paths. Only this
+    # read is redirected: linux_config's tile_grid.path stays the real path downstream scripts embed.
     _local_tile_grid_path = _stage_file_locally(local_config["tile_grid"]["path"])
     try:
         tile_gdf = retry_transient_io(gpd.read_file, _local_tile_grid_path)

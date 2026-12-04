@@ -1,0 +1,185 @@
+"""Block-wise scoring against a vector benchmark, shared by the standalone validation scripts."""
+
+import argparse
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import rasterio
+import rasterio.crs
+import rasterio.transform
+import rasterio.windows
+from affine import Affine
+from rasterio.warp import transform_bounds
+from scipy import ndimage
+from shapely.geometry import box
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+import validation as v  # noqa: E402
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Not postprocessing.block_size (2048, tuned for raster writes): per-block catalog reads make
+# 2048 too slow. 8192 keeps benchmark_fraction_from_vector's supersampled array at ~1.7 GB.
+_BLOCK_SIZE = 8192
+
+# Agreement raster codes, ordered so Resampling.max gives priority over > under > agree > dry
+# when coarsening.
+_CAT_DRY = 0
+_CAT_AGREE = 1
+_CAT_UNDER = 2
+_CAT_OVER = 3
+_CAT_NODATA = 255
+
+_UK_ISO = "GBR"  # England and Wales; a benchmark's geogunit_ids narrow the country mask
+_FP_BUFFER_KM = 1.0
+_KM_PER_DEG = 111.32  # matches src/pipeline_plots.py's own constant
+
+
+def _fp_buffer_mask(fraction: np.ndarray, out_transform: Affine, buffer_km: float, geographic: bool) -> np.ndarray:
+    """Mark the cells within `buffer_km` of any benchmark-wet cell (fraction > 0).
+
+    Geographic (EPSG:4326) pixels are sized at the block's centre latitude, a small
+    approximation over the few km of latitude a block spans; projected pixels are metres.
+    """
+    bench_wet = fraction > 1e-9
+    if not bench_wet.any():
+        return np.zeros(fraction.shape, dtype=bool)
+    if bench_wet.all():
+        return np.ones(fraction.shape, dtype=bool)
+    if geographic:
+        lat_center = out_transform.f + (fraction.shape[0] / 2.0) * out_transform.e
+        dy_km = abs(out_transform.e) * _KM_PER_DEG
+        dx_km = abs(np.cos(np.radians(lat_center)) * out_transform.a) * _KM_PER_DEG
+    else:
+        dy_km = abs(out_transform.e) / 1000.0
+        dx_km = abs(out_transform.a) / 1000.0
+    dist_km = ndimage.distance_transform_edt(~bench_wet, sampling=(dy_km, dx_km))
+    return dist_km <= buffer_km
+
+
+def _confusion_buffered(model_wet, fraction, domain_mask, weight, out_transform, geographic: bool):
+    """Return (tp, fp, fn, tn, fp_unbuffered); fp counts only near benchmark flooding.
+
+    Near: within `_FP_BUFFER_KM`, the restriction of Bates et al. (2021) after Wing et al. (2017).
+    """
+    tp, fp_unbuffered, fn, tn = v.confusion_counts_soft(model_wet, fraction, domain_mask, weight)
+    buf = _fp_buffer_mask(fraction, out_transform, _FP_BUFFER_KM, geographic)
+    _, fp, _, _ = v.confusion_counts_soft(model_wet, fraction, domain_mask & buf, weight)
+    return tp, fp, fn, tn, fp_unbuffered
+
+
+def _bbox_window(src, bbox) -> rasterio.windows.Window:
+    """Return the whole-pixel window of `src` over `bbox` (in `src`'s CRS), clipped to the raster."""
+    window = rasterio.windows.from_bounds(*bbox, transform=src.transform)
+    window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
+    return window.round_offsets().round_lengths()
+
+
+def _iter_blocks(src, window: rasterio.windows.Window) -> Iterator[tuple[int, int, np.ndarray, Affine]]:
+    """Yield (row_off, col_off, depth, transform) per `_BLOCK_SIZE` block; offsets within `window`."""
+    for row_off in range(0, window.height, _BLOCK_SIZE):
+        bh = min(_BLOCK_SIZE, window.height - row_off)
+        for col_off in range(0, window.width, _BLOCK_SIZE):
+            bw = min(_BLOCK_SIZE, window.width - col_off)
+            block_window = rasterio.windows.Window(window.col_off + col_off, window.row_off + row_off, bw, bh)
+            yield row_off, col_off, src.read(1, window=block_window), src.window_transform(block_window)
+
+
+@dataclass
+class _Block:
+    model_domain: np.ndarray
+    fraction: np.ndarray
+    not_water: np.ndarray  # in scope: not permanent water, inside the country
+    domain_mask: np.ndarray  # model_domain & not_water
+    model_wet: np.ndarray
+
+
+class _BenchmarkScorer:
+    """Score depth blocks against one vector benchmark, on any grid."""
+
+    def __init__(self, val_cfg: dict, gfm_catalog, country_iso: str, spec: v.BenchmarkSpec, gdf) -> None:
+        self.val_cfg = val_cfg
+        self.gfm_catalog = gfm_catalog
+        self.country_iso = country_iso
+        self.spec = spec
+        self.gdf = gdf  # EPSG:4326 (validation.load_benchmark_4326)
+        self.sindex = gdf.sindex
+        self.iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
+        self.primary_threshold_m = float(val_cfg["primary_threshold_m"])
+        self.supersample = int(val_cfg["benchmark_supersample"])
+
+    def score(self, depth: np.ndarray, out_transform: Affine, nodata: float, native_crs=None) -> _Block | None:
+        """Return one depth block's scoring inputs, or None where it holds no model data.
+
+        `native_crs` is the block's projected CRS, None on the EPSG:4326 chunk grid. The benchmark
+        is rasterized onto the block's own grid; the catalog layers are read over the block's
+        EPSG:4326 bounds (validation.window_scoring_domain).
+        """
+        model_domain = v.model_domain_mask(depth, nodata=nodata)
+        if not model_domain.any():
+            return None
+        bbox_4326 = list(rasterio.transform.array_bounds(depth.shape[0], depth.shape[1], out_transform))
+        dst_crs = "EPSG:4326"
+        if native_crs is not None:
+            bbox_4326 = list(transform_bounds(native_crs, "EPSG:4326", *bbox_4326))
+            dst_crs = native_crs
+        candidate_idx = list(self.sindex.query(box(*bbox_4326), predicate="intersects"))
+        fraction = v.benchmark_fraction_from_vector(
+            self.gdf.iloc[candidate_idx], out_transform, dst_crs, depth.shape, supersample=self.supersample,
+        )
+        not_water, domain_mask = v.window_scoring_domain(
+            self.gfm_catalog, self.val_cfg["permanent_water_source"], self.val_cfg["permanent_water_codes"],
+            self.val_cfg["geogunit_source"], self.iso_lookup, self.country_iso, bbox_4326, out_transform,
+            model_domain, geogunit_ids=self.spec.geogunit_ids, dst_crs=dst_crs,
+        )
+        model_wet = model_domain & (depth > self.primary_threshold_m) & not_water
+        return _Block(model_domain, fraction, not_water, domain_mask, model_wet)
+
+
+def _add_benchmark_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add --benchmark-key, --country and --region; the defaults score England's Flood Zone 3."""
+    parser.add_argument("--benchmark-key", default="england_ea_floodzone3_sea")
+    parser.add_argument("--country", default=_UK_ISO)
+    parser.add_argument("--region", default=None,
+                        help="named region bounding the scoring window - required if the "
+                             "benchmark has more than one (e.g. wales_nrw_floodzone_seas)")
+
+
+def _local_scorer_args(description: str) -> argparse.Namespace:
+    """Parse the command line of a scorer of a local-input scenario's native-CRS merge."""
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", required=True)
+    _add_benchmark_arguments(parser)
+    parser.add_argument("--return-periods", nargs="+", default=["RP100", "RP250"])
+    return parser.parse_args()
+
+
+def _local_scoring(args: argparse.Namespace) -> tuple[dict, _BenchmarkScorer, Path, rasterio.crs.CRS]:
+    """Return (config, scorer, local_native dir, its CRS) of a local-input scenario's scorer.
+
+    The CRS is the first return period's merge's; exits when the benchmark is empty after filtering.
+    """
+    cfg = load_config(args.config)
+    val_cfg = cfg["validation"]
+    slr = val_cfg["waterlevel_name"]
+
+    _catalog_paths = cfg["paths"]["hydromt_data_catalog"]
+    if isinstance(_catalog_paths, str):
+        _catalog_paths = [_catalog_paths]
+    gfm_catalog = get_data_catalog([_REPO_ROOT / p for p in _catalog_paths], root=cfg["paths"]["root"])
+    bench_catalog = get_data_catalog(_REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"])
+    v.fix_catalog_meta_encoding(bench_catalog, _REPO_ROOT / val_cfg["benchmark_catalog"])
+
+    spec = v.load_benchmark_spec(bench_catalog, args.benchmark_key)
+    full_gdf = v.load_benchmark_4326(bench_catalog, spec)
+    if full_gdf.empty:
+        sys.exit(f"{args.benchmark_key}: empty after filtering - nothing to score.")
+
+    native_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "local_native"
+    with retry_transient_io(rasterio.open, native_dir / f"waterdepth_{args.return_periods[0]}_{slr}.vrt") as probe:
+        native_crs = probe.crs
+    return cfg, _BenchmarkScorer(val_cfg, gfm_catalog, args.country, spec, full_gdf), native_dir, native_crs

@@ -68,7 +68,7 @@ import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox, _mosaic_read  # noqa: E402
-from validate_country import _CAT_AGREE, _CAT_DRY, _CAT_OVER, _CAT_UNDER  # noqa: E402
+from _scoring import _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER  # noqa: E402
 
 
 def _rasterize_surveyed_domain(surveyed_domain_path: Path, out_transform, out_shape, out_crs) -> np.ndarray:
@@ -79,18 +79,10 @@ def _rasterize_surveyed_domain(surveyed_domain_path: Path, out_transform, out_sh
     ).astype(bool)
 
 
-def _permanent_water_mask_lean(land_use: np.ndarray, exclude_codes) -> np.ndarray:
-    """Like validation.permanent_water_mask without np.isin, which runs out of memory at 2m."""
-    out = np.zeros(land_use.shape, dtype=bool)
-    for code in exclude_codes:
-        out |= land_use == code
-    return out
-
 NODATA_SENTINEL = -9999.0
 # EPSG:4326, footprint of the v2.1 sfb_fldhazd benchmark.
 BAY_BBOX_4326 = (-122.64, 37.40, -121.88, 38.28)
 OUTPUT_TAG = "USA_sf_bay_RP100_SLR_0"
-AGREEMENT_NODATA = 255
 # Window side (px) for the native-merge windowed scorer - keeps every per-window array a
 # few tens of MB regardless of the merge's full extent (TODO.md, 2026-11-07 OOM incident).
 _WINDOW_PX = 2048
@@ -193,7 +185,7 @@ def _write_model_grid_outputs(out_dir: Path, model_depth, bench_depth, model_wet
     The depth difference is NaN where both are dry, so the map shows the background there.
     """
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
-    agreement = np.full(domain.shape, AGREEMENT_NODATA, dtype="uint8")
+    agreement = np.full(domain.shape, _CAT_NODATA, dtype="uint8")
     agreement[domain] = _CAT_DRY
     agreement[domain & model_wet & bench_wet] = _CAT_AGREE
     agreement[domain & ~model_wet & bench_wet] = _CAT_UNDER
@@ -202,7 +194,7 @@ def _write_model_grid_outputs(out_dir: Path, model_depth, bench_depth, model_wet
     base = {"driver": "GTiff", "count": 1, "crs": crs, "transform": transform,
             "width": domain.shape[1], "height": domain.shape[0], "compress": "lzw"}
     for name, arr, extra in (
-        ("agreement", agreement, {"dtype": "uint8", "nodata": AGREEMENT_NODATA}),
+        ("agreement", agreement, {"dtype": "uint8", "nodata": _CAT_NODATA}),
         ("depth_diff", diff, {"dtype": "float32", "nodata": float("nan")}),
     ):
         path = out_dir / f"{name}_{OUTPUT_TAG}.tif"
@@ -261,7 +253,7 @@ def _score_coarsen_windowed(
                     "width": model_shape_native[1], "height": model_shape_native[0], "compress": "lzw",
                     "tiled": True, "blockxsize": 512, "blockysize": 512}
             agree_dst = retry_transient_io(rasterio.open, out_dir / f"agreement_{OUTPUT_TAG}.tif", "w",
-                                            **base, dtype="uint8", nodata=AGREEMENT_NODATA)
+                                            **base, dtype="uint8", nodata=_CAT_NODATA)
             diff_dst = retry_transient_io(rasterio.open, out_dir / f"depth_diff_{OUTPUT_TAG}.tif", "w",
                                            **base, dtype="float32", nodata=float("nan"))
         try:
@@ -283,9 +275,9 @@ def _score_coarsen_windowed(
                 win_bbox_4326 = transform_bounds(
                     model_crs, "EPSG:4326", *rasterio.transform.array_bounds(win.height, win.width, win_transform),
                 )
-                water_win = _permanent_water_on_grid(
+                water_win = v.read_permanent_water_mask(
                     gfm_catalog, permanent_water_source, permanent_water_codes,
-                    list(win_bbox_4326), win_transform, shape, model_crs,
+                    list(win_bbox_4326), win_transform, shape, dst_crs=model_crs, dtype="float32",
                 )
                 surveyed_win = _rasterize_surveyed_domain(surveyed_domain_path, win_transform, shape, model_crs)
                 bench_on_win = np.where((bench_on_win == NODATA_SENTINEL) & surveyed_win, 0.0, bench_on_win)
@@ -301,7 +293,7 @@ def _score_coarsen_windowed(
                     out_win = rasterio.windows.Window(
                         win.col_off - ds_window.col_off, win.row_off - ds_window.row_off, win.width, win.height,
                     )
-                    agreement = np.full(shape, AGREEMENT_NODATA, dtype="uint8")
+                    agreement = np.full(shape, _CAT_NODATA, dtype="uint8")
                     agreement[domain_win] = _CAT_DRY
                     agreement[domain_win & model_wet_win & bench_wet_win] = _CAT_AGREE
                     agreement[domain_win & ~model_wet_win & bench_wet_win] = _CAT_UNDER
@@ -363,9 +355,9 @@ def _score_refine_windowed(
             win_bbox_4326 = transform_bounds(
                 bench_crs_2m, "EPSG:4326", *rasterio.transform.array_bounds(win.height, win.width, win_transform),
             )
-            water_win = _permanent_water_on_grid(
+            water_win = v.read_permanent_water_mask(
                 gfm_catalog, permanent_water_source, permanent_water_codes,
-                list(win_bbox_4326), win_transform, shape, bench_crs_2m,
+                list(win_bbox_4326), win_transform, shape, dst_crs=bench_crs_2m, dtype="float32",
             )
             surveyed_win = _rasterize_surveyed_domain(surveyed_domain_path, win_transform, shape, bench_crs_2m)
             bench_depth_win = np.where((bench_depth_win == NODATA_SENTINEL) & surveyed_win, 0.0, bench_depth_win)
@@ -409,16 +401,6 @@ def _read_benchmark(path: Path, scale_m: float = 1.0, bbox_4326=None):
     is_nodata = np.isnan(depth) if nodata is None or np.isnan(nodata) else depth == nodata
     depth = np.where(is_nodata, NODATA_SENTINEL, depth * scale_m)
     return depth, transform, crs
-
-
-def _permanent_water_on_grid(gfm_catalog, permanent_water_source, permanent_water_codes, bbox, out_transform, out_shape, out_crs):
-    """Like validation.read_permanent_water_mask, which hardcodes EPSG:4326, for any CRS (float32, lean mask)."""
-    dst = v._read_categorical_on_grid(
-        gfm_catalog, permanent_water_source, bbox, out_transform, out_shape, dst_crs=out_crs, dtype="float32",
-    )
-    if dst is None:
-        return np.zeros(out_shape, dtype=bool)
-    return _permanent_water_mask_lean(dst, tuple(permanent_water_codes))
 
 
 def _confusion_metrics(model_wet: np.ndarray, bench_wet: np.ndarray, domain: np.ndarray) -> dict:
@@ -537,9 +519,9 @@ def validate_sf_bay(
         src_nodata=NODATA_SENTINEL, dst_nodata=NODATA_SENTINEL,
         resampling=Resampling.average,
     )
-    water_on_model = _permanent_water_on_grid(
+    water_on_model = v.read_permanent_water_mask(
         gfm_catalog, permanent_water_source, permanent_water_codes,
-        list(bbox), model_transform_native, model_shape_native, model_crs,
+        list(bbox), model_transform_native, model_shape_native, dst_crs=model_crs, dtype="float32",
     )
     surveyed_a = _rasterize_surveyed_domain(surveyed_domain_path, model_transform_native, model_shape_native, model_crs)
     # CoSMoS nodata inside the surveyed domain = modeled dry.
@@ -569,9 +551,9 @@ def validate_sf_bay(
         src_nodata=NODATA_SENTINEL, dst_nodata=NODATA_SENTINEL,
         resampling=Resampling.bilinear,
     )
-    water_on_2m = _permanent_water_on_grid(
+    water_on_2m = v.read_permanent_water_mask(
         gfm_catalog, permanent_water_source, permanent_water_codes,
-        list(bbox), bench_transform_2m, bench_shape_2m, bench_crs_2m,
+        list(bbox), bench_transform_2m, bench_shape_2m, dst_crs=bench_crs_2m, dtype="float32",
     )
     surveyed_b = _rasterize_surveyed_domain(surveyed_domain_path, bench_transform_2m, bench_shape_2m, bench_crs_2m)
     bench_depth_2m = np.where((bench_depth_2m == NODATA_SENTINEL) & surveyed_b, 0.0, bench_depth_2m)

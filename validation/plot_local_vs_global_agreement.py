@@ -34,24 +34,31 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
-import rasterio.windows
 from rasterio.warp import Resampling, reproject, transform_bounds
-from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import get_data_catalog, load_config  # noqa: E402
 from merge import open_depth  # noqa: E402
+from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox  # noqa: E402
+from _scoring import (  # noqa: E402
+    _CAT_AGREE,
+    _CAT_DRY,
+    _CAT_NODATA,
+    _CAT_OVER,
+    _CAT_UNDER,
+    _BenchmarkScorer,
+    _add_benchmark_arguments,
+    _bbox_window,
+    _confusion_buffered,
+    _iter_blocks,
+)
 from plot_agreement_map import _draw_agreement_panel, _draw_annotation_box, _format_metrics_lines, _legend_handles  # noqa: E402
-from rescore_1km_fp_buffer_local import _fp_buffer_mask as _fp_buffer_mask_native  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_BLOCK_SIZE = 8192
-_CAT_DRY, _CAT_AGREE, _CAT_UNDER, _CAT_OVER = 0, 1, 2, 3
-_CAT_NODATA = 255
 _MAX_CATEGORY_PIXELS = 4_000_000_000  # one uint8 category array; all of England at 1 m is ~1e11
 
 
@@ -84,17 +91,10 @@ def _category_and_metrics_local(
 ) -> tuple[np.ndarray, rasterio.Affine, rasterio.crs.CRS, dict]:
     val_cfg = cfg["validation"]
     slr = val_cfg["waterlevel_name"]
-    primary_threshold_m = float(val_cfg["primary_threshold_m"])
-    supersample = int(val_cfg["benchmark_supersample"])
     wet_fraction = float(val_cfg["benchmark_wet_fraction"])
-    permanent_water_source = val_cfg["permanent_water_source"]
-    permanent_water_codes = val_cfg["permanent_water_codes"]
-    geogunit_source = val_cfg["geogunit_source"]
-    iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
-    full_gdf = v.load_benchmark_4326(bench_catalog, spec)
-    full_sindex = full_gdf.sindex
+    scorer = _BenchmarkScorer(val_cfg, gfm_catalog, country_iso, spec, v.load_benchmark_4326(bench_catalog, spec))
     region = region_name if region_name is not None else next(iter(spec.regions))
     region_bbox = spec.regions[region] if bbox is None else bbox
 
@@ -106,9 +106,7 @@ def _category_and_metrics_local(
         native_crs = src.crs
         pixel_area_km2 = abs(src.transform.a * src.transform.e) / 1e6
         region_bbox_native = transform_bounds("EPSG:4326", native_crs, *region_bbox)
-        window = rasterio.windows.from_bounds(*region_bbox_native, transform=src.transform)
-        window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-        window = window.round_offsets().round_lengths()
+        window = _bbox_window(src, region_bbox_native)
         out_transform = src.window_transform(window)
         if window.height * window.width > _MAX_CATEGORY_PIXELS:
             raise ValueError(
@@ -117,43 +115,21 @@ def _category_and_metrics_local(
             )
         category = np.full((window.height, window.width), _CAT_NODATA, dtype="uint8")
 
-        for row_off in range(0, window.height, _BLOCK_SIZE):
-            bh = min(_BLOCK_SIZE, window.height - row_off)
-            for col_off in range(0, window.width, _BLOCK_SIZE):
-                bw = min(_BLOCK_SIZE, window.width - col_off)
-                block_window = rasterio.windows.Window(window.col_off + col_off, window.row_off + row_off, bw, bh)
-                depth = src.read(1, window=block_window)
-                block_transform = src.window_transform(block_window)
+        for row_off, col_off, depth, block_transform in _iter_blocks(src, window):
+            block = scorer.score(depth, block_transform, src.nodata, native_crs)
+            if block is None:
+                continue
+            benchmark_wet_display = v.wet_mask_from_fraction(block.fraction, wet_fraction)
+            _fill_category(category, block.model_wet, benchmark_wet_display, block.domain_mask,
+                           slice(row_off, row_off + depth.shape[0]), slice(col_off, col_off + depth.shape[1]))
 
-                model_domain = v.model_domain_mask(depth, nodata=src.nodata)
-                if not model_domain.any():
-                    continue
-
-                native_bbox = list(rasterio.transform.array_bounds(depth.shape[0], depth.shape[1], block_transform))
-                bbox_4326 = list(transform_bounds(native_crs, "EPSG:4326", *native_bbox))
-                candidate_idx = list(full_sindex.query(box(*bbox_4326), predicate="intersects"))
-                fraction = v.benchmark_fraction_from_vector(
-                    full_gdf.iloc[candidate_idx], block_transform, native_crs, depth.shape, supersample=supersample,
-                )
-                not_water, domain_mask = v.window_scoring_domain(
-                    gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-                    iso_lookup, country_iso, bbox_4326, block_transform, model_domain,
-                    geogunit_ids=spec.geogunit_ids, dst_crs=native_crs,
-                )
-                model_wet = model_domain & (depth > primary_threshold_m) & not_water
-                benchmark_wet_display = v.wet_mask_from_fraction(fraction, wet_fraction)
-                _fill_category(category, model_wet, benchmark_wet_display, domain_mask,
-                               slice(row_off, row_off + bh), slice(col_off, col_off + bw))
-
-                c_tp, _c_fp_unbuffered, c_fn, c_tn = v.confusion_counts_soft(
-                    model_wet, fraction, domain_mask, pixel_area_km2,
-                )
-                buf = _fp_buffer_mask_native(fraction, block_transform, 1.0)
-                _, c_fp, _, _ = v.confusion_counts_soft(model_wet, fraction, domain_mask & buf, pixel_area_km2)
-                tp += c_tp
-                fp += c_fp
-                fn += c_fn
-                tn += c_tn
+            c_tp, c_fp, c_fn, c_tn, _ = _confusion_buffered(
+                block.model_wet, block.fraction, block.domain_mask, pixel_area_km2, block_transform, geographic=False,
+            )
+            tp += c_tp
+            fp += c_fp
+            fn += c_fn
+            tn += c_tn
 
     metrics = v.metrics_from_counts(tp, fp, fn, tn)
     category, out_transform = _crop_to_valid(category, out_transform)
@@ -165,19 +141,12 @@ def _category_and_metrics_global(
 ) -> tuple[np.ndarray, rasterio.Affine, rasterio.crs.CRS, dict]:
     val_cfg = cfg["validation"]
     slr = val_cfg["waterlevel_name"]
-    primary_threshold_m = float(val_cfg["primary_threshold_m"])
-    supersample = int(val_cfg["benchmark_supersample"])
     wet_fraction = float(val_cfg["benchmark_wet_fraction"])
     pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
     merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
-    permanent_water_source = val_cfg["permanent_water_source"]
-    permanent_water_codes = val_cfg["permanent_water_codes"]
-    geogunit_source = val_cfg["geogunit_source"]
-    iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
-    full_gdf = v.load_benchmark_4326(bench_catalog, spec)
-    full_sindex = full_gdf.sindex
+    scorer = _BenchmarkScorer(val_cfg, gfm_catalog, country_iso, spec, v.load_benchmark_4326(bench_catalog, spec))
     region = region_name if region_name is not None else next(iter(spec.regions))
     region_bbox = spec.regions[region] if bbox is None else bbox
     chunk_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp, slr)
@@ -186,48 +155,29 @@ def _category_and_metrics_global(
     tp = fp = fn = tn = 0.0
     for chunk_path in chunk_paths:
         with open_depth(chunk_path) as src:
-            window = rasterio.windows.from_bounds(*region_bbox, transform=src.transform)
-            window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-            window = window.round_offsets().round_lengths()
+            window = _bbox_window(src, region_bbox)
             if window.width <= 0 or window.height <= 0:
                 continue
             crs = src.crs
             full_transform = src.window_transform(window)
             category = np.full((window.height, window.width), _CAT_NODATA, dtype="uint8")
 
-            for row_off in range(0, window.height, _BLOCK_SIZE):
-                bh = min(_BLOCK_SIZE, window.height - row_off)
-                for col_off in range(0, window.width, _BLOCK_SIZE):
-                    bw = min(_BLOCK_SIZE, window.width - col_off)
-                    block_window = rasterio.windows.Window(window.col_off + col_off, window.row_off + row_off, bw, bh)
-                    depth = src.read(1, window=block_window)
-                    block_transform = src.window_transform(block_window)
-                    model_domain = v.model_domain_mask(depth, nodata=-9999.0)
-                    if not model_domain.any():
-                        continue
-                    bbox = list(rasterio.transform.array_bounds(depth.shape[0], depth.shape[1], block_transform))
-                    candidate_idx = list(full_sindex.query(box(*bbox), predicate="intersects"))
-                    fraction = v.benchmark_fraction_from_vector(
-                        full_gdf.iloc[candidate_idx], block_transform, "EPSG:4326", depth.shape, supersample=supersample,
-                    )
-                    not_water, domain_mask = v.window_scoring_domain(
-                        gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-                        iso_lookup, country_iso, bbox, block_transform, model_domain, geogunit_ids=spec.geogunit_ids,
-                    )
-                    model_wet = model_domain & (depth > primary_threshold_m) & not_water
-                    benchmark_wet_display = v.wet_mask_from_fraction(fraction, wet_fraction)
-                    _fill_category(category, model_wet, benchmark_wet_display, domain_mask,
-                                   slice(row_off, row_off + bh), slice(col_off, col_off + bw))
+            for row_off, col_off, depth, block_transform in _iter_blocks(src, window):
+                block = scorer.score(depth, block_transform, nodata=-9999.0)
+                if block is None:
+                    continue
+                benchmark_wet_display = v.wet_mask_from_fraction(block.fraction, wet_fraction)
+                _fill_category(category, block.model_wet, benchmark_wet_display, block.domain_mask,
+                               slice(row_off, row_off + depth.shape[0]), slice(col_off, col_off + depth.shape[1]))
 
-                    from pipeline_plots import pixel_area_km2_grid
-                    area_km2 = pixel_area_km2_grid(block_transform, depth.shape[1], depth.shape[0])
-                    c_tp, c_fp_unbuf, c_fn, c_tn = v.confusion_counts_soft(model_wet, fraction, domain_mask, area_km2)
-                    buf = _fp_buffer_mask_global(fraction, block_transform)
-                    _, c_fp, _, _ = v.confusion_counts_soft(model_wet, fraction, domain_mask & buf, area_km2)
-                    tp += c_tp
-                    fp += c_fp
-                    fn += c_fn
-                    tn += c_tn
+                area_km2 = pixel_area_km2_grid(block_transform, depth.shape[1], depth.shape[0])
+                c_tp, c_fp, c_fn, c_tn, _ = _confusion_buffered(
+                    block.model_wet, block.fraction, block.domain_mask, area_km2, block_transform, geographic=True,
+                )
+                tp += c_tp
+                fp += c_fp
+                fn += c_fn
+                tn += c_tn
             pieces.append((category, full_transform, crs))
 
     if not pieces:
@@ -238,23 +188,6 @@ def _category_and_metrics_global(
     category, out_transform = _crop_to_valid(category, out_transform)
     metrics = v.metrics_from_counts(tp, fp, fn, tn)
     return category, out_transform, crs, metrics
-
-
-_KM_PER_DEG = 111.32
-
-
-def _fp_buffer_mask_global(fraction, out_transform, buffer_km: float = 1.0):
-    from scipy import ndimage
-    bench_wet = fraction > 1e-9
-    if not bench_wet.any():
-        return np.zeros(fraction.shape, dtype=bool)
-    if bench_wet.all():
-        return np.ones(fraction.shape, dtype=bool)
-    lat_center = out_transform.f + (fraction.shape[0] / 2.0) * out_transform.e
-    dy_km = abs(out_transform.e) * _KM_PER_DEG
-    dx_km = abs(np.cos(np.radians(lat_center)) * out_transform.a) * _KM_PER_DEG
-    dist_km = ndimage.distance_transform_edt(~bench_wet, sampling=(dy_km, dx_km))
-    return dist_km <= buffer_km
 
 
 def _reproject_category_to_4326(category, transform, crs):
@@ -278,11 +211,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--local-config", required=True)
     parser.add_argument("--global-config", required=True)
-    parser.add_argument("--benchmark-key", default="england_ea_floodzone3_sea")
-    parser.add_argument("--country", default="GBR")
-    parser.add_argument("--region", default=None,
-                        help="named region bounding the scoring window - required if the "
-                             "benchmark has more than one (e.g. wales_nrw_floodzone_seas)")
+    _add_benchmark_arguments(parser)
     parser.add_argument("--bbox", nargs=4, type=float, default=None, metavar=("LON_MIN", "LAT_MIN", "LON_MAX", "LAT_MAX"),
                         help="score and plot this EPSG:4326 window instead of the whole region (needed for a "
                              "country-scale 1 m local merge, whose full-resolution map does not fit in memory)")

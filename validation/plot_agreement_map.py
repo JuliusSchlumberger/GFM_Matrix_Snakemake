@@ -38,10 +38,11 @@ from figure_style import (  # noqa: E402
     panel_letters as _panel_letters,
 )
 import validation as v  # noqa: E402
-from validate_country import _find_benchmark_keys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _scoring import _CAT_NODATA  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_CAT_NODATA_DEFAULT = 255
 
 
 def _load_region_metrics(metrics_csv: Path, benchmark_key: str | None = None) -> dict[str, dict[str, float]]:
@@ -138,7 +139,7 @@ def _draw_agreement_panel(
     permanent_water_codes: list[int] | None,
 ) -> tuple[float, float, float, float]:
     data, nodata, bounds, transform = read_decimated(raster_path)
-    nodata = nodata if nodata is not None else _CAT_NODATA_DEFAULT
+    nodata = nodata if nodata is not None else _CAT_NODATA
 
     masked = np.ma.masked_equal(data, nodata)
     cmap = ListedColormap(["none", colors["agree"], colors["under"], colors["over"]])
@@ -397,7 +398,7 @@ def plot_country(cfg: dict, country_iso: str) -> None:
 
     relevant = [
         (key, v.load_benchmark_spec(bench_catalog, key))
-        for key in _find_benchmark_keys(bench_catalog, country_iso)
+        for key in v.find_benchmark_keys(bench_catalog, [country_iso])
     ]
     relevant = [(key, spec) for key, spec in relevant if spec.variable == variable]
     if not relevant:

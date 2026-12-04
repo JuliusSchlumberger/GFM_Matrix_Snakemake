@@ -7,7 +7,6 @@ import json
 import logging
 import math
 import os
-import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +29,7 @@ from boundaries import (
 from config_utils import path_ready, retry_transient_io
 from event_volume import VolumeCap, load_coast_hg
 from flood_model import FLOOD_MODELS, WATERLEVEL_EPSILON_M, flood_depth_dense, local_msl_grid, static_level_grid
+from hpc_common import _stage_file_locally
 from lake_river_surface import lake_river_surface, water_surface
 from rasters import (
     decode_dem_cm,
@@ -341,16 +341,6 @@ def write_zero_waterdepth(dem_path: str | Path, output_path: str | Path) -> None
 
 class TileOutOfMemoryError(RuntimeError):
     """A tile too large to solve; it is marked in oom_tiles/ and no output is written."""
-
-
-def _stage_file_locally(src_path: str) -> str:
-    # On cluster compute nodes, GDAL's SQLite lock on a GeoPackage on the shared data root can hang
-    # indefinitely; a plain copy avoids it. Caller deletes the copy.
-    stage_dir = os.path.join(os.environ.get("TMPDIR", "/tmp"), "gfm_staged_inputs")
-    os.makedirs(stage_dir, exist_ok=True)
-    dst = os.path.join(stage_dir, f"{os.getpid()}_{os.path.basename(src_path)}")
-    retry_transient_io(shutil.copy2, src_path, dst)
-    return dst
 
 
 def output_readable(output_path: str | Path) -> bool:

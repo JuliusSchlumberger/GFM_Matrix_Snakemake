@@ -66,7 +66,7 @@ def test_refine_scoring_reads_centimetre_depths_as_metres(tmp_path, monkeypatch)
     shape, btr = (300, 320), Affine(2, 0, 560050.0, 0, -2, 4159990.0)
     monkeypatch.setattr(sfb, "_WINDOW_PX", 64)
     monkeypatch.setattr(sfb._iter_subwindows, "__defaults__", (64,))
-    monkeypatch.setattr(sfb, "_permanent_water_on_grid", lambda *a, **k: np.zeros(a[5], dtype=bool))
+    monkeypatch.setattr(sfb.v, "read_permanent_water_mask", lambda *a, **k: np.zeros(a[5], dtype=bool))
     monkeypatch.setattr(sfb, "_rasterize_surveyed_domain", lambda p, t, sh, c: np.ones(sh, dtype=bool))
     seen = {}
     for name, path in paths.items():

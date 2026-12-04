@@ -24,7 +24,6 @@ import validation as v  # noqa: E402
 from plot_agreement_map import plot_country  # noqa: E402
 from validate_country import (  # noqa: E402
     _BLENDED_REGION,
-    _find_benchmark_keys,
     validate_country_national_coverage,
 )
 
@@ -58,7 +57,7 @@ def main() -> None:
     scored: dict[tuple[str, str], pd.DataFrame] = {}
 
     for country_iso in countries:
-        for benchmark_key in _find_benchmark_keys(bench_catalog, country_iso):
+        for benchmark_key in v.find_benchmark_keys(bench_catalog, [country_iso]):
             spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
             if not spec.comparison_return_periods:
                 continue

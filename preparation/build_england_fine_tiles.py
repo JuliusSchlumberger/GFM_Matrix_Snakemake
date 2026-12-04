@@ -48,17 +48,16 @@ from pathlib import Path
 
 import geopandas as gpd
 from osgeo import gdal
-from shapely.geometry import box as shapely_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import atomic_write, get_data_catalog, load_config, retry_transient_io  # noqa: E402
-from connectivity_tiling import ConnectivityConfig, Domain, assign_tile_id, compute_hop_distances  # noqa: E402
+from config_utils import get_data_catalog, load_config  # noqa: E402
 from logs import configure_logging  # noqa: E402
-from tiles import _scan_mask_dir, fine_tiling_paths  # noqa: E402
+from tiles import fine_tiling_paths  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _fine_tiles import _BNG, _padded_domain, _write_fine_tiling  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_BNG = "EPSG:27700"
-_OVERLAP_M = 1000.0  # padding added to every side of an EA 5km core (~7km domains, ~49M cells at 1m)
 
 # Max England RP250 design sea level (ea_coastal_design_sea_levels, native ODN, the 3 named
 # local-datum exceptions excluded): t250 max 9.12 m, 95% CI upper bound (c2_t250) 9.54 m -
@@ -133,51 +132,14 @@ def run(config: dict, production_tile_id: int | None) -> None:
         cores = real_tiles
         print(f"all England: {len(cores)} real EA 5km tile(s)")
 
-    domains = []
-    for _, row in cores.iterrows():
-        minx, miny, maxx, maxy = row.geometry.bounds
-        padded_bbox_bng = shapely_box(minx - _OVERLAP_M, miny - _OVERLAP_M, maxx + _OVERLAP_M, maxy + _OVERLAP_M)
-        padded_bounds_deg = gpd.GeoSeries([padded_bbox_bng], crs=_BNG).to_crs("EPSG:4326").total_bounds
-        domains.append(Domain(
-            bbox=tuple(padded_bounds_deg), split_reason="ea_5km_core_plus_overlap",
-            approx_native_cells=(maxx - minx + 2 * _OVERLAP_M) * (maxy - miny + 2 * _OVERLAP_M),
-            component_id=0,
-        ))
+    domains = [_padded_domain(row.geometry.bounds, _BNG, "ea_5km_core_plus_overlap") for _, row in cores.iterrows()]
 
     catalog_path = _REPO_ROOT / config["paths"]["hydromt_data_catalog"] if isinstance(
         config["paths"]["hydromt_data_catalog"], str,
     ) else [_REPO_ROOT / p for p in config["paths"]["hydromt_data_catalog"]]
     catalog = get_data_catalog(catalog_path, root=config["paths"]["root"])
-    mask_dir = Path(catalog["deltadtm_mask"].path).parent
-    mask_index = _scan_mask_dir(mask_dir)
-
-    tg_cfg = config["tile_generation"]
-    cfg = ConnectivityConfig(elev_threshold_m=tg_cfg["elev_threshold_m"], ocean_code=tg_cfg["ocean_code"])
-
-    hop, unreachable = compute_hop_distances(domains, mask_index, cfg)
-    n_hop0 = sum(1 for h in hop if h == 0)
-    print(f"hop distances: hop=0 {n_hop0}/{len(domains)}, unreachable (dropped) {len(unreachable)}")
-    if unreachable:
-        for i in unreachable:
-            print(f"  dropped (no path to ocean): {cores.iloc[i]['tile']}")
-
-    unreachable_set = set(unreachable)
-    final_domains = [d for i, d in enumerate(domains) if i not in unreachable_set]
-    final_hop = [h for i, h in enumerate(hop) if i not in unreachable_set]
-    final_gdf = assign_tile_id(final_domains, final_hop)
-
     tiles_out, manifest_path = output_paths(config, production_tile_id)
-    retry_transient_io(tiles_out.parent.mkdir, parents=True, exist_ok=True)
-    retry_transient_io(final_gdf.to_file, tiles_out, driver="GPKG")
-    print(f"wrote {tiles_out} ({len(final_gdf)} tiles)")
-
-    def _write_manifest(f) -> None:
-        f.write("tile_id,dem_source\n")
-        for tid in sorted(final_gdf["tile_id"]):
-            f.write(f"{tid},england_lidar_dem\n")
-
-    atomic_write(manifest_path, _write_manifest, encoding="utf-8", newline="")
-    print(f"wrote {manifest_path} ({len(final_gdf)} england_lidar_dem)")
+    _write_fine_tiling(config, catalog, domains, list(cores["tile"]), tiles_out, manifest_path, "england_lidar_dem")
 
 
 def main() -> None:

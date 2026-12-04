@@ -16,10 +16,7 @@ from sklearn.neighbors import BallTree
 
 from eikonal import solve_eikonal
 from event_volume import VolumeCap
-from lake_river_surface import lake_river_cells
-
-
-LAND_CODE = 0
+from lake_river_surface import LAND_CODE, lake_river_cells
 
 
 def effective_dem(dem: np.ndarray, mask: np.ndarray, water_surface_m: np.ndarray | float) -> np.ndarray:

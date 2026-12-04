@@ -1,12 +1,15 @@
 """Named flood-model variants compared against SFINCS and the local hazard maps.
 
 Each variant is an override of `simulation.flooding`; `variant_flooding` applies one with its
-parameter, and sets correction C. Stdlib only, so both conda envs import it.
+parameter, and sets correction C. Imports only the stdlib and config_utils, so both conda envs
+import it.
 """
 
 from __future__ import annotations
 
 import copy
+
+from config_utils import _expand_paths
 
 # model (flood_model.FLOOD_MODELS), friction source of the attenuation, correction C on/off.
 VARIANTS = {
@@ -63,18 +66,6 @@ OUTPUT_KEYS = (("simulation", "model_outputs"), ("postprocessing", "merged_outpu
                ("visualization", "output_dir"), ("validation", "output_dir"), ("hpc", "jobs_dir"))
 
 
-def _replace_tokens(obj, values: dict[str, str]):
-    if isinstance(obj, str):
-        for key, value in values.items():
-            obj = obj.replace(f"{{{key}}}", value)
-        return obj
-    if isinstance(obj, dict):
-        return {k: _replace_tokens(v, values) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_replace_tokens(v, values) for v in obj]
-    return obj
-
-
 def variant_config(config: dict, name: str, parameter: float | None = None) -> dict:
     """Return a copy of a (materialized) scenario config running variant `name`.
 
@@ -87,7 +78,7 @@ def variant_config(config: dict, name: str, parameter: float | None = None) -> d
     base_run = {"run_root": config["paths"]["run_root"].replace("{run}", run), "run": run, "variant": ""}
     moving = {(s, k): config[s][k] for s, k in (*OUTPUT_KEYS, ("paths", "run_root")) if (config.get(s) or {}).get(k)}
     runs = (config.get("validation") or {}).get("runs")
-    out = _replace_tokens(config, base_run)
+    out = _expand_paths(config, base_run)
     for (section, key), value in moving.items():
         out[section][key] = value
     if runs:
@@ -95,6 +86,6 @@ def variant_config(config: dict, name: str, parameter: float | None = None) -> d
     out["paths"]["run"] = f"{run}__{name}"
     sim = out["simulation"]
     sim["preprocessing_inputs_dir"] = (sim.get("preprocessing_inputs_dir")
-                                       or _replace_tokens(config["simulation"]["model_outputs"], base_run))
+                                       or _expand_paths(config["simulation"]["model_outputs"], base_run))
     sim["flooding"] = variant_flooding(sim["flooding"], name, parameter)
-    return _replace_tokens(out, {"variant": f"__{name}"})
+    return _expand_paths(out, {"variant": f"__{name}"})

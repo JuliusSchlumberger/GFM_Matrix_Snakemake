@@ -89,6 +89,16 @@ def load_benchmark_spec(catalog, key: str) -> BenchmarkSpec:
     )
 
 
+def find_benchmark_keys(catalog, country_isos: list[str]) -> list[str]:
+    """Return the sorted keys of the coastal benchmarks whose meta.country_iso is in `country_isos`."""
+    keys = []
+    for key in catalog.sources.keys():
+        meta = catalog.get_source(key).meta or {}
+        if meta.get("country_iso") in country_isos and meta.get("hazard_type") == "coastal":
+            keys.append(key)
+    return sorted(keys)
+
+
 def primary_region_name(regions: dict[str, list[float]] | None) -> str | None:
     """Return the region with the largest lon/lat-degree bbox area, or None if none."""
     if not regions:
@@ -228,7 +238,7 @@ def _read_categorical_on_grid(
 def read_permanent_water_mask(
     gfm_catalog, permanent_water_source: str, permanent_water_codes,
     bbox: list[float], out_transform: Affine, out_shape: tuple[int, int],
-    dst_crs="EPSG:4326",
+    dst_crs="EPSG:4326", dtype: str = "float64",
 ) -> np.ndarray:
     """Read a categorical permanent-water raster, nearest-reprojected onto `out_transform`.
 
@@ -237,8 +247,11 @@ def read_permanent_water_mask(
     `bbox` is always EPSG:4326 (the catalog read extent - hydromt's own
     convention); `dst_crs` is the window's own CRS when it is not EPSG:4326
     (e.g. a local-input source scored in its native projected CRS, TODO.md).
+    `dtype` of the reprojected grid: see _read_categorical_on_grid.
     """
-    dst = _read_categorical_on_grid(gfm_catalog, permanent_water_source, bbox, out_transform, out_shape, dst_crs=dst_crs)
+    dst = _read_categorical_on_grid(
+        gfm_catalog, permanent_water_source, bbox, out_transform, out_shape, dst_crs=dst_crs, dtype=dtype,
+    )
     if dst is None:
         return np.zeros(out_shape, dtype=bool)
     return permanent_water_mask(dst, tuple(permanent_water_codes))

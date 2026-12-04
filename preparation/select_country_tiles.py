@@ -28,6 +28,7 @@ from shapely.geometry import box as shapely_box
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import get_data_catalog, load_config  # noqa: E402
 from tiles import load_tile_grid, tiling_subsets_dir  # noqa: E402
+from validation import find_benchmark_keys  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,21 +39,11 @@ GROUPS = {
 }
 
 
-def _find_benchmark_keys(catalog, country_isos: list[str]) -> list[str]:
-    """Return coastal benchmark catalog keys for country_isos (as validate_country.py)."""
-    keys = []
-    for key in catalog.sources.keys():
-        meta = catalog.get_source(key).meta or {}
-        if meta.get("country_iso") in country_isos and meta.get("hazard_type") == "coastal":
-            keys.append(key)
-    return sorted(keys)
-
-
 def _core_tile_ids(tile_grid: gpd.GeoDataFrame, catalog, country_isos: list[str]) -> set[int]:
     # Per named region, never a bbox union across regions.
     core: set[int] = set()
     seen = []
-    for key in _find_benchmark_keys(catalog, country_isos):
+    for key in find_benchmark_keys(catalog, country_isos):
         meta = catalog.get_source(key).meta or {}
         regions = meta.get("regions") or {}
         if not regions:

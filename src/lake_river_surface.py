@@ -16,6 +16,7 @@ from rasterio.fill import fillnodata
 from scipy.ndimage import binary_dilation, label, maximum_filter, minimum_filter
 from scipy.ndimage import minimum as ndimage_minimum
 
+# DeltaDTM mask codes: a tile's mask.tif and inputs/DeltaDTM_masks/deltadtm_mask.vrt.
 LAND_CODE = 0
 OCEAN_CODE = 1
 LAKE_CODE = 2
