@@ -71,7 +71,6 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] Tide in the static level: should S = MDT + SLR include a tidal high water (MHHW)? Needs a tide dataset (GTSM tide statistics or FES); COAST-RP cannot separate tide from surge.
 - [ ] SLR fingerprints scale vertical land motion with global SLR: `compute_slr_fingerprints` (preparation/prepare_boundary_conditions.py:219) takes the nearest AR6 point within 1 deg (tide gauges included), whose 2100 relative SLR contains VLM, and scales it by T / GMSL (upper Gulf of Thailand 5.16 m at T = 1.5 m; global 0.1-99.9 % -3.9 / +4.3 m). Left as is so far.
 - [ ] SLR fingerprint ratio: does station SLR / global-mean SLR change with time horizon or SSP? The fingerprints (2100 median) assume not.
-- [ ] Straight-line model (`flood_model.straight_line_level`): one full-tile distance transform (with index arrays) per 0.03 m level bin, ~50 per scenario for a 1.5 m level span, where the other bathtub variants make one nearest-seed pass. A level comes out at most 0.03 m low (a farther seed of the same bin is higher), against validation's 0.01 m wet threshold. Plan, after the rerun unless wanted sooner: (1) on 2-3 real tiles measure bins and time per bin, and the wet extent at 0.01 m with bins of 0.03 vs 0.001 m; (2) exact speed-up: each bin's transform only on the window its seeds reach above the tile's lowest ground ((level - lowest ground) / rate), depth rasters identical by hash; (3) keep 0.03 m if the extent difference is negligible, else 0.01 m.
 
 ## SFINCS calibration
 
