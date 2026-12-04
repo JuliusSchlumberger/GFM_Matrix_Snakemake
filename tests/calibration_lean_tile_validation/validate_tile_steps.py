@@ -32,6 +32,7 @@ def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
            "tile_generation": {"river_code": 3}, "sfincs": {"coast_offset_cells": coast_offset_cells},
            "boundary_conditions": {"storm_tide_source": "gfm_product",
                                    "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
+                                   "station_inputs_dir": "{processed_inputs_dir}",
                                    "mdt_correction": {"convert_conventions": False}, "static_level_m": None}}
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(cfg))
