@@ -6,8 +6,6 @@
 name: local_rerun
 max_cores: 200
 partition_cores: {}
-state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/local_rerun
-cwd: /u/schlumbe/gfm_code
 requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
 env:
   HDF5_USE_FILE_LOCKING: "FALSE"
@@ -17,8 +15,17 @@ preamble: |
   LOCAL="england_local_input wales_local_input"
   GLOBAL="england_global_input wales_global_input"
   VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
-  # Only what is missing, so a retried step repeats no finished run or solve.
-  run_missing() { gfm_hpc check-run "$@" 2>/dev/null || gfm_hpc run simulate --resume "$@" --submit; }
+  # Only what is missing, so a retried step repeats no finished run or solve. check-run exits 3
+  # for an incomplete run; any other failure of it stops the step.
+  run_missing() {
+    local rc=0
+    gfm_hpc check-run "$@" || rc=$?
+    case $rc in
+      0) ;;
+      3) gfm_hpc run simulate --resume "$@" --submit ;;
+      *) return "$rc" ;;
+    esac
+  }
   run_variants() { for v in $VARIANTS; do run_missing --scenario "$1" --variant "$v"; done; }
   # check-run each scenario, then submit the validation job of the first one (extra args: --only ...).
   validate_after_check() {

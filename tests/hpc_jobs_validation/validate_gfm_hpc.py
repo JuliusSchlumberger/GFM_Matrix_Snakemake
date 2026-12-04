@@ -441,11 +441,15 @@ def test_validate_submit_writes_a_validation_job(tmp_path, submitted) -> None:
     assert f"hpc/gfm_hpc.py validate --only scores --config {view}" in script.read_text()
 
 
-def test_hydrax_plan_keeps_its_step_ids() -> None:
+def test_full_rerun_plan_keeps_its_step_ids() -> None:
     # A running controller's steps.json is keyed by these ids.
-    plan = harness.load_plan(fx.REPO / "hpc" / "plans" / "hydrax_rerun.yml")
-    assert [s["id"] for s in plan["steps"]] == [
-        "product", "materialize", "production_preprocess", "reset_sfincs", "sfincs_sweep", "choose_parameters", "rematerialize", "approve_production", "production_run"]
+    plan = harness.load_plan(fx.REPO / "hpc" / "plans" / "full_rerun.yml")
+    steps = {s["id"]: s for s in plan["steps"]}
+    assert list(steps) == [
+        "product", "materialize", "production_preprocess", "check_production_inputs", "reset_sfincs", "sfincs_sweep",
+        "choose_parameters", "rematerialize", "approve_production", "production_run"]
+    assert {s for s in steps if steps[s].get("destructive")} == {"product", "reset_sfincs"}
+    assert "check_production_inputs" in steps["sfincs_sweep"]["after"]
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
 
 
@@ -491,16 +495,15 @@ def test_case_studies_plan_runs_each_case_study_behind_its_gate() -> None:
 
     path = fx.REPO / "hpc" / "plans" / "case_studies_rerun.yml"
     steps = {s["id"]: s for s in harness.load_plan(path)["steps"]}
-    assert [s for s in steps if "gate" in steps[s]] == ["deltas", "bangkok", "global_input_twins",
-                                                        "twins_runs_and_scores"]
-    assert not any(s.get("destructive") for s in steps.values())
+    assert [s for s in steps if "gate" in steps[s]] == ["deltas", "bangkok"]
+    assert {s for s in steps if steps[s].get("destructive")} == {"deltas_boundary_conditions"}
 
     def gate_of(sid: str) -> str:
         while "gate" not in steps[sid]:
             sid = steps[sid]["after"][0]
         return sid
 
-    for gate, prefix in (("deltas", "deltas_"), ("bangkok", "bangkok_"), ("global_input_twins", "twins_")):
+    for gate, prefix in (("deltas", "deltas_"), ("bangkok", "bangkok_")):
         assert {gate_of(s) for s in steps if s.startswith(prefix) and "gate" not in steps[s]} == {gate}
     for case in ("deltas", "bangkok"):
         chain = [f"{case}_{step}" for step in ("materialize", "subset", "run", "check", "analysis")]
@@ -540,8 +543,9 @@ def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
 def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
     cfg = fx.make_fixture(tmp_path, merge_only=True)
     fx.add_sim_results(tmp_path)
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as incomplete:
         gfm_hpc.main(["check-run", "--config", str(cfg)])
+    assert incomplete.value.code == gfm_hpc.RUN_INCOMPLETE  # plans resume on this code only
     err = capsys.readouterr().err
     assert "5 of 10 waterdepth output(s) missing" in err and "merged chunk" in err
     run_root = tmp_path / "root" / fx.RUN_ROOT
@@ -560,6 +564,7 @@ def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
     gfm_hpc.main(["check-run", "--waterdepths", "--config", str(cfg)])
     (mo / "oom_tiles").mkdir()
     (mo / "oom_tiles" / "3.txt").write_text("MemoryError")
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as oom:
         gfm_hpc.main(["check-run", "--config", str(cfg)])
+    assert oom.value.code == gfm_hpc.RUN_INCOMPLETE
     assert "1 tile(s) out of memory" in capsys.readouterr().err

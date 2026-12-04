@@ -11,7 +11,7 @@ Usage (on the cluster login node, with the gfm env's python):
     python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
     python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch S]
     python hpc/gfm_hpc.py failures --scenario NAME
-    python hpc/gfm_hpc.py check-run --scenario NAME [--variant V]   # exit 1 unless the run is complete
+    python hpc/gfm_hpc.py check-run --scenario NAME [--variant V]   # exit 3 while the run is incomplete
     python hpc/gfm_hpc.py config NAME [--hpc] [--key dotted.key]
 """
 
@@ -29,6 +29,8 @@ for _sub in ("src", "snakemake_workflow/scripts", "sfincs_tiles"):
 
 PROGRESS = {"preprocess": "check_preprocess_progress.py", "simulate": "check_simulation_progress.py",
             "postprocess": "check_postprocess_progress.py", "sfincs": "sfincs_tiles/check_calibration_progress.py"}
+# check-run's exit code for an incomplete run, kept apart from the 1 of an error.
+RUN_INCOMPLETE = 3
 
 
 # ── scenarios and configs ─────────────────────────────────────────────────────
@@ -314,7 +316,7 @@ def cmd_check_run(args) -> None:
         print(f"{config_path.name}: run incomplete", *gaps,
               "rerun what is missing: gfm_hpc.py run simulate --resume (same --scenario/--variant) --submit",
               sep="\n  ", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(RUN_INCOMPLETE)
     what = "waterdepth" if args.waterdepths else "waterdepth and merged output"
     print(f"{config_path.name}: every {what} present, no out-of-memory tile")
 
@@ -383,7 +385,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hpc", action="store_true", help="the compute nodes' view (config_hpc.yml layered)")
     p.add_argument("--key", default=None, help="dotted key, e.g. hpc.jobs_dir")
 
-    p = sub.add_parser("check-run", help="exit 1 unless a scenario's simulate + merge run is complete")
+    p = sub.add_parser("check-run", help=f"exit {RUN_INCOMPLETE} while a scenario's simulate + merge run is incomplete")
     _scenario_args(p)
     p.add_argument("--waterdepths", action="store_true", help="only the solves, not the merged outputs")
 

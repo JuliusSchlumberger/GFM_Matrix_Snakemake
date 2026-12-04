@@ -1,17 +1,15 @@
-# Hydrax rerun under one 200-core budget: storm-tide product -> production inputs -> SFINCS
+# Full rerun under one 200-core budget: storm-tide product -> production inputs (checked) -> SFINCS
 # calibration (every hop-0 tile, both groups) -> decision: flood model -> validation runs and scores
 # (hpc/plans/local_validation.yml) -> decision: production -> production run with postprocessing,
 # exposure and flood totals, which keeps the global-input runs' tile results.
-# Step order is also release priority. Steps marked destructive delete old outputs on <data_root>;
-# they run only with --allow-destructive. A gate step stops the run until
-# `python hpc/harness.py mark-done --plan hpc/plans/hydrax_rerun.yml <gate>`. Run the harness with
+# Step order is also release priority. Steps marked destructive delete or replace outputs on
+# <data_root>; they run only with --allow-destructive. A gate step stops the run until
+# `python hpc/harness.py mark-done --plan hpc/plans/full_rerun.yml <gate>`. Run the harness with
 # the gfm env's python.
-#   python hpc/harness.py run --plan hpc/plans/hydrax_rerun.yml --allow-destructive
-name: hydrax_rerun
+#   python hpc/harness.py run --plan hpc/plans/full_rerun.yml --allow-destructive
+name: full_rerun
 max_cores: 200
 partition_cores: {}
-state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/hydrax_rerun
-cwd: /u/schlumbe/gfm_code
 # Gitignored site files (docs/hpc.md, "Site setup").
 requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
 env:
@@ -26,7 +24,9 @@ preamble: |
 
 steps:
   # ── storm-tide product (2026-11-08 decisions, basin shifts fitted in the build) ──
+  # Rebuilds the storm-tide product and production's WL_scenarios in place of the current ones.
   - id: product
+    destructive: true
     run: gfm_hpc product --submit
 
   - id: materialize
@@ -39,19 +39,32 @@ steps:
     after: [materialize]
     run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
 
+  # Fails unless every tile has its inputs, lake_river_surface.tif and boundaries.gpkg among them:
+  # the chain's target lists, checked as a full chain's dispatch job does (production is never
+  # fused, so none of them lists simulate targets).
+  - id: check_production_inputs
+    after: [production_preprocess]
+    run: |
+      JOBS=$(gfm_hpc config production --hpc --key hpc.jobs_dir)
+      shopt -s nullglob
+      TARGET_LISTS=("$JOBS"/preprocess_*_targets.txt)
+      [ ${#TARGET_LISTS[@]} -gt 0 ] || { echo "no preprocessing target lists in $JOBS"; exit 1; }
+      gfm_hpc check-targets "${TARGET_LISTS[@]}"
+
   # ── SFINCS calibration, every hop-0 tile: tile selection -> sweep (+ post job) ──
   # Empties the calibration but for its _archive/ (earlier sweeps), its variant_selection.json
   # included, so nothing downstream can read an old selection.
   - id: reset_sfincs
     destructive: true
     run: |
+      FIGURES=$(gfm_hpc config production --hpc --key paths.figures_root)
       if [ -d "$R/sfincs_comparison" ]; then
         find "$R/sfincs_comparison" -mindepth 1 -maxdepth 1 ! -name _archive -exec rm -rf {} +
       fi
-      rm -rf "$R/figures/sfincs_runs/sfincs_comparison"
+      rm -rf "${FIGURES:?}/sfincs_runs/sfincs_comparison"
 
   - id: sfincs_sweep
-    after: [production_preprocess, reset_sfincs]
+    after: [check_production_inputs, reset_sfincs]
     run: gfm_hpc sfincs stage2 $SFINCS_POST --submit
 
   # ── decision: flood model, from the SFINCS calibration ──

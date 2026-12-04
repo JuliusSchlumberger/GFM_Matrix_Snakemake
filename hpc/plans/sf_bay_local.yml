@@ -5,8 +5,6 @@
 name: sf_bay_local
 max_cores: 40
 partition_cores: {}
-state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/sf_bay_local
-cwd: /u/schlumbe/gfm_code
 requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
 env:
   HDF5_USE_FILE_LOCKING: "FALSE"
@@ -14,8 +12,17 @@ preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
-  # Only what is missing, so a retried step repeats no finished run or solve.
-  run_missing() { gfm_hpc check-run "$@" 2>/dev/null || gfm_hpc run simulate --resume "$@" --submit; }
+  # Only what is missing, so a retried step repeats no finished run or solve. check-run exits 3
+  # for an incomplete run; any other failure of it stops the step.
+  run_missing() {
+    local rc=0
+    gfm_hpc check-run "$@" || rc=$?
+    case $rc in
+      0) ;;
+      3) gfm_hpc run simulate --resume "$@" --submit ;;
+      *) return "$rc" ;;
+    esac
+  }
   run_variants() { for v in $VARIANTS; do run_missing --scenario "$1" --variant "$v"; done; }
   # One submitted scoring job per run, after the completeness check.
   score() {
@@ -39,9 +46,10 @@ steps:
 
   - id: stations
     after: [materialize]
-    job: {partition: 4vcpu, cpus_per_task: 4, mem: 30G, time: "0-02:00:00"}
+    job: {profile: preprocess, time: "0-02:00:00"}
     run: |
-      "$PY" preparation/cache_sf_bay_cosmos_stations.py --config "$(gfm_hpc config sf_bay_local_cosmos --hpc)"
+      CFG=$(gfm_hpc config sf_bay_local_cosmos --hpc)
+      "$PY" preparation/cache_sf_bay_cosmos_stations.py --config "$CFG"
 
   - id: run_local
     after: [stations]

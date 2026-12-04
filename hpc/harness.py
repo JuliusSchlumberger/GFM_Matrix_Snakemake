@@ -1,9 +1,10 @@
 """Run a plan of HPC steps under one core budget; every `sbatch` of a step is queued and released here.
 
-A step runs its shell command on the controller host, or as a job (`job:`). While it runs, and in
-every job it starts, `hpc/bin/sbatch` stands first on PATH: it queues the submission and answers
-with a placeholder job id, so existing generators, submit scripts and self-submitting jobs work
-unchanged. The controller submits a queued job once its dependencies have ended and its cores
+A step runs its shell command on the controller host, or as a job (`job: {profile: NAME}`: the
+resources of hpc.profiles.NAME, of which the step may change time, mem and cpus_per_task). While
+it runs, and in every job it starts, `hpc/bin/sbatch` stands first on PATH: it queues the
+submission and answers with a placeholder job id, so existing generators, submit scripts and
+self-submitting jobs work unchanged. The controller submits a queued job once its dependencies have ended and its cores
 fit the budget (partition `<N>vcpu` counts N, else cpus-per-task x ntasks), translating
 placeholder ids. A step is done when its command and every job it queued have succeeded; with one that
 did not, it has failed, its dependants do not start, and the rest of the plan goes on. The plan's
@@ -11,9 +12,13 @@ did not, it has failed, its dependants do not start, and the rest of the plan go
 dependants with its message until `mark-done`. `run` exits non-zero while a step is failed,
 interrupted or awaiting a decision.
 
+The site values come from config.yml as the compute nodes see it (config_local.yml and
+config_hpc.yml layered): a plan's state lives in <hpc.state_root>/<plan name> ($GFM_HARNESS_STATE_DIR
+in its steps), and its steps run in paths.code_root, unless the plan sets `state_dir` or `cwd`.
+
 Usage (on the cluster login node, in tmux; GFM_REAL_SBATCH if sbatch is not /usr/bin/sbatch):
-    python hpc/harness.py run --plan hpc/plans/hydrax_rerun.yml [--allow-destructive] [--only a,b]
-    python hpc/harness.py status --plan hpc/plans/hydrax_rerun.yml
+    python hpc/harness.py run --plan hpc/plans/full_rerun.yml [--allow-destructive] [--only a,b]
+    python hpc/harness.py status --plan hpc/plans/full_rerun.yml
     python hpc/harness.py retry --plan ... [<step>]     # this step, or every failed/interrupted one -> pending
     python hpc/harness.py mark-done --plan ... <step>   # accept a step without rerunning it
 `retry` and `mark-done` also work while `run` is going: it picks them up at its next poll.
@@ -38,6 +43,10 @@ from pathlib import Path
 import yaml
 
 HOME = Path(__file__).resolve().parent
+sys.path.insert(0, str(HOME.parent / "src"))
+CONFIG = HOME.parent / "snakemake_workflow" / "config" / "config.yml"
+# A job step may change these of its profile; partition and account are site values (config_hpc.yml).
+JOB_OVERRIDES = ("time", "mem", "cpus_per_task")
 FAKE_ID_MIN = 10**11  # SLURM job ids are 32-bit, so anything this large is a placeholder
 LIVE = {"PENDING", "RUNNING", "CONFIGURING", "COMPLETING", "REQUEUED", "RESIZING", "SUSPENDED", "SUBMITTED"}
 NO_VALUE_OPTIONS = {"--parsable", "--hold", "--exclusive", "--wait", "--requeue", "--no-requeue", "--test-only",
@@ -168,6 +177,10 @@ def enqueue(argv: list[str], queue_dir: Path, step: str, partition_cores: dict[s
 # ── SLURM ─────────────────────────────────────────────────────────────────────
 
 
+def log(msg: str) -> None:
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
+
+
 def real_sbatch() -> str:
     """Return the real sbatch: GFM_REAL_SBATCH, else the first on PATH that is not the stand-in."""
     if os.environ.get("GFM_REAL_SBATCH"):
@@ -183,6 +196,8 @@ def slurm_states(ids: list[str]) -> dict[str, str]:
         return {}
     res = subprocess.run(["sacct", "-n", "-P", "-X", "-o", "JobID,State", "-j", ",".join(ids)],
                          capture_output=True, text=True)
+    if res.returncode:
+        log(f"sacct exited {res.returncode} (jobs keep their last state until the next poll): {res.stderr.strip()}")
     out = {}
     for line in res.stdout.splitlines():
         jid, _, state = line.partition("|")
@@ -233,9 +248,30 @@ def submit(task: Task, dependency: str | None) -> str:
 # ── plan and controller ───────────────────────────────────────────────────────
 
 
-def load_plan(path: Path) -> dict:
+def site_config(config_path: Path = CONFIG) -> dict:
+    """Return `config_path` as the compute nodes see it (config_local.yml, config_hpc.yml layered)."""
+    from config_utils import load_hpc_config
+
+    try:
+        return load_hpc_config(config_path)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(f"harness: {exc}") from exc
+
+
+def load_plan(path: Path, site: dict | None = None) -> dict:
+    """Read and check a plan; with `site` (`site_config()`), fill in its site values.
+
+    state_dir defaults to <hpc.state_root>/<plan name>, cwd to paths.code_root, and each job
+    step gets the resources of its profile in `resources`.
+    """
     plan = yaml.safe_load(Path(path).read_text())
-    for key in ("state_dir", "cwd"):
+    defaults = {"state_dir": ("hpc", "state_root"), "cwd": ("paths", "code_root")}
+    for key, (section, site_key) in defaults.items():
+        if key not in plan and site is not None:
+            value = (site.get(section) or {}).get(site_key)
+            if not value:
+                raise SystemExit(f"{path}: no {key}: {section}.{site_key} is not set (config_hpc.yml)")
+            plan[key] = f"{str(value).rstrip('/')}/{plan['name']}" if key == "state_dir" else value
         if key not in plan:
             continue
         value = os.path.expandvars(str(plan[key]))
@@ -253,7 +289,28 @@ def load_plan(path: Path) -> dict:
             raise SystemExit(f"{path}: step {s['id']} waits for unknown step(s) {missing}")
         if ("gate" in s) == ("run" in s) or "gate" in s and "job" in s:
             raise SystemExit(f"{path}: step {s['id']} needs either `run` (optionally with `job`) or `gate`")
+        if "job" in s:
+            s["resources"] = job_resources(path, s, site)
     return plan
+
+
+def job_resources(path: Path, step: dict, site: dict | None) -> dict | None:
+    """Return the resources of a job step's profile (None without `site`); refuse site values."""
+    from hpc_common import resolve_profile
+
+    job = step["job"]
+    if not isinstance(job, dict) or "profile" not in job:
+        raise SystemExit(f"{path}: step {step['id']}: give the job's resources as {{profile: <hpc.profiles entry>}}")
+    other = sorted(set(job) - {"profile", *JOB_OVERRIDES})
+    if other:
+        raise SystemExit(f"{path}: step {step['id']}: job keys {other}: a step may change only "
+                         f"{', '.join(JOB_OVERRIDES)} of its profile (partition and account: config_hpc.yml)")
+    if site is None:
+        return None
+    try:
+        return resolve_profile(site["hpc"], job["profile"], {k: v for k, v in job.items() if k != "profile"})
+    except (KeyError, ValueError) as exc:
+        raise SystemExit(f"{path}: step {step['id']}: {exc.args[0]}") from exc
 
 
 def check_requires(plan: dict) -> None:
@@ -300,6 +357,7 @@ def step_env(plan: dict, step_id: str) -> dict[str, str]:
     env = dict(os.environ)
     env.update({k: os.path.expandvars(str(v)) for k, v in (plan.get("env") or {}).items()})
     env.update({"PATH": f"{HOME / 'bin'}:{env.get('PATH', '')}", "GFM_HARNESS_QUEUE": str(plan["state_dir"] / "queue"),
+                "GFM_HARNESS_STATE_DIR": str(plan["state_dir"]),
                 "GFM_HARNESS_STEP": step_id, "GFM_HARNESS_PYTHON": sys.executable,
                 "GFM_HARNESS_PARTITION_CORES": json.dumps(plan.get("partition_cores") or {}),
                 "GFM_REAL_SBATCH": real_sbatch()})
@@ -307,15 +365,15 @@ def step_env(plan: dict, step_id: str) -> dict[str, str]:
 
 
 def job_script(plan: dict, step: dict) -> Path:
-    """Write the sbatch wrapper of a `job:` step."""
-    job = step["job"]
+    """Write the sbatch wrapper of a `job:` step, with its profile's resources."""
+    from hpc_common import THREAD_ENV
+
     logs = plan["state_dir"] / "logs"
     lines = ["#!/bin/bash", f"#SBATCH --job-name=h_{step['id']}", f"#SBATCH --output={logs}/{step['id']}_%j.out",
              f"#SBATCH --error={logs}/{step['id']}_%j.err"]
-    lines += [f"#SBATCH --{k.replace('_', '-')}={v}" for k, v in job.items()]
-    # As src/hpc_common.THREAD_ENV: one BLAS/OpenMP thread per process.
-    lines += ["set -eo pipefail", "export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1",
-              plan.get("preamble", ""), step["run"]]
+    # An empty partition or account leaves the cluster's default, as in hpc_common.job_lines.
+    lines += [f"#SBATCH --{k.replace('_', '-')}={v}" for k, v in step["resources"].items() if v not in (None, "")]
+    lines += ["set -eo pipefail", THREAD_ENV, plan.get("preamble", ""), step["run"]]
     path = plan["state_dir"] / "steps" / f"{step['id']}.sbatch"
     path.write_text("\n".join(lines) + "\n")
     return path
@@ -345,17 +403,14 @@ class Controller:
             self.states[step] = {"status": status}
             save_step_states(self.plan, self.states)
             (_requests_dir(self.plan) / step).unlink()
-            self.log(f"step {step} set to {status} on request")
-
-    def log(self, msg: str) -> None:
-        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
+            log(f"step {step} set to {status} on request")
 
     def start_step(self, step: dict) -> None:
         sid, started = step["id"], time.time()
         if "gate" in step:
             self.states[sid] = {"status": "awaiting_decision", "started": started}
-            self.log(f"DECISION NEEDED at step {sid}: {step['gate'].strip()}\n"
-                     f"    then: python hpc/harness.py mark-done --plan <plan> {sid}")
+            log(f"DECISION NEEDED at step {sid}: {step['gate'].strip()}\n"
+                f"    then: python hpc/harness.py mark-done --plan <plan> {sid}")
             return
         env = step_env(self.plan, sid)
         cwd = os.path.expandvars(self.plan.get("cwd", "."))
@@ -364,12 +419,12 @@ class Controller:
             fake = enqueue([str(script)], self.queue_dir, sid, self.plan.get("partition_cores") or {}, env, cwd)
             self.states[sid] = {"status": "running", "job_task": fake, "started": started}
         else:
-            log = open(self.plan["state_dir"] / "logs" / f"{sid}.log", "a")
+            log_file = open(self.plan["state_dir"] / "logs" / f"{sid}.log", "a")
             script = "\n".join(["set -eo pipefail", self.plan.get("preamble", ""), step["run"]])
             self.procs[sid] = subprocess.Popen(["bash", "-c", script], env=env, cwd=cwd,
-                                               stdout=log, stderr=subprocess.STDOUT)
+                                               stdout=log_file, stderr=subprocess.STDOUT)
             self.states[sid] = {"status": "running", "started": started}
-        self.log(f"step {sid} started")
+        log(f"step {sid} started")
 
     def poll_tasks(self) -> list[Task]:
         tasks = load_tasks(self.queue_dir)
@@ -408,11 +463,11 @@ class Controller:
                 t.real_id = submit(t, dependency)
                 t.state, t.submitted_at = "SUBMITTED", time.time()
                 used += t.cores
-                self.log(f"submitted {t.step}: {Path(split_sbatch_args(t.argv)[1]).name} -> {t.real_id} "
-                         f"({t.cores} cores, {used}/{self.max_cores} in use)")
+                log(f"submitted {t.step}: {Path(split_sbatch_args(t.argv)[1]).name} -> {t.real_id} "
+                    f"({t.cores} cores, {used}/{self.max_cores} in use)")
             except subprocess.CalledProcessError as exc:
                 t.state, t.error = "SUBMIT_FAILED", (exc.stderr or str(exc)).strip()
-                self.log(f"submit failed {t.step} {t.argv}: {t.error}")
+                log(f"submit failed {t.step} {t.argv}: {t.error}")
             save_task(t, self.queue_dir)
 
     def update_steps(self, tasks: list[Task]) -> None:
@@ -443,16 +498,16 @@ class Controller:
             failed = [t for t in mine if t.state != "COMPLETED"]
             st.update(status="failed" if st["command_rc"] or failed else "done",
                       ended=time.time(), n_jobs=len(mine), n_failed_jobs=len(failed))
-            self.log(f"step {sid} {st['status']} ({len(mine)} job(s), {len(failed)} not COMPLETED)")
+            log(f"step {sid} {st['status']} ({len(mine)} job(s), {len(failed)} not COMPLETED)")
             if st["status"] == "failed":
-                self.log("\n".join([f"FAILED step {sid}: its dependants do not start. "
-                                    f"Rerun with: python hpc/harness.py retry --plan <plan> {sid}",
-                                    *(f"    {describe_job(t)}" for t in failed[:10]),
-                                    *([f"    ... and {len(failed) - 10} more"] if len(failed) > 10 else [])]))
-            log = self.plan["state_dir"] / "logs" / f"{sid}.log"
-            if st["command_rc"] and log.exists():
-                tail = log.read_text(errors="replace").splitlines()[-10:]
-                self.log(f"FAILED step {sid}, end of {log}:\n" + "\n".join(f"    {line}" for line in tail))
+                log("\n".join([f"FAILED step {sid}: its dependants do not start. "
+                               f"Rerun with: python hpc/harness.py retry --plan <plan> {sid}",
+                               *(f"    {describe_job(t)}" for t in failed[:10]),
+                               *([f"    ... and {len(failed) - 10} more"] if len(failed) > 10 else [])]))
+            log_path = self.plan["state_dir"] / "logs" / f"{sid}.log"
+            if st["command_rc"] and log_path.exists():
+                tail = log_path.read_text(errors="replace").splitlines()[-10:]
+                log(f"FAILED step {sid}, end of {log_path}:\n" + "\n".join(f"    {line}" for line in tail))
 
     def start_ready_steps(self) -> int:
         """Start every pending step whose waits are met; return how many started.
@@ -488,10 +543,10 @@ class Controller:
                            if st["status"] in ("failed", "interrupted", "awaiting_decision")
                            and (not self.only or sid in self.only)}
                 if blocked:
-                    self.log(f"never started: {', '.join(waiting_on(self.plan, self.states, set(blocked))) or 'none'}")
+                    log(f"never started: {', '.join(waiting_on(self.plan, self.states, set(blocked))) or 'none'}")
                     raise SystemExit("STOPPED: " + ", ".join(f"{sid} {status}" for sid, status in blocked.items())
                                      + " (retry or mark-done, then run again)")
-                self.log("nothing left to run (steps still pending wait on a destructive step)")
+                log("nothing left to run (steps still pending wait on a destructive step)")
                 return
             time.sleep(self.poll_s)
 
@@ -600,7 +655,7 @@ def main() -> None:
     parser.add_argument("--allow-destructive", action="store_true", help="run: also run steps marked destructive")
     parser.add_argument("--poll-s", type=float, default=60.0)
     args = parser.parse_intermixed_args()  # `retry --plan p.yml step` as well as `retry step --plan p.yml`
-    plan = load_plan(Path(args.plan))
+    plan = load_plan(Path(args.plan), site_config())
     if args.command == "run":
         check_requires(plan)
         Controller(plan, set(args.only.split(",")) if args.only else None, args.allow_destructive, args.poll_s).run()

@@ -5,24 +5,28 @@
 # started, exit 1. Then `mark-done --plan ... fan_out` and `run` again: child done, exit 0.
 name: smoke
 max_cores: 2
-state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/smoke
-cwd: /p/11212688-004-global-floodmaps/modelling/hpc_harness/smoke
-env:
-  JOB_HEAD: "#!/bin/bash\n#SBATCH --partition=1vcpu\n#SBATCH --cpus-per-task=1\n#SBATCH --mem=1G\n#SBATCH --time=0-00:05:00"
 steps:
+  # The job scripts and the jobs' working directory: the plan's state folder.
   - id: fan_out
     run: |
+      PARTITION=$("$GFM_HARNESS_PYTHON" hpc/gfm_hpc.py config production --hpc --key hpc.profiles.default.partition)
+      cd "$GFM_HARNESS_STATE_DIR"
       mkdir -p jobs
-      printf "$JOB_HEAD\nsleep 30\n" > jobs/a.sbatch
-      printf "$JOB_HEAD\nexit 1\n" > jobs/fails.sbatch
-      printf "$JOB_HEAD\nsleep 5\n" > jobs/grandchild.sbatch
-      printf "$JOB_HEAD\nsbatch jobs/grandchild.sbatch\n" > jobs/b.sbatch
-      printf "$JOB_HEAD\necho never\n" > jobs/never.sbatch
+      # write_job NAME COMMAND: 1 core, 1 GB, 5 minutes, on the default profile's partition.
+      write_job() {
+        { echo "#!/bin/bash"; [ -z "$PARTITION" ] || echo "#SBATCH --partition=$PARTITION"
+          printf '#SBATCH --cpus-per-task=1\n#SBATCH --mem=1G\n#SBATCH --time=0-00:05:00\n%s\n' "$2"; } > "jobs/$1.sbatch"
+      }
+      write_job a "sleep 30"
+      write_job fails "exit 1"
+      write_job grandchild "sleep 5"
+      write_job b "sbatch jobs/grandchild.sbatch"
+      write_job never "echo never"
       a=$(sbatch --parsable jobs/a.sbatch)
       f=$(sbatch --parsable jobs/fails.sbatch)
       sbatch --parsable --dependency=afterany:$a:$f jobs/b.sbatch
       sbatch --dependency=afterok:$f jobs/never.sbatch
   - id: child
     after: [fan_out]
-    job: {partition: 1vcpu, cpus_per_task: 1, mem: 1G, time: "0-00:05:00"}
+    job: {profile: default, mem: 1G, time: "0-00:05:00"}
     run: echo "after fan_out on $(hostname)"

@@ -1,4 +1,4 @@
-"""The HPC harness: sbatch argument parsing, core counts, budgeted release and dependency translation."""
+"""The HPC harness: sbatch arguments, core counts, budgeted release, dependencies, site values, plans."""
 
 import sys
 from pathlib import Path
@@ -6,6 +6,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hpc"))
 import harness  # noqa: E402
 from harness import Controller, enqueue, job_cores, load_tasks, parse_dependency, split_sbatch_args  # noqa: E402
+
+SITE = {"paths": {"code_root": "/code"},
+        "hpc": {"state_root": "/state/", "account": "",
+                "profiles": {"default": {"partition": "1vcpu", "time": "1-00:00:00", "mem": "7G", "cpus_per_task": 1},
+                             "post": {"partition": "4vcpu", "cpus_per_task": 4, "mem": "30G"}}}}
 
 
 def _script(tmp_path: Path, name: str, partition: str, cpus: int = 1) -> Path:
@@ -240,6 +245,55 @@ def test_plan_paths_must_be_absolute(tmp_path) -> None:
         harness.load_plan(plan)
 
 
+def test_state_dir_and_cwd_default_to_the_site(tmp_path) -> None:
+    import pytest
+    path = tmp_path / "p.yml"
+    path.write_text("name: t\nmax_cores: 1\nsteps: [{id: a, run: 'true'}]\n")
+    plan = harness.load_plan(path, SITE)
+    assert (plan["state_dir"], plan["cwd"]) == (Path("/state/t"), "/code")
+    path.write_text(f"name: t\nmax_cores: 1\ncwd: {tmp_path.as_posix()}\nsteps: [{{id: a, run: 'true'}}]\n")
+    assert harness.load_plan(path, SITE)["cwd"] == tmp_path.as_posix()  # the plan's own value wins
+    with pytest.raises(SystemExit, match="state_root is not set"):
+        harness.load_plan(path, {**SITE, "hpc": {**SITE["hpc"], "state_root": ""}})
+
+
+def test_job_step_takes_its_profile_and_counts_its_cores(tmp_path) -> None:
+    path = tmp_path / "p.yml"
+    path.write_text(f"name: t\nmax_cores: 8\nstate_dir: {(tmp_path / 'state').as_posix()}\n"
+                    "steps: [{id: j, job: {profile: post, time: '0-01:00:00'}, run: 'true'}]\n")
+    plan = harness.load_plan(path, SITE)
+    step = plan["steps"][0]
+    assert step["resources"] == {"account": "", "partition": "4vcpu", "time": "0-01:00:00", "mem": "30G",
+                                 "cpus_per_task": 4}
+    (plan["state_dir"] / "steps").mkdir(parents=True)
+    text = harness.job_script(plan, step).read_text()
+    assert all(f"#SBATCH --{o}\n" in text for o in ("partition=4vcpu", "cpus-per-task=4", "mem=30G", "time=0-01:00:00"))
+    assert "--account" not in text and "--profile" not in text
+    tid = enqueue([str(plan["state_dir"] / "steps" / "j.sbatch")], tmp_path / "q", "j", {})
+    assert {t.id: t.cores for t in load_tasks(tmp_path / "q")}[tid] == 4
+
+
+def test_job_step_names_a_profile_and_no_site_values(tmp_path) -> None:
+    import pytest
+    path = tmp_path / "p.yml"
+    for job, match in (("{partition: 4vcpu, cpus_per_task: 4}", "profile"),
+                       ("{profile: post, partition: 24vcpu}", "partition"),
+                       ("{profile: nope}", "hpc.profiles.nope")):
+        path.write_text(f"name: t\nmax_cores: 1\nstate_dir: {tmp_path.as_posix()}\n"
+                        f"steps: [{{id: j, job: {job}, run: 'true'}}]\n")
+        with pytest.raises(SystemExit, match=match):
+            harness.load_plan(path, SITE)
+
+
+def test_a_failed_sacct_is_logged(monkeypatch, capsys) -> None:
+    import subprocess
+    monkeypatch.setattr(harness.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "sacct: error: slurmdbd unreachable"))
+    assert harness.slurm_states(["1"]) == {}
+    out = capsys.readouterr().out
+    assert "sacct exited 1" in out and "slurmdbd unreachable" in out
+
+
 PLANS = sorted((Path(harness.__file__).parent / "plans").glob("*.yml"))
 
 
@@ -264,6 +318,40 @@ def test_every_plan_step_parses_as_bash() -> None:
                            for i, s in enumerate(plan["steps"]) if "run" in s)
         res = subprocess.run([bash, "-n"], input="set -eo pipefail\n" + script, capture_output=True, text=True)
         assert res.returncode == 0, f"{path.name}: {res.stderr}"
+
+
+def test_every_plan_resolves_against_the_example_site(tmp_path) -> None:
+    import shutil
+    shutil.copy(harness.CONFIG, tmp_path / "config.yml")
+    shutil.copy(harness.CONFIG.parent / "config_hpc.example.yml", tmp_path / "config_hpc.yml")
+    site = harness.site_config(tmp_path / "config.yml")
+    for path in PLANS:
+        plan = harness.load_plan(path, site)
+        assert plan["state_dir"] == Path(site["hpc"]["state_root"]) / plan["name"]
+        assert plan["cwd"] == site["paths"]["code_root"]
+        for s in plan["steps"]:
+            if "job" in s:
+                assert s["resources"]["partition"] and s["resources"]["cpus_per_task"], (path.name, s["id"])
+
+
+def test_run_missing_resumes_only_an_incomplete_run() -> None:
+    import shutil
+    import subprocess
+
+    import pytest
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    for name in ("local_rerun.yml", "sf_bay_local.yml"):
+        plan = harness.load_plan(Path(harness.__file__).parent / "plans" / name)
+        for rc, resumed, ok in ((0, False, True), (3, True, True), (1, False, False)):
+            # The plan's own functions, with a gfm_hpc that only says how it was called.
+            script = "\n".join(["set -eo pipefail", plan["preamble"],
+                                f'gfm_hpc() {{ echo "gfm_hpc $*"; [ "$1" != check-run ] || return {rc}; }}',
+                                "run_missing --scenario s", "echo finished"])
+            res = subprocess.run([bash, "-c", script], capture_output=True, text=True)
+            assert ((res.returncode == 0) == ok and ("run simulate --resume" in res.stdout) == resumed
+                    and ("finished" in res.stdout) == ok), (name, rc, res.stdout, res.stderr)
 
 
 def test_a_failed_step_removed_from_the_plan_neither_stops_the_run_nor_is_retried(tmp_path, monkeypatch) -> None:

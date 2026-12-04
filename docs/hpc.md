@@ -9,7 +9,7 @@ Every job chain is written and submitted through one front door, `hpc/gfm_hpc.py
 Create the `gfm` env (and, for the SFINCS calibration, `hydromt-sfincs-dev`) on the cluster from `environment.yml` / `environment_sfincs.yml` ([install.md](install.md)).
 No rule uses a Snakemake `conda:` directive, so the envs play no part in Snakemake's rerun decisions.
 
-Copy the one site file to its gitignored name and fill in your cluster's values; the example holds those of Hydrax (Deltares):
+Copy the one site file to its gitignored name and replace the example's values with your cluster's:
 
 ```
 cp snakemake_workflow/config/config_hpc.example.yml snakemake_workflow/config/config_hpc.yml
@@ -24,7 +24,7 @@ cp snakemake_workflow/config/config_hpc.example.yml snakemake_workflow/config/co
 | `hpc.python.gfm`, `hpc.python.sfincs` | absolute interpreters of the `gfm` and `hydromt-sfincs-dev` envs |
 | `hpc.account` | `#SBATCH --account` of every job; `""` omits it |
 | `hpc.container.cmd`, `hpc.container.sfincs_image` | SFINCS runs as `<cmd> exec -B <dir>:/mnt/data <image> sfincs` |
-| `hpc.state_root` | harness plan state and the HPC-view configs `gfm_hpc.py config --hpc` writes |
+| `hpc.state_root` | harness plan state (`<hpc.state_root>/<plan name>`) and the HPC-view configs `gfm_hpc.py config --hpc` writes |
 | `hpc.job_env` | shell lines every job runs after the interpreter exports |
 | `hpc.profiles.<name>` | job resources (`partition`, `time`, `mem`, `cpus_per_task`, `account`), see [Resource profiles](#resource-profiles) |
 | `hpc.wave_tiers` | optional per-hop resources of the simulation waves |
@@ -193,7 +193,7 @@ The phases and the calibration/validation split are in [methods_04a](methods_04a
 A local-input scenario's `validation.runs` holds its validation commands in named groups; `{config}` stands for the scenario's HPC-view config, `{config:NAME}` for scenario NAME's.
 
 A flood-model variant's config (`materialize_configs.py --variants`) has the scenario's run root with `__<variant>` appended, so each variant scores its own outputs; `{variant}`, empty in a base config and `__<variant>` in a variant's, names another run's paths for the same variant.
-`check-run` exits non-zero unless every (tile, RP, SLR) waterdepth and every merged output of a run exists and no tile ran out of memory (an out-of-memory solve fails and writes `<model_outputs>/oom_tiles/<tile>.txt`).
+`check-run` exits 3 unless every (tile, RP, SLR) waterdepth and every merged output of a run exists and no tile ran out of memory (an out-of-memory solve fails and writes `<model_outputs>/oom_tiles/<tile>.txt`); any other non-zero exit is an error of the check itself.
 
 ```
 python hpc/gfm_hpc.py check-run --scenario wales_local_input [--variant eikonal_uniform]
@@ -201,15 +201,17 @@ python hpc/gfm_hpc.py validate --scenario wales_local_input [--variant eikonal_u
 ```
 
 `hpc/plans/local_validation.yml` runs England, Wales and SF Bay with local and global input, base and three variants, through these checks to the scores and the local-vs-global exposure table. `hpc/plans/sf_bay_local.yml` runs SF Bay's local input (DEM in NAVD88, CoSMoS shoreline levels).
-`hpc/plans/case_studies_rerun.yml` runs the case studies again on the current tile grid, each behind its own gate: tile subset, run, `check-run` and analysis for the global deltas and Bangkok; the subsets of the global-input runs, before `local_validation.yml`.
+`hpc/plans/case_studies_rerun.yml` runs the case studies again on the current tile grid, each behind its own gate: tile subset, run, `check-run` and analysis for the global deltas and Bangkok.
 
 ## One core budget for several runs
 
 `hpc/harness.py` runs a plan (`hpc/plans/*.yml`) of steps under one core budget (`max_cores`); run it with the `gfm` env's python, which the steps reuse as `$PY`.
-A step is a launcher command run on the login node, or a job (`job:`), and waits for the steps in its `after:` list.
+A step is a launcher command run on the login node, or a job, and waits for the steps in its `after:` list.
+A job step takes the resources of a [profile](#resource-profiles), `job: {profile: <name>}`, and may change its `time`, `mem` or `cpus_per_task` there; partitions and accounts stay in `config_hpc.yml`.
 Inside a step and every job it starts, `hpc/bin/sbatch` stands first on PATH and queues each submission, answering with a placeholder job id; the controller submits a queued job once its dependencies have ended and its cores fit (a `<N>vcpu` partition counts N).
 The front door, submit scripts and self-submitting jobs therefore run unchanged.
-Steps marked `destructive` (deleting old outputs) run only with `--allow-destructive`; `requires:` lists site files checked before anything is queued.
+Steps marked `destructive` (deleting or replacing outputs) run only with `--allow-destructive`; `requires:` lists site files checked before anything is queued.
+The steps run in `<code_root>`, and the plan's state lives in `<hpc.state_root>/<plan name>` (`$GFM_HARNESS_STATE_DIR` in a step).
 
 ```
 tmux new -s harness
@@ -220,6 +222,6 @@ python hpc/harness.py retry --plan ... [<step>]                     # this step,
 python hpc/harness.py mark-done --plan ... <step>                   # accept a failed step as it is
 ```
 
-State (step states, queued jobs, logs) lives in the plan's `state_dir`, so a stopped controller resumes where it was; a launcher step whose command was still running when the controller stopped comes back as `interrupted` (retry or mark-done it); one whose command had ended keeps waiting on its jobs. `status` counts each step's jobs since the step last started, with earlier attempts as `(previous runs: ...)`.
+The plan's state (step states, queued jobs, logs) lets a stopped controller resume where it was; a launcher step whose command was still running when the controller stopped comes back as `interrupted` (retry or mark-done it); one whose command had ended keeps waiting on its jobs. `status` counts each step's jobs since the step last started, with earlier attempts as `(previous runs: ...)`.
 A step with a failed job has failed: the log lists its failed jobs, its dependants do not start, independent steps go on, and `run` ends with exit 1. `retry` and `mark-done` work while `run` is going.
 A job asking for more cores than the budget is refused (`TOO_BIG`), and one with an `afterok` on a failed job is never submitted (`DEP_NEVER`).

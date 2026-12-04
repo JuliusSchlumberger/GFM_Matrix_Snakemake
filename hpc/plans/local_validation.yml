@@ -1,4 +1,4 @@
-# Local-input validation on Hydrax under one 200-core budget: England (all), Wales (all) and
+# Local-input validation under one 200-core budget: England (all), Wales (all) and
 # SF Bay (Alameda), local input on fine tiles and global input on production tiles, only the
 # scored events (RP100/RP250 SLR_0; SF Bay RP100). Base flood model (config.yml: eikonal, land
 # cover) plus three variants (land cover capped, uniform, uniform capped) at config.yml's
@@ -7,15 +7,13 @@
 # scoring against the regulatory maps and the local-vs-global exposure table.
 #
 # Before: commit and push config.yml, git pull here; add profiles.simulate_packed to
-# config_hpc.yml (config_hpc.example.yml). Pause hydrax_rerun: the two controllers do not share
+# config_hpc.yml (config_hpc.example.yml). Pause full_rerun: the two controllers do not share
 # a budget. The global-input runs fill production's model_outputs, which reset_production clears
-# first; the production run (hydrax_rerun) keeps those tiles.
+# first; the production run (full_rerun) keeps those tiles.
 #   python hpc/harness.py run --plan hpc/plans/local_validation.yml --allow-destructive
 name: local_validation
 max_cores: 200
 partition_cores: {}
-state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/local_validation
-cwd: /u/schlumbe/gfm_code
 requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
 env:
   HDF5_USE_FILE_LOCKING: "FALSE"
@@ -92,28 +90,31 @@ steps:
   # The storm-tide product was rebuilt after these caches.
   - id: local_station_caches
     after: [materialize]
-    job: {partition: 4vcpu, cpus_per_task: 4, mem: 30G, time: "1-00:00:00"}
+    job: {profile: preprocess, time: "1-00:00:00"}
     run: |
-      "$PY" preparation/cache_local_waterlevel_stations.py --config "$(gfm_hpc config england_local_input --hpc)"
-      "$PY" preparation/cache_local_waterlevel_stations.py --config "$(gfm_hpc config wales_local_input --hpc)" \
-        --local-dem-key wales_lidar_dem
+      ENGLAND=$(gfm_hpc config england_local_input --hpc)
+      WALES=$(gfm_hpc config wales_local_input --hpc)
+      "$PY" preparation/cache_local_waterlevel_stations.py --config "$ENGLAND"
+      "$PY" preparation/cache_local_waterlevel_stations.py --config "$WALES" --local-dem-key wales_lidar_dem
 
   # Every Wales 5 km cell is read at 1 m from the 45 GB COG; single-threaded.
   - id: wales_tiles
     after: [materialize]
-    job: {partition: 1vcpu, cpus_per_task: 1, mem: 7G, time: "1-00:00:00"}
+    job: {profile: default}
     run: |
-      "$PY" preparation/build_wales_fine_tiles.py --config "$(gfm_hpc config wales_local_input --hpc)" --region wales
+      WALES=$(gfm_hpc config wales_local_input --hpc)
+      "$PY" preparation/build_wales_fine_tiles.py --config "$WALES" --region wales
 
   # The production tiles under each local scenario's fine tiles, closed over hop seeding, written
   # where the global-input scenario reads them.
   - id: global_tiles
     after: [materialize, wales_tiles]
     run: |
+      PRODUCTION=$(gfm_hpc config production --hpc)
       for c in england wales sf_bay; do
         FINE=$(gfm_hpc config ${c}_local_input --hpc --key tile_grid.path)
         SUBSET=$(gfm_hpc config ${c}_global_input --hpc --key tile_grid.path)
-        "$PY" preparation/select_country_tiles.py --config "$(gfm_hpc config production --hpc)" \
+        "$PY" preparation/select_country_tiles.py --config "$PRODUCTION" \
           --footprint "$FINE" --name "$(basename "$SUBSET" .gpkg)" --out-dir "$(dirname "$SUBSET")"
       done
 

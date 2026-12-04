@@ -1,5 +1,5 @@
 # One-off reorganisation of <data_root> into the config-derived layout (docs/output_restructure_plan.md),
-# before the full rerun (hydrax_rerun.yml, then case_studies_rerun.yml). Order: sizes -> copies of what
+# before the full rerun (full_rerun.yml, then case_studies_rerun.yml). Order: sizes -> copies of what
 # stays -> moves of the inputs the rerun reuses -> deletions of old-grid outputs, closed studies and
 # superseded copies -> sizes. Every step that moves or deletes data is destructive and runs only with
 # --allow-destructive; a run without it does the sizes and the copies only. Delete this plan once it ran.
@@ -7,8 +7,6 @@
 name: data_root_cleanup
 max_cores: 4
 partition_cores: {}
-state_dir: /p/11212688-004-global-floodmaps/modelling/hpc_harness/data_root_cleanup
-cwd: /u/schlumbe/gfm_code
 requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
 preamble: |
   set -euo pipefail
@@ -33,7 +31,7 @@ steps:
     run: sizes
 
   # ── copies of what stays: the last SFINCS sweep's tables into the calibration's _archive/ (which
-  #    hydrax_rerun's reset keeps), the closed window test's results into investigations/ ──
+  #    full_rerun's reset keeps), the closed window test's results into investigations/ ──
   - id: keep_results
     after: [sizes_before]
     run: |
@@ -102,6 +100,8 @@ steps:
     after: [move_case_studies]
     destructive: true
     run: |
+      # The boundary-forcing study's figures, next to its data; first, so a refused move deletes nothing.
+      move figures/input_forcing_qa/other investigations/boundary_forcing/figures
       # Old tile grid (Bangkok, deltas, global-input twins), old local runs and their variants.
       gone bangkok_chao_phraya deltas_floodmaps england_global_input wales_global_input sf_bay_global_input \
            local_vs_global_exposure england_local_input wales_local_input sf_bay_local_input scotland_local_input \
@@ -110,7 +110,7 @@ steps:
       gone england_hop_test fundy_extreme_forcing_experiment input_analysis sfincs_calibration_bline \
            calibration_channel_test calibration_window_test calibration_roughness_SFINCS \
            calibration_roughness_SFINCS_dedup calibration_roughness_SFINCS_sweeps calibration_roughness_SFINCS_dedup_sweeps
-      gone figures/main_production figures/validation figures/500_tiles figures/input_forcing_qa/other figures/sfincs_runs
+      gone figures/main_production figures/validation figures/500_tiles figures/sfincs_runs
       # Superseded copies and caches; the old grid's subsets, build files and debug output.
       gone processed_inputs/storm_tide_product_median processed_inputs/storm_tide_product_rebuild \
            processed_inputs/WL_scenarios_cache processed_inputs/mask
