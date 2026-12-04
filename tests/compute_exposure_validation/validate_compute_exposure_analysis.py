@@ -1,0 +1,264 @@
+"""compute_exposure_analysis.py end to end on a synthetic run: two populated chunks and an ocean chunk.
+
+The HPC exposure jobs (run_exposure_pass1/2, reduce_exposure_shares/write) must write the same CSVs.
+"""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import rasterio
+import xarray as xr
+import yaml
+from affine import Affine
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "analysis"))
+sys.path.insert(0, str(REPO / "snakemake_workflow" / "scripts"))
+import compute_exposure_analysis  # noqa: E402
+import reduce_exposure_shares  # noqa: E402
+import reduce_exposure_write  # noqa: E402
+import run_exposure_pass1  # noqa: E402
+import run_exposure_pass2  # noqa: E402
+
+RPS = [2, 10, 100]
+SLRS = ["SLR_0", "SLR_500", "SLR_1000"]
+DESIGNS = ["SLR_500", "SLR_1000"]
+GROWTH_PCT = [-50, 0, 50]  # visualization.growth_rates below
+SLR_AXIS = [f"SLR_{mm}" for mm in (0, 250, 500, 750, 1000)]  # visualization.slr_interp below
+CHUNK_ORIGINS = {"N10E020": (20.0, 11.0), "N10E021": (21.0, 11.0)}  # (lon, lat) of the top-left corner
+OCEAN_CHUNK = "N11E020"  # zero-byte placeholders, as prepare_exposure_grid_chunk writes them
+STATIONS = np.array([[20.02, 10.98], [21.03, 10.97]])  # (lon, lat), one near each chunk
+SHAPE = (5, 6)
+POP_NODATA, GEO_NODATA, FF_NODATA = -99999.0, -1, -1.0
+# geogunit: (ISO, coastal standard, riverine standard), years; 3 falls back to protection.default_rp,
+# 4 has no country and counts for none.
+FLOPROS = {1: ("VNM", 10.0, None), 2: ("VNM", None, 50.0), 3: ("SGP", None, None), 4: (None, 5.0, None)}
+COUNTRY_NAMES = {"VNM": "Viet Nam", "SGP": "Singapore"}  # population_growth's name -> ISO overrides
+GEOGUNITS = np.array([[-1, 1, 1, 2, 3, 4],
+                      [-1, 1, 1, 2, 3, 4],
+                      [-1, 1, 2, 2, 3, 3],
+                      [-1, 1, 2, 2, 3, 3],
+                      [-1, 2, 2, 3, 3, 4]], dtype=np.int32)
+WATERLEVEL_TEMPLATE = "COAST-RP_EWL_{return_period}_{waterlevel_name}"
+
+
+def _slr_m(slr: str) -> float:
+    return int(slr.split("_")[1]) / 1000.0
+
+
+def _flood_fraction(susceptibility: np.ndarray, rp: int, slr: str) -> np.ndarray:
+    # Monotone in return period and sea level by construction; 1 where it saturates.
+    return np.clip(susceptibility * (0.2 + 0.25 * np.log10(rp) + 0.3 * _slr_m(slr)), 0.0, 1.0)
+
+
+def _write(path: Path, values: np.ndarray, nodata: float, origin: tuple[float, float]) -> None:
+    transform = Affine(1 / 120, 0, origin[0], 0, -1 / 120, origin[1])
+    with rasterio.open(path, "w", driver="GTiff", height=values.shape[0], width=values.shape[1], count=1,
+                       dtype=values.dtype, crs="EPSG:4326", transform=transform, nodata=nodata) as dst:
+        dst.write(values, 1)
+
+
+def _write_chunks(merged: Path) -> dict[str, dict]:
+    chunks, ff_dir = merged / "chunks", merged / "chunks" / "flood_fraction"
+    ff_dir.mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    ocean = GEOGUNITS == GEO_NODATA
+    truth = {}
+    for cid, origin in CHUNK_ORIGINS.items():
+        population = rng.uniform(50.0, 500.0, SHAPE)
+        susceptibility = rng.uniform(0.0, 1.6, SHAPE)
+        susceptibility[1, :] = 0.0  # a dry row
+        _write(chunks / f"exposure_population_grid_{cid}.tif",
+               np.where(ocean, POP_NODATA, population).astype(np.float32), POP_NODATA, origin)
+        _write(chunks / f"exposure_geogunit_grid_{cid}.tif", GEOGUNITS, GEO_NODATA, origin)
+        flood = {}
+        for rp in RPS:
+            for slr in SLRS:
+                flood[(rp, slr)] = _flood_fraction(susceptibility, rp, slr)
+                _write(ff_dir / f"flood_fraction_{cid}_RP{rp}_{slr}.tif",
+                       np.where(ocean, FF_NODATA, flood[(rp, slr)]).astype(np.float32), FF_NODATA, origin)
+        truth[cid] = {"population": np.where(ocean, 0.0, population), "flood": flood}
+    for name in (f"exposure_population_grid_{OCEAN_CHUNK}.tif", f"exposure_geogunit_grid_{OCEAN_CHUNK}.tif"):
+        (chunks / name).touch()
+    for rp in RPS:
+        for slr in SLRS:
+            (ff_dir / f"flood_fraction_{OCEAN_CHUNK}_RP{rp}_{slr}.tif").touch()
+    return truth
+
+
+def _write_station_levels(wl_dir: Path) -> None:
+    # Total water level (m) per station, rising with return period and sea level.
+    wl_dir.mkdir()
+    for rp in RPS:
+        for slr in SLRS:
+            name = WATERLEVEL_TEMPLATE.format(return_period=f"RP{rp}", waterlevel_name=slr)
+            levels = np.array([1.0, 1.3]) + 0.5 * np.log10(rp) + _slr_m(slr)
+            xr.Dataset({name: ("stations", levels)},
+                       coords={"station_x_coordinate": ("stations", STATIONS[:, 0]),
+                               "station_y_coordinate": ("stations", STATIONS[:, 1])}).to_netcdf(wl_dir / f"{name}.nc")
+
+
+def _write_ssp_inputs(root: Path) -> None:
+    years = list(range(2025, 2101, 5))
+    growth = {"VNM": np.interp(years, [2020, 2050, 2100], [1.0, 1.2, 1.1]),   # grows, then shrinks
+              "SGP": np.interp(years, [2020, 2050, 2100], [1.0, 0.9, 0.8])}   # shrinks
+    base_pop = {"VNM": 100.0, "SGP": 6.0}
+    projections = pd.DataFrame([{"scenario": "SSP2", "region": COUNTRY_NAMES[iso],
+                                 **dict(zip(years, base_pop[iso] * growth[iso]))} for iso in growth])
+    history = pd.DataFrame([{"region": COUNTRY_NAMES[iso], 2020: base_pop[iso]} for iso in growth])
+    # Row 0 of both sheets is an Excel-table header in the real workbook; the header is row 1.
+    with pd.ExcelWriter(root / "ssp_growth.xlsx") as xlsx:
+        projections.to_excel(xlsx, sheet_name="SSP_scenarios", startrow=1, index=False)
+        history.to_excel(xlsx, sheet_name="historical_data_SSP", startrow=1, index=False)
+    pd.DataFrame({"year": [2020, 2050, 2100], "SSP2_p50": [0.0, 250.0, 800.0]}).to_csv(
+        root / "slr_trajectories.csv", index=False)
+
+
+def _write_config(root: Path, rule: str) -> Path:
+    pd.DataFrame([{"FID_Aque": gid, "ISO": iso, "Riverine": riverine, "Coastal": coastal}
+                  for gid, (iso, coastal, riverine) in FLOPROS.items()]).to_csv(root / "flopros.csv", index=False)
+    catalog = {
+        "flopros_protection_standards": {"data_type": "DataFrame", "driver": "csv", "path": "flopros.csv",
+                                         "driver_kwargs": {"index_col": 0}},
+        "ssp_population_growth_factors": {"data_type": "DataFrame", "driver": "xlsx", "path": "ssp_growth.xlsx"},
+    }
+    (root / "data_catalog.yml").write_text(yaml.safe_dump(catalog), encoding="utf-8")
+    config = {
+        "paths": {"root": str(root), "hydromt_data_catalog": str(root / "data_catalog.yml")},
+        "boundary_conditions": {"return_periods": RPS, "waterlevel_names": SLRS,
+                                "waterlevel_nc_dir": str(root / "wl"),
+                                "nc_filename_template": WATERLEVEL_TEMPLATE + ".nc",
+                                "nc_variable_template": WATERLEVEL_TEMPLATE},
+        "adaptation": {"slr_intensities": DESIGNS},
+        "protection": {"baseline_waterlevel_name": "SLR_0", "default_rp": 2, "rule": rule, "minimum_rp": 2},
+        "population_growth": {"ssps": ["SSP2"], "output_years": [2100]},
+        "visualization": {"growth_rates": {"min": -0.5, "max": 0.5, "step": 0.5},
+                          "slr_interp": {"min_mm": 0, "max_mm": 1000, "n_points": len(SLR_AXIS)},
+                          "slr_trajectories_csv": str(root / "slr_trajectories.csv")},
+        "postprocessing": {"merged_outputs": str(root / "merged")},
+    }
+    path = root / "config.yml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    return path
+
+
+def _main(monkeypatch: pytest.MonkeyPatch, module, *args: str) -> None:
+    monkeypatch.setattr(sys, "argv", [module.__name__, *args])
+    module.main()
+
+
+@pytest.fixture(scope="module", params=["flood_fraction", "water_level"])
+def run(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> dict:
+    root = tmp_path_factory.mktemp(request.param)
+    truth = _write_chunks(root / "merged")
+    _write_station_levels(root / "wl")
+    _write_ssp_inputs(root)
+    config = str(_write_config(root, request.param))
+    out, hpc = root / "exposure", root / "exposure_hpc"
+    hpc.mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("GFM_CPUS", "1")  # avoid tasks in this process: spawning a worker pool costs seconds
+        _main(mp, compute_exposure_analysis, "--config", config, "--out-dir", str(out))
+        # Two batches (the ocean chunk in the first), reduced as on the HPC.
+        batches = [hpc / "batch_0.txt", hpc / "batch_1.txt"]
+        batches[0].write_text(f"N10E020\n{OCEAN_CHUNK}\n", encoding="utf-8")
+        batches[1].write_text("N10E021\n", encoding="utf-8")
+        shares = str(hpc / "shares.json")
+        for i, batch in enumerate(batches):
+            _main(mp, run_exposure_pass1, "--config", config, "--chunks-file", str(batch),
+                  "--out", str(hpc / f"pass1_{i}.json"))
+        _main(mp, reduce_exposure_shares, "--parts", *(str(hpc / f"pass1_{i}.json") for i in range(2)), "--out", shares)
+        for i, batch in enumerate(batches):
+            _main(mp, run_exposure_pass2, "--config", config, "--chunks-file", str(batch), "--shares", shares,
+                  "--out", str(hpc / f"pass2_{i}.pkl"))
+        _main(mp, reduce_exposure_write, "--config", config, "--parts", *(str(hpc / f"pass2_{i}.pkl") for i in range(2)),
+              "--shares", shares, "--out-dir", str(hpc / "csv"))
+    return {"out": out, "hpc": hpc / "csv", "truth": truth}
+
+
+def _csv(directory: Path, name: str) -> pd.DataFrame:
+    return pd.read_csv(directory / f"exposure_{name}.csv", index_col=0)
+
+
+def _unprotected_eai(truth: dict) -> pd.DataFrame:
+    # Population x flood fraction summed per country, integrated as compute_country_eai documents:
+    # trapezoid over exceedance probability 1/RP plus the tail beyond the largest RP.
+    iso_of = {gid: iso for gid, (iso, _, _) in FLOPROS.items() if iso}
+    p = 1.0 / np.array(RPS, dtype=float)
+    eai = {}
+    for iso in sorted(set(iso_of.values())):
+        cells = np.isin(GEOGUNITS, [gid for gid, i in iso_of.items() if i == iso])
+        for slr in SLRS:
+            exposure = np.array([sum((c["population"] * c["flood"][(rp, slr)])[cells].sum() for c in truth.values())
+                                 for rp in RPS])
+            eai[(iso, slr)] = (0.5 * (exposure[:-1] + exposure[1:]) * (p[:-1] - p[1:])).sum() + exposure[-1] * p[-1]
+    return pd.Series(eai).unstack()[SLRS]
+
+
+BASE_SCENARIOS = ["baseline", *(f"{kind}_{d}" for kind in ("protect", "retreat") for d in DESIGNS)]
+AVOID_SCENARIOS = [f"{variant}_{d}" for variant in ("avoid", "protect_avoid") for d in DESIGNS]
+EXPECTED_FILES = sorted(
+    [f"exposure_{s}_{part}.csv" for s in BASE_SCENARIOS for part in ("base", "growth_matrix", "ssp")]
+    + [f"exposure_{s}_{part}.csv" for s in AVOID_SCENARIOS for part in ("growth_matrix", "ssp")])
+
+
+def test_every_scenario_file_is_written_for_the_populated_countries_only(run: dict) -> None:
+    assert sorted(p.name for p in run["out"].glob("*.csv")) == EXPECTED_FILES
+    for name in EXPECTED_FILES:
+        assert sorted(pd.read_csv(run["out"] / name, index_col=0).index) == ["SGP", "VNM"], name
+
+
+def test_eai_is_finite_and_never_negative(run: dict) -> None:
+    for name in EXPECTED_FILES:
+        values = pd.read_csv(run["out"] / name, index_col=0).to_numpy()
+        assert np.isfinite(values).all() and (values >= 0.0).all(), name
+
+
+def test_eai_grows_with_sea_level_rise(run: dict) -> None:
+    for scenario in BASE_SCENARIOS:
+        eai = _csv(run["out"], f"{scenario}_base")[SLRS].to_numpy()
+        assert (np.diff(eai, axis=1) >= -1e-9).all(), scenario
+    baseline = _csv(run["out"], "baseline_base")
+    assert (baseline["SLR_1000"] > baseline["SLR_0"]).all()
+
+
+def test_protection_never_raises_exposure_and_a_higher_design_protects_more(run: dict) -> None:
+    unprotected = _unprotected_eai(run["truth"])
+    baseline = _csv(run["out"], "baseline_base")[SLRS]
+    protect_500, protect_1000 = (_csv(run["out"], f"protect_{d}_base")[SLRS] for d in DESIGNS)
+    assert (baseline <= unprotected.loc[baseline.index] + 1e-9).all().all()
+    assert (protect_500 <= baseline + 1e-9).all().all()
+    assert (protect_1000 <= protect_500 + 1e-9).all().all()
+    assert baseline.to_numpy().sum() < unprotected.to_numpy().sum()
+    assert protect_1000.to_numpy().sum() < baseline.to_numpy().sum()
+
+
+def test_growth_matrix_scales_with_population_and_avoid_matches_its_reference_without_growth(run: dict) -> None:
+    for scenario in BASE_SCENARIOS:
+        matrix, base = _csv(run["out"], f"{scenario}_growth_matrix"), _csv(run["out"], f"{scenario}_base")
+        for slr in SLRS:
+            for pct in GROWTH_PCT:
+                assert np.allclose(matrix[f"EAI_{slr}_g{pct}"], base[slr] * (1 + pct / 100)), (scenario, slr, pct)
+    # AVOID_VARIANTS: avoid keeps the baseline protection, protect + avoid takes the design one; without
+    # growth there is nothing to avoid. SGP's SSP2 population only shrinks.
+    for design in DESIGNS:
+        for variant, reference in (("avoid", "baseline"), ("protect_avoid", f"protect_{design}")):
+            avoid, ref = _csv(run["out"], f"{variant}_{design}_growth_matrix"), _csv(run["out"], f"{reference}_growth_matrix")
+            for slr in SLR_AXIS:
+                for pct in (-50, 0):
+                    column = f"EAI_{slr}_g{pct}"
+                    assert np.allclose(avoid[column], ref.loc[avoid.index, column]), (variant, design, column)
+                growth_axis = avoid[[f"EAI_{slr}_g{pct}" for pct in GROWTH_PCT]].to_numpy()
+                assert (np.diff(growth_axis, axis=1) >= -1e-9).all(), (variant, design, slr)
+            avoid_ssp, ref_ssp = _csv(run["out"], f"{variant}_{design}_ssp"), _csv(run["out"], f"{reference}_ssp")
+            assert np.allclose(avoid_ssp.loc["SGP"], ref_ssp.loc["SGP", avoid_ssp.columns]), (variant, design)
+
+
+def test_hpc_passes_write_the_same_csvs_as_the_single_machine_run(run: dict) -> None:
+    assert sorted(p.name for p in run["hpc"].glob("*.csv")) == EXPECTED_FILES
+    for name in EXPECTED_FILES:
+        single, hpc = (pd.read_csv(d / name, index_col=0) for d in (run["out"], run["hpc"]))
+        pd.testing.assert_frame_equal(hpc, single, check_like=True, check_exact=False, rtol=1e-9, atol=1e-12, obj=name)
