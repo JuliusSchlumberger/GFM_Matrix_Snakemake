@@ -187,3 +187,12 @@ def test_choice_tables_pool_each_variant_at_its_global_and_its_best_run_per_tile
     dry = pd.DataFrame({"tile_id": 9, "variant": "v", "parameter": [0.1, 0.2], "run_key": ["a", "b"], "matched_km2": 0.0,
                         "model_only_km2": [2.0, 0.0], "sfincs_only_km2": 0.0, "CSI": [0.0, np.nan]})
     assert best_runs(dry, "v", "a").loc[9] == "b"  # neither floods: full agreement
+
+
+def test_run_tables_refuse_tiles_scored_at_different_wet_thresholds() -> None:
+    results = {tid: {**_result(tid, {"bathtub": ("bathtub", None, 8, 4, 1)}), "settings": {"wet_threshold_m": t}}
+               for tid, t in ((1, 0.1), (2, 0.1), (3, 0.05))}
+    with pytest.raises(ValueError, match=r"0\.05 m: 1 tile\(s\), e\.g\. \[3\]"):
+        run_tables(results, SweepGrid())
+    del results[3]
+    assert len(run_tables(results, SweepGrid())[0]) == 2

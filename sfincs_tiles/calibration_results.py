@@ -89,12 +89,24 @@ def run_label(key: str, results: dict[int, dict]) -> str:
     return key
 
 
+def _check_one_wet_threshold(results: dict[int, dict]) -> None:
+    tiles_by_threshold: dict = {}
+    for tid, r in results.items():
+        tiles_by_threshold.setdefault((r.get("settings") or {}).get("wet_threshold_m"), []).append(tid)
+    if len(tiles_by_threshold) > 1:
+        detail = "; ".join(f"{t} m: {len(ids)} tile(s), e.g. {sorted(ids)[:5]}" for t, ids in tiles_by_threshold.items())
+        raise ValueError(f"tiles scored at different settings.wet_threshold_m cannot be pooled ({detail}): "
+                         "rescore them (hpc/gfm_hpc.py sfincs post --rescore)")
+
+
 def run_tables(results: dict[int, dict], grid: SweepGrid) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return (per_tile, pooled) run-vs-SFINCS extent tables.
 
     Areas in km2. Pooled rows sum counts across all tiles per run_key. Runs off `grid` (the
     calibration's sweep grid; others may be on disk from an earlier or larger grid) are left out.
+    Raises ValueError when the tiles were scored at different wet thresholds.
     """
+    _check_one_wet_threshold(results)
     rows = []
     for tid, r in results.items():
         for key, e in (r.get("runs") or {}).items():
