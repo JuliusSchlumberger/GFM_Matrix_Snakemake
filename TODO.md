@@ -13,11 +13,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 (`--allow-destructive`; deltas, Bangkok; the global-input twins are local_validation.yml's).
 - [ ] After the product rebuild: delete the extracted GTSM copies (74 GB; the 94 zips stay). After the
   cleanup ran: delete `hpc/plans/data_root_cleanup.yml`.
-- [ ] Local `.cleanup_baseline/` (53 GB unique): every study folder is on `<data_root>/investigations/` (checked
-  file for file; review_critiques and vertical_datum_check as keep-sets without their regenerable rasters),
-  the boundary-forcing keep-set too (675 MB, `investigations/boundary_forcing/`). Delete everything but
-  `dryrun_bangkok/` and the `snakemake_*bangkok*.txt` dry-run baselines (needs the user: the deletion is
-  blocked for Claude).
 
 ## Review leftovers
 
@@ -30,8 +25,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   41,760 jobs, ~35 core-hours).
 - [ ] SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
   under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
-- [ ] Worktree `wt_671e96b` (another session's scratchpad, one local change): remove when that session ends.
-- [ ] Validation scripts: the catalog-loading block (str/list `hydromt_data_catalog` -> `get_data_catalog`, the benchmark catalog, `fix_catalog_meta_encoding`) is copied ~13 times (`validation/validate_country.py:452`, `plot_agreement_map.py:391`, `plot_sf_bay.py:75`, `validate_sf_bay.py:453`, `rescore_1km_fp_buffer.py:227`, `rescore_england_fz3.py:119`, `validate_england_fz2_band.py:57`, `exposure_validation_report.py:179`, `_scoring.py:170`, `preparation/build_{wales,sf_bay}_fine_tiles.py`, `cache_local_waterlevel_stations.py:60`, `snakemake_workflow/scripts/generate_hpc_preprocess_job.py:56`): one `config_utils` helper.
 - [ ] More validation copies: `validate_country.py:251-277` repeats `_scoring._BenchmarkScorer.score`; the two-raster FZ2 band is in both `validate_england_fz2_band.py:80-128` and `rescore_1km_fp_buffer.py` (~140-165); the window idiom is inline at `validate_country.py:241`, `validate_england_fz2_band.py:88`, `validate_sf_bay.py:224,373,395`.
 - [ ] DeltaDTM mask codes as literals or defaults in src: `connectivity_tiling.py:253`, `flood_model.py:256`, `rasters.py:219,575`; `ocean_code=1` / `land_code=0` / `lake_code=2` / `river_code=3` defaults at `eikonal_runner.py:138`, `flood_model.py:214,249,263,407`, `rasters.py:306-307,348-349,378-381`, `tiles.py:226` (the values come from `tile_generation` in config; `lake_river_surface` defines them once).
 - [ ] Scenario configs spell out other runs' paths: the global-input twins' `simulation.model_outputs: "{root}/main_production{variant}/model_outputs"` (`england/sf_bay/wales_global_input.yml:15`) repeat production's `paths.run`; `england_local_input.yml:75-77` repeats three other scenarios' validation dirs. Derive them: a `{run_root:NAME}` token in `gfm_hpc.expand_run` (beside `{config:NAME}`) and a production-run placeholder in `path_substitutions` (src and `sfincs_tiles/gfm_config.py`, pinned by the parity test).
@@ -55,29 +48,28 @@ Not yet checked systematically; report first, fix on approval.
 ## Before and around the HPC rerun
 
 - [ ] Storm-tide product build: station failures now stop a stage unless they are ValueError, IndexError, ArithmeticError or a SciPy fit error (`_STATION_ERRORS`, src/storm_tide_product.py:~108); a KeyError or a corrupt record .npz stops the ~6 h build. Untried on a full build: watch `full_rerun.yml`'s `product` step.
-- [ ] `case_studies_rerun.yml` `deltas_boundary_conditions`: the deltas configs keep production's `paths.processed_inputs_dir`, so its forced `boundary_conditions` rewrites production's `GFM_storm_tide_levels_preprocessed.nc`, `MDT_mapped_on_coastal_points.nc` (its `SLR_baseline_offset` scaled per SSP, ssp245's last) and `SLR_*_<ssp>_*` (prepare_boundary_conditions.py:401-468). Check whether tile preprocessing reads the shared MDT file (deltas_ssp126 would get ssp245's offset); give the deltas their own processed-inputs folder; never run it during production preprocessing.
 - [ ] choose_parameters (`hpc/plans/full_rerun.yml:71`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
-- [ ] Local validation variants (`hpc/plans/local_validation.yml:26,42`): materialize with `--selection <variant_selection.json>` (`materialize_configs.py:50`) so each variant runs at its own calibrated parameter, not config.yml's.
 - [ ] After the production run, score it separately (validation stays outside the plans): Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
-- [ ] `snakemake_workflow/config/england_local_input.yml:81` `exposure_table` has no SF Bay row (`exposure_validation_report.py --local-vs-global sf_bay ...`) although both SF Bay runs exist.
+- [ ] Local-vs-global exposure table T4 (`exposure_table`, `snakemake_workflow/config/england_local_input.yml:72-77`):
+  one table over England and Wales, hosted in England's `validation.runs` because it spans scenarios. Add
+  SF Bay (both runs exist; validate_sf_bay.py writes the population columns), give each local scenario its
+  own table, or leave it? Needs the user.
 - [ ] `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
 - [ ] All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8,192 px blocks over a VRT of ~300 chunks; runtime unmeasured (validation profile: 2 days).
 - [ ] After the rerun: tile 891 seeds 19.10 m RP100 at the Cobequid Bay head (-63.8..-63.6 E, 45.3-45.4 N) and fed an eikonal-only patch at -64.46 E, 45.12 N over 6 km of land from an 8.87 m seed; check the station and node levels there (`docs/findings/sfincs_coast_boundary.md`, stage 1; FES head rule under Boundary forcing).
-- [ ] PROJ: `proj_create_from_database: Open of .../envs/gfm/share/proj failed` after `unset PROJ_LIB PROJ_DATA GDAL_DATA` (SFINCS post job `cal_post_sweep_298174.err`; full_rerun `production_preprocess`); find the script and whether a reprojection silently fell back.
 - [ ] Harness (`hpc/harness.py`): `retry_on_timeout` for steps whose jobs hit their wall-clock limit (resubmit once with the step's resume command), and `status` showing each step's progress from the matching `gfm_hpc.py progress` monitor.
 - [ ] Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
 
 ## Flood model and solver
 
 - [ ] Skip dry hops: once every tile of a hop is dry for a scenario, all higher hops are dry (seeds come only from lower hops); write them with `write_zero_waterdepth` (src/eikonal_runner.py:329) instead of solving, e.g. in `run_simulation_batch.py` (hops >= 2 in one job). England RP100 / SLR_0: hops 9-13 (66 tiles) dry (docs/findings/eikonal_solver.md).
-- [ ] Local multi-hop `snakemake simulate` can run a hop>=1 tile before its neighbours and fail (`run_eikonal` in `simulation.smk` declares no neighbour outputs); run wave by wave (`case_studies/global_deltas/run_delta_floodmaps.py:43` `run_simulate_stage`) or declare the inputs.
-- [ ] IJsselmeer and Markermeer are ocean-coded and joined to the North Sea in the native mask (tile 1677, `docs/findings/sfincs_coast_boundary.md:113`), so their shores get storm-tide seeds (~3.6 m RP100); find the leak (diagonal across the dams or a sluice gap) and check other dammed water (Haringvliet, Zeeland, Thames barrier) before the production run.
 - [ ] Lake/river sea connection between tiles of equal hop: a hop-0 tile's river whose sea connection lies in another hop-0 tile keeps the filled surface (`lake_river_surface._from_sea`, src/lake_river_surface.py:137); quantify on the grid before deciding (docs/findings/lake_river_surface.md).
 - [ ] Storm tide along statically inundated channels (`static_inundation`, src/flood_model.py:212): do channel cells keep the nearest coastline seed's level, or carry the storm tide attenuated at water friction? Bangkok 1194 SLR_1000: +139 km2 flooded land (docs/findings/lake_river_surface.md).
 - [ ] Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `<data_root>/investigations/lake_river_surface/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
-- [ ] `_bank_filled` (src/lake_river_surface.py:111): open sea > 6 km from land is NaN in the interpolated field and scipy's minimum filter handles NaN inconsistently, so lake/river pixels within one window (16-32 px) of such sea (wide river mouths, tile 543) get a partly wrong minimum (598: 25 px off by 2-5 cm).
 - [ ] Two cell sizes for one surface: `_cell_size_m` (sfincs_tiles/build_elevation.py:43, 111320 cos(lat) / 110540 m per degree) vs `grid_spacing_m` (src/rasters.py:46, geodesic); the 500 m window can differ by 1 px. Minor.
-- [ ] Permanent inundation in the EAI: anchor the exceedance curve at p = 1 with the static-flood extent (`n_static_wet_cells`, src/flood_model.py:531; EAI src/exposure_analysis.py:35) and report it separately (docs/findings/review_critiques.md).
+- [ ] Permanent inundation in the EAI (decided: include it): anchor the exceedance curve at p = 1 with the
+  static-flood extent, through the cells' flooded share (`n_static_wet_cells`, src/flood_model.py:531; EAI
+  src/exposure_analysis.py:35), and report it separately (docs/findings/review_critiques.md).
 - [ ] Tide in the static level: should S = MDT + SLR include a tidal high water (MHHW)? Needs a tide dataset (GTSM tide statistics or FES); COAST-RP cannot separate tide from surge.
 - [ ] SLR fingerprints scale vertical land motion with global SLR: `compute_slr_fingerprints` (preparation/prepare_boundary_conditions.py:219) takes the nearest AR6 point within 1 deg (tide gauges included), whose 2100 relative SLR contains VLM, and scales it by T / GMSL (upper Gulf of Thailand 5.16 m at T = 1.5 m; global 0.1-99.9 % -3.9 / +4.3 m). Left as is so far.
 - [ ] SLR fingerprint ratio: does station SLR / global-mean SLR change with time horizon or SSP? The fingerprints (2100 median) assume not.
@@ -85,15 +77,15 @@ Not yet checked systematically; report first, fix on approval.
 
 ## SFINCS calibration
 
-- [ ] The SFINCS post job skips the exposure/depth steps whenever `run_calibration_sweep_analysis.py` fails, also when only its last step (a forcing-check figure) failed after `variant_selection.json` was written; a finer gate would check that file's time against the job start.
 - [ ] `build_sfincs_tile()` keeps `resolution_m`, `subgrid_nr_*` and `rotated` as keyword parameters that now only take their defaults (sfincs_tiles/build_sfincs_tile.py).
-- [ ] Output names `stage1_summary.json` and `exposure_depth.plot_stage1` still say stage 1 (the pass is `exposure_depth_pass.py pass`); renaming an output file needs the user's OK.
 - [ ] `docs/findings/exposure_depth.md` keeps CoSMoS depth results (~:139-149, :180-237) of the deleted `validation/sf_bay_depth_reliability.py`: name the commit that holds it (40bfc8e).
 - [ ] No test covers SFINCS forcing near +-180 deg: the calibration leaves out tiles crossing it (`select_calibration_tiles.touches_antimeridian`), not those ending just short of it. A synthetic coast-mode case in `tests/sfincs_*`.
 - [ ] No test checks that a coast boundary cell's series peaks at its seed level (MDT added, not subtracted) and that a two-station blend lies between its stations (`build_coast_forcing.blended_shapes`, `production_seed_levels`).
 - [ ] Calibration runs have no static (two-component) level (`sfincs_tiles/run_calibration_models.py:9-10`); at SLR_0 it is MDT + 0.049 m. docs/methods_04a_SFINCSvalidation.md does not say so.
-- [ ] Volume-cap ground in lake/river cells: the calibration passes the SFINCS subgrid bed (`run_calibration_models.py:344`), production the tile dem.tif (`src/flood_model.py:511`), so the `_cap` runs depend on SFINCS's channel bed.
-- [ ] `run_tables` (`sfincs_tiles/calibration_results.py:92`) pools tiles whatever `settings.wet_threshold_m` they were scored with; fail with the offending tiles when it differs.
+- [ ] Volume-cap ground in lake/river cells: the calibration passes the SFINCS subgrid bed
+  (`run_calibration_models.py:344`), production the tile dem.tif (`src/flood_model.py:511`), so the `_cap`
+  runs depend on SFINCS's channel bed. User: the volume should come from each seeding coastline, including
+  where a river mouth meets the ocean, whose ground needs the filled lake/river surface.
 - [ ] 150 of the 1,500 calibration tiles blend +-72 h and +-120 h stations and simulate only +-72 h (`common_window`, sfincs_tiles/build_coast_forcing.py:157); a seam-free +-120 h needs the product to build +-120 h series for the neighbours of long-surge stations.
 - [ ] Forcing points take the eikonal seed level of their nearest coastline cell (`level_at_nearest_seed`, build_coast_forcing.py:195); an offshore point can pick another stretch of coast (up to 6 cm below the nearest station; 2 % of 739 stations > 2 cm low in tiles 796/927/1248/1972/2862). Small; consider the stations' IDW at the point.
 - [ ] 20-31 % of the waterlevel-boundary cells (msk 2) touch the active domain only diagonally, so their zs stays at zsini all run (tiles 796/927/1248/1972/2862); no effect on the solution, but `plot_sfincs_tile_diagnostics._zsmax_lonlat` can read one as a false 2 m dip.
@@ -127,25 +119,29 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] The EA and NRW flood zones ignore defences (docs/methods_04b_MapsValidation.md:179), the 1-2 m DEMs resolve them: decide the comparison (EA Risk of Flooding from Rivers and Sea, which accounts for defences, or a run with defences removed from the DEM); a spot check at 2-3 defended sites (Canvey Island, an Essex or Lincolnshire wall) would confirm.
 - [ ] England's FAR is ~0.30-0.32 with local and with global input: unexplained (docs/findings/local_input_validation.md).
 - [ ] DEM resolution vs calibration: the 1 m Severn sample (factor 0.25) and the 2 m all-Wales run (0.35) differ in both; rerun the 1 m Severn and Menai samples under the current config, and score menai_strait (`wales_local_input.yml:66` scores `--region wales` only). Tile 294's RP100 -> RP250 jump (HR 0.034 -> 0.734) is unexplained.
-- [ ] England's 2 m DTM (`data_catalog_local_input.yml:15`): `preparation/convert_england_dtm_to_goco06s.py:156` hardcodes the 1 m VRT; set `vrt_path` before that opt-in step runs again.
 - [ ] Hybrid datum bridges (`odn_osgm15`, `navd88_geoid18`) lead to GOCO06s' absolute geoid from `compute_single_geoid_grid` (src/vertical_datum.py:42), off by +0.44 m (U0), geocentric latitude and Taylor order 2 (docs/findings/vertical_reference.md); option: bridge to EGM2008 + the XGM2019e offset. Needed for `sf_bay_local_input.yml` and any Scotland local case.
 - [ ] England and Wales local static level: MDT + 2020 offset in an ODN frame (`convert_conventions: false`, `england_local_input.yml:29`, `wales_local_input.yml:27`); if these scenarios overestimate systematically, check it first; `boundary_conditions.static_level_m` (`static_level_inputs`, src/boundaries.py:336) can set a local MSL.
 - [ ] SF Bay local (`sf_bay_local_cosmos.yml`, plan `hpc/plans/sf_bay_local.yml`): the 54-tile solve gives CSI 0.468, FAR 0.47; the overprediction is unexplained; untested: levees, DEM resolution (2 m in CoSMoS, 10 m here).
 - [ ] Scotland and New Brunswick local input: paused, no local source distinct from the global levels; resume or drop (`scotland_local_input.yml` rests on the EA-levels approach). New Brunswick's `[ASSERTED]` catalog entry (`data_catalog_local_input.yml:200-214`: path, CGVD2013, licence, version) has no extraction script yet.
 - [ ] `ea_coastal_design_sea_levels` (`data_catalog_local_input.yml:79-81`): the "Copyright Associated British Ports 2010-2014" constraint may restrict redistribution of derived outputs; check.
-- [ ] Bathtub upper bound and depth thresholds (decided, not built): score `bathtub_connected` next to the eikonal in every local-input area (`hpc/plans/local_validation.yml:29` runs only eikonal variants), and every comparison at 0.05 / 0.1 / 0.2 m besides `validation.primary_threshold_m` (0.01 m).
-- [ ] `exposure.exceedance_threshold_m` 0.10 (config.yml:390) vs scoring at 0.01 m: does exposure accounting at 0.10 m miss the shallow flooding that carries part of the England and Wales scores?
-- [ ] List-valued `hydromt_data_catalog`: every validation script except `run_multi_rp_summary.py` accepts it; ~14 preparation/analysis scripts (storm-tide product, DeltaDTM sync, exposure figures) take a single path.
+- [ ] Bathtub upper bound (decided, not built): score `bathtub_connected` next to the eikonal in every
+  local-input area (`hpc/plans/local_validation.yml:26` runs only eikonal variants). Thresholds stay as they
+  are (user): scoring at `validation.primary_threshold_m` 0.01 m, exposure at
+  `exposure.exceedance_threshold_m` 0.10 m.
 - [ ] CRS audit: about 20 lower-risk places still assume lon/lat or a matching CRS; not listed.
+- [ ] `preparation/build_england_fine_tiles.py:116` reads `England/new_inputs/lidar_dem/`, which is no longer
+  on the data root (the DTM is the catalog's `england_lidar_dem`, `lidar_dem_2m/`); reading it through the
+  catalog needs England's config, but `--production-tile-id` (the one-off Isles of Scilly test) reads
+  production's grid from the same config: drop that mode? Needs the user.
+- [ ] `preparation/build_wales_fine_tiles.py:63` reads the 1 m COG by a literal path; no catalog entry.
 - [ ] `validation/plot_local_vs_global_agreement.py:328` titles the local panel "Local input (EA LIDAR + EA boundary)" for every scenario.
 
 ## Exposure and adaptation
 
-- [ ] Still silent on missing inputs: `analysis/plot_world_map.py:~93-95` skips a missing `EAI_<ssp>_<year>` column with a message; the SSP overlays of the burning-ember `top_countries` and `per_scenario` figures are left out when their inputs are missing.
-- [ ] `protection.default_rp: 5` (config.yml:383) for geogunits without FLOPROS values vs the RP2 minimum: keep 5?
 - [ ] The flood-fraction rule never exposes saturated cells: where the design event floods the whole cell (ff = 1), no larger event or SLR exceeds it, so the cell stays protected (Bangkok: 33 % of the population in the design floodplain); the water-level rule has no such flaw.
 - [ ] The water-level rule with a binary breach is harsh under SLR: the median RP100 standard fails every year by ~0.25 m SLR (RP1000 by ~0.4 m) and the defence then counts as fully breached (Bangkok: protecting at the +1 m design equals no adaptation from +1.5 m); add freeboard or an overtopping volume before adopting it.
-- [ ] Exposure reduce jobs glob every part (`generate_hpc_exposure_jobs.py:84,86`: `--parts-glob .../pass1_batch_*.json`, `pass2_batch_*.pkl`), so parts of an earlier dispatch with more batches would be added too.
+- [ ] `analysis/compute_exposure_analysis.py:~470-489` reads the SLR trajectories and the SSP growth factors
+  only when present: a missing file goes unnoticed.
 - [ ] `analysis/_common.py:75` names the old WorldPop grid's nodata (-3.4e38); the catalog's R2025A population uses -99999.
 
 ## Docs
@@ -154,7 +150,6 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] `docs/methods_02_flood_depth.md`: §4.1 (:262) seeds by IDW-squared of the 15 nearest stations, config has `knn: 5`, `idw_power: 3`; §4.5 (:417) says permanent open water is excluded, the code excludes only ocean (src/flood_model.py:560), lakes and rivers count.
 - [ ] `docs/methods_01_tile_processing_and_waterlevels.md` §4 does not describe the storm-tide product's coastline nodes (`src/coastline_nodes.py`, `storm_tide_product.export_levels`): whether and how they reach the eikonal seeds.
 - [ ] `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.
-- [ ] `generate_hpc_postprocess_job.py:131` passes `--rerun-triggers=mtime`, overriding the profile's params and input triggers; CLAUDE.md (Commands) describes only the profile.
 
 
 ## Figures
