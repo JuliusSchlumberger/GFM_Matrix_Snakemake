@@ -6,12 +6,11 @@ batch starts: retreat/avoid tasks need the globally-reduced share.
 
 Usage:
     python reduce_exposure_shares.py \\
-        --parts-glob ".../exposure/pass1_batch_*.json" \\
+        --parts .../exposure/pass1_batch_000.json .../exposure/pass1_batch_001.json \\
         --out .../exposure/shares_by_intensity.json
 """
 
 import argparse
-import glob
 import json
 from pathlib import Path
 
@@ -19,13 +18,14 @@ from pathlib import Path
 def main() -> None:
     """Write the globally-reduced per-country shares as JSON."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--parts-glob", required=True, help="glob pattern matching every pass-1 batch's output JSON")
+    parser.add_argument("--parts", nargs="+", required=True, help="every pass-1 batch's output JSON")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    part_paths = sorted(glob.glob(args.parts_glob))
-    if not part_paths:
-        raise SystemExit(f"No pass-1 part files matched {args.parts_glob!r}")
+    part_paths = args.parts
+    missing = [p for p in part_paths if not Path(p).exists()]
+    if missing:
+        raise SystemExit(f"pass-1 part files missing: {missing}")
 
     amt_total: dict[str, dict[str, float]] = {}
     cap_total: dict[str, dict[str, float]] = {}

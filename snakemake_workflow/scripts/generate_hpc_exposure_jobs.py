@@ -39,6 +39,17 @@ def _paths(local_config: dict, linux_config: dict) -> dict:
     }
 
 
+# One dispatch's batch files; a fresh dispatch removes the last one's, whose parts the reduce jobs
+# would otherwise count again.
+_DISPATCH_FILES = ("batch_*_chunks.txt", "pass1_batch_*.json", "pass2_batch_*.pkl", "shares_by_intensity.json")
+
+
+def _remove_previous_dispatch(local_dir: Path) -> None:
+    for pattern in _DISPATCH_FILES:
+        for path in sorted(local_dir.glob(pattern)):
+            retry_transient_io(path.unlink)
+
+
 def _add(chain: JobChain, p: dict, name: str, body: list[str], after: list[str], stage: bool) -> str:
     lines = [f'cd "{p["code_root"]}"']
     if stage:
@@ -75,6 +86,7 @@ def add_exposure_jobs(chain: JobChain, local_config: dict, linux_config: dict, c
         raise SystemExit("exposure analysis: no chunk ids - nothing to plan.")
     p = _paths(local_config, linux_config)
     retry_transient_io((p["local_dir"] / "logs").mkdir, parents=True, exist_ok=True)
+    _remove_previous_dispatch(p["local_dir"])
     batches = even_split(chunk_ids, linux_config["hpc"]["n_nodes"])
     batch_ids = [f"{i:03d}" for i in range(len(batches))]
     for batch_id, batch_chunks in zip(batch_ids, batches):
@@ -82,9 +94,9 @@ def add_exposure_jobs(chain: JobChain, local_config: dict, linux_config: dict, c
             f.write("\n".join(batch_chunks) + "\n")
 
     pass1 = [_add_pass(chain, p, 1, b, after, resume=False) for b in batch_ids]
-    shares = _add_reduce_shares(chain, p, pass1)
+    shares = _add_reduce_shares(chain, p, batch_ids, pass1)
     pass2 = [_add_pass(chain, p, 2, b, [shares], resume=False) for b in batch_ids]
-    last = _add_reduce_write(chain, p, pass2)
+    last = _add_reduce_write(chain, p, batch_ids, pass2)
     print(f"Exposure analysis: {len(batches)} chunk batch(es) covering {len(chunk_ids)} chunk(s).")
     return last
 
@@ -106,25 +118,30 @@ def add_exposure_resume_jobs(chain: JobChain, local_config: dict, linux_config: 
     print(f"Exposure resume: {len(batch_ids)} batch(es), {len(missing1)} pass1 and {len(missing2)} pass2 missing.")
 
     pass1 = [_add_pass(chain, p, 1, b, after, resume=True) for b in missing1]
-    # The reduce jobs glob every batch's output, so they run in full again.
-    shares = _add_reduce_shares(chain, p, pass1 or after)
+    # The reduce jobs read every batch's output, so they run in full again.
+    shares = _add_reduce_shares(chain, p, batch_ids, pass1 or after)
     pass2 = [_add_pass(chain, p, 2, b, [shares], resume=True) for b in missing2]
-    return _add_reduce_write(chain, p, pass2 or [shares])
+    return _add_reduce_write(chain, p, batch_ids, pass2 or [shares])
 
 
-def _add_reduce_shares(chain: JobChain, p: dict, after: list[str]) -> str:
+def _parts(p: dict, pass_no: int, batch_ids: list[str]) -> str:
+    suffix = "json" if pass_no == 1 else "pkl"
+    return " ".join(f'"{p["linux_dir"]}/pass{pass_no}_batch_{b}.{suffix}"' for b in batch_ids)
+
+
+def _add_reduce_shares(chain: JobChain, p: dict, batch_ids: list[str], after: list[str]) -> str:
     return _add(chain, p, "exposure_reduce_shares", [
         'echo "=== Reducing pass-1 shares ==="',
         f'"$GFM_PY" "{p["scripts"]}/reduce_exposure_shares.py" '
-        f'--parts-glob "{p["linux_dir"]}/pass1_batch_*.json" --out "{p["shares"]}"',
+        f'--parts {_parts(p, 1, batch_ids)} --out "{p["shares"]}"',
     ], after, stage=False)
 
 
-def _add_reduce_write(chain: JobChain, p: dict, after: list[str]) -> str:
+def _add_reduce_write(chain: JobChain, p: dict, batch_ids: list[str], after: list[str]) -> str:
     return _add(chain, p, "exposure_reduce_write", [
         'echo "=== Reducing pass-2 results and writing exposure CSVs ==="',
         f'"$GFM_PY" "{p["scripts"]}/reduce_exposure_write.py" --config "$LOCAL_CONFIGFILE" '
-        f'--parts-glob "{p["linux_dir"]}/pass2_batch_*.pkl" --shares "{p["shares"]}" --out-dir "{p["outdir"]}"',
+        f'--shares "{p["shares"]}" --out-dir "{p["outdir"]}" --parts {_parts(p, 2, batch_ids)}',
     ], after, stage=True)
 
 

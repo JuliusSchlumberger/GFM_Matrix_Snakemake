@@ -291,6 +291,34 @@ def test_exposure_standalone(tmp_path) -> None:
     assert len(jobs) == 6 and jobs["exposure_pass1_batch_000"]["after"] == []
 
 
+
+def test_exposure_dispatch_replaces_the_previous_dispatchs_parts(tmp_path) -> None:
+    import yaml
+
+    cfg = fx.make_fixture(tmp_path, n_nodes=3)
+    ff = tmp_path / "root" / fx.RUN_ROOT / "merged_results" / "chunks" / "flood_fraction"
+    ff.mkdir(parents=True)
+    for cid in ("N00E000", "N05E000", "N00E005"):
+        (ff / f"flood_fraction_{cid}_RP100_SLR_0.tif").write_bytes(b"x")
+        (ff.parent / f"exposure_population_grid_{cid}.tif").write_bytes(b"x")
+    d = tmp_path / "root" / JOBS_DIR / "exposure"
+    exposure.generate(cfg)
+    for b in ("000", "001", "002"):  # the first dispatch's outputs
+        (d / f"pass1_batch_{b}.json").write_text("{}")
+        (d / f"pass2_batch_{b}.pkl").write_bytes(b"x")
+    (d / "shares_by_intensity.json").write_text("{}")
+    local = cfg.parent / "config_local.yml"
+    values = yaml.safe_load(local.read_text())
+    values["hpc"]["n_nodes"] = 2
+    local.write_text(yaml.safe_dump(values))
+    exposure.generate(cfg)
+    assert sorted(q.name for q in d.glob("batch_*_chunks.txt")) == ["batch_000_chunks.txt", "batch_001_chunks.txt"]
+    assert not list(d.glob("pass*_batch_*")) and not (d / "shares_by_intensity.json").exists()
+    for name, suffix in (("exposure_reduce_shares", "json"), ("exposure_reduce_write", "pkl")):
+        text = (d / f"{name}.sbatch").read_text()
+        assert "batch_001." + suffix in text and "batch_002" not in text and "*" not in text.split("--parts")[1]
+
+
 def _sfincs_run(tmp_path: Path, **kw) -> tuple[Path, dict[str, dict]]:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_calibration(tmp_path)
