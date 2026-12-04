@@ -439,7 +439,10 @@ analysis: # Used by: analysis/run_analysis.py
   plot_tipping_points:   true   # tipping-point figure (visualization.tipping_points)
   plot_extended_pathways: true  # continent time series to 2150 (visualization.extended_pathways)
   plot_slr_vs_population: true  # SLR vs population decomposition: waterfalls + scatter (visualization.slr_vs_population)
-  # All figures are written to visualization.output_dir directly (no subdirectories).
+  compute_tipping_points_summary: true # median tipping year per strategy/design/SSP (tipping_points_*_median.csv)
+  compute_adaptation_pathways: true    # adaptation-pathway chains of up to 3 measures (pathways_*.csv)
+  plot_custom_pathways:  true  # pathway sequences A-D, SSP2 + SSP5: custom_pathways_*.csv and metro-map figures
+  # All figures and pathway tables are written to visualization.output_dir directly (no subdirectories).
   plot_world_maps:       false  # world choropleth maps (slow for global runs)
 
 
@@ -533,10 +536,6 @@ visualization:
 
   # ── SSP SLR trajectory CSV ────────────────────────────────────────────────
   slr_trajectories_csv: "{processed_inputs_dir}/slr_trajectories_global_median.csv"
-
-  # ── Country population (analysis/extract_country_population.py) ───────────
-  country_population_csv: "{processed_inputs_dir}/country_population_2020.csv" # WorldPop totals per ISO
-  population_extract_row_band_deg: 5.0 # latitude band height (deg) per WorldPop read
 
   # ── Chart aesthetics ──────────────────────────────────────────────────────
   dpi: 200

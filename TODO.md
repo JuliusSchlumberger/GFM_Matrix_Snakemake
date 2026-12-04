@@ -30,7 +30,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   41,760 jobs, ~35 core-hours).
 - [ ] SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
   under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
-- [ ] `preparation/build_tile_subset_by_id.py` has no caller and no doc mention: keep as a CLI tool or delete.
 - [ ] Worktree `wt_671e96b` (another session's scratchpad, one local change): remove when that session ends.
 
 ## Final sweep
@@ -156,7 +155,8 @@ Not yet checked systematically; report first, fix on approval.
 ## Figures
 
 - [ ] Maps draw land their own way, not with `add_land` (`src/figure_style.py:235`, DeltaDTM land): cartopy Natural Earth `LAND` (`sfincs_tiles/plot_validation_results.py:106`, `case_studies/global_deltas/plot_delta_flood_map.py:64`, `studies/boundary_forcing/plot_gauge_validation.py:204`), a mask raster (`validation/plot_agreement_map.py:127`). Switching changes the land source, so it is a restyle: decide per figure. `preparation/plot_domain_maps.py:33` defines its own `LAND_COLOR` (#d8d8d4 vs #cfcfcf).
-- [ ] `MEASURE_COLORS` vs `MEASURE_PAIR_COLORS` (`src/figure_style.py:72,83`) give one measure two hues ("avoid" green in one, blue in the other): merge the hues or accept two measure-colour identities for two figure families.
+- [ ] Measure colours: `plot_timeseries.py` and `plot_extended_pathways.py` read `visualization.measure_colors` (protected `config.yml:571`), the same values as `MEASURE_COLORS` (`src/figure_style.py:72`, no code user); `MEASURE_PAIR_COLORS` (`:83`, `plot_custom_pathways.py`) gives one measure two hues ("avoid" green in one, blue in the other). Define them once in the style module, then merge the hues or accept two measure-colour identities for two figure families.
+- [ ] `analysis/plot_custom_pathways.py` (a `run_analysis` step) deviates from the figure rules: 6.8 in per panel column (`:169,215`; ~476 mm for three countries, not 180 mm), a rotated bold SSP row label (`:230-231`). Restyle only on request.
 
 ## Not planned
 

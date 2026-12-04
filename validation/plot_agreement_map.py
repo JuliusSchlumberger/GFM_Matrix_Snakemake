@@ -373,7 +373,7 @@ def plot_tile_coverage(
     plt.close(fig)
 
 
-def plot_country(cfg: dict, country_iso: str, metric: str = "agreement") -> None:
+def plot_country(cfg: dict, country_iso: str) -> None:
     """Write every agreement, sub-region and tile-coverage plot for one country.
 
     Rasters are found by globbing the output dir, so call once after all RPs are scored.
@@ -418,7 +418,7 @@ def plot_country(cfg: dict, country_iso: str, metric: str = "agreement") -> None
         rp_region_rasters: dict[str, dict[str, Path]] = {}
         rp_region_metrics: dict[str, dict[str, dict[str, float]]] = {}
         for rp_label in rp_labels:
-            prefix, suffix = f"{metric}_{country_iso}_", f"_{rp_label}_{slr}.tif"
+            prefix, suffix = f"agreement_{country_iso}_", f"_{rp_label}_{slr}.tif"
             found = {
                 p.name[len(prefix):-len(suffix)]: p
                 for p in sorted(out_dir.glob(f"{prefix}*{suffix}"))
@@ -433,7 +433,7 @@ def plot_country(cfg: dict, country_iso: str, metric: str = "agreement") -> None
             )
 
         if not rp_region_rasters:
-            print(f"  NOTE: no {metric} rasters found for {benchmark_key} at any of {rp_labels} - skipping.")
+            print(f"  NOTE: no agreement rasters found for {benchmark_key} at any of {rp_labels} - skipping.")
             continue
 
         file_tag = f"{country_iso}_{benchmark_key}" if multi_benchmark else country_iso
@@ -446,7 +446,7 @@ def plot_country(cfg: dict, country_iso: str, metric: str = "agreement") -> None
         main_rp_rasters = {rp: rasters[main_region] for rp, rasters in rp_region_rasters.items() if main_region in rasters}
         main_rp_metrics = {rp: rp_region_metrics.get(rp, {}).get(main_region) for rp in main_rp_rasters}
 
-        out_path = out_dir / f"{metric}_{file_tag}{rp_suffix}_{slr}.png"
+        out_path = out_dir / f"agreement_{file_tag}{rp_suffix}_{slr}.png"
         plot_agreement_map(
             main_rp_rasters, gfm_catalog, val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"],
             out_path, colors=plots_cfg["agreement_colors"], figsize=tuple(plots_cfg["figsize"]),
@@ -464,7 +464,7 @@ def plot_country(cfg: dict, country_iso: str, metric: str = "agreement") -> None
                 rp: {r: rp_region_metrics.get(rp, {}).get(r) for r in d}
                 for rp, d in sub_rp_rasters.items()
             }
-            subregions_path = out_dir / f"{metric}_{file_tag}_subregions{rp_suffix}_{slr}.png"
+            subregions_path = out_dir / f"agreement_{file_tag}_subregions{rp_suffix}_{slr}.png"
             plot_subregions_grid(
                 sub_rp_rasters, gfm_catalog, val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"],
                 subregions_path, colors=plots_cfg["agreement_colors"], dpi=int(plots_cfg["dpi"]),
@@ -498,15 +498,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
     parser.add_argument("--country", required=True, help="ISO-3 country code, e.g. GBR")
-    parser.add_argument(
-        "--metric", choices=["agreement"], default="agreement",
-        help="'agreement' (default, only choice) plots the extent comparison's category rasters "
-             "(validate_country.py's metrics_*.csv).",
-    )
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    plot_country(cfg, args.country.upper(), metric=args.metric)
+    plot_country(cfg, args.country.upper())
 
 
 if __name__ == "__main__":

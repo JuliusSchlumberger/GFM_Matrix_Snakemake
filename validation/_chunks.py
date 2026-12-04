@@ -4,12 +4,10 @@ import math
 import sys
 from pathlib import Path
 
-import geopandas as gpd
 import numpy as np
 import rasterio
 from affine import Affine
 from rasterio.merge import merge as rasterio_merge
-from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import retry_transient_io  # noqa: E402
@@ -62,20 +60,3 @@ def _mosaic_read(chunk_paths: list[Path], bbox: list[float]) -> tuple[np.ndarray
         for s in srcs:
             s.close()
     return (_cm_to_m(mosaic[0]) if cm == {True} else mosaic[0]), out_transform
-
-
-def _tile_paths_overlapping_bbox(
-    bbox: list[float], tile_grid: gpd.GeoDataFrame, model_outputs: str, rp: str, slr: str,
-) -> list[Path]:
-    """Per-tile counterpart of `_chunks_overlapping_bbox` for unmerged tile subsets.
-
-    Tiles not yet simulated are silently skipped.
-    """
-    region_geom = box(*bbox)
-    hits = tile_grid[tile_grid.geometry.intersects(region_geom)]
-    paths = []
-    for tid in hits["tile_id"].astype(int):
-        p = Path(model_outputs) / str(tid) / "results" / f"waterdepth_{rp}_{slr}.tif"
-        if p.exists():
-            paths.append(p)
-    return paths

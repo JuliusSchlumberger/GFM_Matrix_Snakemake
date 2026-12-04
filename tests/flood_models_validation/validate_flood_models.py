@@ -9,7 +9,7 @@ from affine import Affine
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from flood_model import flood_depth_dense, seed_level_idw, straight_line_level  # noqa: E402
-from flood_variants import VARIANTS, base_variant, parameter_key, run_key, variant_flooding  # noqa: E402
+from flood_variants import VARIANTS, base_variant, run_key, variant_flooding  # noqa: E402
 
 TRANSFORM = Affine(30.0, 0, 0, 0, -30.0, 0)
 CELLS = {"cell_dx_m": 30.0, "cell_dy_m": 30.0}
@@ -108,7 +108,6 @@ def test_variant_flooding_sets_model_parameter_and_cap() -> None:
     assert v["volume_cap"]["enabled"] and not flooding["volume_cap"]["enabled"]
     b = variant_flooding(flooding, "bathtub", 0.4)
     assert b["model"] == "bathtub" and b["friction_scale_factor"] == 0.25
-    assert parameter_key("eikonal_landcover") == "friction_scale_factor" and parameter_key("bathtub") is None
     assert run_key("eikonal_landcover_cap", 0.25) == "eikonal_landcover_cap_fsf0.25"
     assert run_key("straight_line", 0.2) == "straight_line_rate0.2"
     assert len(VARIANTS) == 9

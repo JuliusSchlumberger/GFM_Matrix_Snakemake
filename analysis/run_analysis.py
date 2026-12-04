@@ -1,9 +1,11 @@
 """Run the post-simulation analysis pipeline steps enabled by config.yml analysis.*.
 
-Each step runs in its own subprocess, so a crash does not abort later steps unless
+Each step runs in its own subprocesses, so a crash does not abort later steps unless
 --fail-fast. Switches: compute_exposure, compute_flood_totals (raw per-country totals),
 plot_burning_ember, plot_timeseries, plot_tipping_points, plot_extended_pathways,
-plot_slr_vs_population, plot_world_maps (slow globally). All figures go directly into --fig-dir.
+plot_slr_vs_population, compute_tipping_points_summary, compute_adaptation_pathways,
+plot_custom_pathways, plot_world_maps (slow globally). All figures and the pathway
+tables go directly into --fig-dir.
 
 Usage:
     python analysis/run_analysis.py \\
@@ -17,6 +19,7 @@ import argparse
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import load_config  # noqa: E402
@@ -27,30 +30,69 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 PYTHON = sys.executable
 
 
-def _run(script: Path, extra_args: list[str], label: str, fail_fast: bool) -> bool:
-    return run_step([PYTHON, str(script)] + extra_args, label, fail_fast)
+class Step(NamedTuple):
+    key: str
+    switch: str
+    kind: str
+    title: str
+    skip_label: str
+    runs: tuple[tuple[str, tuple[str, ...]], ...]
 
 
-# (results key, analysis.* switch, script, kind, title, skip label), in run
-# order. "compute" gets --out-dir <expdir>; "plot" gets --expdir <expdir> --out-dir <fig-dir>.
+# "compute" steps write to <expdir>; "plot" steps read <expdir> and write to <fig-dir>.
+# A run is (script, args): every run gets --config first, and "{expdir}" / "{fig_dir}" in
+# its args are filled in. A step's runs go in order and stop at the first failure.
+_COMPUTE = ("--out-dir", "{expdir}")
+_PLOT = ("--expdir", "{expdir}", "--out-dir", "{fig_dir}")
+
+# In run order.
 _STEPS = [
-    ("exposure", "compute_exposure", "compute_exposure_analysis.py", "compute",
-     "Exposure analysis (baseline / protect / retreat / avoid / protect + avoid)", "Exposure analysis"),
-    ("flood_totals", "compute_flood_totals", "compute_flood_totals.py", "compute",
-     "Flood totals (per-country flooded area / exposed population per RP, SLR)", "Flood totals"),
-    ("burning_ember", "plot_burning_ember", "plot_burning_ember.py", "plot",
-     "Burning-ember / impact-matrix figures", "Burning-ember plots"),
-    ("timeseries", "plot_timeseries", "plot_timeseries.py", "plot",
-     "EAI time-series along SSP trajectories", "Time-series plots"),
-    ("tipping_points", "plot_tipping_points", "plot_tipping_points.py", "plot",
-     "Tipping-point figure (visualization.tipping_points)", "Tipping-point figure"),
-    ("extended_pathways", "plot_extended_pathways", "plot_extended_pathways.py", "plot",
-     "Pathways beyond 2100 (visualization.extended_pathways)", "Pathways beyond 2100"),
-    ("slr_vs_population", "plot_slr_vs_population", "plot_slr_vs_population.py", "plot",
-     "SLR vs population: waterfalls + scatter (visualization.slr_vs_population)", "SLR vs population"),
-    ("world_maps", "plot_world_maps", "plot_world_map.py", "plot",
-     "World choropleth maps", "World maps"),
+    Step("exposure", "compute_exposure", "compute",
+         "Exposure analysis (baseline / protect / retreat / avoid / protect + avoid)", "Exposure analysis",
+         (("compute_exposure_analysis.py", _COMPUTE),)),
+    Step("flood_totals", "compute_flood_totals", "compute",
+         "Flood totals (per-country flooded area / exposed population per RP, SLR)", "Flood totals",
+         (("compute_flood_totals.py", _COMPUTE),)),
+    Step("burning_ember", "plot_burning_ember", "plot",
+         "Burning-ember / impact-matrix figures", "Burning-ember plots",
+         (("plot_burning_ember.py", _PLOT),)),
+    Step("timeseries", "plot_timeseries", "plot",
+         "EAI time-series along SSP trajectories", "Time-series plots",
+         (("plot_timeseries.py", _PLOT),)),
+    Step("tipping_points", "plot_tipping_points", "plot",
+         "Tipping-point figure (visualization.tipping_points)", "Tipping-point figure",
+         (("plot_tipping_points.py", _PLOT),)),
+    Step("extended_pathways", "plot_extended_pathways", "plot",
+         "Pathways beyond 2100 (visualization.extended_pathways)", "Pathways beyond 2100",
+         (("plot_extended_pathways.py", _PLOT),)),
+    Step("slr_vs_population", "plot_slr_vs_population", "plot",
+         "SLR vs population: waterfalls + scatter (visualization.slr_vs_population)", "SLR vs population",
+         (("plot_slr_vs_population.py", _PLOT),)),
+    Step("tipping_point_tables", "compute_tipping_points_summary", "plot",
+         "Median tipping year per strategy, design and SSP (tables)", "Tipping-point tables",
+         (("compute_tipping_points_summary.py", _PLOT),)),
+    Step("adaptation_pathways", "compute_adaptation_pathways", "plot",
+         "Adaptation-pathway chains of up to 3 measures (tables)", "Adaptation pathways",
+         (("compute_adaptation_pathways.py", _PLOT),)),
+    # plot_custom_pathways.py draws SSP2 and SSP5, from the tables the two runs before it write.
+    Step("custom_pathways", "plot_custom_pathways", "plot",
+         "Hand-specified adaptation pathways, SSP2 and SSP5 (tables + metro maps)", "Custom pathways",
+         (("compute_custom_pathways.py", _PLOT + ("--ssp", "SSP2")),
+          ("compute_custom_pathways.py", _PLOT + ("--ssp", "SSP5")),
+          ("plot_custom_pathways.py", ("--csv-ssp2", "{fig_dir}/custom_pathways_SSP2.csv",
+                                       "--csv-ssp5", "{fig_dir}/custom_pathways_SSP5.csv",
+                                       "--out-dir", "{fig_dir}")))),
+    Step("world_maps", "plot_world_maps", "plot",
+         "World choropleth maps", "World maps",
+         (("plot_world_map.py", _PLOT),)),
 ]
+
+
+def step_commands(step: Step, config_path: Path, exp_dir: Path, fig_dir: Path) -> list[list[str]]:
+    """Return the subprocess command of each of `step`'s runs, in order."""
+    dirs = {"expdir": str(exp_dir), "fig_dir": str(fig_dir)}
+    return [[PYTHON, str(SCRIPTS_DIR / script), "--config", str(config_path), *(a.format(**dirs) for a in args)]
+            for script, args in step.runs]
 
 
 def skip_reasons(switches: dict, args: argparse.Namespace) -> dict[str, str]:
@@ -59,17 +101,17 @@ def skip_reasons(switches: dict, args: argparse.Namespace) -> dict[str, str]:
                   "flood_totals": ("--skip-flood-totals", args.skip_flood_totals),
                   "world_maps": ("--skip-world-maps", args.skip_world_maps)}
     reasons = {}
-    for key, switch, _script, kind, *_ in _STEPS:
-        why = [] if switches[switch] else [f"analysis.{switch} = false"]
-        if args.only_exposure and kind == "plot":
+    for step in _STEPS:
+        why = [] if switches[step.switch] else [f"analysis.{step.switch} = false"]
+        if args.only_exposure and step.kind == "plot":
             why.append("--only-exposure")
-        if args.only_plots and kind == "compute":
+        if args.only_plots and step.kind == "compute":
             why.append("--only-plots")
-        flag, given = skip_flags.get(key, (None, False))
+        flag, given = skip_flags.get(step.key, (None, False))
         if given:
             why.append(flag)
         if why:
-            reasons[key] = ", ".join(why)
+            reasons[step.key] = ", ".join(why)
     return reasons
 
 
@@ -110,17 +152,15 @@ def main() -> None:
 
     reasons = skip_reasons(cfg["analysis"], args)
 
-    cfg_arg = ["--config", str(config_path)]
-
     results: dict[str, bool] = {}
     t_start = time.time()
 
-    for key, _switch, script, kind, title, skip_label in _STEPS:
-        if key in reasons:
-            print(f"\n  [ SKIP ] {skip_label} ({reasons[key]})")
+    for step in _STEPS:
+        if step.key in reasons:
+            print(f"\n  [ SKIP ] {step.skip_label} ({reasons[step.key]})")
             continue
-        io_args = ["--out-dir", str(exp_dir)] if kind == "compute" else ["--expdir", str(exp_dir), "--out-dir", str(fig_dir)]
-        results[key] = _run(SCRIPTS_DIR / script, cfg_arg + io_args, title, args.fail_fast)
+        commands = step_commands(step, config_path, exp_dir, fig_dir)
+        results[step.key] = all(run_step(cmd, step.title, args.fail_fast) for cmd in commands)
 
     total = time.time() - t_start
     print(f"\n{'═' * 60}")

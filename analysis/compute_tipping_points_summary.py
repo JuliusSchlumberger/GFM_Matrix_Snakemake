@@ -1,8 +1,9 @@
 """Tabulate the median tipping year per strategy / design / SSP for countries and continents.
 
-Median over 9 pathway samples (SLR p17/p50/p83 x 3 post-2100 population variants),
-right-censored: non-crossing samples count as +inf, so if fewer than 5 of 9 cross the
-median is ">{to_year}" rather than a mean of the early crossers. Continent EAI is the
+Median over the pathway samples (SLR p17/p50/p83 x the post-2100 population variants of
+visualization.extended_pathways), right-censored: non-crossing samples count as +inf, so
+unless more than half cross the median is ">{to_year}" rather than a mean of the early
+crossers. Continent EAI is the
 sum of member-country EAI time series (each on its own population path), not of their
 growth matrices. --continent-eai-threshold (default 5,000,000) is an arbitrary round
 starting point larger than the per-country default, not a finding.

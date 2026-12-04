@@ -2,8 +2,8 @@
 """
 Download Scottish public-sector LiDAR DTM tiles from the public S3 mirror.
 
-No AWS account/credentials needed (unsigned S3 REST access, same approach as
-noaa_sfbay_lidar.py - no aws-cli/boto3 dependency). Five survey phases, two
+No AWS account/credentials needed (unsigned S3 REST access, no aws-cli/boto3
+dependency). Five survey phases, two
 tile conventions on the same OS National Grid (EPSG:27700):
   phase-1, phase-2: 1 m DTM, 10 km tiles,  "{grid}_1M_DTM_PHASE{n}.tif"        (e.g. HY20)
   phase-3..phase-5: 0.5 m DTM, 5 km tiles, "{grid}{quad}_50CM_DTM_PHASE{n}.tif" (e.g. NO10NE)

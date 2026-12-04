@@ -54,7 +54,6 @@ NEAR_GAUGES = 5
 GAUGE_KM = 500.0  # gauges further away say nothing about the station's r or tide
 TC_GAUGE_KM = 1500.0  # TC errors are basin-scale (one basin shift per basin)
 COMPONENTS = ("sampling_pooled", "record", "surge_signal", "tc", "tide")
-CELL_DEG = 5.0
 GEN_RUN = "_1950"  # generator_validation.py --tag of the run on production's 1950-2024 record
 TIDE_RULE = "along water (OSM)"  # the production rule in review_diagnostics.tide_neighbours
 

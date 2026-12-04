@@ -37,7 +37,6 @@ T_REF_HR = 12.0
 SETS = ("tide", "extremes")
 SET_LABELS = {"tide": "tide set (harmonic quality)", "extremes": f"extremes set (>= {MIN_GOOD_YEARS} complete years)"}
 SET_COLORS = {"tide": "#2a78d6", "extremes": "#eb6834"}
-MEMBERSHIP_COLORS = {"both": "#898781", "tide only": "#2a78d6", "extremes only": "#eb6834"}
 INK, MUTED, GRID = "#0b0b0b", "#898781", "#e1e0d9"
 
 

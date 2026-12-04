@@ -63,12 +63,12 @@ SSP_COLORS = {
 SSP_LINESTYLES = {"SSP1": "-.", "SSP2": "-", "SSP3": ":", "SSP5": "--"}
 SSP_MARKERS = {"SSP1": "s", "SSP2": "o", "SSP3": "^", "SSP5": "D"}
 
-# Adaptation-measure identity. Single colour per measure (plot_timeseries.py,
-# plot_extended_pathways.py) - not yet reconciled with MEASURE_PAIR_COLORS below
-# (plot_custom_pathways.py), which gives the same measure names different hues
-# (e.g. "avoid" is green here, blue there) to free up small/large as a second colour
-# dimension; section 9 wants one colour per variable across every figure, so this is
-# a known, open inconsistency (TODO.md), not a decision made here.
+# Adaptation-measure identity, one colour per measure. plot_timeseries.py and
+# plot_extended_pathways.py read the same values from config.yml
+# visualization.measure_colors instead. MEASURE_PAIR_COLORS below (plot_custom_pathways.py)
+# gives the same measures other hues ("avoid" is green here, blue there) to free
+# small/large as a second colour dimension: an open inconsistency with section 9's one
+# colour per variable (TODO.md).
 MEASURE_COLORS = {
     "baseline": "#7f7f7f",
     "protect": "#1f77b4",

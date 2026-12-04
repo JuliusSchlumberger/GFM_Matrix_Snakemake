@@ -31,12 +31,6 @@ def base_variant(name: str) -> str:
     return name.removesuffix("_cap") if VARIANTS[name]["cap"] else name
 
 
-def parameter_key(name: str) -> str | None:
-    """Return the `simulation.flooding` key of the variant's parameter (None: bathtubs)."""
-    source = VARIANTS[name]["friction_source"]
-    return None if source is None else PARAMETER_KEY[source]
-
-
 def variant_flooding(flooding: dict, name: str, parameter: float | None = None) -> dict:
     """Return a copy of `simulation.flooding` set to variant `name`.
 

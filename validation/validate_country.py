@@ -32,14 +32,11 @@ from config_utils import atomic_write, get_data_catalog, load_config, retry_tran
 from merge import open_depth  # noqa: E402
 from population_grid import population_per_pixel  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
-from tiles import load_tile_grid  # noqa: E402
 import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import (  # noqa: E402
     _chunks_overlapping_bbox,
-    _mosaic_read,
-    _tile_paths_overlapping_bbox,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -177,14 +174,13 @@ def validate_country_national_coverage(
     cfg: dict,
     gfm_catalog,
     bench_catalog,
-    read_tiles_directly: bool = False,
 ) -> pd.DataFrame:
     """Score every national-coverage coastal benchmark for one country, chunk by chunk.
 
     The benchmark assessed the whole coastline, so model-wet cells outside its polygons
     are false positives. The domain is the model domain minus permanent water, masked to
     the country (or `spec.geogunit_ids`). Scoring per chunk bounds memory on long
-    coastlines. `read_tiles_directly` reads per-tile results instead of merged chunks.
+    coastlines.
     Side effect: writes one agreement raster per region.
     """
     val_cfg = cfg["validation"]
@@ -208,8 +204,6 @@ def validate_country_national_coverage(
     permanent_water_codes = val_cfg["permanent_water_codes"]
     geogunit_source = val_cfg["geogunit_source"]
     iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
-    model_outputs = cfg["simulation"]["model_outputs"]
-    tile_grid = load_tile_grid(cfg["tile_grid"]["path"]) if read_tiles_directly else None
 
     def _is_national_extent(key: str) -> bool:
         s = v.load_benchmark_spec(bench_catalog, key)
@@ -252,27 +246,20 @@ def validate_country_national_coverage(
 
         for region, region_bbox in spec.regions.items():
             pieces: list[tuple[np.ndarray, Affine]] = []
-            if read_tiles_directly:
-                tile_paths = _tile_paths_overlapping_bbox(region_bbox, tile_grid, model_outputs, rp, slr)
-                n_chunks_total += len(tile_paths)
-                depth, out_transform = _mosaic_read(tile_paths, region_bbox)
-                if depth is not None:
-                    pieces.append((depth, out_transform))
-            else:
-                chunk_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp, slr)
-                n_chunks_total += len(chunk_paths)
-                for chunk_path in chunk_paths:
-                    with open_depth(chunk_path) as src:
-                        # A chunk can hold several regions; window to region_bbox so each
-                        # region scores its own data.
-                        window = rasterio.windows.from_bounds(*region_bbox, transform=src.transform)
-                        window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-                        window = window.round_offsets().round_lengths()
-                        if window.width <= 0 or window.height <= 0:
-                            continue
-                        depth = src.read(1, window=window)
-                        out_transform = src.window_transform(window)
-                    pieces.append((depth, out_transform))
+            chunk_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp, slr)
+            n_chunks_total += len(chunk_paths)
+            for chunk_path in chunk_paths:
+                with open_depth(chunk_path) as src:
+                    # A chunk can hold several regions; window to region_bbox so each
+                    # region scores its own data.
+                    window = rasterio.windows.from_bounds(*region_bbox, transform=src.transform)
+                    window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
+                    window = window.round_offsets().round_lengths()
+                    if window.width <= 0 or window.height <= 0:
+                        continue
+                    depth = src.read(1, window=window)
+                    out_transform = src.window_transform(window)
+                pieces.append((depth, out_transform))
 
             for depth, out_transform in pieces:
                 model_domain = v.model_domain_mask(depth, nodata=-9999.0)
@@ -461,14 +448,6 @@ def main() -> None:
              "identity for some future calibration sweep). "
              "Optional - omit for a normal single/production validation run.",
     )
-    parser.add_argument(
-        "--read-tiles-directly", action="store_true",
-        help="score national-coverage benchmarks (validate_country_national_coverage) "
-             "straight from production's own per-tile results/waterdepth_{rp}_{slr}.tif "
-             "files instead of merge_chunk's merged chunks - for an ad hoc tile subset "
-             "(e.g. a country-validation run over a handful of tiles) that was never run "
-             "through merge_chunk, see that function's own docstring.",
-    )
     parser.add_argument("--return-period", default=None,
                         help="override validation.return_period (e.g. RP250) - default "
                              "uses the config's own value")
@@ -500,7 +479,7 @@ def main() -> None:
 
     print(f"=== Validating {country_iso} (extent, national coverage) ===")
     df = validate_country_national_coverage(
-        country_iso, cfg, gfm_catalog, bench_catalog, read_tiles_directly=args.read_tiles_directly,
+        country_iso, cfg, gfm_catalog, bench_catalog,
     )
     if df.empty:
         print("No extent rows produced.")

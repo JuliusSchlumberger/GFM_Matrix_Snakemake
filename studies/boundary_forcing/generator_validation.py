@@ -110,8 +110,6 @@ SEASONAL = ("sa", "ssa")
 OVERFLOW_TOL = 0.10
 EXCESS_LEVELS = (0.9, 0.75)
 SMOOTH_HR = 13  # one semidiurnal period: removes the tide-surge interaction ripple of the residual
-VARIANTS = ("generator", "generator_phase", "generator_durations", "generator_smooth", "generator_gauge_peak",
-            "hgrapher", "coast_hg")
 
 
 def profile_measures(prof: np.ndarray) -> dict:

@@ -119,6 +119,12 @@ def main() -> None:
     grids = {(s, d): load_growth_matrix_csv(_growth_matrix_path(exp_dir, s, d)) for s, d in strategy_designs
              if _growth_matrix_path(exp_dir, s, d).exists()}
 
+    baseline_isos = grids[("baseline", None)][0].index
+    absent = [iso for iso in countries if iso not in baseline_isos]
+    if absent:
+        print(f"  no exposure for {', '.join(absent)}: left out", flush=True)
+    countries = [iso for iso in countries if iso in baseline_isos]
+
     def rows_for_entity(entity: str, entity_type: str, thr: float, eai_by_ssp: dict[str, dict[tuple, np.ndarray]]):
         out = []
         for ssp in ssps:

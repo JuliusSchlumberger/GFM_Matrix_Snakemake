@@ -4,8 +4,9 @@ Style after https://github.com/JuliusSchlumberger/Pathways_Analysis_Dashboard
 (scripts/PathwaysMaps). Writes a combined countries figure and one continents figure per SSP.
 
 Usage:
-    python analysis/plot_custom_pathways.py --csv-ssp2 <figures>/custom_pathways_SSP2.csv \\
-        --csv-ssp5 <figures>/custom_pathways_SSP5.csv [--to-year 2150] [--out-dir <figures>]
+    python analysis/plot_custom_pathways.py --config snakemake_workflow/config/config.yml \\
+        --csv-ssp2 <figures>/custom_pathways_SSP2.csv --csv-ssp5 <figures>/custom_pathways_SSP5.csv \\
+        --out-dir <figures> [--to-year 2150]
 """
 
 import argparse
@@ -21,6 +22,7 @@ import pandas as pd  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import load_config  # noqa: E402
 from population_growth import _build_name_to_iso  # noqa: E402
 from figure_style import (  # noqa: E402
     BASELINE_TRACK_COLOR, MEASURE_PAIR_COLORS, apply_style, panel_letters, save_figure, write_caption,
@@ -257,11 +259,13 @@ def make_countries_combined_figure(
 def main() -> None:
     """Write the countries and per-SSP continents pathway maps to --out-dir."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", required=True)
     parser.add_argument("--csv-ssp2", required=True)
     parser.add_argument("--csv-ssp5", required=True)
-    parser.add_argument("--to-year", type=int, default=2150)
+    parser.add_argument("--to-year", type=int, default=None, help="default: visualization.tipping_points.to_year")
     parser.add_argument("--out-dir", required=True)
     args = parser.parse_args()
+    to_year = args.to_year or int(load_config(args.config)["visualization"]["tipping_points"]["to_year"])
 
     dfs = {"SSP2": pd.read_csv(args.csv_ssp2), "SSP5": pd.read_csv(args.csv_ssp5)}
     sub_by_ssp = {ssp: df[df["ssp"] == ssp] for ssp, df in dfs.items()}
@@ -277,7 +281,7 @@ def main() -> None:
     if countries:
         titles = {iso: iso_to_name.get(iso, iso) for iso in countries}
         out_path = out_dir / "custom_pathways_map_countries_combined.png"
-        make_countries_combined_figure(sub_by_ssp, countries, titles, args.to_year, out_path)
+        make_countries_combined_figure(sub_by_ssp, countries, titles, to_year, out_path)
         print(f"Written: {out_path}")
 
     for ssp, sub in sub_by_ssp.items():
@@ -285,7 +289,7 @@ def main() -> None:
         if continents:
             titles = {c: c for c in continents}
             out_path = out_dir / f"custom_pathways_map_continents_{ssp}.png"
-            make_figure(sub, continents, titles, args.to_year, out_path)
+            make_figure(sub, continents, titles, to_year, out_path)
             print(f"Written: {out_path}")
 
 

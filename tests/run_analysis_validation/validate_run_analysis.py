@@ -4,16 +4,24 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "analysis"))
 import run_analysis  # noqa: E402
 
-ALL_ON = {switch: True for _key, switch, *_ in run_analysis._STEPS}
+ALL_ON = {step.switch: True for step in run_analysis._STEPS}
+CONFIG, EXPDIR, FIG_DIR = Path("config.yml"), Path("exposure"), Path("figures")
 
 
 def _args(**flags) -> argparse.Namespace:
     off = dict(only_exposure=False, only_plots=False, skip_exposure=False, skip_flood_totals=False,
                skip_world_maps=False)
     return argparse.Namespace(**{**off, **flags})
+
+
+def _step(key: str) -> run_analysis.Step:
+    return next(step for step in run_analysis._STEPS if step.key == key)
 
 
 def test_only_plots_skips_every_compute_step() -> None:
@@ -23,7 +31,7 @@ def test_only_plots_skips_every_compute_step() -> None:
 
 def test_only_exposure_skips_the_plot_steps_and_keeps_the_compute_switches() -> None:
     reasons = run_analysis.skip_reasons({**ALL_ON, "compute_flood_totals": False}, _args(only_exposure=True))
-    plots = {key for key, _switch, _script, kind, *_ in run_analysis._STEPS if kind == "plot"}
+    plots = {step.key for step in run_analysis._STEPS if step.kind == "plot"}
     assert set(reasons) == plots | {"flood_totals"}
     assert reasons["flood_totals"] == "analysis.compute_flood_totals = false"
 
@@ -35,3 +43,28 @@ def test_a_skip_names_both_the_switch_and_the_flag() -> None:
 
 def test_nothing_is_skipped_with_every_switch_on_and_no_flag() -> None:
     assert run_analysis.skip_reasons(ALL_ON, _args()) == {}
+
+
+def test_every_switch_is_in_config_and_every_script_exists() -> None:
+    config = yaml.safe_load((REPO / "snakemake_workflow" / "config" / "config.yml").read_text(encoding="utf-8"))
+    assert set(ALL_ON) <= set(config["analysis"])
+    scripts = {script for step in run_analysis._STEPS for script, _ in step.runs}
+    assert all((run_analysis.SCRIPTS_DIR / script).is_file() for script in scripts)
+
+
+def test_compute_steps_write_to_expdir_and_plot_steps_read_it() -> None:
+    for step in run_analysis._STEPS:
+        if len(step.runs) > 1:
+            continue
+        [command] = run_analysis.step_commands(step, CONFIG, EXPDIR, FIG_DIR)
+        io = ["--out-dir", str(EXPDIR)] if step.kind == "compute" else ["--expdir", str(EXPDIR), "--out-dir", str(FIG_DIR)]
+        assert command[2:] == ["--config", str(CONFIG), *io], step.key
+
+
+def test_custom_pathways_plot_reads_the_tables_of_both_ssp_runs() -> None:
+    ssp2, ssp5, plot = run_analysis.step_commands(_step("custom_pathways"), CONFIG, EXPDIR, FIG_DIR)
+    for command, ssp in ((ssp2, "SSP2"), (ssp5, "SSP5")):
+        assert command[command.index("--ssp") + 1] == ssp
+        # compute_custom_pathways.py writes <out-dir>/custom_pathways_<ssp>.csv
+        table = Path(command[command.index("--out-dir") + 1]) / f"custom_pathways_{ssp}.csv"
+        assert Path(plot[plot.index(f"--csv-{ssp.lower()}") + 1]) == table

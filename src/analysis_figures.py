@@ -14,7 +14,6 @@ import matplotlib.colors as mcolors
 import numpy as np
 import pandas as pd
 import rasterio
-from scipy.interpolate import pchip_interpolate
 
 from config_utils import retry_transient_io
 
@@ -24,7 +23,6 @@ from config_utils import retry_transient_io
 from figure_style import SSP_COLORS as _DEFAULT_SLR_COLORS
 from figure_style import SSP_LINESTYLES as _DEFAULT_SSP_LINESTYLES
 from figure_style import SSP_MARKERS as _DEFAULT_SSP_MARKERS
-from figure_style import MEASURE_COLORS as _DEFAULT_MEASURE_COLORS
 
 
 CONTINENTS = ["Africa", "Asia", "Europe", "North America", "South America", "Oceania"]
@@ -359,83 +357,6 @@ def plot_burning_ember(
 
     ax.tick_params(axis="x", labelbottom=True)
     ax.set_xlabel("Global mean SLR (m)", fontsize=fontsize)
-    return fig
-
-
-def plot_timeseries(
-    eai_dict: dict[str, pd.DataFrame],
-    slr_trajectories: pd.DataFrame,
-    ssp_growth: dict[str, pd.Series],
-    years: list[int],
-    slr_mm_values: list[float],
-    entity_label: str = "",
-    measure_colors: dict[str, str] | None = None,
-    ssp_colors: dict[str, str] | None = None,
-    dpi: int = 200,
-    figsize: tuple[float, float] = (10, 6),
-    unit_label: str = "EAI (people)",
-) -> plt.Figure:
-    """Plot EAI along each SSP's SLR trajectory per adaptation measure.
-
-    EAI at the trajectory's SLR (mm) is PCHIP-interpolated over `slr_mm_values`
-    (anchored at 0 EAI at 0 mm) and scaled by the SSP growth factor when available.
-    """
-    m_colors = measure_colors or _DEFAULT_MEASURE_COLORS
-    s_colors = ssp_colors or _DEFAULT_SLR_COLORS
-
-    x_known = np.array(slr_mm_values, dtype=float)
-
-    ssps = [s for s in slr_trajectories.columns if s in (ssp_growth or {})]
-    measures = list(eai_dict.keys())
-
-    fig, axes = plt.subplots(1, len(ssps), figsize=figsize, dpi=dpi, sharey=True)
-    if len(ssps) == 1:
-        axes = [axes]
-
-    for ax, ssp in zip(axes, ssps):
-        color_ssp = s_colors.get(ssp, "#444444")
-        for measure in measures:
-            df = eai_dict[measure]
-            eai_totals = np.array([df[slr].sum() if slr in df.columns else 0.0
-                                   for slr in [f"SLR_{int(mm)}" for mm in slr_mm_values]])
-
-            time_vals = []
-            for yr in years:
-                if yr not in slr_trajectories.index:
-                    continue
-                slr_at_yr = float(slr_trajectories.loc[yr, ssp])
-                y_known = eai_totals.copy()
-                x_ext = x_known.copy()
-                if x_ext[0] > 0:
-                    x_ext = np.concatenate([[0.0], x_ext])
-                    y_known = np.concatenate([[0.0], y_known])
-                eai_interp = float(np.clip(
-                    pchip_interpolate(x_ext, y_known, np.array([slr_at_yr])), 0, None
-                )[0])
-                g = 1.0
-                if ssp in ssp_growth and yr in ssp_growth[ssp].index:
-                    g = float(ssp_growth[ssp][yr])
-                time_vals.append((yr, eai_interp * g))
-
-            if not time_vals:
-                continue
-            yrs_plot, eai_plot = zip(*time_vals)
-            lw = 2.5 if measure == "baseline" else 1.8
-            ls = "-" if measure == "baseline" else ("--" if "protect" in measure else
-                  (":" if "retreat" in measure else "-."))
-            col = m_colors.get(measure.split("_")[0], "#999999")
-            ax.plot(yrs_plot, eai_plot, linestyle=ls, linewidth=lw, color=col,
-                    label=measure, alpha=0.9)
-
-        ax.set_title(ssp, color=color_ssp, fontsize=10)
-        ax.set_xlabel("Year", fontsize=9)
-        ax.grid(alpha=0.3)
-
-    axes[0].set_ylabel(unit_label, fontsize=10)
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper left", fontsize=8, bbox_to_anchor=(0.01, 0.97))
-    fig.suptitle(f"EAI time-series — {entity_label}", fontsize=11, y=1.01)
-    fig.tight_layout()
     return fig
 
 
