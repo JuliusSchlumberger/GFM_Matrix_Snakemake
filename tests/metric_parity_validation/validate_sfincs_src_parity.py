@@ -93,8 +93,12 @@ def test_calibration_boundaries_read_the_rp100_slr0_scenario_as_src_does(tmp_pat
 def test_sfincs_config_paths_expand_as_src_does(tmp_path: Path) -> None:
     paths = {"root": "/data", "code_root": "/code", "run": "case_studies/x/y/global", "processed_inputs_dir":
              "{root}/processed_inputs", "figures_root": "{root}/figures", "investigations_root": "{root}/inv",
-             "run_root": "{root}/{run}{variant}"}
+             "run_root": "{root}/{run}{variant}", "production_run": "prod",
+             "production_run_root": "{root}/{production_run}"}
     assert sf_config.path_substitutions(paths) == config_utils.path_substitutions(paths)
+    production = {**paths, "run": "{production_run}"}
+    assert sf_config.path_substitutions(production) == config_utils.path_substitutions(production)
+    assert config_utils.path_substitutions(production)["run_root"] == "/data/prod"
     cfg = {"paths": paths, "tile_grid": {"path": "{processed_inputs_dir}/tiling/tile_grid.gpkg"},
            "simulation": {"model_outputs": "{run_root}/model_outputs",
                           "preprocessing_inputs_dir": "{processed_inputs_dir}/tiling/tile_inputs"},

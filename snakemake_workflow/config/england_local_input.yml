@@ -57,8 +57,9 @@ postprocessing:
   native_merge_jobs: 16
 validation:
   # hpc/gfm_hpc.py validate: per group, scripts run in order with {config} = this scenario's
-  # HPC-view config and {config:NAME} = scenario NAME's; {run_root} and {variant} follow a
-  # flood-model variant (flood_variants.variant_config): {variant} is "" here, "__<variant>" there.
+  # HPC-view config, {config:NAME} = scenario NAME's and {run_root:NAME} its run root; {run_root} and
+  # {variant} follow a flood-model variant (flood_variants.variant_config): {variant} is "" here,
+  # "__<variant>" there.
   runs:
     scores:
       - ["validation/rescore_floodzone3_local.py", "--config", "{config}"]
@@ -72,9 +73,9 @@ validation:
     exposure_table:
       - ["validation/exposure_validation_report.py", "--out-dir", "{run_root}/validation/local_vs_global_exposure",
          "--local-vs-global", "england", "{run_root}/validation",
-         "{root}/case_studies/england/all_england/global_input{variant}/validation",
-         "--local-vs-global", "wales", "{root}/case_studies/wales/all_wales/local_input{variant}/validation",
-         "{root}/case_studies/wales/all_wales/global_input{variant}/validation"]
+         "{run_root:england_global_input}{variant}/validation",
+         "--local-vs-global", "wales", "{run_root:wales_local_input}{variant}/validation",
+         "{run_root:wales_global_input}{variant}/validation"]
 hpc:
   n_nodes: 32  # preprocess: 32 x 4 cores of the plan's 200
   # 1 m fine tiles: ~20 s per solve in earlier runs, x6 margin for the solver caps.

@@ -535,6 +535,16 @@ def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
             "--twin", f"/r/twin{suffix}/validation"]
 
 
+
+def test_run_root_token_is_the_named_scenarios_run_root(tmp_path, monkeypatch) -> None:
+    twin = tmp_path / "twin.yml"
+    twin.write_text(yaml.safe_dump({"paths": {"root": "/r", "run": "case/global_input", "run_root": "{root}/{run}"},
+                                    "hpc": {"python": {"gfm": "/env/bin/python"}}}))
+    monkeypatch.setattr(gfm_hpc, "scenario_config", lambda name, variant=None: tmp_path / f"{name}.yml")
+    cmd = ["validation/x.py", "--global-dir", "{run_root:twin}__eikonal_uniform/validation", "{run_root:twin}"]
+    assert gfm_hpc.expand_run(cmd, twin) == ["validation/x.py", "--global-dir",
+                                             "/r/case/global_input__eikonal_uniform/validation", "/r/case/global_input"]
+
 def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
     cfg = fx.make_fixture(tmp_path, merge_only=True)
     fx.add_sim_results(tmp_path)

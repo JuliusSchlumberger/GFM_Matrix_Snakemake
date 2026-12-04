@@ -16,8 +16,12 @@ paths:
   # Run root relative to root: every output of a run sits below it (model_outputs, merged_results,
   # validation, hpc_jobs). A scenario override sets its own, case_studies/<case>/<domain>/<input>;
   # a flood-model variant appends "__<variant>" (src/flood_variants.py).
-  run: "main_production"
+  run: "{production_run}"
   run_root: "{root}/{run}"
+  # Production's run, which scenarios keep when they set their own: the global-input runs read and
+  # write production's tile results ({production_run_root}).
+  production_run: "main_production"
+  production_run_root: "{root}/{production_run}"
 # ── SYNC DELTADTM ──────────────────────────────────────────────────────────────
 sync_deltadtm:  # Used by: preparation/sync_deltadtm.py.
   zip_download_dir: "{root}/inputs/DeltaDTM/_zips" # temp directory for the downloaded .zip archives

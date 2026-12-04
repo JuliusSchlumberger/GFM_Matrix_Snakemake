@@ -38,8 +38,9 @@ A run writes below its run root `paths.run_root` = `<data_root>/<paths.run>`:
 └── processed_inputs/                the run's own water levels and station caches
 ```
 
-config.yml sets `paths.run: main_production`; a scenario override sets its own `paths.run` and
-`tile_grid.path`, and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inputs.
+config.yml names the production run (`paths.production_run: main_production`) and runs it
+(`paths.run: "{production_run}"`); a scenario override sets its own `paths.run` and `tile_grid.path`,
+and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inputs.
 
 | Scenario | `paths.run` | Tile grid (under `processed_inputs/`) |
 |---|---|---|
@@ -53,7 +54,7 @@ config.yml sets `paths.run: main_production`; a scenario override sets its own `
 | `sf_bay_local_cosmos` | `case_studies/san_francisco_bay/alameda/local_input__cosmos` | `tilings_fine/san_francisco_bay_alameda/` |
 
 - **Global-input runs** use production's tile inputs and write their tile results into production's
-  `model_outputs` (`{root}/main_production{variant}/model_outputs`), so the production run keeps those
+  `model_outputs` (`{production_run_root}{variant}/model_outputs`), so the production run keeps those
   tiles; their merges, scores and job files stay in their own run root.
 - **Flood-model variants** (`materialize_configs.py --variants`) append `__<variant>` to `paths.run`:
   outputs move to `<run_root>__<variant>/`, tile inputs and station caches stay the base run's
@@ -65,9 +66,11 @@ config.yml sets `paths.run: main_production`; a scenario override sets its own `
 
 ## Placeholders
 
-`{root}`, `{code_root}`, `{run}`, `{processed_inputs_dir}`, `{figures_root}`, `{investigations_root}`,
-`{run_root}` and `{variant}` (empty in a base config, `__<variant>` in a variant's) expand in every
-config value (`config_utils.path_substitutions`, used by `load_config` and the Snakefile).
+`{root}`, `{code_root}`, `{run}`, `{production_run}`, `{processed_inputs_dir}`, `{figures_root}`,
+`{investigations_root}`, `{run_root}`, `{production_run_root}` and `{variant}` (empty in a base config,
+`__<variant>` in a variant's) expand in every config value (`config_utils.path_substitutions`, used by
+`load_config` and the Snakefile). In `validation.runs`, `hpc/gfm_hpc.py validate` also expands
+`{config}`, `{config:NAME}` and `{run_root:NAME}` (scenario NAME's run root).
 
 ## Tile subsets
 

@@ -18,6 +18,7 @@ Usage (on the cluster login node, with the gfm env's python):
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -204,18 +205,24 @@ def validation_runs(config: dict, only: list[str] | None) -> list[list[str]]:
 
 
 def expand_run(cmd: list[str], own_config: Path) -> list[str]:
-    """Replace {config} (this scenario) and {config:NAME} with HPC-view config paths.
+    """Replace {config} (this scenario) and {config:NAME} with HPC-view config paths, {run_root:NAME}.
 
+    {run_root:NAME} is scenario NAME's base run root as the HPC sees it, also inside an argument.
     `cmd` comes from a loaded config, so its {variant} is already filled: empty in a base config,
     "__<variant>" in a variant's (flood_variants.variant_config).
     """
+    from config_utils import load_hpc_config
+
+    def run_root(match: re.Match) -> str:
+        return load_hpc_config(scenario_config(match.group(1)))["paths"]["run_root"]
+
     out = []
     for arg in cmd:
         if arg == "{config}":
             arg = str(hpc_view(own_config))
         elif arg.startswith("{config:") and arg.endswith("}"):
             arg = str(hpc_view(scenario_config(arg[len("{config:"):-1])))
-        out.append(arg)
+        out.append(re.sub(r"\{run_root:(\w+)\}", run_root, arg))
     return out
 
 
