@@ -37,7 +37,8 @@ preamble: |
 steps:
   - id: materialize
     run: |
-      "$PY" snakemake_workflow/scripts/materialize_configs.py sf_bay_local_cosmos sf_bay_global_input --variants $VARIANTS
+      "$PY" snakemake_workflow/scripts/materialize_configs.py sf_bay_local_cosmos sf_bay_global_input \
+        --variants $VARIANTS --calibrated --base-variant eikonal_landcover
 
   # The global runs against the same benchmark (9-county mosaic); they are not solved again.
   - id: validate_global

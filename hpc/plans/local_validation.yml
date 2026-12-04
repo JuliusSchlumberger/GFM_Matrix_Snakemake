@@ -39,20 +39,8 @@ preamble: |
 steps:
   - id: materialize
     run: |
-      "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS --calibrated
-      "$PY" - <<'EOF'
-      import json, sys
-      sys.path[:0] = ["src", "sfincs_tiles"]
-      from calibration_paths import selection_path
-      from config_utils import load_config
-      from flood_variants import variant_flooding
-      config = load_config("snakemake_workflow/config/config.yml")
-      flooding = config["simulation"]["flooding"]
-      run = json.loads(selection_path(config["paths"]["root"]).read_text())["variants"]["eikonal_landcover"]
-      if variant_flooding(flooding, "eikonal_landcover", run["parameter"]) != flooding:
-          raise SystemExit("config.yml simulation.flooding is not eikonal_landcover at its calibrated parameter "
-                           f"({run['parameter']}): the base runs would not be the fourth variant")
-      EOF
+      "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS --calibrated \
+        --base-variant eikonal_landcover
 
   # run_eikonal_cli skips an existing output, so production's old results would count as done.
   # The per-tile inputs stay.

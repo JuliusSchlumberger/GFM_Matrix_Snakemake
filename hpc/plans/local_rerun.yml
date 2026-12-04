@@ -40,7 +40,8 @@ preamble: |
 steps:
   - id: materialize
     run: |
-      "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS
+      "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS --calibrated \
+        --base-variant eikonal_landcover
 
   # Results, markers, merges, scores (England's with the local-vs-global exposure table) and job dirs
   # of the local scenarios and their variants. Each path must lie under the run's own run root;

@@ -22,7 +22,7 @@ _REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(_REPO / "src"), str(_REPO / "sfincs_tiles")]
 from calibration_paths import selection_path  # noqa: E402
 from config_utils import load_config, materialize_config  # noqa: E402
-from flood_variants import VARIANTS, variant_config  # noqa: E402
+from flood_variants import VARIANTS, variant_config, variant_flooding  # noqa: E402
 
 _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 
@@ -55,11 +55,22 @@ def main() -> None:
                              "--variants run at config.yml's friction_scale_factor / uniform_attenuation_m_per_km")
     source.add_argument("--calibrated", action="store_true",
                         help="--selection: the calibration's own variant_selection.json under paths.root")
+    parser.add_argument("--base-variant", choices=list(VARIANTS), default=None,
+                        help="with a selection: fail unless config.yml's simulation.flooding is this variant at its "
+                             "run there, so the base runs are that variant")
     args = parser.parse_args()
     variants = list(VARIANTS) if "all" in args.variants else args.variants
+    base = load_config(_CONFIG_DIR / "config.yml")
     if args.calibrated:
-        args.selection = str(selection_path(load_config(_CONFIG_DIR / "config.yml")["paths"]["root"]))
+        args.selection = str(selection_path(base["paths"]["root"]))
     selection = json.loads(Path(args.selection).read_text())["variants"] if args.selection else None
+    if args.base_variant:
+        if selection is None:
+            parser.error("--base-variant needs --selection or --calibrated")
+        flooding, parameter = base["simulation"]["flooding"], selection[args.base_variant]["parameter"]
+        if variant_flooding(flooding, args.base_variant, parameter) != flooding:
+            raise SystemExit(f"config.yml simulation.flooding is not {args.base_variant} at its calibrated parameter "
+                             f"({parameter}): the base runs would not be that variant")
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
