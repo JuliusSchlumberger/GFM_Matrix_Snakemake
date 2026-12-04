@@ -46,7 +46,7 @@ Not yet checked systematically; report first, fix on approval.
 ## Before and around the HPC rerun
 
 - [ ] Storm-tide product build: station failures now stop a stage unless they are ValueError, IndexError, ArithmeticError or a SciPy fit error (`_STATION_ERRORS`, src/storm_tide_product.py:~108); a KeyError or a corrupt record .npz stops the ~6 h build. Untried on a full build: watch `full_rerun.yml`'s `product` step.
-- [ ] choose_parameters (`hpc/plans/full_rerun.yml:71`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
+- [ ] choose_parameters (`hpc/plans/full_rerun.yml:78`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
 - [ ] After the production run, score it separately (validation stays outside the plans): Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
 - [ ] Local-vs-global exposure table T4 (`exposure_table`, `snakemake_workflow/config/england_local_input.yml:72-77`):
   one table over England and Wales, hosted in England's `validation.runs` because it spans scenarios. Add
