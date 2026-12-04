@@ -102,24 +102,16 @@ def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, 
     return msk, start
 
 
-# 120 m grid / 4 = 30 m subgrid = DeltaDTM's native resolution; finer would let
-# hydromt_sfincs's forced bilinear resampling fabricate sub-pixel depressions.
-MAIN_RES_M_DEFAULT = MAIN_RES_M
-SUBGRID_NR_PIXELS_DEFAULT = SUBGRID_NR_PIXELS
-SUBGRID_NR_LEVELS_DEFAULT = 20  # hypsometric bins; memory scales linearly with this
-SUBGRID_NRMAX_DEFAULT = 2000  # hydromt_sfincs default block size
-
+# MAIN_RES_M / SUBGRID_NR_PIXELS: 120 m grid / 4 = 30 m subgrid = DeltaDTM's native resolution; finer
+# would let hydromt_sfincs's forced bilinear resampling fabricate sub-pixel depressions.
+SUBGRID_NR_LEVELS = 20  # hypsometric bins; memory scales linearly with this
+SUBGRID_NRMAX = 2000  # hydromt_sfincs default block size
+TREF = datetime(2026, 1, 1)  # only elapsed time matters
 
 
 def build_sfincs_tile(
     tile_id: str, root: Path, seed_rule: dict, hydrograph_nc: Path,
-    resolution_m: float = MAIN_RES_M_DEFAULT,
-    tref: datetime | None = None,
-    subgrid_nr_pixels: int = SUBGRID_NR_PIXELS_DEFAULT,
-    subgrid_nr_levels: int = SUBGRID_NR_LEVELS_DEFAULT,
-    subgrid_nrmax: int = SUBGRID_NRMAX_DEFAULT,
     base_dir_name: str = BASE_DIR_NAME,
-    rotated: bool = True,
     coast_offset_cells: int = 0,
     model_dir: Path | None = None,
 ) -> Path:
@@ -130,11 +122,11 @@ def build_sfincs_tile(
     zsini is the start level of the boundary cells and the sea inside them. `seed_rule`: production's
     seeding parameters, knn and idw_power (config simulation.flooding) and river_code (tile_generation);
     `hydrograph_nc`: the storm-tide hydrographs (gfm_config.storm_tide_hydrograph_path).
-    The run covers the whole forcing series. `tref` defaults to 2026-01-01 (only elapsed time matters).
+    The run covers the whole forcing series from TREF.
     Inputs are the tile's inputs/ and, in `model_dir`, the prep rasters.
     Raises RuntimeError if the mask has no waterlevel-boundary cells.
     """
-    _validate_subgrid_params(resolution_m, subgrid_nr_pixels)
+    _validate_subgrid_params(MAIN_RES_M, SUBGRID_NR_PIXELS)
     tile_dir = root / base_dir_name / tile_id / "inputs"
     sfincs_dir = Path(model_dir) if model_dir is not None else root / base_dir_name / tile_id / "sfincs_model"
     sfincs_dir.mkdir(parents=True, exist_ok=True)
@@ -154,17 +146,17 @@ def build_sfincs_tile(
     # rotated: create_from_region fits the grid to the region geometry, so fewer cells
     # are wasted on corners than with an axis-aligned UTM grid. write_gis=False: no gis/ copies.
     sf = SfincsModel(data_libs=[str(local_catalog_path)], root=str(sfincs_dir), mode="w+", write_gis=False)
-    sf.grid.create_from_region(region={"geom": tile_gdf}, res=resolution_m, crs="utm", rotated=rotated)
-    print(f"[1/8] grid created: {dict(sf.grid.data.sizes)} cells, crs={sf.crs}, rotated={rotated}")
+    sf.grid.create_from_region(region={"geom": tile_gdf}, res=MAIN_RES_M, crs="utm", rotated=True)
+    print(f"[1/8] grid created: {dict(sf.grid.data.sizes)} cells, crs={sf.crs}, rotated")
 
     # Mask before subgrid: subgrid.create() reads grid.mask.
     main_transform = sf.grid.data.raster.transform
     main_crs = sf.grid.data.raster.crs
     main_height, main_width = sf.grid.data.sizes["y"], sf.grid.data.sizes["x"]
-    fine_transform = main_transform * main_transform.scale(1.0 / subgrid_nr_pixels)
-    fine_height, fine_width = main_height * subgrid_nr_pixels, main_width * subgrid_nr_pixels
+    fine_transform = main_transform * main_transform.scale(1.0 / SUBGRID_NR_PIXELS)
+    fine_height, fine_width = main_height * SUBGRID_NR_PIXELS, main_width * SUBGRID_NR_PIXELS
     coast_msk, coast_start = _create_coast_mask_and_forcing(
-        sf, tile_gdf, tile_dir, sfincs_dir, seed_rule, hydrograph_nc, subgrid_nr_pixels,
+        sf, tile_gdf, tile_dir, sfincs_dir, seed_rule, hydrograph_nc, SUBGRID_NR_PIXELS,
         fine_transform, (fine_height, fine_width), coast_offset_cells)
     n_active = int((sf.grid.data["mask"] > 0).sum())
     n_bnd = int((sf.grid.data["mask"] == 2).sum())
@@ -199,22 +191,22 @@ def build_sfincs_tile(
         yaml.dump(local_catalog, fh, sort_keys=False)
     # DataCatalog is parsed once at construction: rebuild sf to pick up the new entries
     sf = SfincsModel(data_libs=[str(local_catalog_path)], root=str(sfincs_dir), mode="w+", write_gis=False)
-    sf.grid.create_from_region(region={"geom": tile_gdf}, res=resolution_m, crs="utm", rotated=rotated)
+    sf.grid.create_from_region(region={"geom": tile_gdf}, res=MAIN_RES_M, crs="utm", rotated=True)
     _set_mask(sf, tile_gdf, coast_msk)
 
     # dep_subgrid.tif is needed by run_sfincs_tile.py's downscale_floodmap()
     sf.subgrid.create(
         elevation_list=[{"elevation": "local_elevation_subgrid"}],
         roughness_list=[{"manning": "local_roughness_subgrid"}],
-        nr_subgrid_pixels=subgrid_nr_pixels,
-        nr_levels=subgrid_nr_levels,
-        nrmax=subgrid_nrmax,
+        nr_subgrid_pixels=SUBGRID_NR_PIXELS,
+        nr_levels=SUBGRID_NR_LEVELS,
+        nrmax=SUBGRID_NRMAX,
         write_dep_tif=True,
         write_man_tif=True,
     )
-    print(f"[3/8] subgrid table created: {subgrid_nr_pixels}x refinement "
-          f"({resolution_m:.0f}m main / {resolution_m / subgrid_nr_pixels:.0f}m subgrid), "
-          f"{subgrid_nr_levels} levels, nearest-sourced")
+    print(f"[3/8] subgrid table created: {SUBGRID_NR_PIXELS}x refinement "
+          f"({MAIN_RES_M:.0f}m main / {MAIN_RES_M / SUBGRID_NR_PIXELS:.0f}m subgrid), "
+          f"{SUBGRID_NR_LEVELS} levels, nearest-sourced")
 
     # Forcing points and their hydrographs, peaks at production's seed levels (build_coast_forcing.py)
     matched_points = retry_transient_io(gpd.read_file, sfincs_dir / "matched_boundary_points.gpkg")
@@ -223,8 +215,7 @@ def build_sfincs_tile(
     elapsed_hr = hydrographs["elapsed_hr"].to_numpy()
     station_cols = [c for c in hydrographs.columns if c != "elapsed_hr"]
 
-    tref = tref or datetime(2026, 1, 1)
-    times = pd.DatetimeIndex([tref + timedelta(hours=float(h)) for h in elapsed_hr])
+    times = pd.DatetimeIndex([TREF + timedelta(hours=float(h)) for h in elapsed_hr])
     wl_df = hydrographs[station_cols].copy()
     wl_df.index = times
     wl_df.columns = range(len(station_cols))
@@ -234,8 +225,8 @@ def build_sfincs_tile(
     locations_gdf = matched_points.copy()
     locations_gdf["index"] = range(len(station_cols))
 
-    sf.config.set("tref", tref)
-    sf.config.set("tstart", tref)
+    sf.config.set("tref", TREF)
+    sf.config.set("tstart", TREF)
     tstop = times[-1]
     sf.config.set("tstop", tstop)
 
@@ -258,7 +249,7 @@ def build_sfincs_tile(
     # locations' CRS, and in EPSG:4326 near +-180 deg that gives a GEOS "side location conflict".
     sf.water_level.create(timeseries=wl_df, locations=locations_utm, buffer=buffer_m)
     print(f"[4/8] water-level forcing: {len(station_cols)} station(s), {len(times)} timestep(s), "
-          f"{tref} -> {tstop} ({elapsed_hr[-1]:.1f} h), buffer={buffer_m / 1000:.1f} km")
+          f"{TREF} -> {tstop} ({elapsed_hr[-1]:.1f} h), buffer={buffer_m / 1000:.1f} km")
 
     # zsini on the coarse grid (unaffected by subgrid)
     zsini_arr = np.where(np.isfinite(coast_start), coast_start, np.float32(-9999.0)).astype(np.float32)
