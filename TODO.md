@@ -82,6 +82,10 @@ Not yet checked systematically; report first, fix on approval.
 
 ## SFINCS calibration
 
+- [ ] The SFINCS post job skips the exposure/depth steps whenever `run_calibration_sweep_analysis.py` fails, also when only its last step (a forcing-check figure) failed after `variant_selection.json` was written; a finer gate would check that file's time against the job start.
+- [ ] `build_sfincs_tile()` keeps `resolution_m`, `subgrid_nr_*` and `rotated` as keyword parameters that now only take their defaults (sfincs_tiles/build_sfincs_tile.py).
+- [ ] Output names `stage1_summary.json` and `exposure_depth.plot_stage1` still say stage 1 (the pass is `exposure_depth_pass.py pass`); renaming an output file needs the user's OK.
+- [ ] `docs/findings/exposure_depth.md` keeps CoSMoS depth results (~:139-149, :180-237) of the deleted `validation/sf_bay_depth_reliability.py`: name the commit that holds it (40bfc8e).
 - [ ] No test covers SFINCS forcing near +-180 deg: the calibration leaves out tiles crossing it (`select_calibration_tiles.touches_antimeridian`), not those ending just short of it. A synthetic coast-mode case in `tests/sfincs_*`.
 - [ ] No test checks that a coast boundary cell's series peaks at its seed level (MDT added, not subtracted) and that a two-station blend lies between its stations (`build_coast_forcing.blended_shapes`, `production_seed_levels`).
 - [ ] Calibration runs have no static (two-component) level (`sfincs_tiles/run_calibration_models.py:9-10`); at SLR_0 it is MDT + 0.049 m. docs/methods_04a_SFINCSvalidation.md does not say so.
