@@ -98,15 +98,15 @@ def report(args) -> None:
     depth.to_csv(out / "T4_depth_reliability_exact.csv", index=False)
     summary = {"run_key": run_keys[0], "tiles": len(arrays), "tiles_with_exposure": len(exposed),
                "share_tiles_population_within_factor_2": within2, **fringe}
-    (out / "stage1_summary.json").write_text(json.dumps(summary, indent=1))
-    plot_stage1(by_density, exposed, depth, out)
+    (out / "exposure_depth_summary.json").write_text(json.dumps(summary, indent=1))
+    plot_report(by_density, exposed, depth, out)
     with pd.option_context("display.float_format", "{:.3f}".format, "display.width", 220):
         print(by_density.to_string(index=False))
         print(depth.to_string(index=False))
     print(json.dumps(summary, indent=1))
 
 
-def plot_stage1(by_density: pd.DataFrame, exposed: pd.DataFrame, depth: pd.DataFrame, out: Path) -> None:
+def plot_report(by_density: pd.DataFrame, exposed: pd.DataFrame, depth: pd.DataFrame, out: Path) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(14, 4.2))
     d = by_density[by_density.density_class != "all"]
     for ax, metric, letter in zip(axes, ("CSI", "HR", "exposure_bias"), "abc"):
