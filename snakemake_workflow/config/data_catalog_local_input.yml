@@ -5,9 +5,8 @@
 # from there (inputs/validation/{region}/new_inputs/...), not against validation.benchmark_root
 # (a different root, used only by validation/*.py's own data_catalog_validation.yml).
 #
-# Every [ASSERTED] value below was not verified against the dataset's own
-# authoritative source this session - see TODO.md for the full list to check
-# before relying on any of these entries for a real validation run.
+# Every [ASSERTED] value below is unverified against the dataset's own authoritative
+# source; check it before relying on the entry for a real validation run.
 
 england_lidar_dem:
   data_type: RasterDataset
