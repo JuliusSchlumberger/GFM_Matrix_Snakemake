@@ -32,7 +32,7 @@ def test_resolve_profile_layers() -> None:
     with pytest.raises(KeyError, match="hpc.profiles.nope"):
         resolve_profile(HPC, "nope")
     with pytest.raises(ValueError, match="mem"):
-        resolve_profile({"profiles": {"default": {"time": "1", "cpus_per_task": 1}, "x": {}}}, "x")
+        resolve_profile({"account": "", "profiles": {"default": {"time": "1", "cpus_per_task": 1}, "x": {}}}, "x")
 
 
 def test_profile_set() -> None:
@@ -514,7 +514,7 @@ def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
     runs = {"scores": [["validation/x.py", "--global-config", "{config:other{variant}}",
                         "--out", "{run_root}/validation/map.png", "--twin", "{root}/twin{variant}/validation"]]}
     base = {"paths": {"root": "/r", "run": "case/local_input", "run_root": "{root}/{run}"},
-            "simulation": {"model_outputs": "{run_root}/model_outputs", "flooding": {
+            "simulation": {"model_outputs": "{run_root}/model_outputs", "preprocessing_inputs_dir": None, "flooding": {
                 "model": "eikonal", "friction_source": "landcover", "friction_scale_factor": 0.35,
                 "volume_cap": {"enabled": False}}},
             "validation": {"output_dir": "{run_root}/validation", "runs": runs}}

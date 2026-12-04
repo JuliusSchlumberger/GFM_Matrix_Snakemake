@@ -309,7 +309,7 @@ def merged_waterlevel_names(bc_cfg: dict, adapt_cfg: dict) -> list[str]:
     Names are "SLR_<mm>", sorted ascending by mm: callers feed them to
     np.interp/pchip_interpolate, which need strictly increasing x.
     """
-    names = list(dict.fromkeys(bc_cfg["waterlevel_names"] + adapt_cfg.get("slr_intensities", [])))
+    names = list(dict.fromkeys(bc_cfg["waterlevel_names"] + adapt_cfg["slr_intensities"]))
     return sorted(names, key=lambda s: int(s.split("_")[1]))
 
 
@@ -338,7 +338,7 @@ def return_period_years(label: str) -> int:
 
 def dem_source_by_tile(config: dict) -> dict[int, str]:
     """Return tile_id -> dem_source from simulation.dem_source_manifest (empty: all deltadtm)."""
-    manifest = config["simulation"].get("dem_source_manifest")
+    manifest = config["simulation"]["dem_source_manifest"]
     if not manifest:
         return {}
     with open(manifest, newline="") as f:

@@ -39,7 +39,7 @@ def main() -> None:
 
     model_outputs = config["simulation"]["model_outputs"]
     # Group-shared preprocessing inputs for calibration sweeps; see preprocessing.smk.
-    preprocessing_inputs_dir = config["simulation"].get("preprocessing_inputs_dir") or model_outputs
+    preprocessing_inputs_dir = config["simulation"]["preprocessing_inputs_dir"] or model_outputs
     tile_id = args.tile_id
     tile_dir = os.path.join(model_outputs, tile_id)
     inputs_dir = os.path.join(preprocessing_inputs_dir, tile_id, "inputs")

@@ -75,7 +75,7 @@ def hpc_view(config_path: Path) -> Path:
     from config_utils import atomic_write, load_hpc_config
 
     config = load_hpc_config(config_path)
-    state_root = config["hpc"].get("state_root")
+    state_root = config["hpc"]["state_root"]
     if not state_root:
         raise SystemExit("hpc.state_root is not set (config_hpc.yml)")
     out = Path(state_root) / "configs" / Path(config_path).name
@@ -297,7 +297,7 @@ def run_gaps(config: dict, *, merged: bool = True) -> list[str]:
     groups = {"waterdepth": [model_outputs / t / "results" / f"waterdepth_{e}.tif" for t in tile_ids for e in events]}
     if not merged:
         pass
-    elif config["simulation"].get("dem_source_manifest"):
+    elif config["simulation"]["dem_source_manifest"]:
         groups["local-native VRT"] = [merged_dir / "local_native" / f"waterdepth_{e}.vrt" for e in events]
     else:
         chunk_ids = build_chunk_grid(tiles, config["postprocessing"]["chunk_size_deg"])["chunk_id"]

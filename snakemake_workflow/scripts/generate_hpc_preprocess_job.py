@@ -86,7 +86,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
     linux_code_root = linux_config["paths"]["code_root"]
     linux_model_outputs = linux_config["simulation"]["model_outputs"]
     # Preprocessing targets (inputs/ only); see preprocessing.smk.
-    linux_preprocessing_inputs_dir = linux_config["simulation"].get("preprocessing_inputs_dir") or linux_model_outputs
+    linux_preprocessing_inputs_dir = linux_config["simulation"]["preprocessing_inputs_dir"] or linux_model_outputs
 
     retry_transient_io((local_jobs_dir / "logs").mkdir, parents=True, exist_ok=True)
 
@@ -117,9 +117,8 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
     if _needs_goco06s_absolute_raster(local_config):
         linux_shared_targets.append(linux_config["vertical_datum_correction"]["goco06s_absolute_raster_path"])
     linux_bc = linux_config["boundary_conditions"]
-    # As preprocessing.smk: the scenario's own stations_cache_dir, nothing to build when prebuilt.
-    linux_stations_cache_dir = (linux_bc.get("stations_cache_dir")
-                                or f"{linux_config['paths']['processed_inputs_dir']}/WL_scenarios_cache")
+    # As preprocessing.smk: nothing to build when the caches are prebuilt.
+    linux_stations_cache_dir = linux_bc["stations_cache_dir"]
     if not linux_bc["stations_cache_prebuilt"]:
         for rp in return_periods:
             for slr in waterlevel_names:
@@ -130,7 +129,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
     all_tiles = sorted(tile_gdf["tile_id"].astype(int).astype(str).tolist(), key=int)
     # hpc.single_preprocess_job: one job for all tiles; at calibration scale
     # SLURM queue wait (hours) dominates minutes of compute.
-    n_batches = 1 if hpc_cfg.get("single_preprocess_job", False) else hpc_cfg["n_nodes"]
+    n_batches = 1 if hpc_cfg["single_preprocess_job"] else hpc_cfg["n_nodes"]
     batches = [(f"{i:03d}", tiles) for i, tiles in enumerate(even_split(all_tiles, n_batches))]
     hop = dict(zip(tile_gdf["tile_id"].astype(int).astype(str), tile_gdf["hop_distance"].astype(int)))
     # One batch: its own Snakemake run orders the hops; several: hop>=1 surfaces wait for all.

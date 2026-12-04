@@ -77,7 +77,7 @@ def variant_config(config: dict, name: str, parameter: float | None = None) -> d
     run = config["paths"]["run"]
     base_run = {"run_root": config["paths"]["run_root"].replace("{run}", run), "run": run, "variant": ""}
     moving = {(s, k): config[s][k] for s, k in (*OUTPUT_KEYS, ("paths", "run_root")) if (config.get(s) or {}).get(k)}
-    runs = (config.get("validation") or {}).get("runs")
+    runs = config["validation"]["runs"]
     out = _expand_paths(config, base_run)
     for (section, key), value in moving.items():
         out[section][key] = value
@@ -85,7 +85,7 @@ def variant_config(config: dict, name: str, parameter: float | None = None) -> d
         out["validation"]["runs"] = copy.deepcopy(runs)
     out["paths"]["run"] = f"{run}__{name}"
     sim = out["simulation"]
-    sim["preprocessing_inputs_dir"] = (sim.get("preprocessing_inputs_dir")
+    sim["preprocessing_inputs_dir"] = (sim["preprocessing_inputs_dir"]
                                        or _expand_paths(config["simulation"]["model_outputs"], base_run))
     sim["flooding"] = variant_flooding(sim["flooding"], name, parameter)
     return _expand_paths(out, {"variant": f"__{name}"})

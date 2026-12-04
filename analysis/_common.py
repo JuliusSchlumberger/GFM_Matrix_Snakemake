@@ -150,7 +150,7 @@ def load_pathway_setup(args) -> PathwaySetup:
 
     countries = args.countries or tp["countries"]
     default_thr = float(tp["eai_threshold"])
-    thr_by_iso = {k: float(v) for k, v in (tp.get("per_country_eai_threshold") or {}).items()}
+    thr_by_iso = {k: float(v) for k, v in (tp["per_country_eai_threshold"] or {}).items()}
     to_year = args.to_year or int(tp["to_year"])
     ssps = list(tp["ssps"])
     designs = list(cfg["adaptation"]["slr_intensities"])
@@ -162,7 +162,7 @@ def load_pathway_setup(args) -> PathwaySetup:
     repo_root = Path(__file__).resolve().parents[1]
     catalog = get_data_catalog(repo_root / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
     growth_df = load_ssp_growth_factors(Path(catalog.get_source("ssp_population_growth_factors").path))
-    variants = (viz["extended_pathways"].get("variants") if to_year > LAST_SSP_YEAR else None) \
+    variants = (viz["extended_pathways"]["variants"] if to_year > LAST_SSP_YEAR else None) \
         or {"ssp": {"mode": "constant", "label": "SSP"}}
     return PathwaySetup(
         cfg=cfg, viz=viz, tp=tp, exp_dir=exp_dir, out_dir=out_dir, countries=countries,

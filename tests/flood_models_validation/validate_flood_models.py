@@ -126,7 +126,7 @@ def _run_config(model_outputs: str, preprocessing_inputs_dir: str | None) -> dic
             "boundary_conditions": {"stations_cache_dir": "{run_root}/processed_inputs/WL_scenarios_cache"},
             "postprocessing": {"merged_outputs": "{run_root}/merged_results"},
             "visualization": {"output_dir": "{figures_root}/{run}"},
-            "validation": {"output_dir": "{run_root}/validation"},
+            "validation": {"output_dir": "{run_root}/validation", "runs": {}},
             "hpc": {"jobs_dir": "{run_root}/hpc_jobs"}}
 
 

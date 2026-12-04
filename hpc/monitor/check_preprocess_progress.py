@@ -70,7 +70,7 @@ def main() -> None:
     cfg = load_config(Path(args.config).resolve())
     tile_gdf = load_tile_grid(cfg["tile_grid"]["path"])
     tile_ids = sorted(tile_gdf["tile_id"].astype(int).tolist())
-    inputs_root = Path(cfg["simulation"].get("preprocessing_inputs_dir") or cfg["simulation"]["model_outputs"])
+    inputs_root = Path(cfg["simulation"]["preprocessing_inputs_dir"] or cfg["simulation"]["model_outputs"])
 
     bc_cfg = cfg["boundary_conditions"]
     waterlevel_names = merged_waterlevel_names(bc_cfg, cfg["adaptation"])

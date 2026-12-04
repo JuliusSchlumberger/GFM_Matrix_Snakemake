@@ -38,7 +38,7 @@ from pathways import eai_along_pathway, matrix_interpolator, slr_pathway  # noqa
 from population_extension import extend_growth_factors  # noqa: E402
 from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
 from analysis_figures import (  # noqa: E402
-    _DEFAULT_SLR_COLORS, _DEFAULT_SSP_LINESTYLES, build_growth_matrix_from_grid, load_growth_matrix_csv,
+    _DEFAULT_SSP_LINESTYLES, build_growth_matrix_from_grid, load_growth_matrix_csv,
     load_slr_trajectories,
 )
 
@@ -67,7 +67,7 @@ def main() -> None:
     tp = viz["tipping_points"]
     countries = tp["countries"]
     default_thr = float(tp["eai_threshold"])
-    thr_by_iso = {k: float(v) for k, v in (tp.get("per_country_eai_threshold") or {}).items()}
+    thr_by_iso = {k: float(v) for k, v in (tp["per_country_eai_threshold"] or {}).items()}
     design = tp["design_intensity"]
     exp_dir = Path(args.expdir)
     strategies = [s for s in tp["strategies"]
@@ -75,7 +75,7 @@ def main() -> None:
     out_dir = Path(args.out_dir or viz["output_dir"])
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
 
-    s_colors = viz.get("ssp_colors") or _DEFAULT_SLR_COLORS
+    s_colors = viz["ssp_colors"]
 
     traj = load_slr_trajectories(viz["slr_trajectories_csv"])
     ssps = [s for s in tp["ssps"]
@@ -87,7 +87,7 @@ def main() -> None:
 
     catalog = get_data_catalog(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
     growth_df = load_ssp_growth_factors(Path(catalog.get_source("ssp_population_growth_factors").path))
-    variants = (viz["extended_pathways"].get("variants") if to_year > LAST_SSP_YEAR else None) \
+    variants = (viz["extended_pathways"]["variants"] if to_year > LAST_SSP_YEAR else None) \
         or {"ssp": {"mode": "constant", "label": "SSP"}}
     ext = {v: extend_growth_factors(growth_df, spec, to_year=to_year) for v, spec in variants.items()}
     v0 = next(iter(variants))  # reference variant for the markers

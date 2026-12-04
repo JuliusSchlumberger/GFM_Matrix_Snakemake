@@ -99,13 +99,13 @@ def plot_top_countries_ember(
     linear scale 0..`vmax` people (saturating), contour every vmax/10. SSP
     pathways to 2100 are overlaid only if growth_df and slr_traj_full are given.
     """
-    eai_grid, slr_mm, growth_fracs = load_growth_matrix_csv(growth_matrix_path, window=viz.get("ember_display"))
+    eai_grid, slr_mm, growth_fracs = load_growth_matrix_csv(growth_matrix_path, window=viz["ember_display"])
     g0 = min(growth_fracs, key=abs)
     slr_rank = min(slr_mm, key=lambda v: abs(v - rank_slr_mm))
     ranked = eai_grid[(slr_rank, g0)].sort_values(ascending=False)
     top = [iso for iso in ranked.index[:n] if ranked[iso] > 0]
     matrices = {iso: build_growth_matrix_from_grid(eai_grid.loc[[iso]], slr_mm, growth_fracs) for iso in top}
-    colors = viz.get("ssp_colors") or {}
+    colors = viz["ssp_colors"]
     paths = {}  # {ssp: median SLR (mm) per PATHWAY_YEARS}
     if growth_df is not None and slr_traj_full is not None:
         yrs = slr_traj_full.index.to_numpy(dtype=float)
@@ -161,7 +161,7 @@ def plot_country_set_ember(
     """
     eai_grid, slr_mm, growth_fracs = load_growth_matrix_csv(growth_matrix_path, window=window)
     countries = [i for i in countries if i in eai_grid.index]
-    colors = viz.get("ssp_colors") or {}
+    colors = viz["ssp_colors"]
     years = np.arange(2020, to_year + 1)
     i2100 = int(2100 - years[0])
     slr_paths = {s: slr_pathway(slr_traj_full, f"{s}_p50", years) / 1000.0 for s in ssps
@@ -231,7 +231,7 @@ def plot_country_selection_ember(
 
     vmax is the largest EAI among them, rounded up to a clean multiple of `n_contours`.
     """
-    eai_grid, slr_mm, growth_fracs = load_growth_matrix_csv(growth_matrix_path, window=viz.get("ember_display"))
+    eai_grid, slr_mm, growth_fracs = load_growth_matrix_csv(growth_matrix_path, window=viz["ember_display"])
     countries = [i for i in countries if i in eai_grid.index]
     matrices = {iso: build_growth_matrix_from_grid(eai_grid.loc[[iso]], slr_mm, growth_fracs) for iso in countries}
     top = max(float(m.max()) for m in matrices.values()) or 1.0
@@ -276,7 +276,7 @@ def _make_ember(
         slr_uncertainty=slr_uncertainty,
         cmap=viz["cmap_ember"], vmax=vmax, dpi=dpi,
         figsize=tuple(viz["ember_figsize"]),
-        ssp_colors=viz.get("ssp_colors"), highlight_years=highlight_years,
+        ssp_colors=viz["ssp_colors"], highlight_years=highlight_years,
         n_contours=int(viz["n_ember_contours"]),
     )
     fig.savefig(outpath, bbox_inches="tight")
@@ -343,8 +343,8 @@ def main() -> None:
     sel_cfg = viz["ember_country_selection"]
     set_cfg = viz["ember_country_set"]
     ext_cfg = viz["extended_pathways"]
-    want_selection = bool(sel_cfg.get("countries")) and figs["selection"]
-    want_country_set = bool(set_cfg.get("countries")) and figs["country_set"]
+    want_selection = bool(sel_cfg["countries"]) and figs["selection"]
+    want_country_set = bool(set_cfg["countries"]) and figs["country_set"]
     baseline = scenario_files["baseline"]
     baseline_figures = [name for name, wanted in (("top_countries", figs["top_countries"]),
                                                   ("selection", want_selection), ("country_set", want_country_set),
@@ -377,14 +377,14 @@ def main() -> None:
         plot_country_set_ember(
             baseline, iso_to_name, viz, out_dir / "burning_ember_country_set_baseline.png",
             set_cfg["countries"], growth_df, traj_full, list(ext_cfg["ssps"]),
-            ext_cfg.get("variants") or {"stabilise": {"mode": "constant"}},
+            ext_cfg["variants"],
             to_year=int(ext_cfg["to_year"]), ncols=int(set_cfg["ncols"]),
-            vmax=float(set_cfg["vmax"]), window=set_cfg.get("display"),
+            vmax=float(set_cfg["vmax"]), window=set_cfg["display"],
             ssp_rcp_codes=viz["ssp_rcp_codes"])
 
     # Every entry exists: the baseline is checked above, the others are listed only when present.
     for scenario_label, growth_matrix_path in (scenario_files.items() if figs["per_scenario"] else []):
-        eai_grid, slr_mm_grid, growth_fracs = load_growth_matrix_csv(growth_matrix_path, window=viz.get("ember_display"))
+        eai_grid, slr_mm_grid, growth_fracs = load_growth_matrix_csv(growth_matrix_path, window=viz["ember_display"])
         growth_rates = np.array(growth_fracs)
 
         retry_transient_io((out_dir / "global").mkdir, parents=True, exist_ok=True)

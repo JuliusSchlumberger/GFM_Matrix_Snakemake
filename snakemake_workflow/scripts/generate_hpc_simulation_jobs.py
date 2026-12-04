@@ -61,14 +61,14 @@ def packed_batch_count(n_items: int, n_tiles: int, packing: dict, cpus_per_task:
 
 def _wave_batches(wave: int, n_items: int, n_tiles: int, hpc_cfg: dict) -> tuple[int | None, str, dict | None]:
     """Return (batches, job profile, resources) of a wave; batches None means one per tile."""
-    packing = hpc_cfg.get("wave_packing")
+    packing = hpc_cfg["wave_packing"]
     if packing:
         profile = packing["profile"]
         if profile not in hpc_cfg["profiles"]:
             raise ValueError(f"hpc.wave_packing.profile {profile!r} is not in hpc.profiles (config_hpc.yml)")
         cpus = int(hpc_cfg["profiles"][profile]["cpus_per_task"])
         return packed_batch_count(n_items, n_tiles, packing, cpus), profile, None
-    if hpc_cfg.get("wave_tiers"):
+    if hpc_cfg["wave_tiers"]:
         tier = _resolve_wave_tier(wave, hpc_cfg["wave_tiers"])
         return tier["n_nodes"], "simulate", {k: tier[k] for k in ("partition", "cpus_per_task", "mem", "time")}
     return hpc_cfg["n_nodes"], "simulate", None

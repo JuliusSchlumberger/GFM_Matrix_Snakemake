@@ -159,7 +159,7 @@ def generate(config_path: str | Path, *, resume: bool = False, flood_totals: boo
     waterlevel_names = merged_waterlevel_names(local_config["boundary_conditions"], local_config["adaptation"])
     baseline_slr = local_config["protection"]["baseline_waterlevel_name"]
     merge_only = local_config["postprocessing"]["merge_only"]
-    native_merge = bool(local_config["simulation"].get("dem_source_manifest"))
+    native_merge = bool(local_config["simulation"]["dem_source_manifest"])
     if native_merge and not merge_only:
         raise ValueError(
             "simulation.dem_source_manifest is set but postprocessing.merge_only is not: the exposure "

@@ -6,7 +6,7 @@ at a group-level shared directory; model_outputs must stay per-run because
 results/waterdepth_*.tif filenames carry no sweep-point tag.
 """
 
-_preprocessing_inputs_dir = config["simulation"].get("preprocessing_inputs_dir") or config["simulation"]["model_outputs"]
+_preprocessing_inputs_dir = config["simulation"]["preprocessing_inputs_dir"] or config["simulation"]["model_outputs"]
 
 
 rule compute_geoid_offset_raster:

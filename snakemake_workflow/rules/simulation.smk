@@ -54,7 +54,7 @@ rule run_eikonal:
         model_outputs=config["simulation"]["model_outputs"],
         # Neighbour dem/mask for hop>=1 are preprocessing inputs (shared per
         # calibration group), not results; defaults to model_outputs.
-        preprocessing_inputs_dir=config["simulation"].get("preprocessing_inputs_dir") or config["simulation"]["model_outputs"],
+        preprocessing_inputs_dir=config["simulation"]["preprocessing_inputs_dir"] or config["simulation"]["model_outputs"],
         tile_grid_path=config["tile_grid"]["path"],
         # Same values as at tile-generation time (wet/dry classification).
         ocean_code=config["tile_generation"]["ocean_code"],

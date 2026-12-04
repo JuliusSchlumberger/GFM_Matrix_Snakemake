@@ -23,11 +23,11 @@ def resolve_profile(hpc_cfg: dict, name: str, overrides: dict | None = None) -> 
     Empty or null values fall back to the layer below; `account` starts from hpc.account.
     An empty partition or account omits that #SBATCH line.
     """
-    profiles = hpc_cfg.get("profiles") or {}
+    profiles = hpc_cfg["profiles"]
     if name not in profiles:
         raise KeyError(f"hpc.profiles.{name} is not defined: re-materialize the scenario configs or regenerate "
                        "resolved_config.yml from the current config.yml + config_hpc.yml")
-    out = {"account": hpc_cfg.get("account") or ""}
+    out = {"account": hpc_cfg["account"] or ""}
     for layer in (profiles.get("default") or {}, profiles[name] or {}, overrides or {}):
         out.update({k: v for k, v in layer.items() if v not in (None, "")})
     missing = [k for k in ("time", "mem", "cpus_per_task") if not out.get(k)]
@@ -61,7 +61,7 @@ def env_lines(hpc_cfg: dict, env: str = "gfm") -> list[str]:
 
     `env` ("gfm" or "sfincs") puts that env's bin directory first on PATH.
     """
-    python = hpc_cfg.get("python") or {}
+    python = hpc_cfg["python"]
     if not python.get("gfm"):
         raise ValueError("hpc.python.gfm is not set: copy config_hpc.example.yml to config_hpc.yml and fill it in")
     if not python.get(env):
@@ -70,7 +70,7 @@ def env_lines(hpc_cfg: dict, env: str = "gfm") -> list[str]:
     if python.get("sfincs"):
         lines.append(f'export SFINCS_PY="{python["sfincs"]}"')
     lines.append(f'export PATH="{posixpath.dirname(python[env])}:$PATH"')
-    return lines + [THREAD_ENV, *(hpc_cfg.get("job_env") or [])]
+    return lines + [THREAD_ENV, *(hpc_cfg["job_env"] or [])]
 
 
 def job_lines(

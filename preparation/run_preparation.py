@@ -156,7 +156,7 @@ def main() -> None:
     if args.steps:
         selected = set(args.steps)
     else:
-        sw = cfg.get("preparation", {})
+        sw = cfg["preparation"]
         selected = {name for name in ALL_STEPS if sw.get(name, name not in _OPT_IN_STEPS)}
 
     results: dict[str, bool] = {}

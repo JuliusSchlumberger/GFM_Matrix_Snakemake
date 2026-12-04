@@ -377,7 +377,7 @@ def run(config: dict, force: bool = True) -> None:
     only to resume an interrupted run.
     """
     wl_cfg = config["boundary_conditions"]
-    adapt_cfg = config.get("adaptation", {})
+    adapt_cfg = config["adaptation"]
     # Union of base SLR and adaptation scenarios; must match WATERLEVEL_NAMES in Snakefile.
     all_slr_names = merged_waterlevel_names(wl_cfg, adapt_cfg)
     target_slr_m   = _slr_names_to_metres(all_slr_names)
@@ -394,7 +394,7 @@ def run(config: dict, force: bool = True) -> None:
                                 "(or set boundary_conditions.storm_tide_source: coast_rp)")
 
     slr_projection = wl_cfg["slr_projection"]
-    confidence   = wl_cfg.get("confidence_level", "medium")
+    confidence   = wl_cfg["confidence_level"]
     # Catalog path is the confidence_output_files root.
     slr_dir      = Path(catalog.get_source("ipcc_ar6_slr_projections").path) / f"{confidence}_confidence"
 
@@ -427,8 +427,8 @@ def run(config: dict, force: bool = True) -> None:
     mdt_mapped_path = proc_dir / "MDT_mapped_on_coastal_points.nc"
     _maybe_delete(mdt_mapped_path)
     ds_mdt = compute_mdt_correction(
-        ds_coastrp, mdt_path, mdt_cfg.get("mdt_variable", "mdt"),
-        float(mdt_cfg.get("fallback_search_deg", 3.0)), mdt_mapped_path,
+        ds_coastrp, mdt_path, mdt_cfg["mdt_variable"],
+        float(mdt_cfg["fallback_search_deg"]), mdt_mapped_path,
     )
     convert = mdt_converted(config)
     # Stored in either case: MDT itself stays as released, for scenarios that do not convert it.

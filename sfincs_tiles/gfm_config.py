@@ -82,7 +82,7 @@ def _config_and_substitutions(config_path: Path) -> tuple[dict, dict[str, str]]:
 def read_figures_root(config_path: Path) -> Path:
     """Return ``paths.figures_root``, falling back to ``{root}/figures`` if unset."""
     cfg, subs = _config_and_substitutions(config_path)
-    return Path(expand(cfg["paths"].get("figures_root", "{root}/figures"), subs))
+    return Path(expand(cfg["paths"]["figures_root"], subs))
 
 
 def mdt_converted(config_path: Path) -> bool:
