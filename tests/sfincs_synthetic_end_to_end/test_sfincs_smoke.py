@@ -27,7 +27,7 @@ from sfincs_run import run_sfincs_subprocess  # noqa: E402
 from tile_steps import INPUT_NAMES  # noqa: E402
 
 FIXTURE_BASE_DIR_NAME = BASE_DIR_NAME  # read-only
-COAST_OFFSET_CELLS = 3  # run_final_tile.sh's SFINCS_COAST_OFFSET_CELLS default
+COAST_OFFSET_CELLS = 3  # config.yml sfincs.coast_offset_cells
 CONFIG_DIR = REPO_ROOT / "snakemake_workflow" / "config"
 CONFIG_PATH = CONFIG_DIR / "config.yml"
 
