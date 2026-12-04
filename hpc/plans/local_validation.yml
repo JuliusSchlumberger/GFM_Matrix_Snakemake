@@ -1,8 +1,8 @@
 # Local-input validation under one 200-core budget: England (all), Wales (all) and
 # SF Bay (Alameda), local input on fine tiles and global input on production tiles, only the
 # scored events (RP100/RP250 SLR_0; SF Bay RP100). Base flood model (config.yml: eikonal, land
-# cover) plus three variants (land cover capped, uniform, uniform capped) at config.yml's
-# parameters. Each run: preprocess -> simulate -> merge (local: native-CRS chunks + VRT; global:
+# cover) plus three variants (land cover capped, uniform, uniform capped), each at its own run in the
+# SFINCS calibration's variant_selection.json. Each run: preprocess -> simulate -> merge (local: native-CRS chunks + VRT; global:
 # EPSG:4326 chunks); a check-run gate (every output present, no out-of-memory tile) precedes the
 # scoring against the regulatory maps and the local-vs-global exposure table.
 #
@@ -22,7 +22,7 @@ preamble: |
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   LOCAL="england_local_input wales_local_input sf_bay_local_input"
   GLOBAL="england_global_input wales_global_input sf_bay_global_input"
-  # The base run is eikonal_landcover (checked in materialize).
+  # The base run is eikonal_landcover at its calibrated parameter (checked in materialize).
   VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
   # Simulate (+ merge) every variant of one scenario; their tile inputs are the base run's.
   run_variants() { for v in $VARIANTS; do gfm_hpc run simulate --scenario "$1" --variant "$v" --submit; done; }
@@ -39,15 +39,19 @@ preamble: |
 steps:
   - id: materialize
     run: |
-      "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS
+      "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS --calibrated
       "$PY" - <<'EOF'
-      import sys, yaml
-      sys.path.insert(0, "src")
+      import json, sys
+      sys.path[:0] = ["src", "sfincs_tiles"]
+      from calibration_paths import selection_path
+      from config_utils import load_config
       from flood_variants import variant_flooding
-      flooding = yaml.safe_load(open("snakemake_workflow/config/config.yml", encoding="utf-8"))["simulation"]["flooding"]
-      if variant_flooding(flooding, "eikonal_landcover") != flooding:
-          raise SystemExit("config.yml simulation.flooding is not the eikonal_landcover variant: "
-                           "the base runs would not be the fourth variant")
+      config = load_config("snakemake_workflow/config/config.yml")
+      flooding = config["simulation"]["flooding"]
+      run = json.loads(selection_path(config["paths"]["root"]).read_text())["variants"]["eikonal_landcover"]
+      if variant_flooding(flooding, "eikonal_landcover", run["parameter"]) != flooding:
+          raise SystemExit("config.yml simulation.flooding is not eikonal_landcover at its calibrated parameter "
+                           f"({run['parameter']}): the base runs would not be the fourth variant")
       EOF
 
   # run_eikonal_cli skips an existing output, so production's old results would count as done.

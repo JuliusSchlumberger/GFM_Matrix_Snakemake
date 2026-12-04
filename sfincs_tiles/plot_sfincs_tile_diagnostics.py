@@ -35,8 +35,8 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, FIGURES_DIR, HYDROGRAPHS_NAME, SELECTION_NAME,
-    WATERLEVEL_NAME, read_calibration_boundaries, read_hydrograph_table,
+    BASE_DIR_NAME, BOUNDARIES_FILENAME, FIGURES_DIR, HYDROGRAPHS_NAME, WATERLEVEL_NAME,
+    read_calibration_boundaries, read_hydrograph_table, selection_path,
 )
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from sfincs_grid import read_sfincs_mask  # noqa: E402
@@ -543,7 +543,7 @@ def main(argv: list[str] | None = None) -> None:
     if "biggest_disagreement" in args.figures:
         key = args.run_key
         if key is None:
-            selection = json.loads((root / args.base_dir_name / ANALYSIS_DIR / SELECTION_NAME).read_text())
+            selection = json.loads(selection_path(root, args.base_dir_name).read_text())
             key = selection["variants"][selection["best_variant"]]["run_key"]
         plot_biggest_disagreement(tile_dir, out_path("biggest_disagreement"), key)
     if "coastrp_forcing" in args.figures:

@@ -2,16 +2,15 @@
 
 Each output is config.yml + config_local.yml + the override, deep-merged like load_config. Point GFM_CONFIG_PATH at it. --variants adds, per scenario,
 `<name>__<variant>_materialized.yml`: the scenario running a flood-model variant
-(flood_variants.variant_config) at its run in the SFINCS calibration's variant_selection.json
-(--selection), else at config.yml's parameters, in its own run root `<paths.run>__<variant>` on the
-scenario's tile inputs.
+(flood_variants.variant_config) at its run in a SFINCS calibration's variant_selection.json
+(--selection; --calibrated: the calibration's own under paths.root), else at config.yml's
+parameters, in its own run root `<paths.run>__<variant>` on the scenario's tile inputs.
 
 Usage:
     python snakemake_workflow/scripts/materialize_configs.py              # every known scenario
     python snakemake_workflow/scripts/materialize_configs.py deltas_ssp126 bangkok_chao_phraya
     python snakemake_workflow/scripts/materialize_configs.py --out-dir <dir>  # write elsewhere (e.g. to diff)
-    python snakemake_workflow/scripts/materialize_configs.py england_local_input --variants all \
-        --selection <root>/sfincs_comparison/_analysis/variant_selection.json
+    python snakemake_workflow/scripts/materialize_configs.py england_local_input --variants all --calibrated
 """
 
 import argparse
@@ -19,8 +18,10 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from config_utils import materialize_config  # noqa: E402
+_REPO = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(_REPO / "src"), str(_REPO / "sfincs_tiles")]
+from calibration_paths import selection_path  # noqa: E402
+from config_utils import load_config, materialize_config  # noqa: E402
 from flood_variants import VARIANTS, variant_config  # noqa: E402
 
 _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
@@ -48,11 +49,16 @@ def main() -> None:
     parser.add_argument("--out-dir", default=str(_CONFIG_DIR), help="where to write (default: the config directory)")
     parser.add_argument("--variants", nargs="+", default=[], choices=["all", *VARIANTS],
                         help="also write each scenario running these flood-model variants")
-    parser.add_argument("--selection", default=None,
-                        help="variant_selection.json of the SFINCS calibration; without it, --variants run "
-                             "at config.yml's friction_scale_factor / uniform_attenuation_m_per_km")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--selection", default=None,
+                        help="variant_selection.json of a SFINCS calibration; without it (or --calibrated), "
+                             "--variants run at config.yml's friction_scale_factor / uniform_attenuation_m_per_km")
+    source.add_argument("--calibrated", action="store_true",
+                        help="--selection: the calibration's own variant_selection.json under paths.root")
     args = parser.parse_args()
     variants = list(VARIANTS) if "all" in args.variants else args.variants
+    if args.calibrated:
+        args.selection = str(selection_path(load_config(_CONFIG_DIR / "config.yml")["paths"]["root"]))
     selection = json.loads(Path(args.selection).read_text())["variants"] if args.selection else None
 
     out_dir = Path(args.out_dir)

@@ -77,6 +77,11 @@ def threaded_map(fn: Callable, items: Iterable, workers: int = 8, window: int = 
             yield pending.popleft().result()
 
 
+def selection_path(root: str | Path, base_dir_name: str = BASE_DIR_NAME) -> Path:
+    """Return the calibration's variant_selection.json under paths.root."""
+    return Path(root) / base_dir_name / ANALYSIS_DIR / SELECTION_NAME
+
+
 def run_path(out_dir: Path, key: str) -> Path:
     """Return the waterdepth raster path of run `key` (flood_variants.run_key)."""
     return out_dir / f"{key}{_RUN_SUFFIX}"

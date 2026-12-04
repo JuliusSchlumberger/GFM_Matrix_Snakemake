@@ -52,7 +52,7 @@ def scenario_config(name: str, variant: str | None = None, config_dir: Path = CO
     path = config_dir / f"{stem}_materialized.yml"
     if not path.exists():
         raise SystemExit(f"{path} not found: python snakemake_workflow/scripts/materialize_configs.py {name}"
-                         + (f" --variants {variant} --selection <variant_selection.json>" if variant else ""))
+                         + (f" --variants {variant} --calibrated" if variant else ""))
     sources = [config_dir / f"{name}.yml", config_dir / "config.yml", config_dir / "config_local.yml"]
     newer = [s.name for s in sources if s.exists() and s.stat().st_mtime > path.stat().st_mtime]
     if newer:
