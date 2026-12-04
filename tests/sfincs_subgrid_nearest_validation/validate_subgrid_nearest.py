@@ -6,7 +6,6 @@ pre-reprojecting onto the exact grid makes its pass a no-op. It also requires
 nr_subgrid_pixels to be a multiple of 2 (components/grid/subgrid.py).
 """
 
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -32,63 +31,55 @@ def _write_synthetic_raster(path: Path, arr: np.ndarray, transform: Affine, crs:
         dst.write(arr.astype(np.float32), 1)
 
 
-def test_reproject_nearest_is_upsample_only_no_blending() -> None:
+def test_reproject_nearest_is_upsample_only_no_blending(tmp_path: Path) -> None:
     print("=== _reproject_nearest_to_grid: no interpolated values, exact upsample ===")
-    tmpdir = Path(tempfile.mkdtemp(prefix="subgrid_nearest_test_"))
-    try:
-        # Distinct neighbours, so any bilinear blend shows up as a new value.
-        src_transform = Affine(120.0, 0, 500000.0, 0, -120.0, 6000000.0)
-        src_arr = np.array([
-            [1.0, 5.0, 9.0],
-            [13.0, 17.0, 21.0],
-            [25.0, 29.0, 33.0],
-        ], dtype=np.float32)
-        src_path = tmpdir / "src.tif"
-        _write_synthetic_raster(src_path, src_arr, src_transform)
+    # Distinct neighbours, so any bilinear blend shows up as a new value.
+    src_transform = Affine(120.0, 0, 500000.0, 0, -120.0, 6000000.0)
+    src_arr = np.array([
+        [1.0, 5.0, 9.0],
+        [13.0, 17.0, 21.0],
+        [25.0, 29.0, 33.0],
+    ], dtype=np.float32)
+    src_path = tmp_path / "src.tif"
+    _write_synthetic_raster(src_path, src_arr, src_transform)
 
-        subgrid_nr_pixels = 4  # production: 120 m / 4 = 30 m
-        fine_transform = src_transform * src_transform.scale(1.0 / subgrid_nr_pixels)
-        fine_shape = (src_arr.shape[0] * subgrid_nr_pixels, src_arr.shape[1] * subgrid_nr_pixels)
+    subgrid_nr_pixels = 4  # production: 120 m / 4 = 30 m
+    fine_transform = src_transform * src_transform.scale(1.0 / subgrid_nr_pixels)
+    fine_shape = (src_arr.shape[0] * subgrid_nr_pixels, src_arr.shape[1] * subgrid_nr_pixels)
 
-        fine_arr = _reproject_nearest_to_grid(src_path, fine_transform, "EPSG:32633", fine_shape)
+    fine_arr = _reproject_nearest_to_grid(src_path, fine_transform, "EPSG:32633", fine_shape)
 
-        assert fine_arr.shape == fine_shape, fine_arr.shape
-        src_values = set(src_arr.ravel().tolist())
-        fine_values = set(np.unique(fine_arr[np.isfinite(fine_arr)]).tolist())
-        assert fine_values.issubset(src_values), (
-            f"fine-grid output contains values not present in the source (blended, not nearest): "
-            f"{fine_values - src_values}"
-        )
-        for i in range(src_arr.shape[0]):
-            for j in range(src_arr.shape[1]):
-                block = fine_arr[i * subgrid_nr_pixels:(i + 1) * subgrid_nr_pixels,
-                                  j * subgrid_nr_pixels:(j + 1) * subgrid_nr_pixels]
-                assert np.all(block == src_arr[i, j]), f"cell ({i},{j}): block not uniformly {src_arr[i, j]}: {block}"
-        print(f"PASS: {subgrid_nr_pixels}x upsample of a {src_arr.shape} grid produced only real source values, "
-              f"each coarse cell's footprint uniformly filled (no blending)")
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+    assert fine_arr.shape == fine_shape, fine_arr.shape
+    src_values = set(src_arr.ravel().tolist())
+    fine_values = set(np.unique(fine_arr[np.isfinite(fine_arr)]).tolist())
+    assert fine_values.issubset(src_values), (
+        f"fine-grid output contains values not present in the source (blended, not nearest): "
+        f"{fine_values - src_values}"
+    )
+    for i in range(src_arr.shape[0]):
+        for j in range(src_arr.shape[1]):
+            block = fine_arr[i * subgrid_nr_pixels:(i + 1) * subgrid_nr_pixels,
+                              j * subgrid_nr_pixels:(j + 1) * subgrid_nr_pixels]
+            assert np.all(block == src_arr[i, j]), f"cell ({i},{j}): block not uniformly {src_arr[i, j]}: {block}"
+    print(f"PASS: {subgrid_nr_pixels}x upsample of a {src_arr.shape} grid produced only real source values, "
+          f"each coarse cell's footprint uniformly filled (no blending)")
     print()
 
 
-def test_reproject_nearest_fills_misaligned_target_grid() -> None:
+def test_reproject_nearest_fills_misaligned_target_grid(tmp_path: Path) -> None:
     print("=== _reproject_nearest_to_grid: exact-grid contract (no partial-pixel misalignment) ===")
-    tmpdir = Path(tempfile.mkdtemp(prefix="subgrid_nearest_grid_test_"))
-    try:
-        src_transform = Affine(30.0, 0, 100000.0, 0, -30.0, 5000000.0)
-        src_arr = np.full((2, 2), 7.0, dtype=np.float32)
-        src_path = tmpdir / "src.tif"
-        _write_synthetic_raster(src_path, src_arr, src_transform)
+    src_transform = Affine(30.0, 0, 100000.0, 0, -30.0, 5000000.0)
+    src_arr = np.full((2, 2), 7.0, dtype=np.float32)
+    src_path = tmp_path / "src.tif"
+    _write_synthetic_raster(src_path, src_arr, src_transform)
 
-        # Misaligned target: must still run; only block purity needs alignment.
-        misaligned = Affine(15.0, 0, 100000.0 + 3.0, 0, -15.0, 5000000.0 - 3.0)
-        out = _reproject_nearest_to_grid(src_path, misaligned, "EPSG:32633", (4, 4))
-        assert out.shape == (4, 4)
-        finite = out[np.isfinite(out)]
-        assert finite.size > 0 and np.all(finite == 7.0)
-        print("PASS: reprojection runs correctly for a misaligned target grid")
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+    # Misaligned target: must still run; only block purity needs alignment.
+    misaligned = Affine(15.0, 0, 100000.0 + 3.0, 0, -15.0, 5000000.0 - 3.0)
+    out = _reproject_nearest_to_grid(src_path, misaligned, "EPSG:32633", (4, 4))
+    assert out.shape == (4, 4)
+    finite = out[np.isfinite(out)]
+    assert finite.size > 0 and np.all(finite == 7.0)
+    print("PASS: reprojection runs correctly for a misaligned target grid")
     print()
 
 
@@ -123,8 +114,10 @@ def test_validate_subgrid_params_accepts_production_defaults() -> None:
 
 
 def main() -> None:
-    test_reproject_nearest_is_upsample_only_no_blending()
-    test_reproject_nearest_fills_misaligned_target_grid()
+    with tempfile.TemporaryDirectory() as td:
+        test_reproject_nearest_is_upsample_only_no_blending(Path(td))
+    with tempfile.TemporaryDirectory() as td:
+        test_reproject_nearest_fills_misaligned_target_grid(Path(td))
     test_validate_subgrid_params_rejects_odd_nr_pixels()
     test_validate_subgrid_params_rejects_non_positive()
     test_validate_subgrid_params_accepts_production_defaults()

@@ -5,7 +5,6 @@ average_pool_to_grid needs two reproject() calls: one multi-band call shares one
 nodata mask across bands under Resampling.average and corrupted ~360,000 cells.
 """
 
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -305,29 +304,25 @@ def test_derive_local_water_mask_flat_fill_none_ignores_zero_elevation() -> None
     print()
 
 
-def test_save_waterdepth_raster_creates_missing_output_directory() -> None:
+def test_save_waterdepth_raster_creates_missing_output_directory(tmp_path: Path) -> None:
     """run_eikonal_cli.py, unlike Snakemake, does not create results/ beforehand."""
     print("=== save_waterdepth_raster: creates its own output directory if missing ===")
-    tmpdir = Path(tempfile.mkdtemp(prefix="waterdepth_mkdir_test_"))
-    try:
-        ref_path = tmpdir / "dem.tif"
-        transform = Affine(0.0003, 0, 10.0, 0, -0.0003, 50.0)
-        profile = {
-            "driver": "GTiff", "dtype": "int16", "count": 1,
-            "height": 4, "width": 4, "transform": transform, "crs": "EPSG:4326", "nodata": -9999,
-        }
-        with rasterio.open(ref_path, "w", **profile) as dst:
-            dst.write(np.zeros((4, 4), dtype=np.int16), 1)
+    ref_path = tmp_path / "dem.tif"
+    transform = Affine(0.0003, 0, 10.0, 0, -0.0003, 50.0)
+    profile = {
+        "driver": "GTiff", "dtype": "int16", "count": 1,
+        "height": 4, "width": 4, "transform": transform, "crs": "EPSG:4326", "nodata": -9999,
+    }
+    with rasterio.open(ref_path, "w", **profile) as dst:
+        dst.write(np.zeros((4, 4), dtype=np.int16), 1)
 
-        waterdepth = np.zeros((4, 4), dtype=np.float32)
-        out_path = tmpdir / "results" / "nested" / "waterdepth_RP100_SLR_0.tif"
-        assert not out_path.parent.exists()
+    waterdepth = np.zeros((4, 4), dtype=np.float32)
+    out_path = tmp_path / "results" / "nested" / "waterdepth_RP100_SLR_0.tif"
+    assert not out_path.parent.exists()
 
-        save_waterdepth_raster(ref_path, waterdepth, out_path)
-        assert out_path.exists(), "save_waterdepth_raster did not create its own output file/directory"
-        print(f"PASS: wrote {out_path} despite its parent directory not existing beforehand")
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+    save_waterdepth_raster(ref_path, waterdepth, out_path)
+    assert out_path.exists(), "save_waterdepth_raster did not create its own output file/directory"
+    print(f"PASS: wrote {out_path} despite its parent directory not existing beforehand")
     print()
 
 
@@ -382,7 +377,8 @@ def main() -> None:
     test_derive_local_water_mask_edge_flat_fill_votes_ocean()
     test_derive_local_water_mask_interior_flat_fill_stays_land()
     test_derive_local_water_mask_flat_fill_none_ignores_zero_elevation()
-    test_save_waterdepth_raster_creates_missing_output_directory()
+    with tempfile.TemporaryDirectory() as td:
+        test_save_waterdepth_raster_creates_missing_output_directory(Path(td))
     test_average_pool_to_grid_closed_form_correctness()
     print("All rasters.py encoding/gap-fill validation checks passed.")
 
