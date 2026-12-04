@@ -139,7 +139,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
     kind = "fuse" if fuse else "preprocess_only" if preprocess_only else "dispatch"
     submit_script_name = SUBMIT_NAMES[kind]
     snakemake_batch = (f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" run_snakemake_with_retry {SNAKEMAKE} --cores "$SLURM_CPUS_PER_TASK" '
-                       '--nolock --rerun-triggers=mtime --rerun-incomplete')
+                       '--nolock --rerun-incomplete')
 
     chain = JobChain(hpc_cfg, local_jobs_dir, linux_jobs_dir)
 
@@ -232,7 +232,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         *read_targets_lines("SHARED_TARGETS", linux_shared_targets_file),
         (
             f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" run_snakemake_with_retry {SNAKEMAKE} --cores 1 --nolock '
-            f'--rerun-triggers=mtime "${{SHARED_TARGETS[@]}}" 2>&1 | tee "{linux_jobs_dir}/logs/build_shared_inputs.log"'
+            f'"${{SHARED_TARGETS[@]}}" 2>&1 | tee "{linux_jobs_dir}/logs/build_shared_inputs.log"'
         ),
         "",
     ]

@@ -423,3 +423,45 @@ def test_sfincs_post_rescore_scores_each_shard_before_its_drivers(tmp_path) -> N
     rescore = shard1.index("compute_calibration_result.py")
     assert "--shard 1/2 || rc=1" in shard1[rescore:].splitlines()[0]
     assert rescore < shard1.index("compute_tile_drivers.py")
+
+
+def test_snakemake_jobs_keep_the_shared_tile_grid_and_the_profile_triggers(tmp_path) -> None:
+    # A per-job tile grid path in the config would differ in every job's inputs and params, so
+    # Snakemake's params/input triggers (profiles/default) would rerun everything.
+    for name, generate in (("pre", pre.generate), ("post", post.generate), ("sim", sim.generate)):
+        generate(fx.make_fixture(tmp_path / name))
+        scripts = list((tmp_path / name / "root" / JOBS_DIR).glob("*.sbatch"))
+        assert scripts
+        for script in scripts:
+            text = script.read_text()
+            assert "--rerun-triggers" not in text and '["tile_grid"]["path"] =' not in text, script.name
+            assert "LOCAL_TILE_GRID" not in text, script.name
+
+
+def test_staged_tile_grid_is_read_in_place_of_the_shared_one(tmp_path, monkeypatch) -> None:
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from hpc_common import stage_tile_grid_lines
+    from tiles import load_tile_grid
+
+    shared, other = tmp_path / "shared.gpkg", tmp_path / "other.gpkg"
+    for path, tile_id in ((shared, 1), (other, 3)):
+        gpd.GeoDataFrame({"tile_id": [tile_id]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326").to_file(path)
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    script = "\n".join([*stage_tile_grid_lines(), f'stage_tile_grid_locally "{shared.as_posix()}" || exit 1',
+                        'echo "$GFM_TILE_GRID_SOURCE"',
+                        # Git Bash on Windows prints its TMPDIR as /tmp/...: the Windows path for Python.
+                        'cygpath -m "$GFM_TILE_GRID_COPY" 2>/dev/null || echo "$GFM_TILE_GRID_COPY"'])
+    res = subprocess.run([bash, "-c", script], env={**os.environ, "TMPDIR": (tmp_path / "node").as_posix()},
+                         capture_output=True, text=True, check=True)
+    source, copy = res.stdout.split("\n")[:2]
+    assert source == shared.as_posix() and Path(copy).read_bytes() == shared.read_bytes()
+    Path(copy).unlink()  # to_file into an existing gpkg adds a layer
+    gpd.GeoDataFrame({"tile_id": [2]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326").to_file(copy)
+    monkeypatch.setenv("GFM_TILE_GRID_SOURCE", source)
+    monkeypatch.setenv("GFM_TILE_GRID_COPY", copy)
+    assert load_tile_grid(shared)["tile_id"].tolist() == [2]
+    assert load_tile_grid(other)["tile_id"].tolist() == [3]

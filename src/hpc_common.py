@@ -247,17 +247,6 @@ def read_targets_lines(var: str, targets_file: str) -> list[str]:
     ]
 
 
-def tile_grid_override_lines() -> list[str]:
-    """Bash lines pointing the staged config's tile_grid.path at the staged tile grid."""
-    return [
-        "\"$GFM_PY\" -c 'import sys, yaml; cfg_path, new_path = sys.argv[1], sys.argv[2]; "
-        "cfg = yaml.safe_load(open(cfg_path, encoding=\"utf-8\")); cfg[\"tile_grid\"][\"path\"] = new_path; "
-        "yaml.safe_dump(cfg, open(cfg_path, \"w\", encoding=\"utf-8\"))' "
-        # Unchecked, a failed rewrite would silently read the tile grid off the shared data root again.
-        '"$LOCAL_CONFIGFILE" "$LOCAL_TILE_GRID" || exit 1',
-    ]
-
-
 def retry_wrapper_lines() -> list[str]:
     """Bash fn retrying snakemake: shared data root reads can hit stale caches (UnicodeDecodeError).
 
@@ -317,22 +306,23 @@ def stage_tile_grid_lines() -> list[str]:
     """Bash fn staging the tile_grid gpkg to node-local disk, validated by byte size.
 
     GDAL/SQLite's advisory lock on a gpkg read directly from the shared data root can hang
-    indefinitely on cluster compute nodes; a plain `cp` never takes that lock. The copy keeps
-    the source's mtime: it is a Snakemake input, and a fresh mtime would mark every tile outdated.
+    indefinitely on cluster compute nodes; a plain `cp` never takes that lock. The config keeps
+    the shared path, so Snakemake's inputs and params are the same in every job; tiles.load_tile_grid
+    reads the copy GFM_TILE_GRID_COPY names in place of GFM_TILE_GRID_SOURCE.
     """
     return [
         "stage_tile_grid_locally() {",
-        '  local src="$1" out_var="$2"',
+        '  local src="$1"',
         '  local stage_dir="${TMPDIR:-/tmp}/gfm_tile_grid"',
         '  mkdir -p "$stage_dir"',
         '  local dst="$stage_dir/tile_grid_${SLURM_JOB_ID:-$$}_$$.gpkg"',
         "  local attempt=1 max_attempts=8 delay=5",
         '  local src_size; src_size=$(stat -c%s -- "$src" 2>/dev/null)',
         '  while [ "$attempt" -le "$max_attempts" ]; do',
-        '    cp -f --preserve=timestamps -- "$src" "$dst" 2>/dev/null',
+        '    cp -f -- "$src" "$dst" 2>/dev/null',
         '    local dst_size; dst_size=$(stat -c%s -- "$dst" 2>/dev/null)',
         '    if [ -n "$dst_size" ] && [ "$dst_size" = "$src_size" ]; then',
-        "      printf -v \"$out_var\" '%s' \"$dst\"",
+        '      export GFM_TILE_GRID_SOURCE="$src" GFM_TILE_GRID_COPY="$dst"',
         "      return 0",
         "    fi",
         '    echo "  [tile-grid-stage retry $attempt/$max_attempts] $src did not copy cleanly - retrying in ${delay}s..." >&2',

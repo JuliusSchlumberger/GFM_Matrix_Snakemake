@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config_utils import atomic_write, load_config, load_hpc_config, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from hpc_common import (  # noqa: E402
-    JobChain, add_profile_set_argument, apply_profile_sets, lpt_pack, resolve_profile, tile_grid_override_lines,
+    JobChain, add_profile_set_argument, apply_profile_sets, lpt_pack, resolve_profile,
 )
 from tiles import lower_hop_neighbours  # noqa: E402
 
@@ -202,8 +202,7 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
             f'FAIL_LOG="{linux_jobs_dir}/logs/{name}_failures.txt"',
             ': > "$FAIL_LOG"',
             f'stage_configfile_locally "{linux_resolved_config}" LOCAL_CONFIGFILE || exit 1',
-            f'stage_tile_grid_locally "{linux_config["tile_grid"]["path"]}" LOCAL_TILE_GRID || exit 1',
-            *tile_grid_override_lines(),
+            f'stage_tile_grid_locally "{linux_config["tile_grid"]["path"]}" || exit 1',
             "",
             f'"$GFM_PY" "{code_root}/snakemake_workflow/scripts/run_simulation_batch.py" \\',
             f'  --triples-file "{linux_jobs_dir}/{name}_triples.csv" \\',

@@ -38,7 +38,13 @@ def _open_mask_tile(path: Path, **open_kwargs):
 
 
 def load_tile_grid(tile_grid_path: str | Path) -> gpd.GeoDataFrame:
-    """Load the tile grid (``tile_grid.path``, built by preparation/build_tile_manifest.py) in its own CRS."""
+    """Load the tile grid (``tile_grid.path``, built by preparation/build_tile_manifest.py) in its own CRS.
+
+    In an HPC job that staged it (hpc_common.stage_tile_grid_lines), the node-local copy is read.
+    """
+    copy = os.environ.get("GFM_TILE_GRID_COPY")
+    if copy and os.path.normpath(str(tile_grid_path)) == os.path.normpath(os.environ["GFM_TILE_GRID_SOURCE"]):
+        tile_grid_path = copy
     tile_grid = retry_transient_io(gpd.read_file, tile_grid_path)
     if tile_grid.crs is None:
         raise ValueError(f"tile grid {tile_grid_path} has no CRS")

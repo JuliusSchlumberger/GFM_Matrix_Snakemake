@@ -4,13 +4,13 @@ import os
 import sys
 from pathlib import Path
 
-import geopandas as gpd
 import rasterio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config_utils import retry_transient_io  # noqa: E402
 from pipeline_plots import cached_land_polygons, compute_flood_area_km2, plot_raster_with_coastlines  # noqa: E402
+from tiles import load_tile_grid  # noqa: E402
 
 pp_cfg = snakemake.params.pp_cfg  # noqa: F821
 plot_cfg = pp_cfg["plots"]
@@ -31,7 +31,7 @@ coastlines = cached_land_polygons(  # noqa: F821
 oom_dir = os.path.join(snakemake.params.model_outputs, "oom_tiles")  # noqa: F821
 if os.path.isdir(oom_dir):
     oom_tile_ids = {os.path.splitext(f)[0] for f in os.listdir(oom_dir) if f.endswith(".txt")}
-    tile_grid = retry_transient_io(gpd.read_file, snakemake.params.tile_grid_path)  # noqa: F821
+    tile_grid = load_tile_grid(snakemake.params.tile_grid_path)  # noqa: F821
     tile_grid["tile_id"] = tile_grid["tile_id"].astype(str)
     oom_tiles = tile_grid[tile_grid["tile_id"].isin(oom_tile_ids)]
 else:

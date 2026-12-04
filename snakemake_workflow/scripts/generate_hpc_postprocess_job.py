@@ -40,7 +40,6 @@ from hpc_common import (  # noqa: E402
     even_split,
     lpt_pack,
     read_targets_lines,
-    tile_grid_override_lines,
 )
 from generate_hpc_exposure_jobs import add_exposure_jobs, add_exposure_resume_jobs  # noqa: E402
 from generate_hpc_flood_totals_and_plots_job import add_flood_totals_job  # noqa: E402
@@ -109,15 +108,14 @@ def _add_batches(chain: JobChain, linux_code_root: str, phase_name: str, batches
             f'echo "=== Postprocessing {phase_name} batch {i:03d}: {len(batch_targets)} target(s) ==="',
             *_raise_open_files_limit_lines(),
             f'stage_configfile_locally "{configfile_path}" LOCAL_CONFIGFILE || exit 1',
-            f'stage_tile_grid_locally "{tile_grid_path}" LOCAL_TILE_GRID || exit 1',
-            *tile_grid_override_lines(),
+            f'stage_tile_grid_locally "{tile_grid_path}" || exit 1',
             "",
             *read_targets_lines("TARGETS", f"{chain.linux_dir}/{name}_targets.txt"),
             # --rerun-incomplete: redo outputs a killed earlier job left flagged incomplete
             # instead of aborting the batch.
             f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" run_snakemake_with_retry {SNAKEMAKE} --cores "$SLURM_CPUS_PER_TASK" --nolock '
             # --allowed-rules takes several values: keep another option between it and the targets.
-            f'--allowed-rules {allowed_rules} --rerun-triggers=mtime --rerun-incomplete "${{TARGETS[@]}}"',
+            f'--allowed-rules {allowed_rules} --rerun-incomplete "${{TARGETS[@]}}"',
         ], after=after, needs_success=True, helpers=("retry", "stage_config", "stage_tile_grid"))
         names.append(name)
         print(f"  {name}: {len(batch_targets)} target(s)")
