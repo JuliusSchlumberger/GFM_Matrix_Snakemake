@@ -19,7 +19,7 @@ from eikonal_runner import (  # noqa: E402
     tile_output_complete,
 )
 from logs import configure_logging  # noqa: E402
-from rasters import GLOBAL_VERTICAL_DATUM, check_vertical_datum  # noqa: E402
+from rasters import check_vertical_datum  # noqa: E402
 from tiles import load_tile_grid  # noqa: E402
 
 configure_logging()
@@ -29,7 +29,7 @@ return_period = snakemake.wildcards.return_period
 waterlevel_name = snakemake.wildcards.waterlevel_name
 
 # Read from the config, not a rule param: a new param would mark every existing output outdated.
-check_vertical_datum(snakemake.input.dem, snakemake.config.get("vertical_datum") or GLOBAL_VERTICAL_DATUM)
+check_vertical_datum(snakemake.input.dem, snakemake.config["vertical_datum"])
 result = run_tile_scenario(
     tile_id, return_period, waterlevel_name,
     dem_path=snakemake.input.dem, mask_path=snakemake.input.mask,

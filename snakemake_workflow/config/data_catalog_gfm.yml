@@ -59,11 +59,13 @@ coast_hg:
       at the GTSM stations of coast_rp, from the HGRAPHER method. 23,226 stations,
       894 time steps at 10 min (~6.2 days). Two variables:
       hydrograph_average_tide_signal and hydrograph_spring_tide_signal (same RP100
-      surge, two tidal phases); water level in m. Forcing shape for the SFINCS
-      tiles (sfincs_tiles/build_coast_forcing.py).
-    vertical_reference: Local mean sea level (no MDT). build_coast_forcing shifts
-      each hydrograph by boundary_value - hydrograph_max, using the MDT-corrected
-      coast_rp RP100 level, so only the shape is taken from COAST-HG.
+      surge, two tidal phases); water level in m. The hydrograph shape of every model
+      (volume cap, SFINCS forcing) when boundary_conditions.storm_tide_source is coast_rp;
+      the storm-tide product brings its own hydrographs. Read from
+      boundary_conditions.coast_hg_path.
+    vertical_reference: Local mean sea level (no MDT). Only the shape around the peak
+      is used; each hydrograph is shifted to the level it forces (event_volume.load_coast_hg,
+      build_coast_forcing.peak_relative_shapes).
     known_caveats: >
       (1) RP100 only: one hydrograph shape per station, no return-period axis.
       (2) The time axis starts at an arbitrary 2000-01-01; only elapsed time is
@@ -75,7 +77,7 @@ coast_hg:
     source_access: open download
     source_notes: >
       Download the record's zip and extract `COAST-HG_RP100.nc` into `inputs/COAST_HG/`. Needed
-      only by `sfincs_tiles/`.
+      only with `storm_tide_source: coast_rp`.
     source_version: "2 (4TU.ResearchData, 2023-05-22)"
     source_license: CC-BY-4.0
     paper_ref: Dullaart et al. (2023), Enabling dynamic modelling of coastal flooding
@@ -543,7 +545,8 @@ mdt_cnes_cls22:
       Mean dynamic topography CNES-CLS22 (hybrid), mean 1993-2012 sea-surface height
       above the GOCO06s geoid, 1/8 deg, ocean only. H_MSL = H_GOCO06s - MDT;
       COAST-RP and GEBCO levels are converted with H_GOCO06s = H_MSL + MDT
-      (prepare_boundary_conditions.compute_mdt_correction, sfincs_tiles/mdt.py).
+      (prepare_boundary_conditions.compute_mdt_correction; GEBCO through the station MSL of
+      local_msl.msl_station_levels in sfincs_tiles/build_elevation.py).
     variable_mdt_units: m
     variable_mdt_sign_convention: positive upward (sea surface above geoid)
     conventions: >

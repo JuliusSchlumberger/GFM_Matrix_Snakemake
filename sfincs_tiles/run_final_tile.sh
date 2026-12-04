@@ -9,7 +9,7 @@
 # A failure appends to outputs/calibration_run.failed (cleared on success) and exits 0 so the job's
 # tile loop continues; the job fails after its loop when a tile is not done.
 # calibration_run.done skips the tile; calibration_run.step holds the running step.
-# SFINCS is forced SFINCS_COAST_OFFSET_CELLS (default 3) cells seaward of the eikonal's coastline with
+# SFINCS is forced sfincs.coast_offset_cells (config) cells seaward of the eikonal's coastline with
 # its seed levels (docs/findings/sfincs_coast_boundary.md).
 # Site values come from the exports of the tile job's header (generate_calibration_jobs.py).
 # Usage: BASE_DIR_NAME=sfincs_comparison [SFINCS_THREADS=4] bash run_final_tile.sh <tile_id>
@@ -19,7 +19,6 @@ unset PROJ_LIB PROJ_DATA GDAL_DATA
 TILE_ID="${1:?usage: run_final_tile.sh <tile_id>}"
 BASE_DIR_NAME="${BASE_DIR_NAME:-sfincs_comparison}"
 SFINCS_THREADS="${SFINCS_THREADS:-${SLURM_CPUS_PER_TASK:-4}}"
-COAST_OFFSET_CELLS="${SFINCS_COAST_OFFSET_CELLS:-3}"
 
 for var in GFM_PY SFINCS_PY GFM_DATA_ROOT GFM_CODE_ROOT CONTAINER_CMD SFINCS_IMAGE SFINCS_TIMEOUT_S; do
   [ -n "${!var:-}" ] || { echo "run_final_tile.sh: $var is not set (exported by the tile job's header)" >&2; exit 1; }
@@ -47,8 +46,7 @@ fail() {
 step() { echo "$1" > "$STEP"; echo "--- tile $TILE_ID: $1 $(date '+%H:%M:%S')"; }
 tile_steps() { "$GFM_PY" tile_steps.py "$@"; }
 # The settings a step's stamp records beside its inputs and config entries (tile_steps.py).
-BUILD_SETTINGS=(--setting "coast_offset_cells=$COAST_OFFSET_CELLS")
-RUN_SETTINGS=("${BUILD_SETTINGS[@]}" --setting "sfincs_image=$SFINCS_IMAGE")
+RUN_SETTINGS=(--setting "sfincs_image=$SFINCS_IMAGE")
 current() {  # current STEP [--setting K=V ...]: whether the step's outputs and stamp are up to date
   local state
   state=$(tile_steps state "$1" --tile-dir "$TILE_DIR" --config "$CONFIG" "${@:2}") || fail "checking step $1 failed"
@@ -81,16 +79,16 @@ build_model() {  # build the model in $WORK (scratch), then put its kept files i
     --out "$WORK/manning_n.tif" || fail "build_roughness.py failed"
   step "build_sfincs_tile"
   "$SFINCS_PY" build_sfincs_tile.py --tile-id "$TILE_ID" --base-dir-name "$BASE_DIR_NAME" --model-dir "$WORK" \
-    --coast-offset-cells "$COAST_OFFSET_CELLS" --config "$CONFIG" || fail "build_sfincs_tile.py failed"
+    --config "$CONFIG" || fail "build_sfincs_tile.py failed"
   step "install_model"
   tile_steps install "$WORK" "$SM" || fail "installing the model's kept files failed"
 }
 
 # The SFINCS run needs the whole model, which exists on scratch only: built there before the model runs,
 # so that they and SFINCS see the same kept files.
-if ! current build "${BUILD_SETTINGS[@]}" || ! current sfincs_run "${RUN_SETTINGS[@]}"; then
+if ! current build || ! current sfincs_run "${RUN_SETTINGS[@]}"; then
   build_model
-  record build "${BUILD_SETTINGS[@]}"
+  record build
 fi
 
 # Runs missing from the sweep grid are added; all are redone when their inputs or settings changed.

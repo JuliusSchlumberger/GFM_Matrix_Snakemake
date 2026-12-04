@@ -56,8 +56,9 @@ hpc:
     # file cache. 16 workers: ~55 GB resident.
     product: {partition: "16vcpu", cpus_per_task: 16, mem: "120G", time: "2-00:00:00"}
 
-  # Sized for ~0.6 min/solve and the 4504-tile grid (hop 0: 3761 tiles, hop 1/2: 462+139);
-  # re-estimate before reusing for another grid or solver change.
+  # Sized for ~0.6 min/solve and up to 4,504 tiles (hop 0: 3,761, hop 1/2: 462+139); the 3,354-tile
+  # grid (hop 0: 2,873) fits with room to spare. Re-estimate after a solver change
+  # (analysis/summarize_run_timings.py).
   wave_tiers:
     - hops: [0]
       n_nodes: 6

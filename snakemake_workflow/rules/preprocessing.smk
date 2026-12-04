@@ -166,12 +166,7 @@ rule compute_lake_river_surface:
 # (~5 s each, ~45x per tile) only for this static path dominated tile runtime.
 _deltadtm_mask_dir = os.path.dirname(_data_catalog.get_source("deltadtm_mask").path)
 
-# Override (boundary_conditions.stations_cache_dir) for a scenario whose waterlevel_name
-# values are not the shared global COAST-RP cache (e.g. a local-input validation run
-# pre-seeding its own stations_*.gpkg under an isolated directory) - see TODO.md.
-_stations_cache_dir = config["boundary_conditions"].get("stations_cache_dir") or os.path.join(
-    config["paths"]["processed_inputs_dir"], "WL_scenarios_cache"
-)
+_stations_cache_dir = config["boundary_conditions"]["stations_cache_dir"]
 _stations_cache = os.path.join(_stations_cache_dir, "stations_{return_period}_{waterlevel_name}.gpkg")
 _bc = config["boundary_conditions"]
 

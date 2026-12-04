@@ -1,9 +1,10 @@
 """Write the HPC jobs of the chunk-partitioned exposure analysis; entry point `generate()`.
 
-pass1 batches -> reduce_shares -> pass2 batches -> reduce_write, each afterany. `add_exposure_jobs()`
-is also called by generate_hpc_postprocess_job.py (tile-grid chunk ids, appended to its chain);
-standalone, the chunk ids come from the flood_fraction files on the local mount. pass1/pass2 skip
-unpopulated chunks inline. Embedded paths use config_hpc.yml.
+pass1 batches -> reduce_shares -> pass2 batches -> reduce_write, each afterok (a failed job cancels
+the ones after it). `add_exposure_jobs()` is also called by generate_hpc_postprocess_job.py
+(tile-grid chunk ids, appended to its chain); standalone, the chunk ids come from the
+flood_fraction files on the local mount. pass1/pass2 skip unpopulated chunks inline. Embedded
+paths use config_hpc.yml.
 
 Usage:
     python generate_hpc_exposure_jobs.py [--config path/to/config.yml] [--resume] [--profile-set P.F=V]

@@ -217,9 +217,7 @@ new_brunswick_sea_level_rise_reports:
     source_access: open download
     source_notes: >
       Two source PDFs under new_inputs/boundary_forcing/. No extraction
-      script exists yet. Before writing one, re-check the live state of the
-      review-critiques worktree's boundary_test/ for reusable PDF/tide
-      tooling rather than duplicating it.
+      script exists yet; reuse the tide tooling of studies/boundary_forcing/.
     source_version: "[fill in from each PDF's own publication date - NEEDS VERIFICATION]"
     source_license: "[ASSERTED] Government of New Brunswick open data terms
       - not confirmed. NEEDS VERIFICATION."

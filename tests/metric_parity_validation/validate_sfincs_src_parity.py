@@ -119,9 +119,7 @@ def test_sfincs_boundary_inputs_of_the_config_are_src_boundaries(tmp_path: Path)
         bc = {"storm_tide_source": source, "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
               "coast_hg_path": "{root}/inputs/COAST-HG.nc", "waterlevel_nc_dir": "{processed_inputs_dir}/levels",
               "nc_filename_template": "levels.nc", "nc_variable_template": "level",
-              "mdt_correction": {"convert_conventions": convert_mdt}}
-        if static_level_m is not None:
-            bc["static_level_m"] = static_level_m
+              "mdt_correction": {"convert_conventions": convert_mdt}, "static_level_m": static_level_m}
         path = tmp_path / "config.yml"
         path.write_text(yaml.safe_dump({"paths": paths, "boundary_conditions": bc}))
         src = config_utils.load_config(path)

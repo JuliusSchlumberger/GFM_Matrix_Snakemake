@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from boundaries import BOUNDARIES_FILENAME, static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
 from eikonal_runner import TileScenarioRunner, log_run_timing  # noqa: E402
-from rasters import GLOBAL_VERTICAL_DATUM, check_vertical_datum  # noqa: E402
+from rasters import check_vertical_datum  # noqa: E402
 
 
 def main() -> None:
@@ -47,7 +47,7 @@ def main() -> None:
     timings_dir = os.path.join(model_outputs, "run_timings")
     scenarios = [s.split("_", 1) for s in args.scenarios.split(",") if s]
 
-    check_vertical_datum(dem_path, config.get("vertical_datum") or GLOBAL_VERTICAL_DATUM)
+    check_vertical_datum(dem_path, config["vertical_datum"])
     failed = []
     with TileScenarioRunner(
         tile_id,

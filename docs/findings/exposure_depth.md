@@ -1,6 +1,6 @@
 # Findings: exposure and depth reliability of the eikonal against SFINCS
 
-Assessment of `handoff_exposure_depth_assessment.md` on the existing 1000-tile SFINCS calibration
+Assessment on the existing 1000-tile SFINCS calibration
 (RP100, earlier storm-tide forcing, COAST-RP seeding with knn 15 / power 2). Friction factors are the
 effective factors of those runs (12 = 0.4 per metre x 30 m). No damage curves: the depth question is
 how reliably the eikonal depth matches SFINCS within 10, 20 and 50 cm, per depth class, which bounds

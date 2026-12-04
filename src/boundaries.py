@@ -340,7 +340,7 @@ def static_level_inputs(config: dict) -> dict:
     national datum and replaces MDT + 2020 offset.
     """
     bc = config["boundary_conditions"]
-    own_level = {"static_level_m": float(bc["static_level_m"])} if bc.get("static_level_m") is not None else {}
+    own_level = {"static_level_m": float(bc["static_level_m"])} if bc["static_level_m"] is not None else {}
     return {
         **own_level,
         "waterlevel_nc_dir": bc["waterlevel_nc_dir"],

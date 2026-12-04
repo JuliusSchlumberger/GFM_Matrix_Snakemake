@@ -196,7 +196,7 @@ def cmd_sfincs(args) -> None:
 
 def validation_runs(config: dict, only: list[str] | None) -> list[list[str]]:
     """Return the commands of the config's validation.runs groups (all, or the `only` ones, in order)."""
-    runs = (config.get("validation") or {}).get("runs") or {}
+    runs = config["validation"]["runs"]
     unknown = sorted(set(only or []) - set(runs))
     if unknown:
         raise SystemExit(f"validation.runs has no group(s) {unknown} (known: {', '.join(runs)})")

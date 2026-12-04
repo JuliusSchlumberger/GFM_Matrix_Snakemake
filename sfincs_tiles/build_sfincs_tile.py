@@ -298,8 +298,9 @@ def main() -> None:
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
     parser.add_argument("--model-dir", type=Path, default=None,
                         help="where the model is built (default: the tile's sfincs_model/); holds the prep rasters")
-    parser.add_argument("--coast-offset-cells", type=int, default=0,
-                        help="put the boundary this many cells seaward of the coastline")
+    parser.add_argument("--coast-offset-cells", type=int, default=None,
+                        help="put the boundary this many cells seaward of the coastline "
+                             "(default: sfincs.coast_offset_cells)")
     args = parser.parse_args()
 
     root = read_root(Path(args.config))
@@ -310,7 +311,9 @@ def main() -> None:
                  "river_code": config["tile_generation"]["river_code"]}
     build_sfincs_tile(
         args.tile_id, root, seed_rule, storm_tide_hydrograph_path(Path(args.config)),
-        base_dir_name=args.base_dir_name, coast_offset_cells=args.coast_offset_cells, model_dir=args.model_dir,
+        base_dir_name=args.base_dir_name, model_dir=args.model_dir,
+        coast_offset_cells=(int(config["sfincs"]["coast_offset_cells"]) if args.coast_offset_cells is None
+                            else args.coast_offset_cells),
     )
 
 

@@ -28,6 +28,11 @@ sync_deltadtm:  # Used by: preparation/sync_deltadtm.py.
 # MDT-corrected COAST-RP forcing below.
 # Existing dem.tif files are rebuilt only once this raster exists and is newer: the HPC preprocessing
 # builds it first; locally run `snakemake <offset_raster_path> --cores 1` before anything else.
+# Datum of the water levels: XGM2019e, the global geoid correction's (src/rasters.py
+# GLOBAL_VERTICAL_DATUM), or a local-input scenario's national datum (ODN, NAVD88). run_eikonal
+# refuses a DEM whose datum tag contradicts it.
+vertical_datum: "XGM2019e"
+
 vertical_datum_correction: # Used by: rules compute_geoid_offset_raster / extract_dem
   offset_raster_path: "{root}/inputs/ICGM/geoid_offset_egm2008_xgm2019e.tif"
   # GOCO06s's own absolute geoid height (not a difference) - needed by the odn_osgm15/
@@ -105,6 +110,9 @@ boundary_conditions:
   # (local design levels, preparation/cache_local_waterlevel_stations.py) and are never rebuilt
   # from waterlevel_nc_dir; set together with stations_cache_dir.
   stations_cache_prebuilt: false
+  # Where the stations_{RP}_{SLR}.gpkg caches live (rule cache_waterlevel_stations); a scenario
+  # with its own levels sets an isolated directory.
+  stations_cache_dir: "{processed_inputs_dir}/WL_scenarios_cache"
 
   # Storm-tide levels (per station and RP, local MSL) and hydrographs for every model: eikonal
   # seeds and static level, volume cap, SFINCS forcing. Both sources share COAST-RP's
@@ -127,6 +135,9 @@ boundary_conditions:
   # (extract_slr_trajectories.py, relative to 2020) assumes. MDT is a 1993-2012 mean (~2 y earlier).
   slr_baseline_offset_m: 0.049
   coastrp_min_lat: -60  # exclude antarctic stations (no exposure)
+  # Mean sea level (m) in a scenario's own national datum; replaces MDT + slr_baseline_offset_m as
+  # the static level (boundaries.static_level_inputs). null: MDT + offset.
+  static_level_m: null
 
   # MDT is ADDED to COAST-RP storm-tide levels, re-referencing them from local MSL to the
   # geoid (matching the DEM correction above); see prepare_boundary_conditions.py.
@@ -172,10 +183,8 @@ boundary_conditions:
   station_x_var: "station_x_coordinate"
   station_y_var: "station_y_coordinate"
 
-  # Not implemented: hop>=1 tiles drawing extra virtual stations from a lower-hop neighbour's
-  # simulated wet cells in the overlap. Needs the neighbour's results, so it must run after that
-  # neighbour; a precompute from frozen geometry was rejected (overlaps span up to hundreds of km).
-  # boundaries.collect_neighbor_wave_seeds implements it.
+  # hop>=1 tiles take no stations: boundaries.collect_neighbor_wave_seeds seeds them from their
+  # lower-hop neighbours' wet cells in the overlap, once those neighbours have run.
 
 # ── STORM-TIDE PRODUCT (storm_tide_source: gfm_product) ───────────────────────
 # Used by: preparation/prepare_storm_tide_product.py. Raw inputs; COAST-RP and FES2014 come from
@@ -248,7 +257,8 @@ simulation: # Used by: preprocessing rules
     uniform_attenuation_m_per_km: 0.125
 
     # Level tolerance (m) of the straight_line model: seed levels are binned to it
-    # (flood_model.straight_line_level); well below the 0.1 m flood/no-flood threshold.
+    # (flood_model.straight_line_level), one distance transform per bin. Below exposure's 0.10 m
+    # threshold, above validation's 0.01 m one (validation.primary_threshold_m).
     waterlevel_epsilon_m: 0.03
 
     # Ground of lake and river cells (src/lake_river_surface.py), written per tile by the rule
@@ -608,6 +618,9 @@ validation:
   # only by validate_country_national_coverage to clip a region bbox to the country's own cells, so
   # neighbouring-country flooding is not scored as false positive
   iso_lookup_source: "flopros_protection_standards" # data_catalog_gfm.yml key - geogunit_107-ID-indexed, "ISO" column
+  # Commands per group that `gfm_hpc.py validate` runs for this scenario ({config}, {run_root} and
+  # {config:NAME} filled in); the scenario configs set them, production scores separately.
+  runs: {}
   plots:
     resolution_m: 200
     dpi: 300
@@ -616,3 +629,10 @@ validation:
       agree: "#4daf4a" # green - both wet
       over:  "#e41a1c" # red   - model wet only
       under: "#377eb8" # blue  - benchmark wet only
+
+
+# ── SFINCS CALIBRATION ────────────────────────────────────────────────────────
+sfincs: # Used by: sfincs_tiles/build_sfincs_tile.py (run_final_tile.sh's build step)
+  # The water-level boundary sits this many SFINCS cells seaward of the eikonal's coastline, the
+  # open sea in between active (docs/findings/sfincs_coast_boundary.md, variant R3); 0: on it.
+  coast_offset_cells: 3

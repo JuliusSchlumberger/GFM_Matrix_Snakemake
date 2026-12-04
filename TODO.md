@@ -117,6 +117,7 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] `studies/boundary_forcing/sill_experiment.py:183` and `surge_tail_check.py:65` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); fig31 needs the rebuilt product's durations.
 - [ ] `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
 - [ ] `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
+- [ ] Straight-line model (`flood_model.straight_line_level`): one distance transform per 0.03 m level bin makes it much slower than the other bathtub variants; an exact speed-up (pruning bins that cannot win) awaits a decision. Its 0.03 m bins (`simulation.flooding.waterlevel_epsilon_m`) are coarser than validation's 0.01 m wet threshold.
 ## Local-input validation
 
 - [ ] The EA and NRW flood zones ignore defences (docs/methods_04b_MapsValidation.md:179), the 1-2 m DEMs resolve them: decide the comparison (EA Risk of Flooding from Rivers and Sea, which accounts for defences, or a run with defences removed from the DEM); a spot check at 2-3 defended sites (Canvey Island, an Essex or Lincolnshire wall) would confirm.

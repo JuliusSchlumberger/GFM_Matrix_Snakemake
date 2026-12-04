@@ -1,7 +1,7 @@
 # Coast boundary test: SFINCS forced at the coastline (C1) vs the station line (L0)
 
 **Outcome:** the SFINCS calibration uses the coast boundary with an offset of 3 cells (variant R3,
-"Seaward ring" below): run_final_tile.sh's default. C1 itself, on the coastline cells, overshoots and
+"Seaward ring" below): `sfincs.coast_offset_cells` in config.yml. C1 itself, on the coastline cells, overshoots and
 is not used. R3 is compared with the station line on tile 3758 only. The setup is described in
 [methods_04a](../methods_04a_SFINCSvalidation.md#sfincs-boundary-the-coast-boundary). The station
 line (L0: `build_station_boundary_lines.py`, `build_line_forcing.py`) and `build_sfincs_tile.py

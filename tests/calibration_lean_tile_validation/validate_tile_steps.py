@@ -24,12 +24,12 @@ from gfm_config import tile_inputs_root  # noqa: E402
 UTM = Affine(30.0, 0, 500000.0, 0, -30.0, 6000000.0)
 
 
-def _config(tmp_path: Path, **flooding) -> Path:
+def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
     cfg = {"paths": {"root": str(tmp_path / "root"), "processed_inputs_dir": "{root}/processed_inputs"},
            "simulation": {"model_outputs": "{root}/model_outputs", "preprocessing_inputs_dir": None,
                           "flooding": {"knn": 15, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,
                                        "lake_river_surface": {"method": "msl"}, **flooding}},
-           "tile_generation": {"river_code": 3},
+           "tile_generation": {"river_code": 3}, "sfincs": {"coast_offset_cells": coast_offset_cells},
            "boundary_conditions": {"storm_tide_source": "gfm_product",
                                    "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
                                    "mdt_correction": {"convert_conventions": False}, "static_level_m": None}}
@@ -151,11 +151,11 @@ def test_a_step_is_redone_when_its_inputs_or_settings_change(tmp_path) -> None:
     for name in ts.INPUT_NAMES:
         (tile / "inputs" / name).write_bytes(b"input")
     ts.install_model(_build_dir(tmp_path / "scratch"), tile / ts.MODEL_DIR)
-    settings = {"coast_offset_cells": "3"}
+    settings = {"sfincs_image": "sfincs:1"}
     assert not ts.is_current("build", tile, config, settings)  # no stamp yet
     ts.record("build", tile, config, settings)
     assert ts.is_current("build", tile, config, settings)
-    assert not ts.is_current("build", tile, config, {**settings, "coast_offset_cells": "2"})
+    assert not ts.is_current("build", tile, config, {**settings, "sfincs_image": "sfincs:2"})
 
     dem = tile / "inputs" / "dem.tif"
     os.utime(dem, ns=(dem.stat().st_atime_ns, dem.stat().st_mtime_ns + 10**9))
@@ -171,6 +171,9 @@ def test_a_step_is_redone_when_its_inputs_or_settings_change(tmp_path) -> None:
     # A seeding setting: both.
     seeding = _config(tmp_path, knn=10)
     assert not ts.is_current("build", tile, seeding, settings) and not ts.is_current("models", tile, seeding, {})
+    # The coast offset: the SFINCS build redoes, the flood-model runs stay.
+    offset = _config(tmp_path, coast_offset_cells=2)
+    assert not ts.is_current("build", tile, offset, settings) and ts.is_current("models", tile, offset, {})
 
     _config(tmp_path)
     (tile / ts.MODEL_DIR / "subgrid" / "manning_subgrid.tif").unlink()
