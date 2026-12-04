@@ -215,7 +215,8 @@ CSI (area at 0.01 m / population at 0.10 m) and population bias (model / benchma
 - England FZ2 is a band (RP200-1000), not a cumulative extent; its cumulative scores here are not
   meaningful and the band score stays in `validate_england_fz2_band.py`.
 
-SF Bay (CoSMoS, depth): see "Which cells count" above. Against CoSMoS, with DEM and forcing
+SF Bay (CoSMoS, depth; `validation/sf_bay_depth_reliability.py`, last in commit 6bf25f5): see "Which
+cells count" above. Against CoSMoS, with DEM and forcing
 differences included, under half the flooded area agrees within 50 cm (0.41 area, 0.42 population
 of CoSMoS-wet cells); 5-7 % within 10 cm.
 

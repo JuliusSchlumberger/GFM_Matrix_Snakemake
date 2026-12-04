@@ -165,6 +165,15 @@ of COAST-RP, for return periods of 2 to 1000 years, from one of two sources
 - COAST-RP itself, with the COAST-HG 100-year hydrograph shape for every
   return period.
 
+**Coastline nodes.** The storm-tide product also gives levels at one node per FES2022 grid cell
+(1/30°) holding DeltaDTM coastline (`src/coastline_nodes.py`, with the coastline definition of the
+eikonal seeds), to carry the local tide between the stations: the inverse-distance blend of the nearest
+stations' skew-surge models and tropical-cyclone levels, combined with the node's own gauge-corrected
+FES tide. Its levels file lists the nodes after the stations (`station_id` `node_<n>`), so every later
+step uses them as stations: the scenario files, each tile's station search and the inverse-distance
+weighting onto the eikonal seeds. They have no hydrograph; the volume cap takes the nearest station's.
+With `storm_tide_source: coast_rp` there are no nodes.
+
 The method and its validation against the gauges are in
 `studies/boundary_forcing/INPUT_ANALYSIS.md` §8. Antarctic stations are excluded, since
 the underlying storm-tide estimates are considered unreliable there and the

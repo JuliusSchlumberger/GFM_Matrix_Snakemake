@@ -414,8 +414,8 @@ the one that arrived around it, lower than it would have been over the crest.
 
 ### 4.5 Flood classification and depth
 
-A cell is classified as flooded if the propagated water level exceeds the
-local ground elevation, excluding permanent open water:
+A cell is classified as flooded if the propagated water level exceeds its
+ground (for a lake or river cell, its water surface) and it is not ocean:
 
 $$
 \mathrm{flood}(x) = \big[ H(x) > z(x) \big] \ \wedge\ \big[\mathrm{mask}(x) \ne \text{ocean}\big]

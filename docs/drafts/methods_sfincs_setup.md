@@ -11,7 +11,7 @@ where
 - $W(\mathbf{x})$ is a 500 m × 500 m window centred on pixel $\mathbf{x}$;
 - $z_{MSL}$ is the 2020 local mean sea level in the DEM datum (defined below).
 
-The minimum filter stops a single high bank pixel from bridging a channel and blocking flood propagation. The floor at local mean sea level stops channels from lying below the sea surface, where they would first have to fill before water spills onto land. All open-water bodies are thus assumed to be bank-full. We prescribe no river discharge, so river flow against the direction of the storm surge is neglected. This likely makes SFINCS overestimate flood extent and depth along river networks.
+The minimum filter stops a single high bank pixel from bridging a channel and blocking flood propagation. The floor at local mean sea level stops channels from lying below the sea surface, where they would first have to fill before water spills onto land. In lakes and rivers connected to the sea, $z_w$ is replaced by its least-squares fit along the channel network that never falls going upstream, with the mouth at $z_{MSL}$, so a storm tide runs up a channel only as far as the channel surface stays below it. The water surface thus lies at the lowest land near each pixel, not at bank-full level; SFINCS and every flood-model variant stand on it. We prescribe no river discharge, so river flow against the direction of the storm surge is neglected. This likely makes SFINCS overestimate flood extent and depth along river networks.
 
 Second, nearshore bathymetry comes from GEBCO 2026, a global grid at 15 arc-second resolution that is updated every year (GEBCO Bathymetric Compilation Group, 2026; Weatherall et al., 2020). GEBCO is compiled from many sources of varying accuracy, but in many places it is the only bathymetry available (Monteys et al., 2015). GEBCO is bilinearly resampled to the DeltaDTM grid, clamped relative to local mean sea level and placed on the 2020 local mean sea level in the vertical datum of the DEM (Section 2.2):
 
@@ -57,6 +57,5 @@ Simulations cover the whole period for which all blended hydrographs have data: 
 
 ## Open questions (not part of the text)
 
-- Lake/river surface: SFINCS sees channels at the lowest land level within ±250 m (floored at $z_{MSL}$); the bathtub variants see them flat at $z_{MSL}$. Test `sfincs_tiles/run_channel_test.py` (HPC job `generate_channel_test_job.py`; in git at 7d9ba17), arm msl_wet: flat at $z_{MSL}$, sea-connected ones started at the adjacent sea's start level. Decides the "bank-full" sentence and the direction of the river-network bias claim.
 - Width-adaptive window (proposed, not implemented): $r(\mathbf{x}) = t(\mathbf{x})/2 + \delta$, with $t$ the local water-body width (local thickness) and $\delta$ a 1–2 pixel margin. This raises narrow channels to bank level and lowers wide ones; it does not remove sills along the channel. Decide after the 0 m question above.
 - Narrow channels on the 120 m grid: a channel passes a cell face only if it has pixels in both half-cells next to that face (hydromt-sfincs `subgrid_q_table`); diagonal channels through cell corners can be cut off.
