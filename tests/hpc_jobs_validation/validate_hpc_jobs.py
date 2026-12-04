@@ -355,12 +355,15 @@ def test_sfincs_run_lpt_and_post(tmp_path) -> None:
 
 
 # Stand-ins for the steps of a generated job: an interpreter logs "<script> <first arg>" to $STEP_LOG and
-# fails where that matches the glob $FAIL; run_final_tile.sh marks its tile done, failed ($FAILED_TILES)
+# fails where that matches the glob $FAIL, the analysis writing $SELECTION first; run_final_tile.sh marks its tile done, failed ($FAILED_TILES)
 # or nothing ($DEAD_TILES: a tile that died before recording its failure).
 JOB_STUBS = r"""
 cd() { :; }
 py_step() {
   echo "$1 $2" >> "$STEP_LOG"
+  if [[ "$1" == run_calibration_sweep_analysis.py && -n "$SELECTION" ]]; then
+    echo "{}" > "$SELECTION" && touch -d "@$(( $(date +%s) + 60 ))" "$SELECTION"
+  fi
   [[ -z "$FAIL" || "$1 $2" != $FAIL ]]
 }
 bash() {
@@ -374,7 +377,7 @@ bash() {
 
 
 def _run_job(script: Path, tmp_path: Path, fail: str = "", failed_tiles: str = "",
-             dead_tiles: str = "") -> tuple[int, list[str], str]:
+             dead_tiles: str = "", selection: Path | None = None) -> tuple[int, list[str], str]:
     """Run a generated job script in bash on the local fixture; return its exit code, steps run and stderr."""
     bash = shutil.which("bash")
     if bash is None:
@@ -385,7 +388,7 @@ def _run_job(script: Path, tmp_path: Path, fail: str = "", failed_tiles: str = "
     log = tmp_path / "steps.log"
     log.unlink(missing_ok=True)
     env = {**os.environ, "STEP_LOG": log.as_posix(), "FAIL": fail, "FAILED_TILES": failed_tiles,
-           "DEAD_TILES": dead_tiles, "SLURM_JOB_ID": "1"}
+           "DEAD_TILES": dead_tiles, "SLURM_JOB_ID": "1", "SELECTION": selection.as_posix() if selection else ""}
     res = subprocess.run([bash, "-c", JOB_STUBS + text], env=env, capture_output=True, text=True)
     return res.returncode, log.read_text().splitlines() if log.exists() else [], res.stderr
 
@@ -414,11 +417,17 @@ def test_sfincs_post_jobs_run_every_step_and_fail_at_the_end_when_one_failed(tmp
     every = ["check_calibration_progress.py --config", "run_calibration_sweep_analysis.py --config",
              "exposure_depth_pass.py select", "exposure_depth_pass.py pass", "exposure_depth.py report",
              "exposure_depth.py cdf"]
-    assert _run_job(post, tmp_path)[:2] == (0, every)
+    selection = base / "_analysis" / "variant_selection.json"
+    assert _run_job(post, tmp_path, selection=selection)[:2] == (0, every)
     for fail in ("check_calibration_progress.py*", "exposure_depth_pass.py select", "exposure_depth.py report"):
-        assert _run_job(post, tmp_path, fail=fail)[:2] == (1, every), fail
-    # The exposure/depth steps read the analysis's variant_selection.json.
-    assert _run_job(post, tmp_path, fail="run_calibration_sweep_analysis.py*")[:2] == (1, every[:2])
+        assert _run_job(post, tmp_path, fail=fail, selection=selection)[:2] == (1, every), fail
+    # The exposure/depth steps read the analysis's variant_selection.json: they run when the analysis
+    # wrote it, also when it failed afterwards (a figure), and not on an earlier run's.
+    analysis = "run_calibration_sweep_analysis.py*"
+    assert _run_job(post, tmp_path, fail=analysis, selection=selection)[:2] == (1, every)
+    os.utime(selection, (0, 0))
+    rc, steps, err = _run_job(post, tmp_path, fail=analysis)
+    assert (rc, steps) == (1, every[:2]) and "exposure/depth steps skipped" in err
 
     sfincs.cmd_post(Namespace(config=str(tmp_path / "config" / "config.yml"), base_dir_name=base.name,
                               submit=False, profile_set=[], post_shards=2, rescore=True))

@@ -49,7 +49,7 @@ sys.path.insert(0, str(_HERE.parent / "src"))
 from calibration_paths import (  # noqa: E402
     ANALYSIS_DIR, ARCHIVE_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, FIGURES_DIR,
     INPUT_BYTES_PER_CELL, JOBS_DIR, MAIN_RES_M, RETURN_PERIOD, RUNS_NAME, SOLVE_BYTES_PER_CELL, SUBGRID_NR_PIXELS,
-    SWEEP_CONFIG_KEY, WATERLEVEL_NAME, SweepGrid, sweep_grid,
+    SWEEP_CONFIG_KEY, WATERLEVEL_NAME, SweepGrid, selection_path, sweep_grid,
 )
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from tile_steps import STAMPS_DIR  # noqa: E402
@@ -168,8 +168,9 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
     writes the progress report, the analysis (variant_selection.json, figures; it merges the
     driver parts) and the exposure/depth assessment of the best variant's run on every tile.
     `rescore` first rewrites every tile's calibration result from its rasters (each shard its share).
-    A post job runs every step and exits 1 at the end when one failed; the exposure/depth steps
-    read the analysis's variant_selection.json, so a failed analysis ends the job before them.
+    A post job runs every step and exits 1 at the end when one failed; the exposure/depth steps read
+    the analysis's variant_selection.json and run when this job's analysis wrote it, also when a later
+    analysis step (a figure) failed.
     """
     root = linux_config["paths"]["root"]
     common = f'--config "{root}/{base_dir_name}/resolved_config.yml" --base-dir-name "{base_dir_name}"'
@@ -186,16 +187,24 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
     raw = "cal_post_sweep"
     exposure_steps = ("exposure_depth_pass.py select", "exposure_depth_pass.py pass --all-tiles",
                       "exposure_depth.py report --all-tiles", "exposure_depth.py cdf --all-tiles")
+    selection = selection_path(root, base_dir_name).as_posix()
+    started = f"{root}/{base_dir_name}/{JOBS_DIR}/post_analysis.started"
     # No -e, as the shards.
     chain.add(raw, "sfincs_post", [
         cd,
         "rc=0",
         f'"$GFM_PY" check_calibration_progress.py {common} || rc=1',
-        "# The exposure/depth steps read the analysis's variant_selection.json: none runs without it.",
-        f'"$GFM_PY" run_calibration_sweep_analysis.py {common} || exit 1',
-        "# exposure/depth assessment of the best variant's run -> _analysis/exposure_depth/ (pooled: full/);",
-        "# select writes every tile's population density (tile_density.csv), which the report reads",
-        *(f'"$GFM_PY" {step} {common} || rc=1' for step in exposure_steps),
+        # Both mtimes are the file server's: the selection is this analysis's when newer than the marker.
+        f'touch "{started}" || exit 1',
+        f'"$GFM_PY" run_calibration_sweep_analysis.py {common} || rc=1',
+        f'if [ "{selection}" -nt "{started}" ]; then',
+        "  # exposure/depth assessment of the best variant's run -> _analysis/exposure_depth/ (pooled: full/);",
+        "  # select writes every tile's population density (tile_density.csv), which the report reads",
+        *(f'  "$GFM_PY" {step} {common} || rc=1' for step in exposure_steps),
+        "else",
+        f'  echo "the analysis wrote no {selection_path(root, base_dir_name).name}: exposure/depth steps skipped" >&2',
+        "  rc=1",
+        "fi",
         "exit $rc",
     ], after=shards, filename="post_models_sweep.sbatch", errexit=False)
     return [*shards, raw]
