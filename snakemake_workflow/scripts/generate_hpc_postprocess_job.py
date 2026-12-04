@@ -5,7 +5,7 @@ exposure analysis and the flood-totals/plots job, all in one submit script.
 
 With at least as many chunks as nodes, whole chunks are packed per batch (LPT by tile count) and
 Snakemake chains each chunk itself; otherwise three phases, each gated on the whole previous one
-(afterany). Outputs are identical. Chunk IDs come from tiles.build_chunk_grid, as in the
+(afterok). Outputs are identical. Chunk IDs come from tiles.build_chunk_grid, as in the
 Snakefile. The tile grid is read via the local config; embedded paths use config_hpc.yml.
 
 `postprocessing.merge_only` (validation scenarios) writes the merges only, no exposure or

@@ -31,6 +31,9 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
   under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
 - [ ] Worktree `wt_671e96b` (another session's scratchpad, one local change): remove when that session ends.
+- [ ] Validation scripts: the catalog-loading block (str/list `hydromt_data_catalog` -> `get_data_catalog`, the benchmark catalog, `fix_catalog_meta_encoding`) is copied ~13 times (`validation/validate_country.py:452`, `plot_agreement_map.py:391`, `plot_sf_bay.py:75`, `validate_sf_bay.py:453`, `rescore_1km_fp_buffer.py:227`, `rescore_england_fz3.py:119`, `validate_england_fz2_band.py:57`, `exposure_validation_report.py:179`, `_scoring.py:170`, `preparation/build_{wales,sf_bay}_fine_tiles.py`, `cache_local_waterlevel_stations.py:60`, `snakemake_workflow/scripts/generate_hpc_preprocess_job.py:56`): one `config_utils` helper.
+- [ ] More validation copies: `validate_country.py:251-277` repeats `_scoring._BenchmarkScorer.score`; the two-raster FZ2 band is in both `validate_england_fz2_band.py:80-128` and `rescore_1km_fp_buffer.py` (~140-165); the window idiom is inline at `validate_country.py:241`, `validate_england_fz2_band.py:88`, `validate_sf_bay.py:224,373,395`.
+- [ ] DeltaDTM mask codes as literals or defaults in src: `connectivity_tiling.py:253`, `flood_model.py:256`, `rasters.py:219,575`; `ocean_code=1` / `land_code=0` / `lake_code=2` / `river_code=3` defaults at `eikonal_runner.py:138`, `flood_model.py:214,249,263,407`, `rasters.py:306-307,348-349,378-381`, `tiles.py:226` (the values come from `tile_generation` in config; `lake_river_surface` defines them once).
 
 ## Final sweep
 
@@ -77,6 +80,7 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] Tide in the static level: should S = MDT + SLR include a tidal high water (MHHW)? Needs a tide dataset (GTSM tide statistics or FES); COAST-RP cannot separate tide from surge.
 - [ ] SLR fingerprints scale vertical land motion with global SLR: `compute_slr_fingerprints` (preparation/prepare_boundary_conditions.py:219) takes the nearest AR6 point within 1 deg (tide gauges included), whose 2100 relative SLR contains VLM, and scales it by T / GMSL (upper Gulf of Thailand 5.16 m at T = 1.5 m; global 0.1-99.9 % -3.9 / +4.3 m). Left as is so far.
 - [ ] SLR fingerprint ratio: does station SLR / global-mean SLR change with time horizon or SSP? The fingerprints (2100 median) assume not.
+- [ ] Straight-line model (`flood_model.straight_line_level`): one full-tile distance transform (with index arrays) per 0.03 m level bin, ~50 per scenario for a 1.5 m level span, where the other bathtub variants make one nearest-seed pass. A level comes out at most 0.03 m low (a farther seed of the same bin is higher), against validation's 0.01 m wet threshold. Plan, after the rerun unless wanted sooner: (1) on 2-3 real tiles measure bins and time per bin, and the wet extent at 0.01 m with bins of 0.03 vs 0.001 m; (2) exact speed-up: each bin's transform only on the window its seeds reach above the tile's lowest ground ((level - lowest ground) / rate), depth rasters identical by hash; (3) keep 0.03 m if the extent difference is negligible, else 0.01 m.
 
 ## SFINCS calibration
 
@@ -117,7 +121,6 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] `studies/boundary_forcing/sill_experiment.py:183` and `surge_tail_check.py:65` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); fig31 needs the rebuilt product's durations.
 - [ ] `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
 - [ ] `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
-- [ ] Straight-line model (`flood_model.straight_line_level`): one distance transform per 0.03 m level bin makes it much slower than the other bathtub variants; an exact speed-up (pruning bins that cannot win) awaits a decision. Its 0.03 m bins (`simulation.flooding.waterlevel_epsilon_m`) are coarser than validation's 0.01 m wet threshold.
 ## Local-input validation
 
 - [ ] The EA and NRW flood zones ignore defences (docs/methods_04b_MapsValidation.md:179), the 1-2 m DEMs resolve them: decide the comparison (EA Risk of Flooding from Rivers and Sea, which accounts for defences, or a run with defences removed from the DEM); a spot check at 2-3 defended sites (Canvey Island, an Essex or Lincolnshire wall) would confirm.
@@ -152,6 +155,7 @@ Not yet checked systematically; report first, fix on approval.
 - [ ] `docs/methods_01_tile_processing_and_waterlevels.md` §4 does not describe the storm-tide product's coastline nodes (`src/coastline_nodes.py`, `storm_tide_product.export_levels`): whether and how they reach the eikonal seeds.
 - [ ] `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.
 - [ ] `generate_hpc_postprocess_job.py:131` passes `--rerun-triggers=mtime`, overriding the profile's params and input triggers; CLAUDE.md (Commands) describes only the profile.
+
 
 ## Figures
 

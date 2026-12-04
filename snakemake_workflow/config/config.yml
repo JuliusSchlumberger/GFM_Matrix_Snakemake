@@ -257,8 +257,9 @@ simulation: # Used by: preprocessing rules
     uniform_attenuation_m_per_km: 0.125
 
     # Level tolerance (m) of the straight_line model: seed levels are binned to it
-    # (flood_model.straight_line_level), one distance transform per bin. Below exposure's 0.10 m
-    # threshold, above validation's 0.01 m one (validation.primary_threshold_m).
+    # (flood_model.straight_line_level), one distance transform per bin, and a level comes out at
+    # most this much low. Below exposure's 0.10 m threshold, above validation's 0.01 m one
+    # (validation.primary_threshold_m).
     waterlevel_epsilon_m: 0.03
 
     # Ground of lake and river cells (src/lake_river_surface.py), written per tile by the rule

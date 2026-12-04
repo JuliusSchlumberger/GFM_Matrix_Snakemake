@@ -19,6 +19,7 @@ from shapely.geometry import box
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
 import validation as v  # noqa: E402
+from earth import KM_PER_DEG  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,7 +37,6 @@ _CAT_NODATA = 255
 
 _UK_ISO = "GBR"  # England and Wales; a benchmark's geogunit_ids narrow the country mask
 _FP_BUFFER_KM = 1.0
-_KM_PER_DEG = 111.32  # matches src/pipeline_plots.py's own constant
 
 
 def _fp_buffer_mask(fraction: np.ndarray, out_transform: Affine, buffer_km: float, geographic: bool) -> np.ndarray:
@@ -52,8 +52,8 @@ def _fp_buffer_mask(fraction: np.ndarray, out_transform: Affine, buffer_km: floa
         return np.ones(fraction.shape, dtype=bool)
     if geographic:
         lat_center = out_transform.f + (fraction.shape[0] / 2.0) * out_transform.e
-        dy_km = abs(out_transform.e) * _KM_PER_DEG
-        dx_km = abs(np.cos(np.radians(lat_center)) * out_transform.a) * _KM_PER_DEG
+        dy_km = abs(out_transform.e) * KM_PER_DEG
+        dx_km = abs(np.cos(np.radians(lat_center)) * out_transform.a) * KM_PER_DEG
     else:
         dy_km = abs(out_transform.e) / 1000.0
         dx_km = abs(out_transform.a) / 1000.0

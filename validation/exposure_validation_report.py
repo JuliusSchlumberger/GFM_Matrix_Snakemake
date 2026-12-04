@@ -34,6 +34,8 @@ sys.path.insert(0, str(_REPO_ROOT / "src"))
 from config_utils import get_data_catalog, load_config  # noqa: E402
 from population_grid import population_per_pixel  # noqa: E402
 from figure_style import AGREE_COLOR, A_ONLY_COLOR, B_ONLY_COLOR, LAND_COLOR, panel_letters  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _scoring import _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER  # noqa: E402
 
 SCORES = (("primary, area", "CSI", "bias"), ("exposure, area", "CSI_exp_km2", "bias_exp_km2"),
           ("primary, population", "CSI_pop", "bias_pop"), ("exposure, population", "CSI_exp_pop", "bias_exp_pop"))
@@ -134,11 +136,12 @@ def plot_map(metrics_dir: Path, iso: str, region: str, rp: str, pop_path: str, o
     people = population_per_pixel(pop_path, cat.shape, transform, crs)[0]
     shade = np.clip(np.log10(1 + people / np.maximum(people.max(), 1e-9) * 1e3) / 3, 0.15, 1.0)
     rgb = np.ones(cat.shape + (3,))
-    for code, color in ((0, LAND_COLOR), (1, AGREE_COLOR), (2, A_ONLY_COLOR), (3, B_ONLY_COLOR)):
+    for code, color in ((_CAT_DRY, LAND_COLOR), (_CAT_AGREE, AGREE_COLOR), (_CAT_UNDER, A_ONLY_COLOR),
+                        (_CAT_OVER, B_ONLY_COLOR)):
         c = np.array(matplotlib.colors.to_rgb(color))
         sel = cat == code
-        rgb[sel] = c if code == 0 else 1 - (1 - c) * shade[sel, None]
-    rgb[cat == 255] = 1.0
+        rgb[sel] = c if code == _CAT_DRY else 1 - (1 - c) * shade[sel, None]
+    rgb[cat == _CAT_NODATA] = 1.0
     fig, ax = plt.subplots(figsize=(8, 8 * cat.shape[0] / cat.shape[1]))
     ax.imshow(rgb)
     ax.set_axis_off()

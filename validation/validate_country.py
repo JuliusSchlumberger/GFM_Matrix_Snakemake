@@ -39,6 +39,7 @@ from _chunks import (  # noqa: E402
     _chunks_overlapping_bbox,
 )
 from _scoring import _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER  # noqa: E402
+from earth import M_PER_DEG  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -392,7 +393,7 @@ def _write_agreement_raster(
     if max(native_w, native_h) <= _AGREEMENT_RASTER_MAX_DIM_PX:
         res_deg = native_res_deg
     else:
-        res_deg = float(val_cfg["plots"]["resolution_m"]) / (111.32 * 1000.0)
+        res_deg = float(val_cfg["plots"]["resolution_m"]) / M_PER_DEG
 
     out_w = max(1, int(math.ceil((maxx - minx) / res_deg)))
     out_h = max(1, int(math.ceil((maxy - miny) / res_deg)))

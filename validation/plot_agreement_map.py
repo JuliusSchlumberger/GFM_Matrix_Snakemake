@@ -41,6 +41,7 @@ import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _scoring import _CAT_NODATA  # noqa: E402
+from earth import M_PER_DEG  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -336,7 +337,7 @@ def plot_tile_coverage(
 
     fig, ax = plt.subplots(figsize=(11, 11))
 
-    res_deg = background_resolution_m / 111320.0
+    res_deg = background_resolution_m / M_PER_DEG
     w = max(1, int((bmaxx - bminx) / res_deg))
     h = max(1, int((bmaxy - bminy) / res_deg))
     bg_transform = Affine(res_deg, 0, bminx, 0, -res_deg, bmaxy)

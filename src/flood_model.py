@@ -17,6 +17,7 @@ from sklearn.neighbors import BallTree
 from eikonal import solve_eikonal
 from event_volume import VolumeCap
 from lake_river_surface import LAND_CODE, lake_river_cells
+from earth import EARTH_RADIUS_M
 
 
 def effective_dem(dem: np.ndarray, mask: np.ndarray, water_surface_m: np.ndarray | float) -> np.ndarray:
@@ -28,11 +29,10 @@ def effective_dem(dem: np.ndarray, mask: np.ndarray, water_surface_m: np.ndarray
     """
     return np.where(mask == LAND_CODE, dem, water_surface_m).astype(dem.dtype, copy=False)
 
-EARTH_RADIUS_M = 6_371_000.0
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
 
-# Level tolerance (m) of the straight_line model's seed binning; well below the 0.1 m
-# flood/no-flood depth threshold. Config: simulation.flooding.waterlevel_epsilon_m.
+# Level tolerance (m) of the straight_line model's seed binning: a level comes out at most this
+# much low. Config: simulation.flooding.waterlevel_epsilon_m.
 WATERLEVEL_EPSILON_M = 0.03
 
 # Prohibitive even in float32 for any path crossing a blocked cell (m/m).
@@ -188,8 +188,9 @@ def straight_line_level(
 ) -> np.ndarray:
     """Return max over seeds of (seed level - attenuation x straight-line distance), m.
 
-    Exact up to `bin_m`: seeds are binned by level, and each bin's Euclidean distance transform
-    (cells of cell_dx_m by cell_dy_m) gives its nearest seed.
+    Seeds are binned by level, and each bin's Euclidean distance transform (cells of cell_dx_m by
+    cell_dy_m) gives its nearest seed, at that seed's exact level: a cell comes out at most `bin_m`
+    low, where a farther seed of the same bin is higher.
     """
     values = np.asarray(values, dtype=np.float64)
     bins = np.floor((values - values.min()) / bin_m).astype(np.int64)

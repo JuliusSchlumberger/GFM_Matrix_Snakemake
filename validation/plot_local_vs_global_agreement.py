@@ -3,7 +3,7 @@
 Builds the same agree/under/over category raster validate_country.py writes
 (_CAT_DRY/_CAT_AGREE/_CAT_UNDER/_CAT_OVER), directly from each scenario's own
 merged output (native-CRS for local, the standard EPSG:4326 chunks for global -
-rescore_england_fz3_local.py / rescore_england_fz3.py's block loops, extended to
+rescore_floodzone3_local.py / rescore_england_fz3.py's block loops, extended to
 also fill a category array instead of just accumulating confusion counts). The
 1 km false-positive buffer (rescore_1km_fp_buffer.py) only changes which false
 positives are COUNTED in the aggregate metrics - it does not change this

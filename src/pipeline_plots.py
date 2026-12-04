@@ -16,10 +16,10 @@ from config_utils import retry_transient_io
 from lake_river_surface import LAND_CODE
 from merge import open_depth
 from process_pool import available_cpus
+from earth import KM_PER_DEG
 
 logger = logging.getLogger(__name__)
 
-_KM_PER_DEG = 111.32
 
 
 def land_polygons_from_deltadtm_mask(data_catalog_root: str | Path, bounds: tuple[float, float, float, float]) -> gpd.GeoDataFrame:
@@ -96,8 +96,8 @@ def pixel_area_km2_grid(transform, width: int, height: int, row_offset: int = 0)
     block-wise reads get their true latitude.
     """
     row_centres = transform.f + (row_offset + np.arange(height) + 0.5) * transform.e
-    pixel_height_km = abs(transform.e) * _KM_PER_DEG
-    pixel_width_km = np.cos(np.radians(row_centres)) * transform.a * _KM_PER_DEG
+    pixel_height_km = abs(transform.e) * KM_PER_DEG
+    pixel_width_km = np.cos(np.radians(row_centres)) * transform.a * KM_PER_DEG
     return np.broadcast_to((pixel_width_km * pixel_height_km)[:, None], (height, width))
 
 
