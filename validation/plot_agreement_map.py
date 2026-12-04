@@ -29,7 +29,7 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from figure_style import (  # noqa: E402
     LAND_COLOR as _LAND_COLOR,
     LAND_LABEL as _LAND_LABEL,
@@ -42,8 +42,6 @@ import validation as v  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _scoring import _CAT_NODATA  # noqa: E402
 from earth import M_PER_DEG  # noqa: E402
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_region_metrics(metrics_csv: Path, benchmark_key: str | None = None) -> dict[str, dict[str, float]]:
@@ -389,13 +387,9 @@ def plot_country(cfg: dict, country_iso: str) -> None:
     legend_labels = _DEFAULT_LEGEND_LABELS
     variable = "extent"
 
-    _catalog_paths = cfg["paths"]["hydromt_data_catalog"]
-    if isinstance(_catalog_paths, str):
-        _catalog_paths = [_catalog_paths]
-    gfm_catalog = get_data_catalog([_REPO_ROOT / p for p in _catalog_paths], root=cfg["paths"]["root"])
+    gfm_catalog = load_data_catalog(cfg)
 
-    bench_catalog = get_data_catalog(_REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"])
-    v.fix_catalog_meta_encoding(bench_catalog, _REPO_ROOT / val_cfg["benchmark_catalog"])
+    bench_catalog = v.load_benchmark_catalog(val_cfg)
 
     relevant = [
         (key, v.load_benchmark_spec(bench_catalog, key))

@@ -31,7 +31,7 @@ import rasterio
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO_ROOT / "src"))
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import load_config, load_data_catalog  # noqa: E402
 from population_grid import population_per_pixel  # noqa: E402
 from figure_style import AGREE_COLOR, A_ONLY_COLOR, B_ONLY_COLOR, LAND_COLOR, panel_letters  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -179,9 +179,7 @@ def main() -> None:
     if not (args.config and args.metrics_dir and args.reference_dir):
         parser.error("--config, --metrics-dir and --reference-dir are required without --local-vs-global")
     cfg = load_config(args.config)
-    paths = cfg["paths"]["hydromt_data_catalog"]
-    catalog = get_data_catalog([_REPO_ROOT / p for p in ([paths] if isinstance(paths, str) else paths)],
-                               root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     metrics = load_metrics(Path(args.metrics_dir))
     rep = replication(metrics, Path(args.reference_dir))
     rep.to_csv(out / "replication_vs_saved_run.csv", index=False)

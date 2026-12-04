@@ -30,7 +30,7 @@ import geopandas as gpd
 from shapely.geometry import box as shapely_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import load_config, load_data_catalog  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from tiles import fine_tiling_paths  # noqa: E402
 import validation as v  # noqa: E402
@@ -64,8 +64,7 @@ def run(config: dict, region: str) -> None:
     cog_path = root / "inputs" / "validation" / "Wales" / "new_inputs" / "lidar_dem" / "wales_dtm_32bit_cog.tif"
 
     val_cfg = config["validation"]
-    bench_catalog = get_data_catalog(_REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"])
-    v.fix_catalog_meta_encoding(bench_catalog, _REPO_ROOT / val_cfg["benchmark_catalog"])
+    bench_catalog = v.load_benchmark_catalog(val_cfg)
     spec = v.load_benchmark_spec(bench_catalog, "wales_nrw_floodzone_seas")
     if not spec.regions or region not in spec.regions:
         raise ValueError(f"region {region!r} not in wales_nrw_floodzone_seas's regions: {sorted(spec.regions or {})}")
@@ -82,10 +81,7 @@ def run(config: dict, region: str) -> None:
         raise ValueError(f"no real LIDAR coverage/floodable cells found for region {region!r}")
     domains = [_padded_domain(cell, _BNG, "wales_5km_cell_plus_overlap") for cell in cells]
 
-    catalog_paths = config["paths"]["hydromt_data_catalog"]
-    if isinstance(catalog_paths, str):
-        catalog_paths = [catalog_paths]
-    catalog = get_data_catalog([_REPO_ROOT / p for p in catalog_paths], root=config["paths"]["root"])
+    catalog = load_data_catalog(config)
     tiles_out, manifest_path = output_paths(config, region)
     _write_fine_tiling(config, catalog, domains, [f"cell at {cell}" for cell in cells],
                        tiles_out, manifest_path, "wales_lidar_dem")

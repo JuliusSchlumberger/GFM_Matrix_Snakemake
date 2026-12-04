@@ -18,9 +18,7 @@ from pathlib import Path
 from osgeo import gdal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from config_utils import atomic_write, get_data_catalog, path_ready, retry_transient_io  # noqa: E402
-
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+from config_utils import atomic_write, load_data_catalog, path_ready, retry_transient_io  # noqa: E402
 
 _NATIVE_RESOLUTION_DEG = 1.0 / 3600.0  # finest native DeltaDTM resolution (1 arcsec)
 
@@ -249,9 +247,7 @@ def run(config: dict) -> None:
 
     DEM: bilinear, embedded nodata. Mask: nearest, nodata=255.
     """
-    catalog = get_data_catalog(
-        _REPO_ROOT / config["paths"]["hydromt_data_catalog"], root=config["paths"]["root"]
-    )
+    catalog = load_data_catalog(config)
     dem_vrt_path = Path(catalog.get_source("deltadtm").path)
     mask_vrt_path = Path(catalog.get_source("deltadtm_mask").path)
 

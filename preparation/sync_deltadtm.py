@@ -12,9 +12,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from config_utils import get_data_catalog, retry_transient_io  # noqa: E402
-
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+from config_utils import load_data_catalog, retry_transient_io  # noqa: E402
 
 # Copied from https://data.4tu.nl/datasets/1da2e70f-6c4d-4b03-86bd-b53e789cc629
 # (right-click each download link -> Copy Link Address); None skips a continent.
@@ -138,9 +136,7 @@ def run(config: dict) -> None:
     sync_cfg = config["sync_deltadtm"]
 
     # Tiles go next to the deltadtm/deltadtm_mask VRTs, where downstream reads them.
-    catalog = get_data_catalog(
-        _REPO_ROOT / config["paths"]["hydromt_data_catalog"], root=config["paths"]["root"]
-    )
+    catalog = load_data_catalog(config)
     dem_out_dir = Path(catalog.get_source("deltadtm").path).parent
     mask_out_dir = Path(catalog.get_source("deltadtm_mask").path).parent
 

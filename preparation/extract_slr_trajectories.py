@@ -16,9 +16,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 
 
 def load_slr_csv(csv_path: Path) -> pd.DataFrame:
@@ -74,7 +72,7 @@ def main() -> None:
     if args.out is None:
         args.out = viz["slr_trajectories_csv"]
     ssp_rcp_codes: dict[str, int] = viz["ssp_rcp_codes"]
-    catalog = get_data_catalog(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     slr_csv_dir = Path(catalog.get_source("ipcc_ar6_slr_wg1_csv").path)
 
     if not slr_csv_dir.exists():

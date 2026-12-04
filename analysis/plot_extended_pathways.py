@@ -28,7 +28,7 @@ from matplotlib.patches import Patch  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import _people  # noqa: E402
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from pathways import eai_along_pathway, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
@@ -40,7 +40,6 @@ from figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, MM_PER_INCH, apply_style, panel_letters, save_figure, write_caption,
 )
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 LAST_SSP_YEAR = 2100
 VARIANT_STYLES = ["--", ":", "-."]
 PROJECTION_LINESTYLE = "--"
@@ -83,7 +82,7 @@ def main() -> None:
     rcp = viz["ssp_rcp_codes"]
     dpi = int(viz["dpi"])
 
-    catalog = get_data_catalog(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     growth_df = load_ssp_growth_factors(Path(catalog.get_source("ssp_population_growth_factors").path))
     growth_ext = {v: extend_growth_factors(growth_df, spec, to_year=to_year) for v, spec in variants.items()}
     traj = load_slr_trajectories(viz["slr_trajectories_csv"])

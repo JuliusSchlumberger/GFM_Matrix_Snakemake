@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from pathways import slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from analysis_figures import (  # noqa: E402
@@ -39,8 +39,6 @@ from population_growth import (  # noqa: E402
     interpolate_growth_factor,
     _build_name_to_iso,
 )
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _ssp_growth_for_isos(growth_df, iso_codes: list[str], ssp: str, year: int) -> float:
@@ -319,7 +317,7 @@ def main() -> None:
                 slr_uncertainty[ssp] = traj_full[list(present)].rename(columns=present)
 
     # Overlay only; the heatmap background comes from the growth_matrix CSV.
-    catalog = get_data_catalog(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     xlsx_path = Path(catalog.get_source("ssp_population_growth_factors").path)
     growth_df = load_ssp_growth_factors(xlsx_path) if xlsx_path.exists() else None
 

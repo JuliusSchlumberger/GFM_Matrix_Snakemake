@@ -28,7 +28,7 @@ from rasterio.warp import Resampling, reproject
 from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import atomic_write, get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import atomic_write, load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from merge import open_depth  # noqa: E402
 from population_grid import population_per_pixel  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
@@ -40,8 +40,6 @@ from _chunks import (  # noqa: E402
 )
 from _scoring import _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER  # noqa: E402
 from earth import M_PER_DEG  # noqa: E402
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Regions larger than this (px, either side) are coarsened to plots.resolution_m;
 # sub-regions stay native because MAX-resampling overstates disagreement.
@@ -450,14 +448,8 @@ def main() -> None:
     if args.waterlevel_name is not None:
         val_cfg["waterlevel_name"] = args.waterlevel_name
 
-    _catalog_paths = cfg["paths"]["hydromt_data_catalog"]
-    if isinstance(_catalog_paths, str):
-        _catalog_paths = [_catalog_paths]
-    gfm_catalog = get_data_catalog([_REPO_ROOT / p for p in _catalog_paths], root=cfg["paths"]["root"])
-    bench_catalog = get_data_catalog(
-        _REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"],
-    )
-    v.fix_catalog_meta_encoding(bench_catalog, _REPO_ROOT / val_cfg["benchmark_catalog"])
+    gfm_catalog = load_data_catalog(cfg)
+    bench_catalog = v.load_benchmark_catalog(val_cfg)
 
     country_iso = args.country.upper()
     out_dir = Path(val_cfg["output_dir"]) / country_iso

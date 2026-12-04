@@ -59,7 +59,7 @@ from rasterio.warp import Resampling, reproject, transform_bounds
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO_ROOT / "src"))
 
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from merge import open_depth  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from population_grid import population_per_pixel  # noqa: E402
@@ -449,12 +449,7 @@ def validate_sf_bay(
     cfg = load_config(Path(config_path))
     val_cfg = cfg["validation"]
     threshold_m = threshold_m if threshold_m is not None else val_cfg["primary_threshold_m"]
-    _catalog_paths = cfg["paths"]["hydromt_data_catalog"]
-    _catalog_paths = (
-        _REPO_ROOT / _catalog_paths if isinstance(_catalog_paths, str)
-        else [_REPO_ROOT / p for p in _catalog_paths]
-    )
-    gfm_catalog = get_data_catalog(_catalog_paths, root=cfg["paths"]["root"])
+    gfm_catalog = load_data_catalog(cfg)
     permanent_water_source = val_cfg["permanent_water_source"]
     permanent_water_codes = val_cfg["permanent_water_codes"]
     population_path = gfm_catalog.get_source("population").path

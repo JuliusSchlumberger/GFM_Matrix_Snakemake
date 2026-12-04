@@ -17,11 +17,9 @@ from scipy import ndimage
 from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 import validation as v  # noqa: E402
 from earth import KM_PER_DEG  # noqa: E402
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Not postprocessing.block_size (2048, tuned for raster writes): per-block catalog reads make
 # 2048 too slow. 8192 keeps benchmark_fraction_from_vector's supersampled array at ~1.7 GB.
@@ -167,12 +165,8 @@ def _local_scoring(args: argparse.Namespace) -> tuple[dict, _BenchmarkScorer, Pa
     val_cfg = cfg["validation"]
     slr = val_cfg["waterlevel_name"]
 
-    _catalog_paths = cfg["paths"]["hydromt_data_catalog"]
-    if isinstance(_catalog_paths, str):
-        _catalog_paths = [_catalog_paths]
-    gfm_catalog = get_data_catalog([_REPO_ROOT / p for p in _catalog_paths], root=cfg["paths"]["root"])
-    bench_catalog = get_data_catalog(_REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"])
-    v.fix_catalog_meta_encoding(bench_catalog, _REPO_ROOT / val_cfg["benchmark_catalog"])
+    gfm_catalog = load_data_catalog(cfg)
+    bench_catalog = v.load_benchmark_catalog(val_cfg)
 
     spec = v.load_benchmark_spec(bench_catalog, args.benchmark_key)
     full_gdf = v.load_benchmark_4326(bench_catalog, spec)

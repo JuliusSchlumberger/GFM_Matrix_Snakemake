@@ -54,7 +54,7 @@ from scipy.stats import genpareto
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_utils import catalog_source_path, get_data_catalog, load_config  # noqa: E402
+from config_utils import catalog_source_path, load_config, load_data_catalog  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from gtsm_series import station_series  # noqa: E402
@@ -192,7 +192,7 @@ def tc_mask(check: GaugeCheck, dest: Path, workers: int) -> None:
 
 def fes_rule(check: GaugeCheck, dest: Path, workers: int) -> None:
     gauges = pd.read_parquet(check.out / "gauges" / "gauges.parquet")
-    catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+    catalog = load_data_catalog(check.cfg)
     model14 = tp.fes2014_model(Path(catalog.get_source("fes2014_ocean_tide").path))
     hc14 = tp.grouped_constants(model14, gauges[["lon", "lat"]].to_numpy(dtype=float))
     hc14[:, tp.seasonal_columns(model14)] = 0.0
@@ -432,7 +432,7 @@ def tide_correction(check: GaugeCheck, dest: Path, workers: int) -> None:
     from sklearn.neighbors import BallTree
     root = dest / "tide_correction"
     root.mkdir(exist_ok=True)
-    catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+    catalog = load_data_catalog(check.cfg)
     models = {"fes2022": tp.fes2022_model(check.cache / "fes2022"),
               "fes2014": tp.fes2014_model(Path(catalog.get_source("fes2014_ocean_tide").path))}
     table = check.out / "gauges" / "tide_gauges.parquet"
@@ -582,7 +582,7 @@ def tile_interpolation(check: GaugeCheck, dest: Path, workers: int) -> None:
         tide_gauges = dest / "tide_correction" / "tide_gauges.parquet"
     gt = pd.read_parquet(tide_gauges)
     gt_lonlat = gt[["lon", "lat"]].to_numpy(dtype=float)
-    catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+    catalog = load_data_catalog(check.cfg)
     models = {"fes2022": tp.fes2022_model(check.cache / "fes2022"),
               "fes2014": tp.fes2014_model(Path(catalog.get_source("fes2014_ocean_tide").path))}
     lev = check.lev[check.lev.level_source == "product"]
@@ -672,13 +672,13 @@ def coastline_nodes(check: GaugeCheck, dest: Path, workers: int) -> None:
     if not node_file.exists():
         node_file = root / "coastline_nodes.parquet"
         if not node_file.exists():
-            catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+            catalog = load_data_catalog(check.cfg)
             cn.coastline_nodes(Path(catalog.get_source("deltadtm_mask").path).parent,
                                check.cfg["tile_generation"]["ocean_code"], check.cfg["tile_generation"]["river_code"],
                                workers).to_parquet(node_file)
     nodes = pd.read_parquet(node_file)
     n_lonlat = nodes[["lon", "lat"]].to_numpy(dtype=float)
-    catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+    catalog = load_data_catalog(check.cfg)
     models = {"fes2022": tp.fes2022_model(check.cache / "fes2022"),
               "fes2014": tp.fes2014_model(Path(catalog.get_source("fes2014_ocean_tide").path))}
     tg = pd.read_parquet(dest / "tide_correction" / "gauges.parquet")

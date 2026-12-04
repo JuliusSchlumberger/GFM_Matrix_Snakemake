@@ -38,10 +38,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from boundaries import STATION_INDEX  # noqa: E402
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from vertical_datum import compute_vertical_datum_offset_at_points  # noqa: E402
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Present-day only (docs/findings/local_input_validation.md, D4): EA's design sea levels are a single present-day estimate,
 # with no SLR scenario of their own.
@@ -57,10 +55,7 @@ def run(
     config: dict, local_dem_key: str, boundary_native_datum: str | None = None,
     hybrid_grid_raster_path: str | None = None,
 ) -> None:
-    catalog_paths = config["paths"]["hydromt_data_catalog"]
-    if isinstance(catalog_paths, str):
-        catalog_paths = [catalog_paths]
-    catalog = get_data_catalog([_REPO_ROOT / p for p in catalog_paths], root=config["paths"]["root"])
+    catalog = load_data_catalog(config)
 
     stations = catalog.get_geodataframe("ea_coastal_design_sea_levels")
     n_total = len(stations)

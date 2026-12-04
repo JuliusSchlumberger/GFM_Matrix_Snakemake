@@ -26,9 +26,9 @@ import geopandas as gpd
 from shapely.geometry import box as shapely_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import load_config  # noqa: E402
 from tiles import load_tile_grid, tiling_subsets_dir  # noqa: E402
-from validation import find_benchmark_keys  # noqa: E402
+from validation import find_benchmark_keys, load_benchmark_catalog  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -180,9 +180,7 @@ def main() -> None:
         _build_and_write(args.name, core_ids, tile_grid, out_dir)
         return
 
-    bench_catalog = get_data_catalog(
-        _REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"],
-    )
+    bench_catalog = load_benchmark_catalog(val_cfg)
 
     if args.benchmark_key is not None:
         group_name = f"{args.benchmark_key}_{args.region}"

@@ -26,13 +26,11 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
-from config_utils import atomic_write, get_data_catalog, load_config, retry_transient_io, return_period_label  # noqa: E402
+from config_utils import atomic_write, load_config, load_data_catalog, retry_transient_io, return_period_label  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 from exposure_analysis import _build_iso_index, _safe, country_sums  # noqa: E402
 from validation import load_iso_lookup  # noqa: E402
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _process_chunk(
@@ -106,7 +104,7 @@ def main() -> None:
     print(f"Using {len(chunk_ids)} populated chunks, {len(return_periods)} RPs, {len(slr_scenarios)} SLR scenarios.")
 
     print("Loading FLOPROS ISO lookup…")
-    catalog = get_data_catalog(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     iso_lookup = load_iso_lookup(catalog, "flopros_protection_standards")
 
     totals: dict[str, dict[tuple[int, str], dict[str, float]]] = defaultdict(dict)

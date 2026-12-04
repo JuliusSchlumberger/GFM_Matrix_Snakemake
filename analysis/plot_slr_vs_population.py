@@ -24,7 +24,7 @@ from scipy.spatial import ConvexHull  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import _people  # noqa: E402
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from pathways import eai_along_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
@@ -37,7 +37,6 @@ from figure_style import (  # noqa: E402
     apply_style, panel_letters, save_figure, write_caption,
 )
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 C_SLR = SLR_POP_DECOMPOSITION_COLORS["slr"]
 C_POP = SLR_POP_DECOMPOSITION_COLORS["pop"]
 C_INT = SLR_POP_DECOMPOSITION_COLORS["interaction"]
@@ -401,7 +400,7 @@ def main() -> None:
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
     apply_style()
 
-    catalog = get_data_catalog(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     growth_df = load_ssp_growth_factors(Path(catalog.get_source("ssp_population_growth_factors").path))
     ext = {v: extend_growth_factors(growth_df, spec, to_year=to_year) for v, spec in variants.items()}
     traj = load_slr_trajectories(viz["slr_trajectories_csv"])

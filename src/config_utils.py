@@ -277,19 +277,28 @@ def materialize_config(
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def catalog_paths(config: dict) -> list[Path]:
+    """Return paths.hydromt_data_catalog (one path or a list, relative to the repository) as paths."""
+    catalogs = config["paths"]["hydromt_data_catalog"]
+    return [_REPO_ROOT / c for c in ([catalogs] if isinstance(catalogs, (str, Path)) else catalogs)]
+
+
+def load_data_catalog(config: dict) -> hydromt.DataCatalog:
+    """Return the data catalog of paths.hydromt_data_catalog, its relative paths under paths.root."""
+    return get_data_catalog(catalog_paths(config), root=config["paths"]["root"])
+
+
 def catalog_source_path(config: dict, name: str) -> Path:
     """Return data-catalog entry `name`'s path under paths.root, read from the YAML without hydromt.
 
-    The catalogs are paths.hydromt_data_catalog (one or a list, relative to the repository); a later
-    catalog wins on a name in several, as in get_data_catalog.
+    A later catalog of paths.hydromt_data_catalog wins on a name in several, as in get_data_catalog.
     """
-    catalogs = config["paths"]["hydromt_data_catalog"]
     entry = None
-    for catalog in [catalogs] if isinstance(catalogs, (str, Path)) else catalogs:
-        with open(_REPO_ROOT / catalog, encoding="utf-8") as f:
+    for catalog in catalog_paths(config):
+        with open(catalog, encoding="utf-8") as f:
             entry = (yaml.safe_load(f) or {}).get(name, entry)
     if entry is None:
-        raise KeyError(f"data catalog entry {name!r} is in none of {catalogs}")
+        raise KeyError(f"data catalog entry {name!r} is in none of {config['paths']['hydromt_data_catalog']}")
     return Path(config["paths"]["root"]) / entry["path"]
 
 

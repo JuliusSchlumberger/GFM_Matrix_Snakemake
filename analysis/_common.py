@@ -138,7 +138,7 @@ def load_pathway_setup(args) -> PathwaySetup:
     # Imported here, not at module level: analysis_figures pulls in matplotlib, and
     # the light helpers above (discover_chunk_ids) are also used by job generators.
     from analysis_figures import load_slr_trajectories
-    from config_utils import get_data_catalog, load_config
+    from config_utils import load_data_catalog, load_config
     from population_growth import load_ssp_growth_factors
 
     cfg = load_config(args.config)
@@ -159,8 +159,7 @@ def load_pathway_setup(args) -> PathwaySetup:
     ssps = [s for s in ssps if all(f"{s}_{p}" in traj.columns for p in ("p17", "p50", "p83"))]
     years = np.arange(2020, to_year + 1)
 
-    repo_root = Path(__file__).resolve().parents[1]
-    catalog = get_data_catalog(repo_root / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     growth_df = load_ssp_growth_factors(Path(catalog.get_source("ssp_population_growth_factors").path))
     variants = (viz["extended_pathways"]["variants"] if to_year > LAST_SSP_YEAR else None) \
         or {"ssp": {"mode": "constant", "label": "SSP"}}

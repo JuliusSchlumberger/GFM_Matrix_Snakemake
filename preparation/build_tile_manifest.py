@@ -22,7 +22,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from config_utils import get_data_catalog, retry_transient_io  # noqa: E402
+from config_utils import load_data_catalog, retry_transient_io  # noqa: E402
 from connectivity_tiling import (  # noqa: E402
     ConnectivityConfig,
     Domain,
@@ -126,10 +126,7 @@ def run(config: dict) -> None:
     def _write_intermediate(gdf: gpd.GeoDataFrame, filename: str) -> None:
         _write_gpkg(gdf, intermediate_dir / filename)
 
-    repo_root = Path(__file__).resolve().parent.parent
-    catalog_path = repo_root / config["paths"]["hydromt_data_catalog"]
-    catalog_root = config["paths"]["root"]
-    catalog = get_data_catalog(catalog_path, root=catalog_root)
+    catalog = load_data_catalog(config)
     mask_dir = Path(catalog["deltadtm_mask"].path).parent
     dem_dir = Path(catalog["deltadtm"].path).parent
     mask_index = _scan_mask_dir(mask_dir)

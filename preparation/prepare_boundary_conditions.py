@@ -40,13 +40,12 @@ from boundaries import (  # noqa: E402
     storm_tide_levels_path,
     storm_tide_source,
 )
-from config_utils import get_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
+from config_utils import load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from local_msl import MDT_SHIFT_VARIABLE  # noqa: E402
 from mdt_conventions import mdt_convention_shift, mdt_reference_potential  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
 # Recorded in the fingerprints file; a cache built with another global mean is rebuilt.
 GLOBAL_MEAN_METHOD = "area_weighted"
 
@@ -384,9 +383,7 @@ def run(config: dict, force: bool = True) -> None:
     return_periods  = wl_cfg["return_periods"]
     coastrp_min_lat = wl_cfg["coastrp_min_lat"]
 
-    catalog = get_data_catalog(
-        _REPO_ROOT / config["paths"]["hydromt_data_catalog"], root=config["paths"]["root"]
-    )
+    catalog = load_data_catalog(config)
     source = storm_tide_source(config)
     levels_raw = storm_tide_levels_path(config, catalog.get_source("coast_rp").path)
     if not levels_raw.exists():

@@ -59,7 +59,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from along_water import along_water_distances, land_water_window, window_bounds  # noqa: E402
-from config_utils import catalog_source_path, get_data_catalog, load_config  # noqa: E402
+from config_utils import catalog_source_path, load_config, load_data_catalog  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from gtsm_series import gtsm_stations, load_series, station_series  # noqa: E402
@@ -466,7 +466,7 @@ def tide_neighbours(check: GaugeCheck, dest: Path, workers: int) -> None:
     g_lonlat = gt[["lon", "lat"]].to_numpy(dtype=float)
     st_lonlat = check.stations[["lon", "lat"]].to_numpy(dtype=float)
     site_tree = BallTree(np.radians(g_lonlat[:, ::-1]), metric="haversine")
-    catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+    catalog = load_data_catalog(check.cfg)
     src = rasterio.open(catalog.get_source("gebco").path)
     gauge_stations = check.stations.index.get_indexer(check.meta.station)
     osm_points = np.vstack([g_lonlat[gt.usable.to_numpy()], st_lonlat[gauge_stations]])
@@ -634,7 +634,7 @@ def _shelf_grid(src, path: Path) -> tuple[np.ndarray, float]:
 
 def _covariates(check: GaugeCheck, gauges: pd.DataFrame, dest: Path) -> pd.DataFrame:
     """GEBCO depth (m, positive down) at each gauge's GTSM point and its distance to the shelf edge (km)."""
-    catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+    catalog = load_data_catalog(check.cfg)
     src = rasterio.open(catalog.get_source("gebco").path)
     lonlat, _ = gtsm_stations(catalog_source_path(check.cfg, "gtsm_era5_surge"))
     pts = lonlat[gauges.gtsm_index.to_numpy()]
@@ -862,7 +862,7 @@ def ratio_through_water(check: GaugeCheck, dest: Path, workers: int) -> None:
     """The station ratio r over gauges within IDW_RADIUS_KM great-circle (production) and along water."""
     root = dest / "ratio_through_water"
     root.mkdir(parents=True, exist_ok=True)
-    catalog = get_data_catalog(REPO / check.cfg["paths"]["hydromt_data_catalog"], root=check.cfg["paths"]["root"])
+    catalog = load_data_catalog(check.cfg)
     grid_path = root / "gebco_any_water.npy"
     _any_water_grid(grid_path, Path(catalog.get_source("gebco").path))
     cal = check.gauges[check.gauges.calibrate & np.isfinite(check.gauges.ratio_fes)]

@@ -34,3 +34,18 @@ def test_a_later_catalog_wins_and_a_missing_entry_fails(tmp_path: Path) -> None:
     assert catalog_source_path(config, "y") == Path("/r/inputs/y.nc")
     with pytest.raises(KeyError, match="'z'"):
         catalog_source_path(config, "z")
+
+
+def test_load_data_catalog_takes_one_catalog_or_a_list(tmp_path: Path) -> None:
+    from config_utils import load_data_catalog
+
+    entry = {"data_type": "RasterDataset", "driver": "raster"}
+    first, second = tmp_path / "a.yml", tmp_path / "b.yml"
+    first.write_text(yaml.safe_dump({"x": {**entry, "path": "inputs/a.tif"}, "y": {**entry, "path": "inputs/y.tif"}}))
+    second.write_text(yaml.safe_dump({"x": {**entry, "path": "inputs/b.tif"}}))
+    root = tmp_path / "root"
+    single = load_data_catalog({"paths": {"root": str(root), "hydromt_data_catalog": str(first)}})
+    layered = load_data_catalog({"paths": {"root": str(root), "hydromt_data_catalog": [str(first), str(second)]}})
+    assert Path(single.get_source("x").path) == root / "inputs" / "a.tif"
+    assert Path(layered.get_source("x").path) == root / "inputs" / "b.tif"
+    assert Path(layered.get_source("y").path) == root / "inputs" / "y.tif"

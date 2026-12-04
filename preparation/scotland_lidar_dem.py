@@ -32,7 +32,7 @@ from pathlib import Path
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from config_utils import get_data_catalog, retry_transient_io  # noqa: E402
+from config_utils import retry_transient_io  # noqa: E402
 import validation as v  # noqa: E402
 
 BUCKET = "https://srsp-open-data.s3.eu-west-2.amazonaws.com"
@@ -179,10 +179,7 @@ def run(config: dict) -> None:
     already on disk at its expected size.
     """
     val_cfg = config["validation"]
-    bench_catalog = get_data_catalog(
-        Path(__file__).resolve().parents[1] / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"],
-    )
-    v.fix_catalog_meta_encoding(bench_catalog, Path(__file__).resolve().parents[1] / val_cfg["benchmark_catalog"])
+    bench_catalog = v.load_benchmark_catalog(val_cfg)
     spec = v.load_benchmark_spec(bench_catalog, _BENCHMARK_KEY)
     bbox_4326 = spec.regions[_REGION]
 

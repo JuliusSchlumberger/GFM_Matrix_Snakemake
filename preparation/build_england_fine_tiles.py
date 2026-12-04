@@ -49,7 +49,7 @@ import geopandas as gpd
 from osgeo import gdal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import load_config, load_data_catalog  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from tiles import fine_tiling_paths  # noqa: E402
 
@@ -133,10 +133,7 @@ def run(config: dict, production_tile_id: int | None) -> None:
 
     domains = [_padded_domain(row.geometry.bounds, _BNG, "ea_5km_core_plus_overlap") for _, row in cores.iterrows()]
 
-    catalog_path = _REPO_ROOT / config["paths"]["hydromt_data_catalog"] if isinstance(
-        config["paths"]["hydromt_data_catalog"], str,
-    ) else [_REPO_ROOT / p for p in config["paths"]["hydromt_data_catalog"]]
-    catalog = get_data_catalog(catalog_path, root=config["paths"]["root"])
+    catalog = load_data_catalog(config)
     tiles_out, manifest_path = output_paths(config, production_tile_id)
     _write_fine_tiling(config, catalog, domains, list(cores["tile"]), tiles_out, manifest_path, "england_lidar_dem")
 

@@ -23,7 +23,7 @@ from sklearn.neighbors import BallTree
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import _chunk_is_populated, _read_band, _read_band_and_transform, discover_chunk_ids  # noqa: E402
-from config_utils import get_data_catalog, load_config, merged_waterlevel_names, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from population_growth import load_ssp_growth_factors, interpolate_growth_factor  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 from validation import load_iso_lookup  # noqa: E402
@@ -47,8 +47,6 @@ from exposure_analysis import (                                 # noqa: E402
     _safe,
 )
 
-
-_REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # label -> existing population keeps BASELINE protection (True: avoid, equals
 # baseline at growth <= 0) or gets the design protection (False: protect + avoid,
@@ -477,7 +475,7 @@ def load_analysis_context(cfg: dict) -> AnalysisContext:
         p50_cols = {c: c.replace("_p50", "") for c in traj_full.columns if c.endswith("_p50")}
         slr_traj = traj_full[list(p50_cols)].rename(columns=p50_cols)
 
-    catalog = get_data_catalog(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     flopros = catalog.get_dataframe("flopros_protection_standards")
     coastal_rp = flopros["Coastal"].fillna(flopros["Riverine"]).fillna(default_rp)
 

@@ -19,15 +19,13 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import atomic_write, get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import atomic_write, load_config, load_data_catalog, retry_transient_io  # noqa: E402
 import validation as v  # noqa: E402
 from plot_agreement_map import plot_country  # noqa: E402
 from validate_country import (  # noqa: E402
     _BLENDED_REGION,
     validate_country_national_coverage,
 )
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
@@ -40,9 +38,8 @@ def main() -> None:
     base_cfg = load_config(args.config)
     val_cfg = base_cfg["validation"]
 
-    gfm_catalog = get_data_catalog(_REPO_ROOT / base_cfg["paths"]["hydromt_data_catalog"], root=base_cfg["paths"]["root"])
-    bench_catalog = get_data_catalog(_REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"])
-    v.fix_catalog_meta_encoding(bench_catalog, _REPO_ROOT / val_cfg["benchmark_catalog"])
+    gfm_catalog = load_data_catalog(base_cfg)
+    bench_catalog = v.load_benchmark_catalog(val_cfg)
 
     all_isos = {
         meta["country_iso"] for key in bench_catalog.sources.keys()

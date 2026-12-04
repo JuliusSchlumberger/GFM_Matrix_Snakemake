@@ -26,9 +26,8 @@ from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from boundaries import STATION_INDEX  # noqa: E402
-from config_utils import get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 DEM_KEY = "sf_bay_lidar_dem_navd88"
 WATERLEVEL_NAME = "SLR_0"
 COSMOS_RP = 100
@@ -91,8 +90,7 @@ def cosmos_stations(cosmos_dir: Path, dem_path: Path, bounds_4326, flat_water_m:
 
 
 def run(config: dict) -> None:
-    catalog = get_data_catalog([_REPO_ROOT / p for p in config["paths"]["hydromt_data_catalog"]],
-                               root=config["paths"]["root"])
+    catalog = load_data_catalog(config)
     bc = config["boundary_conditions"]
     if bc["return_periods"] != [COSMOS_RP]:
         raise ValueError(f"the CoSMoS map is RP{COSMOS_RP}, not {bc['return_periods']}")

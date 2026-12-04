@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from config_utils import get_data_catalog, load_config, merged_waterlevel_names, return_period_years  # noqa: E402
+from config_utils import load_config, load_data_catalog, merged_waterlevel_names, return_period_years  # noqa: E402
 from exposure_analysis import _trapezoid_eai, resolve_ssp_scenario_eai  # noqa: E402
 from population_growth import load_ssp_growth_factors  # noqa: E402
 from analysis_figures import load_slr_trajectories, ssp_rcp_label  # noqa: E402
@@ -60,7 +60,7 @@ def main() -> None:
     p50_cols = {c: c.replace("_p50", "") for c in traj_full.columns if c.endswith("_p50")}
     slr_traj = traj_full[list(p50_cols)].rename(columns=p50_cols)
 
-    catalog = get_data_catalog(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+    catalog = load_data_catalog(cfg)
     growth_df = load_ssp_growth_factors(catalog.get_source("ssp_population_growth_factors").path)
 
     ssps = cfg["population_growth"]["ssps"]

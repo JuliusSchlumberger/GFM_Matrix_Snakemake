@@ -24,7 +24,7 @@ from matplotlib.patches import Patch
 from rasterio.windows import from_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from config_utils import get_data_catalog, load_config, merged_waterlevel_names, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from merge import open_depth  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -46,8 +46,8 @@ _CODE_TO_CATEGORY = {
 }
 
 
-def _read_land_use_categories(catalog_path: Path, root: str, bounds: tuple[float, float, float, float]) -> np.ndarray:
-    catalog = get_data_catalog(catalog_path, root=root)
+def _read_land_use_categories(cfg: dict, bounds: tuple[float, float, float, float]) -> np.ndarray:
+    catalog = load_data_catalog(cfg)
     land_use_path = catalog.get_source("land_use").path
     with retry_transient_io(rasterio.open, land_use_path) as src:
         window = from_bounds(*bounds, transform=src.transform)
@@ -92,7 +92,7 @@ def main() -> None:
     minx, miny, maxx, maxy = case_poly.total_bounds
     bounds = (minx - _BUFFER_DEG, miny - _BUFFER_DEG, maxx + _BUFFER_DEG, maxy + _BUFFER_DEG)
 
-    land_use = _read_land_use_categories(_REPO_ROOT / cfg["paths"]["hydromt_data_catalog"], cfg["paths"]["root"], bounds)
+    land_use = _read_land_use_categories(cfg, bounds)
     land_use_cmap = ListedColormap(_CATEGORY_COLORS)
 
     fig, axes = plt.subplots(1, len(slr_order), figsize=(4.5 * len(slr_order), 5.5), sharex=True, sharey=True)

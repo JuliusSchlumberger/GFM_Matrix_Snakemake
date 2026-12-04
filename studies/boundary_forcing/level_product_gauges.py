@@ -29,7 +29,7 @@ from sklearn.neighbors import BallTree
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
-from config_utils import catalog_source_path, get_data_catalog, load_config  # noqa: E402
+from config_utils import catalog_source_path, load_config, load_data_catalog  # noqa: E402
 from gesla import DEDUP_KM  # noqa: E402
 from logs import configure_logging  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
@@ -62,7 +62,7 @@ class GaugeCheck:
                           {a: (cache / f"{a}_hourly_re.npy", cache / f"{a}_hourly_im.npy",
                                cache / f"{a}_nodal_re.npy", cache / f"{a}_nodal_im.npy") for a in ATLASES},
                           tp.HOURLY_START, len(tp.hourly_times()))}
-        catalog = get_data_catalog(REPO / cfg["paths"]["hydromt_data_catalog"], root=cfg["paths"]["root"])
+        catalog = load_data_catalog(cfg)
         coast_rp = Path(catalog.get_source("coast_rp").path)
         self.stations = stations = pd.read_csv(out / "stations.csv", index_col="station")
         self.lev = pd.read_parquet(out / "levels.parquet")

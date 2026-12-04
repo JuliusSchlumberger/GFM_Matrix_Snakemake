@@ -19,7 +19,9 @@ from rasterio.features import rasterize
 from rasterio.warp import Resampling, reproject
 from scipy import ndimage
 
-from config_utils import retry_transient_io
+from config_utils import get_data_catalog, retry_transient_io
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 # ── Benchmark loading/dispatch ──────────────────────────────────────────────
@@ -69,6 +71,14 @@ def fix_catalog_meta_encoding(catalog, yml_path: str | Path) -> None:
         if not isinstance(entry, dict) or "meta" not in entry or key not in catalog.sources:
             continue
         catalog.get_source(key).meta.update(entry["meta"])
+
+
+def load_benchmark_catalog(val_cfg: dict):
+    """Return the benchmark catalog of a config's `validation` section, its meta read as UTF-8."""
+    path = _REPO_ROOT / val_cfg["benchmark_catalog"]
+    catalog = get_data_catalog(path, root=val_cfg["benchmark_root"])
+    fix_catalog_meta_encoding(catalog, path)
+    return catalog
 
 
 def load_benchmark_spec(catalog, key: str) -> BenchmarkSpec:

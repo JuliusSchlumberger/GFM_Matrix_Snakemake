@@ -20,7 +20,7 @@ from rasterio.features import rasterize
 from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from config_utils import get_data_catalog, retry_transient_io  # noqa: E402
+from config_utils import load_data_catalog, retry_transient_io  # noqa: E402
 from rasters import _atomic_raster_write  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -71,9 +71,7 @@ def run(config: dict, tile_filter: set[str] | None = None, dry_run: bool = False
 
     tile_filter restricts to these tile filenames (ad hoc testing).
     """
-    catalog = get_data_catalog(
-        _REPO_ROOT / config["paths"]["hydromt_data_catalog"], root=config["paths"]["root"]
-    )
+    catalog = load_data_catalog(config)
     mask_dir = Path(catalog.get_source("deltadtm_mask").path).parent
     land_path = Path(catalog.get_source("land_polygons").path)
     ocean_code = config["tile_generation"]["ocean_code"]

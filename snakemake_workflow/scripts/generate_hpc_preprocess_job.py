@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from boundaries import BOUNDARIES_FILENAME  # noqa: E402
 from config_utils import (  # noqa: E402
-    atomic_write, dem_source_by_tile, dem_source_meta, get_data_catalog, load_config, load_hpc_config,
+    atomic_write, dem_source_by_tile, dem_source_meta, load_data_catalog, load_config, load_hpc_config,
     merged_waterlevel_names, retry_transient_io,
 )
 from hpc_common import (  # noqa: E402
@@ -38,7 +38,6 @@ from hpc_common import (  # noqa: E402
 )
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
 SUBMIT_NAMES = {"fuse": "submit_fused_batches.sh", "preprocess_only": "submit_preprocess_batches.sh",
                 "dispatch": "submit_preprocess_and_dispatch.sh"}
 
@@ -53,9 +52,7 @@ def _needs_goco06s_absolute_raster(config: dict) -> bool:
     sources = set(dem_source_by_tile(config).values())
     if not sources:
         return False
-    catalog_paths = config["paths"]["hydromt_data_catalog"]
-    catalog_paths = [catalog_paths] if isinstance(catalog_paths, str) else catalog_paths
-    catalog = get_data_catalog([_REPO_ROOT / p for p in catalog_paths], root=config["paths"]["root"])
+    catalog = load_data_catalog(config)
     return any(
         dem_source_meta(catalog, source, "native_datum", "egm2008", config["paths"]["root"]) in HYBRID_GRID_BRIDGES
         for source in sources

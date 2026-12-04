@@ -18,19 +18,17 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import atomic_write, get_data_catalog, load_config, retry_transient_io  # noqa: E402
+from config_utils import atomic_write, load_config, retry_transient_io  # noqa: E402
 from step_runner import run_step  # noqa: E402
-from validation import fix_catalog_meta_encoding  # noqa: E402
+from validation import load_benchmark_catalog  # noqa: E402
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = Path(__file__).resolve().parent
 PYTHON = sys.executable
 
 
 def _discover_countries(cfg: dict) -> list[str]:
     val_cfg = cfg["validation"]
-    catalog = get_data_catalog(_REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"])
-    fix_catalog_meta_encoding(catalog, _REPO_ROOT / val_cfg["benchmark_catalog"])
+    catalog = load_benchmark_catalog(val_cfg)
     isos = set()
     for key in catalog.sources.keys():
         meta = catalog.get_source(key).meta or {}

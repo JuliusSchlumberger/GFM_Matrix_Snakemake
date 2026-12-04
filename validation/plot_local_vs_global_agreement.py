@@ -37,7 +37,7 @@ import rasterio
 from rasterio.warp import Resampling, reproject, transform_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import load_config, load_data_catalog  # noqa: E402
 from merge import open_depth  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 import validation as v  # noqa: E402
@@ -58,7 +58,6 @@ from _scoring import (  # noqa: E402
 )
 from plot_agreement_map import _draw_agreement_panel, _draw_annotation_box, _format_metrics_lines, _legend_handles  # noqa: E402
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 _MAX_CATEGORY_PIXELS = 4_000_000_000  # one uint8 category array; all of England at 1 m is ~1e11
 
 
@@ -223,16 +222,9 @@ def main() -> None:
     global_cfg = load_config(args.global_config)
     val_cfg = local_cfg["validation"]
 
-    local_catalog_paths = local_cfg["paths"]["hydromt_data_catalog"]
-    if isinstance(local_catalog_paths, str):
-        local_catalog_paths = [local_catalog_paths]
-    local_gfm_catalog = get_data_catalog([_REPO_ROOT / p for p in local_catalog_paths], root=local_cfg["paths"]["root"])
-    global_catalog_paths = global_cfg["paths"]["hydromt_data_catalog"]
-    if isinstance(global_catalog_paths, str):
-        global_catalog_paths = [global_catalog_paths]
-    global_gfm_catalog = get_data_catalog([_REPO_ROOT / p for p in global_catalog_paths], root=global_cfg["paths"]["root"])
-    bench_catalog = get_data_catalog(_REPO_ROOT / val_cfg["benchmark_catalog"], root=val_cfg["benchmark_root"])
-    v.fix_catalog_meta_encoding(bench_catalog, _REPO_ROOT / val_cfg["benchmark_catalog"])
+    local_gfm_catalog = load_data_catalog(local_cfg)
+    global_gfm_catalog = load_data_catalog(global_cfg)
+    bench_catalog = v.load_benchmark_catalog(val_cfg)
 
     rp = args.return_period
     print(f"Scoring+classifying local ({rp})...", flush=True)

@@ -34,7 +34,7 @@ from pathlib import Path
 import rasterio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import get_data_catalog, load_config  # noqa: E402
+from config_utils import load_config, load_data_catalog  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from tiles import fine_tiling_paths  # noqa: E402
 
@@ -63,10 +63,7 @@ def output_paths(config: dict, region: str) -> tuple[Path, Path]:
 def run(config: dict, region: str) -> None:
     root = Path(config["paths"]["root"])
 
-    catalog_paths = config["paths"]["hydromt_data_catalog"]
-    if isinstance(catalog_paths, str):
-        catalog_paths = [catalog_paths]
-    catalog = get_data_catalog([_REPO_ROOT / p for p in catalog_paths], root=config["paths"]["root"])
+    catalog = load_data_catalog(config)
     dem_path = Path(catalog["sf_bay_lidar_dem"].path)
 
     benchmark_path = _REGIONS[region](root)

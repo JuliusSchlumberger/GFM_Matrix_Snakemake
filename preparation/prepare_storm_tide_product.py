@@ -40,7 +40,7 @@ from sklearn.neighbors import BallTree
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from boundaries import PRODUCT_HYDROGRAPHS_FILENAME, PRODUCT_LEVELS_FILENAME  # noqa: E402
 from coastline_nodes import coastline_nodes  # noqa: E402
-from config_utils import get_data_catalog  # noqa: E402
+from config_utils import load_data_catalog  # noqa: E402
 from gesla import coastal_sites  # noqa: E402
 from gtsm_series import extract_series, gtsm_stations  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
@@ -49,8 +49,6 @@ import tide_correction as tc  # noqa: E402
 import tide_prediction as tp  # noqa: E402
 
 logger = logging.getLogger(__name__)
-
-_REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class _Paths:
@@ -205,7 +203,7 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
     of its stations takes the covariate r.
     """
     if not paths.coastline_nodes.exists():
-        catalog = get_data_catalog(_REPO_ROOT / config["paths"]["hydromt_data_catalog"], root=config["paths"]["root"])
+        catalog = load_data_catalog(config)
         mask_dir = Path(catalog.get_source("deltadtm_mask").path).parent
         logger.info("Coastline nodes from the DeltaDTM masks in %s", mask_dir)
         coastline_nodes(mask_dir, config["tile_generation"]["ocean_code"], config["tile_generation"]["river_code"],
@@ -313,7 +311,7 @@ def run(config: dict, force: bool = True) -> None:
     workers = int(cfg["workers"] or available_cpus())
     paths = _Paths(Path(config["boundary_conditions"]["storm_tide_product_dir"]), Path(cfg["cache_dir"]))
     paths.cache.mkdir(parents=True, exist_ok=True)
-    catalog = get_data_catalog(_REPO_ROOT / config["paths"]["hydromt_data_catalog"], root=config["paths"]["root"])
+    catalog = load_data_catalog(config)
     coast_rp = Path(catalog.get_source("coast_rp").path)
     land_path = Path(catalog.get_source("land_polygons").path)
     gesla_dir, gtsm_dir, fes2022_dir, ibtracs_path = (
