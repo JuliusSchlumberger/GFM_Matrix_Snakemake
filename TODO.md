@@ -16,10 +16,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 ## Review leftovers
 
-- [ ] Smoke tests of `analysis/compute_exposure_analysis.py` (needs a fixture of merged chunks and
-  exposure grids) and of connectivity_tiling split/merge (needs DeltaDTM-like mask and DEM tiles);
-  `tests/calibration_selection_validation` into `calibration_variants_validation`; `tmp_path` for the
-  `mkdtemp` tests.
 - [ ] Flood fraction in the merge pass (needs the exposure grid before the merge; 2.6 GB per job, within
   the 7 GB/core budget; saves one read per chunk) and one merge process per chunk (~3 s start-up x
   41,760 jobs, ~35 core-hours).
@@ -77,8 +73,6 @@ Not yet checked systematically; report first, fix on approval.
 
 ## SFINCS calibration
 
-- [ ] No test covers SFINCS forcing near +-180 deg: the calibration leaves out tiles crossing it (`select_calibration_tiles.touches_antimeridian`), not those ending just short of it. A synthetic coast-mode case in `tests/sfincs_*`.
-- [ ] No test checks that a coast boundary cell's series peaks at its seed level (MDT added, not subtracted) and that a two-station blend lies between its stations (`build_coast_forcing.blended_shapes`, `production_seed_levels`).
 - [ ] Volume-cap ground in lake/river cells: the calibration passes the SFINCS subgrid bed
   (`run_calibration_models.py:344`), production the tile dem.tif (`src/flood_model.py:511`), so the `_cap`
   runs depend on SFINCS's channel bed. User: the volume should come from each seeding coastline, including
