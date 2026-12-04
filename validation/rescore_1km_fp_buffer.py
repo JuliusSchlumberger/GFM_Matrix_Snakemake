@@ -31,8 +31,6 @@ import sys
 from pathlib import Path
 
 import pandas as pd
-import rasterio
-from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config, load_data_catalog  # noqa: E402
@@ -42,7 +40,9 @@ import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox  # noqa: E402
-from _scoring import _UK_ISO, _BenchmarkScorer, _bbox_window, _confusion_buffered, _iter_blocks  # noqa: E402
+from _scoring import (  # noqa: E402
+    _UK_ISO, _BenchmarkScorer, _bbox_window, _confusion_buffered, _iter_blocks, _read_band_window,
+)
 
 
 class _Acc:
@@ -111,21 +111,15 @@ def _score_england_fz3(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[di
 
 def _score_england_fz2_band(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
     benchmark_key = "england_ea_floodzone2_sea"
-    primary_threshold_m = float(val_cfg["primary_threshold_m"])
-    supersample = int(val_cfg["benchmark_supersample"])
     pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
     merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
-    permanent_water_source = val_cfg["permanent_water_source"]
-    permanent_water_codes = val_cfg["permanent_water_codes"]
-    geogunit_source = val_cfg["geogunit_source"]
-    iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
     full_gdf = v.load_benchmark_4326(bench_catalog, spec)
     if full_gdf.empty:
         print(f"{benchmark_key}: empty after filtering - skipped.")
         return []
-    full_sindex = full_gdf.sindex
+    scorer = _BenchmarkScorer(val_cfg, gfm_catalog, _UK_ISO, spec, full_gdf)
     region, region_bbox = next(iter(spec.regions.items()))
 
     rp_inner, rp_outer = "RP100", "RP1000"
@@ -137,33 +131,17 @@ def _score_england_fz2_band(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> li
         inner_path = merged_chunks_dir / f"waterdepth_{chunk_id}_{rp_inner}_{slr}.tif"
         if not inner_path.exists():
             continue
-        with open_depth(outer_path) as src:
-            window = _bbox_window(src, region_bbox)
-            if window.width <= 0 or window.height <= 0:
-                continue
-            depth_outer = src.read(1, window=window)
-            out_transform = src.window_transform(window)
-        with open_depth(inner_path) as src:
-            depth_inner = src.read(1, window=window)
-
-        model_domain = v.model_domain_mask(depth_outer, nodata=-9999.0) & v.model_domain_mask(depth_inner, nodata=-9999.0)
-        if not model_domain.any():
+        band = _read_band_window(outer_path, inner_path, region_bbox)
+        if band is None:
+            continue
+        depth_outer, depth_inner, out_transform = band
+        block = scorer.score_band(depth_outer, depth_inner, out_transform, nodata=-9999.0)
+        if block is None:
             continue
         n_processed += 1
-        bbox = list(rasterio.transform.array_bounds(depth_outer.shape[0], depth_outer.shape[1], out_transform))
-        candidate_idx = list(full_sindex.query(box(*bbox), predicate="intersects"))
-        fraction = v.benchmark_fraction_from_vector(
-            full_gdf.iloc[candidate_idx], out_transform, "EPSG:4326", depth_outer.shape, supersample=supersample,
-        )
-        not_water, domain_mask = v.window_scoring_domain(
-            gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-            iso_lookup, _UK_ISO, bbox, out_transform, model_domain, geogunit_ids=spec.geogunit_ids,
-        )
-        wet_outer = model_domain & (depth_outer > primary_threshold_m) & not_water
-        wet_inner = model_domain & (depth_inner > primary_threshold_m) & not_water
-        model_band = wet_outer & ~wet_inner
         area_km2 = pixel_area_km2_grid(out_transform, depth_outer.shape[1], depth_outer.shape[0])
-        acc.add(*_confusion_buffered(model_band, fraction, domain_mask, area_km2, out_transform, geographic=True))
+        acc.add(*_confusion_buffered(block.model_wet, block.fraction, block.domain_mask, area_km2,
+                                     out_transform, geographic=True))
         print(f"    FZ2 band chunk {chunk_id}: done", flush=True)
     print(f"  FZ2 band: {n_processed}/{len(outer_paths)} chunk(s) had real model data in both RPs.")
     if not n_processed:

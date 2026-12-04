@@ -18,6 +18,7 @@ from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
+from merge import open_depth  # noqa: E402
 import validation as v  # noqa: E402
 from earth import KM_PER_DEG  # noqa: E402
 
@@ -77,6 +78,22 @@ def _bbox_window(src, bbox) -> rasterio.windows.Window:
     return window.round_offsets().round_lengths()
 
 
+def _read_band_window(outer_path: Path, inner_path: Path, bbox) -> tuple[np.ndarray, np.ndarray, Affine] | None:
+    """Return (outer depth, inner depth, transform) over `bbox`; None if it overlaps under half a pixel.
+
+    The inner chunk is read in the outer one's window: a chunk id has one grid at every RP.
+    """
+    with open_depth(outer_path) as src:
+        window = _bbox_window(src, bbox)
+        if window.width <= 0 or window.height <= 0:
+            return None
+        depth_outer = src.read(1, window=window)
+        out_transform = src.window_transform(window)
+    with open_depth(inner_path) as src:
+        depth_inner = src.read(1, window=window)
+    return depth_outer, depth_inner, out_transform
+
+
 def _iter_blocks(src, window: rasterio.windows.Window) -> Iterator[tuple[int, int, np.ndarray, Affine]]:
     """Yield (row_off, col_off, depth, transform) per `_BLOCK_SIZE` block; offsets within `window`."""
     for row_off in range(0, window.height, _BLOCK_SIZE):
@@ -120,22 +137,44 @@ class _BenchmarkScorer:
         model_domain = v.model_domain_mask(depth, nodata=nodata)
         if not model_domain.any():
             return None
-        bbox_4326 = list(rasterio.transform.array_bounds(depth.shape[0], depth.shape[1], out_transform))
+        fraction, not_water, domain_mask = self._benchmark_and_domain(model_domain, out_transform, native_crs)
+        model_wet = model_domain & (depth > self.primary_threshold_m) & not_water
+        return _Block(model_domain, fraction, not_water, domain_mask, model_wet)
+
+    def score_band(
+        self, depth_outer: np.ndarray, depth_inner: np.ndarray, out_transform: Affine, nodata: float,
+    ) -> _Block | None:
+        """Return the scoring inputs of the band wet in `depth_outer` but not in `depth_inner`.
+
+        Both depths are one EPSG:4326 window of two return periods' merges; the model domain is
+        where both hold data.
+        """
+        model_domain = v.model_domain_mask(depth_outer, nodata=nodata) & v.model_domain_mask(depth_inner, nodata=nodata)
+        if not model_domain.any():
+            return None
+        fraction, not_water, domain_mask = self._benchmark_and_domain(model_domain, out_transform, None)
+        wet_outer = model_domain & (depth_outer > self.primary_threshold_m) & not_water
+        wet_inner = model_domain & (depth_inner > self.primary_threshold_m) & not_water
+        return _Block(model_domain, fraction, not_water, domain_mask, wet_outer & ~wet_inner)
+
+    def _benchmark_and_domain(
+        self, model_domain: np.ndarray, out_transform: Affine, native_crs,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        bbox_4326 = list(rasterio.transform.array_bounds(model_domain.shape[0], model_domain.shape[1], out_transform))
         dst_crs = "EPSG:4326"
         if native_crs is not None:
             bbox_4326 = list(transform_bounds(native_crs, "EPSG:4326", *bbox_4326))
             dst_crs = native_crs
         candidate_idx = list(self.sindex.query(box(*bbox_4326), predicate="intersects"))
         fraction = v.benchmark_fraction_from_vector(
-            self.gdf.iloc[candidate_idx], out_transform, dst_crs, depth.shape, supersample=self.supersample,
+            self.gdf.iloc[candidate_idx], out_transform, dst_crs, model_domain.shape, supersample=self.supersample,
         )
         not_water, domain_mask = v.window_scoring_domain(
             self.gfm_catalog, self.val_cfg["permanent_water_source"], self.val_cfg["permanent_water_codes"],
             self.val_cfg["geogunit_source"], self.iso_lookup, self.country_iso, bbox_4326, out_transform,
             model_domain, geogunit_ids=self.spec.geogunit_ids, dst_crs=dst_crs,
         )
-        model_wet = model_domain & (depth > self.primary_threshold_m) & not_water
-        return _Block(model_domain, fraction, not_water, domain_mask, model_wet)
+        return fraction, not_water, domain_mask
 
 
 def _add_benchmark_arguments(parser: argparse.ArgumentParser) -> None:

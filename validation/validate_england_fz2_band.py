@@ -15,21 +15,16 @@ import argparse
 import sys
 from pathlib import Path
 
-import rasterio
-import rasterio.windows
-from shapely.geometry import box
-
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import atomic_write, load_config, load_data_catalog, retry_transient_io  # noqa: E402
-from merge import open_depth  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox  # noqa: E402
-from _scoring import _UK_ISO  # noqa: E402
+from _scoring import _UK_ISO, _BenchmarkScorer, _read_band_window  # noqa: E402
 
 _BENCHMARK_KEY = "england_ea_floodzone2_sea"
 _RP_INNER = "RP100"
@@ -45,23 +40,17 @@ def main() -> None:
     cfg = load_config(args.config)
     val_cfg = cfg["validation"]
     slr = val_cfg["waterlevel_name"]
-    primary_threshold_m = float(val_cfg["primary_threshold_m"])
-    supersample = int(val_cfg["benchmark_supersample"])
     pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
     merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
-    permanent_water_source = val_cfg["permanent_water_source"]
-    permanent_water_codes = val_cfg["permanent_water_codes"]
-    geogunit_source = val_cfg["geogunit_source"]
 
     gfm_catalog = load_data_catalog(cfg)
     bench_catalog = v.load_benchmark_catalog(val_cfg)
-    iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
 
     spec = v.load_benchmark_spec(bench_catalog, _BENCHMARK_KEY)
     full_gdf = v.load_benchmark_4326(bench_catalog, spec)
     if full_gdf.empty:
         sys.exit(f"{_BENCHMARK_KEY}: empty after filtering - nothing to score.")
-    full_sindex = full_gdf.sindex
+    scorer = _BenchmarkScorer(val_cfg, gfm_catalog, _UK_ISO, spec, full_gdf)
 
     region, region_bbox = next(iter(spec.regions.items()))
     print(f"{_BENCHMARK_KEY} / {region}: band = model({_RP_OUTER}) minus model({_RP_INNER})")
@@ -79,44 +68,20 @@ def main() -> None:
             print(f"  {chunk_id}: missing {_RP_INNER} chunk - skipped.")
             continue
 
-        with open_depth(outer_path) as src:
-            window = rasterio.windows.from_bounds(*region_bbox, transform=src.transform)
-            window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-            window = window.round_offsets().round_lengths()
-            if window.width <= 0 or window.height <= 0:
-                continue
-            depth_outer = src.read(1, window=window)
-            out_transform = src.window_transform(window)
-        with open_depth(inner_path) as src:
-            depth_inner = src.read(1, window=window)
-
-        model_domain = v.model_domain_mask(depth_outer, nodata=-9999.0) & v.model_domain_mask(depth_inner, nodata=-9999.0)
-        if not model_domain.any():
+        band = _read_band_window(outer_path, inner_path, region_bbox)
+        if band is None:
+            continue
+        depth_outer, depth_inner, out_transform = band
+        block = scorer.score_band(depth_outer, depth_inner, out_transform, nodata=-9999.0)
+        if block is None:
             continue
         n_processed += 1
 
-        bbox = list(rasterio.transform.array_bounds(depth_outer.shape[0], depth_outer.shape[1], out_transform))
-        candidate_idx = list(full_sindex.query(box(*bbox), predicate="intersects"))
-        chunk_bench_gdf = full_gdf.iloc[candidate_idx]
-        fraction = v.benchmark_fraction_from_vector(
-            chunk_bench_gdf, out_transform, "EPSG:4326", depth_outer.shape, supersample=supersample,
-        )
-
-        not_water, domain_mask = v.window_scoring_domain(
-            gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-            iso_lookup, _UK_ISO, bbox, out_transform, model_domain,
-            geogunit_ids=spec.geogunit_ids,
-        )
-
-        wet_outer = model_domain & (depth_outer > primary_threshold_m) & not_water
-        wet_inner = model_domain & (depth_inner > primary_threshold_m) & not_water
-        model_band = wet_outer & ~wet_inner
-
         area_km2 = pixel_area_km2_grid(out_transform, depth_outer.shape[1], depth_outer.shape[0])
-        model_band_km2 += float((model_band * area_km2).sum())
-        benchmark_wet_km2 += float((fraction * area_km2 * not_water).sum())
+        model_band_km2 += float((block.model_wet * area_km2).sum())
+        benchmark_wet_km2 += float((block.fraction * area_km2 * block.not_water).sum())
 
-        c_tp, c_fp, c_fn, c_tn = v.confusion_counts_soft(model_band, fraction, domain_mask, area_km2)
+        c_tp, c_fp, c_fn, c_tn = v.confusion_counts_soft(block.model_wet, block.fraction, block.domain_mask, area_km2)
         tp += c_tp
         fp += c_fp
         fn += c_fn

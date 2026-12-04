@@ -25,7 +25,6 @@ import pandas as pd
 import rasterio
 from affine import Affine
 from rasterio.warp import Resampling, reproject
-from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import atomic_write, load_config, load_data_catalog, retry_transient_io  # noqa: E402
@@ -38,7 +37,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import (  # noqa: E402
     _chunks_overlapping_bbox,
 )
-from _scoring import _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER  # noqa: E402
+from _scoring import (  # noqa: E402
+    _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER, _BenchmarkScorer, _bbox_window,
+)
 from earth import M_PER_DEG  # noqa: E402
 
 # Regions larger than this (px, either side) are coarsened to plots.resolution_m;
@@ -171,10 +172,8 @@ def validate_country_national_coverage(
     val_cfg = cfg["validation"]
     rp = val_cfg["return_period"]
     slr = val_cfg["waterlevel_name"]
-    primary_threshold_m = float(val_cfg["primary_threshold_m"])
     exposure_threshold_m = float(cfg["exposure"]["exceedance_threshold_m"])
     population_path = gfm_catalog.get_source("population").path
-    supersample = int(val_cfg["benchmark_supersample"])
     wet_fraction = float(val_cfg["benchmark_wet_fraction"])
     # coastline_tolerance_m is stored as metres (config.yml), not cells - converted here at
     # the model's own reference resolution (30.0 m, every production/merged output). A scored
@@ -185,10 +184,6 @@ def validate_country_national_coverage(
     tolerance_cells = round(float(val_cfg["coastline_tolerance_m"]) / 30.0)
     pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
     merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
-    permanent_water_source = val_cfg["permanent_water_source"]
-    permanent_water_codes = val_cfg["permanent_water_codes"]
-    geogunit_source = val_cfg["geogunit_source"]
-    iso_lookup = v.load_iso_lookup(gfm_catalog, val_cfg["iso_lookup_source"])
 
     def _is_national_extent(key: str) -> bool:
         s = v.load_benchmark_spec(bench_catalog, key)
@@ -219,7 +214,7 @@ def validate_country_national_coverage(
         if full_gdf.empty:
             print(f"    {benchmark_key}: empty after filtering - skipping.")
             continue
-        full_sindex = full_gdf.sindex
+        scorer = _BenchmarkScorer(val_cfg, gfm_catalog, country_iso, spec, full_gdf)
 
         acc: dict[str, dict[str, float]] = defaultdict(_new_acc)
         benchmark_wet_km2_total: dict[str, float] = defaultdict(float)
@@ -237,9 +232,7 @@ def validate_country_national_coverage(
                 with open_depth(chunk_path) as src:
                     # A chunk can hold several regions; window to region_bbox so each
                     # region scores its own data.
-                    window = rasterio.windows.from_bounds(*region_bbox, transform=src.transform)
-                    window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
-                    window = window.round_offsets().round_lengths()
+                    window = _bbox_window(src, region_bbox)
                     if window.width <= 0 or window.height <= 0:
                         continue
                     depth = src.read(1, window=window)
@@ -247,25 +240,14 @@ def validate_country_national_coverage(
                 pieces.append((depth, out_transform))
 
             for depth, out_transform in pieces:
-                model_domain = v.model_domain_mask(depth, nodata=-9999.0)
-                if not model_domain.any():
+                block = scorer.score(depth, out_transform, nodata=-9999.0)
+                if block is None:
                     continue
                 n_processed += 1
-
-                bbox = list(rasterio.transform.array_bounds(depth.shape[0], depth.shape[1], out_transform))
-                candidate_idx = list(full_sindex.query(box(*bbox), predicate="intersects"))
-                chunk_bench_gdf = full_gdf.iloc[candidate_idx]
-                fraction = v.benchmark_fraction_from_vector(
-                    chunk_bench_gdf, out_transform, "EPSG:4326", depth.shape, supersample=supersample,
-                )
+                model_domain, fraction, not_water = block.model_domain, block.fraction, block.not_water
+                domain_mask, model_wet = block.domain_mask, block.model_wet
                 # Scoring uses the soft `fraction`; the thresholded mask is display only.
                 benchmark_wet_display = v.wet_mask_from_fraction(fraction, wet_fraction)
-
-                not_water, domain_mask = v.window_scoring_domain(
-                    gfm_catalog, permanent_water_source, permanent_water_codes, geogunit_source,
-                    iso_lookup, country_iso, bbox, out_transform, model_domain,
-                    geogunit_ids=spec.geogunit_ids,
-                )
 
                 area_km2 = pixel_area_km2_grid(out_transform, depth.shape[1], depth.shape[0])
                 benchmark_wet_km2_total[region] += float((fraction * area_km2 * not_water).sum())
@@ -273,7 +255,6 @@ def validate_country_national_coverage(
                     (fraction * area_km2 * not_water * (~model_domain)).sum()
                 )
 
-                model_wet = model_domain & (depth > primary_threshold_m) & not_water
                 model_wet_km2[region] += float((model_wet * area_km2).sum())
 
                 tp, fp, fn, tn = v.confusion_counts_soft(model_wet, fraction, domain_mask, area_km2)
