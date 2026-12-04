@@ -7,12 +7,10 @@ their numbers: `docs/findings/`.
 
 On the HPC, in this order and with nothing run in between: `hpc/plans/data_root_cleanup.yml`
 (`--allow-destructive`; moves into the layout of docs/output_restructure_plan.md, deletes old-grid
-runs, closed studies and superseded copies), then `hpc/plans/hydrax_rerun.yml` from a fresh state
-(product -> production inputs -> SFINCS sweep -> choose_parameters -> local_validation.yml at its
-gate -> production_run), then `hpc/plans/case_studies_rerun.yml` (deltas, Bangkok; the global-input
-twins are local_validation.yml's).
-- [ ] After production_preprocess: every tile under `processed_inputs/tiling/tile_inputs/` has
-  `lake_river_surface.tif` and `boundaries.gpkg` (the moved inputs of 2026-11-30 have neither).
+runs, closed studies and superseded copies), then `hpc/plans/full_rerun.yml` from a fresh state
+(`--allow-destructive`: product -> production inputs, checked -> SFINCS sweep -> choose_parameters ->
+local_validation.yml at its gate -> production_run), then `hpc/plans/case_studies_rerun.yml`
+(`--allow-destructive`; deltas, Bangkok; the global-input twins are local_validation.yml's).
 - [ ] After the product rebuild: delete the extracted GTSM copies (74 GB; the 94 zips stay). After the
   cleanup ran: delete `hpc/plans/data_root_cleanup.yml`.
 - [ ] Local `.cleanup_baseline/` (81 GB): the study folders already copied to
@@ -59,14 +57,15 @@ Not yet checked systematically; report first, fix on approval.
 
 ## Before and around the HPC rerun
 
-- [ ] choose_parameters (`hpc/plans/hydrax_rerun.yml:58`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
-- [ ] Local validation variants (`hpc/plans/local_validation.yml:29,45`): materialize with `--selection <variant_selection.json>` (`materialize_configs.py:50`) so each variant runs at its own calibrated parameter, not config.yml's.
-- [ ] Scotland and New Brunswick are scored from the production run (`validate_country.py --country GBR|CAN`); no step of `hpc/plans/hydrax_rerun.yml` does it after `production_run` (:80).
+- [ ] `case_studies_rerun.yml` `deltas_boundary_conditions`: the deltas configs keep production's `paths.processed_inputs_dir`, so its forced `boundary_conditions` rewrites production's `GFM_storm_tide_levels_preprocessed.nc`, `MDT_mapped_on_coastal_points.nc` (its `SLR_baseline_offset` scaled per SSP, ssp245's last) and `SLR_*_<ssp>_*` (prepare_boundary_conditions.py:401-468). Check whether tile preprocessing reads the shared MDT file (deltas_ssp126 would get ssp245's offset); give the deltas their own processed-inputs folder; never run it during production preprocessing.
+- [ ] choose_parameters (`hpc/plans/full_rerun.yml:71`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
+- [ ] Local validation variants (`hpc/plans/local_validation.yml:26,42`): materialize with `--selection <variant_selection.json>` (`materialize_configs.py:50`) so each variant runs at its own calibrated parameter, not config.yml's.
+- [ ] After the production run, score it separately (validation stays outside the plans): Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
 - [ ] `snakemake_workflow/config/england_local_input.yml:81` `exposure_table` has no SF Bay row (`exposure_validation_report.py --local-vs-global sf_bay ...`) although both SF Bay runs exist.
 - [ ] `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
 - [ ] All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8,192 px blocks over a VRT of ~300 chunks; runtime unmeasured (validation profile: 2 days).
 - [ ] After the rerun: tile 891 seeds 19.10 m RP100 at the Cobequid Bay head (-63.8..-63.6 E, 45.3-45.4 N) and fed an eikonal-only patch at -64.46 E, 45.12 N over 6 km of land from an 8.87 m seed; check the station and node levels there (`docs/findings/sfincs_coast_boundary.md`, stage 1; FES head rule under Boundary forcing).
-- [ ] PROJ: `proj_create_from_database: Open of .../envs/gfm/share/proj failed` after `unset PROJ_LIB PROJ_DATA GDAL_DATA` (SFINCS post job `cal_post_sweep_298174.err`; hydrax_rerun `production_preprocess`); find the script and whether a reprojection silently fell back.
+- [ ] PROJ: `proj_create_from_database: Open of .../envs/gfm/share/proj failed` after `unset PROJ_LIB PROJ_DATA GDAL_DATA` (SFINCS post job `cal_post_sweep_298174.err`; full_rerun `production_preprocess`); find the script and whether a reprojection silently fell back.
 - [ ] Harness (`hpc/harness.py`): `retry_on_timeout` for steps whose jobs hit their wall-clock limit (resubmit once with the step's resume command), and `status` showing each step's progress from the matching `gfm_hpc.py progress` monitor.
 - [ ] Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
 
