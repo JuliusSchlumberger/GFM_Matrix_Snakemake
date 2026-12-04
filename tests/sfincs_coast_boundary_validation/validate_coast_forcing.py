@@ -15,7 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
 from build_coast_forcing import (  # noqa: E402
-    INTERP_TOL_M, MAX_MATCH_KM, MSK_ACTIVE, MSK_BOUNDARY, coarsen_mask, coast_forcing, coast_msk, open_sea,
+    INTERP_TOL_M, MAX_MATCH_KM, MSK_ACTIVE, MSK_BOUNDARY, blended_shapes, coarsen_mask, coast_forcing, coast_msk,
+    level_at_nearest_seed, open_sea, peak_relative_shapes, production_seed_levels,
 )
 from calibration_paths import BOUNDARIES_FILENAME  # noqa: E402
 from subgrid_coast import native_mask_on_grid  # noqa: E402
@@ -49,9 +50,10 @@ def _coast_case(root: Path, tile: tuple, land: tuple, seeds: list, hydrographs: 
     lat = tile[3] - (np.arange(height) + 0.5) * dy
     is_land = ((lon[None, :] >= land[0]) & (lon[None, :] <= land[2])
                & (lat[:, None] >= land[1]) & (lat[:, None] <= land[3]))
-    with rasterio.open(inputs / "mask.tif", "w", driver="GTiff", height=height, width=width, count=1, dtype="uint8",
-                       crs="EPSG:4326", transform=transform, nodata=255) as dst:
-        dst.write(np.where(is_land, 0, 1).astype(np.uint8), 1)
+    # float32 with raster_format.nodata, as rasters.save_raster writes a tile's mask.tif
+    with rasterio.open(inputs / "mask.tif", "w", driver="GTiff", height=height, width=width, count=1,
+                       dtype="float32", crs="EPSG:4326", transform=transform, nodata=-9999) as dst:
+        dst.write(np.where(is_land, 0, 1).astype(np.float32), 1)
     gpd.GeoDataFrame({"station_index": np.arange(len(seeds), dtype=np.int32),
                       "RP100_SLR_0": np.array([round(s[2] * 100) for s in seeds], dtype=np.int16)},
                      geometry=gpd.points_from_xy([s[0] for s in seeds], [s[1] for s in seeds]), crs="EPSG:4326",
@@ -79,7 +81,7 @@ def _coast_case(root: Path, tile: tuple, land: tuple, seeds: list, hydrographs: 
     points, hydro, start, stats = coast_forcing(msk, main, crs, inputs.parent, RULE, nc,
                                                 start_cells=open_sea(coarse) & (msk == MSK_ACTIVE))
     return {"msk": msk, "points": points, "series": hydro.drop(columns="elapsed_hr").to_numpy().T,
-            "elapsed_hr": hydro["elapsed_hr"].to_numpy(), "start": start, "stats": stats}
+            "elapsed_hr": hydro["elapsed_hr"].to_numpy(), "start": start, "stats": stats, "tile_dir": inputs.parent}
 
 
 # A tile ending 0.01 deg short of the antimeridian, so the calibration keeps it
@@ -129,3 +131,49 @@ def test_stations_across_the_antimeridian_force_the_coast_next_to_them(antimerid
     off_narrow = np.abs(series[east] - (level + _narrow(1.6) - 1.6)).mean(axis=1)
     off_broad = np.abs(series[east] - (level + _broad(1.2) - 1.2)).mean(axis=1)
     assert (off_narrow < off_broad).all()
+
+
+# A straight north-south coast at 3.3 E, land to the east.
+NORTH_SEA_TILE, NORTH_SEA_LAND = (3.0, 51.0, 3.5, 51.5), (3.3, 51.0, 3.5, 51.5)
+
+
+def test_boundary_cell_series_peaks_at_its_seed_level_with_the_mdt_added(tmp_path: Path) -> None:
+    # The hydrograph is above local MSL, the seed level (boundaries.gpkg) a total level
+    # including MDT: the series is the hydrograph shifted up by MDT, its peak the seed level.
+    peak_m, mdt_m = 1.2, 0.3
+    hydrograph_m = _broad(peak_m)
+    case = _coast_case(tmp_path, NORTH_SEA_TILE, NORTH_SEA_LAND, seeds=[(3.2, 51.25, peak_m + mdt_m)],
+                       hydrographs=[(3.1, 51.25, hydrograph_m)], crs="EPSG:32631")
+    series, msk = case["series"], case["msk"]
+    assert len(series) > 10
+    assert np.allclose(series.max(axis=1), peak_m + mdt_m)
+    assert np.allclose(case["points"]["rp100_level_m"], peak_m + mdt_m)
+    assert np.allclose(series - hydrograph_m, mdt_m, atol=1e-6)
+    assert np.allclose(case["start"][msk == MSK_BOUNDARY], hydrograph_m[0] + mdt_m, atol=1e-6)
+
+
+def test_two_station_blend_lies_between_its_stations_and_leans_to_the_nearer() -> None:
+    stations = np.array([[3.0, 51.0], [3.0, 51.36]])  # 40 km apart
+    shapes = peak_relative_shapes(np.vstack([_broad(1.2), _narrow(1.6)]))
+    at = np.column_stack([np.full(9, 3.0), np.linspace(51.02, 51.34, 9)])  # from the broad station to the narrow
+    blend = blended_shapes(at, stations, shapes, knn=5, idw_power=3.0)
+    assert (blend["n_used"] == 2).all()
+    assert ((blend["shape"] >= shapes.min(axis=0) - 1e-12) & (blend["shape"] <= shapes.max(axis=0) + 1e-12)).all()
+    # 6 h before the peak the narrow shape is the lower one: the blend falls toward it
+    assert (np.diff(blend["shape"][:, list(HOURS).index(-6)]) < 0).all()
+
+
+def test_forcing_between_two_stations_lies_between_them_and_peaks_at_the_nearest_seed(tmp_path: Path) -> None:
+    case = _coast_case(tmp_path, NORTH_SEA_TILE, NORTH_SEA_LAND,
+                       seeds=[(3.2, 51.02, 1.0), (3.2, 51.48, 2.0)],
+                       hydrographs=[(3.2, 51.05, _broad(1.2)), (3.2, 51.45, _narrow(1.6))], crs="EPSG:32631")
+    points, series = case["points"], case["series"]
+    level = points["rp100_level_m"].to_numpy()
+    assert ((level >= 1.0) & (level <= 2.0)).all()
+    assert level[points.geometry.y.argmax()] > level[points.geometry.y.argmin()]
+    seed_lonlat, seed_level = production_seed_levels(case["tile_dir"], RULE)
+    nearest = level_at_nearest_seed(np.column_stack([points.geometry.x, points.geometry.y]), seed_lonlat, seed_level)
+    assert np.allclose(series.max(axis=1), nearest)
+    shapes = np.vstack([_broad(1.2) - 1.2, _narrow(1.6) - 1.6])
+    assert ((series >= level[:, None] + shapes.min(axis=0) - 1e-6)
+            & (series <= level[:, None] + shapes.max(axis=0) + 1e-6)).all()
