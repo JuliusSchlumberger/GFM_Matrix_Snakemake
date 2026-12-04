@@ -76,6 +76,7 @@ import skew_surge as ss  # noqa: E402
 import tide_correction as tdc  # noqa: E402
 import tide_prediction as tp  # noqa: E402
 from study_paths import study_dir  # noqa: E402
+from earth import KM_PER_DEG  # noqa: E402
 
 RAISE_FORMS = {"shift": ("tc_shift_m", (0.0, 0.1, 0.2, 0.3, 0.4)),
                "level scale": ("tc_scale", (1.0, 1.1, 1.2, 1.3, 1.4)),
@@ -88,7 +89,6 @@ SEED = 0
 TC_GROUPS = ("TC-dominated gauges", "stations with a TC part")
 TIDE_SIMILAR_RULE = 1.2  # a neighbour shares the point's tidal regime if FES's amplitudes differ by < 20%
 TIDE_SIMILAR = (1.1, 1.2, 1.5)
-KM_PER_DEG = 111.2
 R_RPS = (2, 10, 50)
 TERTILE_QUANTILES = (0.99, 0.999)
 SHELF_EDGE_M = 200.0  # depth of the shelf break

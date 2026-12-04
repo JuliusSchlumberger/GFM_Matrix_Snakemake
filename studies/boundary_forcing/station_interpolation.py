@@ -23,8 +23,8 @@ import pandas as pd
 from sklearn.neighbors import BallTree
 
 from study_paths import study_dir
+from earth import EARTH_RADIUS_KM
 
-EARTH_RADIUS_KM = 6371.0
 PRODUCTION_MIN_LAT = -60.0
 TEST_RPS = (10, 100, 1000)
 KS = (1, 2, 3, 5, 8, 15, 30)

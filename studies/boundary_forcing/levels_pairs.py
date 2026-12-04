@@ -23,9 +23,9 @@ from sklearn.neighbors import BallTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from study_paths import catalog_path, config_input  # noqa: E402
+from earth import EARTH_RADIUS_KM  # noqa: E402
 
 GTSM_TIDE_FILE = Path("tidal_elevation") / "historical_tide_2000_01_v1.nc"  # in storm_tide_product.gtsm_dir
-EARTH_RADIUS_KM = 6371.0
 
 
 def station_lonlat(path: Path) -> np.ndarray:

@@ -51,6 +51,7 @@ from logs import configure_logging  # noqa: E402
 from tide_prediction import HOURLY_START, on_hourly_grid, remove_annual_means  # noqa: E402
 from skew_surge import (  # noqa: E402
     HW_PROMINENCE, high_waters, scaled, skew_level, skew_surges, surge_model, tide_peaks, total_level)
+from earth import EARTH_RADIUS_KM
 
 RPS = (2, 5, 10, 25, 50, 100)
 YEAR_COVERAGE = 0.8
@@ -60,7 +61,6 @@ RADII_KM = (250, 500, 1000)
 SAME_SITE_KM = 10.0
 MIN_NEIGHBOURS = 3
 SITES_PER_TASK = 10
-EARTH_RADIUS_KM = 6371.0
 COMBINATIONS = {"gauge_gauge": ("gauge", "gauge"), "gtsm_gtsm": ("gtsm", "gtsm"), "gtsm_fes": ("gtsm", "fes"),
                 "gtsm_gaugetide": ("gtsm", "gauge")}
 

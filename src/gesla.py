@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.neighbors import BallTree
+from earth import EARTH_RADIUS_KM
 
 METADATA_FILE = "GESLA4-1_ALL.csv"
 COLUMNS = ["file_name", "site_name", "site_code", "country", "contributor_abbr", "contributor_full",
@@ -24,7 +25,6 @@ DEDUP_KM = 1.0
 FIRST_YEAR = 1979  # start of the GTSM ERA5 surge series
 GOOD_QC = (1, 2)
 YEAR_COVERAGE = 0.8
-EARTH_RADIUS_KM = 6371.0
 
 
 def read_metadata(gesla_dir: Path) -> pd.DataFrame:

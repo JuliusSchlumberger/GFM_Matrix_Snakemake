@@ -10,6 +10,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "studies" / "boundary_forcing"))
 
 from review_diagnostics import _basin_values, _raised  # noqa: E402
+from earth import KM_PER_DEG  # noqa: E402
 
 
 def test_surge_scale_keeps_the_tide_floor_and_drops_the_production_shift() -> None:
@@ -43,7 +44,7 @@ def test_osm_water_keeps_a_channel_narrower_than_a_cell_open(tmp_path: Path) -> 
     from review_diagnostics import OsmWater
 
     # land everywhere except a 50 m wide north-south channel through lon 0 (50 m < the 100 m cell)
-    half_deg = 25e-3 / 111.2 / 2
+    half_deg = 25e-3 / KM_PER_DEG / 2
     land = gpd.GeoDataFrame(geometry=[box(-1, -1, -half_deg, 1), box(half_deg, -1, 1, 1)], crs="EPSG:4326")
     land.to_file(tmp_path / "land.gpkg")
     water, cell_m, rc = OsmWater(tmp_path / "land.gpkg", np.array([[0.0, 0.0]]), 5.0)(0.0, 0.0, 5.0)

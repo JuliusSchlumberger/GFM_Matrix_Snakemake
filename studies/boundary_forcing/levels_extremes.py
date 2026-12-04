@@ -36,6 +36,7 @@ from extract_gtsm_series import load_series, station_series  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from tide_prediction import HOURLY_START, on_hourly_grid, remove_annual_means  # noqa: E402
 from study_paths import catalog_path  # noqa: E402
+from earth import EARTH_RADIUS_KM  # noqa: E402
 
 RPS = (2, 5, 10, 25, 50, 100)
 COAST_RP_RPS = (1, 2, 5, 10, 25, 50, 100, 250, 500, 1000)
@@ -43,7 +44,6 @@ YEAR_COVERAGE = 0.8
 MIN_ANNUAL_MAXIMA = 15
 BOOTSTRAP = 100
 SITES_PER_TASK = 10
-EARTH_RADIUS_KM = 6371.0
 SAME_STATION_KM = 0.1
 
 

@@ -28,12 +28,11 @@ from shapely.geometry import box
 
 from config_utils import retry_transient_io
 from tiles import _clamp_window, _coord_str, _degree_tiles_for_bbox, _open_mask_tile
+from earth import KM_PER_DEG, M_PER_DEG
 
 logger = logging.getLogger(__name__)
 
 _DEG_TO_NATIVE_PX = 3600.0  # DeltaDTM 1 arcsec; fallback when no indexed tile covers a latitude row
-_KM_PER_DEG = 111.32
-_M_PER_DEG = 111_320.0  # equatorial approximation, matches tiles.py
 
 
 @dataclass
@@ -134,7 +133,7 @@ def _mosaic_nearest_coarse(
     # overviews were built with an averaging resampler over categorical codes
     # (land 0 / lake 2 -> ocean 1), and GDAL silently reads them for large decimation.
     minx, miny, maxx, maxy = bbox
-    px_deg = resolution_m / _M_PER_DEG
+    px_deg = resolution_m / M_PER_DEG
     out_width = max(1, round((maxx - minx) / px_deg))
     out_height = max(1, round((maxy - miny) / px_deg))
     transform = Affine.translation(minx, maxy) * Affine.scale(px_deg, -px_deg)
@@ -434,8 +433,8 @@ def _split_window(
         return left + right
 
     height, width = r1 - r0 + 1, c1 - c0 + 1
-    overlap_deg = cfg.overlap_target_km / _KM_PER_DEG
-    coarse_deg = cfg.coarse_resolution_m / 111_320.0
+    overlap_deg = cfg.overlap_target_km / KM_PER_DEG
+    coarse_deg = cfg.coarse_resolution_m / M_PER_DEG
     overlap_coarse_cells = max(1, round(overlap_deg / coarse_deg))
 
     if height >= width:
@@ -648,7 +647,7 @@ def pad_hop0_domains_bbox(
     """
     if native_px_cache is None:
         native_px_cache = {}
-    buffer_deg = buffer_km / _KM_PER_DEG
+    buffer_deg = buffer_km / KM_PER_DEG
     n_capped = 0
     padded: list[Domain] = []
     for d, h in zip(domains, hop):

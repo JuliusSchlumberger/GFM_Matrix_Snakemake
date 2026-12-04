@@ -50,6 +50,7 @@ from tide_prediction import VERSION_DIFF_M, VERSION_RATIO, version_flag  # noqa:
 from regions import ar6_regions  # noqa: E402
 from skew_surge import SPIKE_M  # noqa: E402
 from study_paths import study_dir  # noqa: E402
+from earth import EARTH_RADIUS_KM  # noqa: E402
 
 BLUE, ORANGE, GREEN = "#2a78d6", "#eb6834", "#1baf7a"
 RP_BINS = (0, 2, 5, 10, 20, 50)
@@ -1620,7 +1621,7 @@ def fig22_fes_rule(product: ProductDirs, dest: Path) -> None:
     f = st[st.atlas == "fes2014"].copy()
     d, i = BallTree(np.radians(gauges[["lat", "lon"]].to_numpy()), metric="haversine").query(
         np.radians(f[["lat", "lon"]].to_numpy()), k=1)
-    f["gauge_km"], f["gauge_mhws_m"] = d[:, 0] * 6371.0, gauges.mhws_gauge_m.to_numpy()[i[:, 0]]
+    f["gauge_km"], f["gauge_mhws_m"] = d[:, 0] * EARTH_RADIUS_KM, gauges.mhws_gauge_m.to_numpy()[i[:, 0]]
     f["gauge"] = gauges.index[i[:, 0]]
     near = f[f.gauge_km <= GUESS_NEAR_GAUGE_KM]
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.8))

@@ -32,8 +32,8 @@ from sklearn.neighbors import BallTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from study_paths import catalog_path  # noqa: E402
+from earth import EARTH_RADIUS_KM  # noqa: E402
 
-EARTH_RADIUS_KM = 6371.0
 SAME_STATION_KM = 0.1
 PEAK_RPS = (2, 10, 50, 100)
 RP_BINS = (0, 2, 5, 10, 1000)

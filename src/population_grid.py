@@ -10,7 +10,7 @@ import rasterio
 from rasterio.warp import Resampling, reproject, transform_bounds
 from rasterio.windows import Window
 
-EARTH_RADIUS_KM = 6371.0088
+from earth import EARTH_RADIUS_KM
 
 
 def cell_area_km2(lat_top: float, lat_bottom: float, dlon_deg: float) -> float:

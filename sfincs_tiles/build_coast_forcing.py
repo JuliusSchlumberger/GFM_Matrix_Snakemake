@@ -30,6 +30,7 @@ from subgrid_coast import NODATA_CODE, OCEAN_CODE, subgrid_coastline_mask  # noq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from flood_model import coastline_mask, idw_seed_values_at  # noqa: E402
+from earth import EARTH_RADIUS_KM  # noqa: E402
 
 OCEAN_FRACTION_MIN = 0.5
 MSK_INACTIVE, MSK_ACTIVE, MSK_BOUNDARY = 0, 1, 2
@@ -41,7 +42,6 @@ HYDROGRAPH_VARIABLE = "hydrograph_average_tide_signal"
 PRODUCT_VARIABLE = "storm_tide_hydrograph"
 FORCING_RP = 100
 MAX_MATCH_KM = 55.0  # ~0.5 deg of latitude; the hydrograph stations are dense along real coastline
-KM_PER_DEG = 111.2
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
 
 
@@ -206,7 +206,7 @@ def peak_relative_shapes(hg: np.ndarray) -> np.ndarray:
 
 def _sphere_xyz_km(lonlat: np.ndarray) -> np.ndarray:
     lon, lat = np.radians(lonlat).T
-    return KM_PER_DEG * np.degrees(1.0) * np.column_stack(
+    return EARTH_RADIUS_KM * np.column_stack(
         [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
 
 def _neighbours(lonlat: np.ndarray, hg_lonlat: np.ndarray, knn: int) -> tuple[np.ndarray, np.ndarray]:

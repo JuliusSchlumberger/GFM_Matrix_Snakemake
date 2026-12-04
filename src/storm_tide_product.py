@@ -53,11 +53,11 @@ from storm_tide_hydrograph import (
 from tide_prediction import (
     FES2022_OK_M, HOURLY_END, HOURLY_START, STEP_MIN, fit_constants, hour_years, levels, on_hourly_grid, predict,
     remove_annual_means)
+from earth import EARTH_RADIUS_KM
 
 logger = logging.getLogger(__name__)
 
 RPS = (2, 5, 10, 25, 50, 100, 250, 500, 1000)
-EARTH_RADIUS_KM = 6371.0
 # Gauges
 GAUGE_GOOD_YEARS = 20  # complete years since 1979 for a ratio gauge
 GAUGE_GTSM_KM = 10.0  # gauge to its GTSM station

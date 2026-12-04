@@ -52,6 +52,8 @@ from figure_style import (  # noqa: E402
     save_figure,
 )
 from rasters import decode_waterlevel_cm  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from earth import KM_PER_DEG  # noqa: E402
 
 INACTIVE, ACTIVE, BOUNDARY = 0, 1, 2
 MASK_COLORS = ["#f5f5f2", "#a8c8e8", BOUNDARY_CELL_COLOR]  # inactive, active, boundary
@@ -269,7 +271,7 @@ def plot_biggest_disagreement(tile_dir: Path, out_path: Path, run_key: str) -> N
 
 def _order_along_coast(lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     # greedy nearest-neighbour chain from the station farthest from the centroid; km
-    kx = 111.32 * np.cos(np.radians(np.mean(lat)))
+    kx = KM_PER_DEG * np.cos(np.radians(np.mean(lat)))
     xy = np.column_stack([lon * kx, lat * 110.57])
     start = int(np.argmax(np.hypot(*(xy - xy.mean(axis=0)).T)))
     order, left = [start], set(range(len(xy))) - {start}
@@ -364,7 +366,7 @@ def _profile_panel(ax, ctx: dict, zsmax_lonlat, bzs, letter: str, title: str | N
         ax.set_axis_off()
         panel_letters(ax, letter)
         return
-    kx = 111.32 * np.cos(np.radians(np.mean(st_lat[idx])))
+    kx = KM_PER_DEG * np.cos(np.radians(np.mean(st_lat[idx])))
 
     def km(lon, lat) -> np.ndarray:
         return np.column_stack([np.asarray(lon) * kx, np.asarray(lat) * 110.57])

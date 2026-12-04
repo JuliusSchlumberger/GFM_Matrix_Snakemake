@@ -20,6 +20,7 @@ import timescale.time
 from sklearn.neighbors import BallTree
 
 from tide_statistics import high_water_statistics
+from earth import EARTH_RADIUS_KM
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,6 @@ VERSION_GROW_KM = 25.0
 VERSION_GROW_DIFF_M = 0.25
 VERSION_VETO_KM = 50.0
 FES2022_OK_M = 0.25  # |FES2022 - gauge| MHWS at a gauge that vetoes the growth
-EARTH_RADIUS_KM = 6371.0
 
 
 def ensure_local_fes(source_dir: Path, cache: Path) -> Path:

@@ -1,0 +1,8 @@
+"""Spherical-Earth constants shared by every distance and area approximation."""
+
+EARTH_RADIUS_KM = 6371.0  # mean radius
+EARTH_RADIUS_M = EARTH_RADIUS_KM * 1000.0
+# One degree of longitude at the equator (WGS84 equatorial radius 6378.137 km), scaled by
+# cos(latitude) for longitude; taken for a degree of latitude too, 0.2 % above the mean meridional one.
+M_PER_DEG = 111_320.0
+KM_PER_DEG = M_PER_DEG / 1000.0

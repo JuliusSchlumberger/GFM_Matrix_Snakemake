@@ -24,7 +24,8 @@ from along_water import along_water_distances, land_water_window, window_bounds
 from config_utils import retry_transient_io
 from process_pool import process_pool
 
-from gesla import EARTH_RADIUS_KM, GOOD_QC, deduplicate, read_metadata
+from earth import EARTH_RADIUS_KM
+from gesla import GOOD_QC, deduplicate, read_metadata
 
 logger = logging.getLogger(__name__)
 

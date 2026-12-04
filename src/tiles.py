@@ -14,6 +14,7 @@ from rasterio.windows import from_bounds
 from shapely.geometry import box as shapely_box
 
 from config_utils import retry_transient_io
+from earth import M_PER_DEG
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +239,7 @@ def mosaic_water_fraction_downsampled(
     band, transform = mosaic
 
     px_deg = abs(transform.a)
-    px_m = px_deg * 111_320.0
+    px_m = px_deg * M_PER_DEG
     factor = max(1, round(target_resolution_m / px_m))
 
     is_ocean = band == ocean_code
