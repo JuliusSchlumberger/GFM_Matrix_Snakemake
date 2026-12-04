@@ -148,7 +148,7 @@ Not yet checked systematically; report first, fix on approval.
 
 - [ ] After the SFINCS rerun: `docs/methods_04a_SFINCSvalidation.md:26,50,53` give per-tile statistics of the 1,500-tile run (boundary cells, nearest-shape share, hydrograph windows); recount them on the 2,860 tiles.
 - [ ] `docs/methods_02_flood_depth.md`: §4.1 (:262) seeds by IDW-squared of the 15 nearest stations, config has `knn: 5`, `idw_power: 3`; §4.5 (:417) says permanent open water is excluded, the code excludes only ocean (src/flood_model.py:560), lakes and rivers count.
-- [ ] `docs/methods_01_tile_processing_and_waterlevels.md`: §3 (:103) seeds hop>=1 tiles "along their shared edge" (the code uses the whole overlap); §4 lacks the coastline nodes and the 2020 baseline offset.
+- [ ] `docs/methods_01_tile_processing_and_waterlevels.md` §4 does not describe the storm-tide product's coastline nodes (`src/coastline_nodes.py`, `storm_tide_product.export_levels`): whether and how they reach the eikonal seeds.
 - [ ] `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.
 - [ ] `generate_hpc_postprocess_job.py:131` passes `--rerun-triggers=mtime`, overriding the profile's params and input triggers; CLAUDE.md (Commands) describes only the profile.
 

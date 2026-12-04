@@ -50,7 +50,7 @@ Each generator loads its config twice:
 
 So the cluster checkout needs both files in `snakemake_workflow/config/`, with `config_local.yml` holding the same paths as `config_hpc.yml`.
 A materialized scenario config sits in the same directory, so `config_hpc.yml` layers over it too.
-Run `preparation/run_preparation.py` (or `gfm_hpc.py product`) before the first dispatch; its outputs (VRTs with relative sources, tile grid, water-level NetCDFs) are read from `<data_root>`.
+Run `preparation/run_preparation.py` before the first dispatch; its outputs (VRTs with relative sources, tile grid, water-level NetCDFs) are read from `<data_root>`. `gfm_hpc.py product` reruns two of its steps, the storm-tide product and the boundary conditions, on the cluster.
 
 ## The front door
 

@@ -26,9 +26,6 @@ would do: metre-scale level steps between neighbouring cells in macrotidal water
 - **L0 is a fresh run.** The 1,000-tile run that was to be the control is deleted. L0 and C1 are built
   from the same inputs and code per test tile; they differ only in boundary placement, levels and
   zsini (below). The eikonal base variant and the friction sweep are rerun on each test tile.
-- **Order.** The 50-tile test (stage 2) runs before the 1,500-tile calibration. `hydrax_rerun.yml`
-  has a gate, `coast_boundary_decision`, before `reset_sfincs`. Stage 2 waits for
-  `production_preprocess`, so both variants read the rebuilt storm-tide product and tile inputs.
 - **Stage 0b, hydrograph smoothness along the coast (before stage 1).** C1 gives each boundary cell
   the nearest ocean-connected hydrograph station's series, shifted to the cell's seed peak. The peaks
   vary smoothly (IDW seeds); the shapes can jump where the assigned station switches. Measure per

@@ -42,7 +42,7 @@ conda env create -f environment.yml          # creates the `gfm` env
 conda activate gfm
 cp snakemake_workflow/config/config_local.yml.example snakemake_workflow/config/config_local.yml
 #   set paths.root (<data_root>) and paths.code_root (this checkout)
-pytest -m "not needs_data"                   # checks the install, no data needed
+pytest                                       # checks the install, no data needed
 ```
 
 With the data in place, the smallest real scenario is the Bangkok / Chao Phraya case study
@@ -73,6 +73,7 @@ The full global grid runs on a SLURM cluster: [docs/hpc.md](docs/hpc.md).
 | `snakemake_workflow/` | Snakemake rules and scripts, configs, HPC job generators |
 | `analysis/` | exposure, adaptation pathways, figures |
 | `case_studies/` | Bangkok / Chao Phraya and global deltas ([docs/running.md](docs/running.md)) |
+| `studies/` | research outside the pipeline (boundary forcing, adaptation measures); data under `<data_root>/investigations/` |
 | `validation/` | comparison with national flood maps and the SF Bay benchmark |
 | `sfincs_tiles/` | SFINCS calibration of the eikonal friction (cluster) |
 | `hpc/` | cluster front door `gfm_hpc.py`, core-budget harness and its plans, progress monitors `monitor/` ([docs/hpc.md](docs/hpc.md)) |

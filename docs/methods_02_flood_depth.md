@@ -259,7 +259,8 @@ nothing at any ring count) - see that constant's own comment.
   through a lower-hop neighbour keep the interpolated surface.
 - **Coastline seed set** $\Gamma$: ocean cells directly adjacent (3×3
   dilation of the land mask) to land — i.e. the immediate offshore fringe
-  from which inland propagation is seeded using inverse-distance-squared weighting of the 15 nearest Coast-RP stations.
+  from which inland propagation is seeded; each seed's level is the inverse-distance weighted
+  (distance$^{-3}$) mean of the 5 nearest stations (`simulation.flooding.knn`, `idw_power`).
 - **Friction floor**: $v(x)$ is floored at a small positive value to avoid
   degenerate (zero-cost, infinite-speed) propagation at any cell.
 

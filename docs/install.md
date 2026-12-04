@@ -33,7 +33,7 @@ After editing an environment file: `conda env update -f environment.yml --prune`
 ## SFINCS
 
 The eikonal pipeline does not need SFINCS.
-The calibration runs it on the cluster from a container image (`hpc.container.sfincs_image`, Hydrax: `docker://deltares/sfincs-cpu:sfincs-v2.4.0-Galibier-Release`) with Apptainer (`hpc.container.cmd`); both are set in `config_hpc.yml` ([hpc.md](hpc.md#site-setup)).
+The calibration runs it on the cluster from a container image (`hpc.container.sfincs_image`, e.g. `docker://deltares/sfincs-cpu:sfincs-v2.4.0-Galibier-Release`) with Apptainer (`hpc.container.cmd`); both are set in `config_hpc.yml` ([hpc.md](hpc.md#site-setup)).
 Locally, only the optional smoke test `tests/sfincs_synthetic_end_to_end/test_sfincs_smoke.py` uses a SFINCS executable, set as `paths.sfincs_exe` in `config_local.yml`; it skips when that is unset.
 
 ## Shell
@@ -82,12 +82,12 @@ On a SLURM cluster, also create the HPC site files ([hpc.md](hpc.md)).
 ## Tests
 
 ```
-pytest -m "not needs_data"                      # in gfm
-pytest -m "not needs_data" tests/sfincs_*       # in hydromt-sfincs-dev
+pytest                                         # in gfm
+pytest tests/sfincs_*                          # in hydromt-sfincs-dev
 ```
 
 The `gfm` tests need no data and no `config_local.yml`.
-`needs_data` marks tests that read real input data under `<data_root>`; they skip themselves when the data root is absent, and the marker lets you deselect them.
+The default run leaves out the `slow` tests and the `needs_data` ones, which read real input data under `<data_root>` and skip themselves when it is absent; `pytest -m slow` and `pytest -m needs_data` run them.
 `tests/sfincs_*` are collected only when hydromt_sfincs 2.x is installed, so the `gfm` run skips them.
 `hydromt-sfincs-dev` has no pytest: install it there (`conda install -n hydromt-sfincs-dev pytest`) or run each test script standalone with `python <script>.py`.
 

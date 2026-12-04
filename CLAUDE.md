@@ -18,6 +18,8 @@ adaptation analysis and benchmark validation. A separate SFINCS sub-pipeline
   `destructive` run only with `--allow-destructive`, a `gate:` step waits for `mark-done`.
 - `analysis/run_analysis.py`: exposure/adaptation figures (HPC exposure jobs also
   import `analysis/compute_exposure_analysis.py`).
+- `case_studies/` (Bangkok/Chao Phraya, global deltas: run after their scenario's pipeline) and
+  `studies/` (research outside the pipeline; data under `<data_root>/investigations/<topic>/`).
 - `validation/run_validation.py`: eikonal vs national hazard maps (soft-scored HR/FAR/CSI).
   Scope is ONLY Scotland, Wales, England, New Brunswick and California/SF Bay (+ subregions);
   SF Bay and England FZ2/FZ3 run via standalone scripts in `validation/`. Do not add

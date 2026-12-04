@@ -3,11 +3,13 @@
 **Outcome:** the global levels bring the MDT to DeltaDTM's frame: the MDT is converted from its own
 level surface and tide system (`boundary_conditions.mdt_correction.convert_conventions: true`), and
 the geoid offset is EGM2008 - XGM2019e (`inputs/ICGM/geoid_offset_egm2008_xgm2019e.tif`, rule
-`compute_geoid_offset_raster`); `sfincs_tiles/mdt.py` applies the same shift. The hybrid bridges of
+`compute_geoid_offset_raster`); the SFINCS runs read the same converted station levels
+(`src/local_msl.msl_station_levels`). The hybrid bridges of
 the local inputs (`odn_osgm15`, `navd88_geoid18`) still lead to GOCO06s' absolute geoid (TODO.md).
 
 Script: `input_analysis/vertical_datum_check.py`, with a land check against ICESat-2 at 65 lowlands
-worldwide (removed; in git at 7d9ba17). Its mean sea surface, `mss_cnes_cls22`
+worldwide (in git at 7d9ba17): `fetch`, then `run` (public data, about 2 h of downloads and 10 minutes;
+outputs in `<data_root>/investigations/vertical_reference/`). Its mean sea surface, `mss_cnes_cls22`
 (snakemake_workflow/config/data_catalog_gfm.yml:578), has no other reader.
 
 ## The MDT reads ~0.35 m too high in the DEM's datum

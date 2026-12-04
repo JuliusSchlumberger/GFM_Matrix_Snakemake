@@ -7,8 +7,7 @@ snakemake_workflow/config/config_hpc.yml
 # Machine-local Claude Code notes
 CLAUDE.local.md
 
-# Materialized per-run calibration-sweep configs (written by a since-removed
-# sweep runner; kept ignored in case old run dirs are still around)
+# Old calibration-sweep configs in local checkouts; one holds a copy of the HPC site file
 snakemake_workflow/config/calibration/materialized/
 
 # pixi environments
@@ -17,12 +16,6 @@ snakemake_workflow/config/calibration/materialized/
 .snakemake/
 .idea/
 .claude/
-Boundary_conditions_waterlevels/
-old_code_Gundula/
-
-# boundary data
-**/Boundary_conditions_waterlevels/data_GTSM/
-**/Boundary_conditions_waterlevels/data_MDT/
 
 # Jupyter Notebook
 .ipynb_checkpoints
@@ -31,8 +24,6 @@ old_code_Gundula/
 __pycache__/
 
 build/
-python/
-core/
 
 # Ad-hoc diagnostic array dumps (sfincs_tiles/*.npy - the hydromt-sfincs-dev
 # env's matplotlib crash workaround: save raw arrays via np.save() and plot
@@ -42,8 +33,6 @@ sfincs_tiles/*.npy
 *.tif
 *.gpkg
 *.nc
-.ipynb_checkpoints
-snakemake_workflow/.snakemake/ 
 
 # Local reference and test outputs
 .cleanup_baseline/
@@ -51,9 +40,5 @@ snakemake_workflow/.snakemake/
 # Written by snakemake_workflow/scripts/materialize_configs.py.
 snakemake_workflow/config/*_materialized.yml
 
-# Run logs and regenerable outputs
+# Run logs
 *.log
-batch_logs/
-batch_logs_simulate/
-preparation/logs/
-run_timings.csv

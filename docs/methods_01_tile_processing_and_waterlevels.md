@@ -99,9 +99,9 @@ domains that must be crossed to reach open water (hop distance: 0 for a
 domain with its own direct ocean edge, 1 for a domain adjacent to one of
 those, and so on). Domains are then simulated in that order: ocean-fronting
 (hop 0) domains first, using the water levels described in section 4;
-inland ("hinterland") domains afterward, each using the flood levels
-already computed for its lower-hop neighbour(s) along their shared edge as
-its own boundary condition (see section 4's final paragraph) - this lets
+inland ("hinterland") domains afterward, each seeded with the flood levels
+already computed for its lower-hop neighbour(s) wherever the domains
+overlap (see section 4's final paragraph) - this lets
 flooding propagate inland from the coast through a sequence of domain-
 level simulations without one single simulation spanning the whole domain
 chain at once. A domain with no path at all back to an ocean-fronting
@@ -123,22 +123,25 @@ geometry, so they have no analogous need and are left untouched.
 **Validation.** The method was first tested on two structurally different
 coastal regions - Southeast Asia (complex multi-delta coastline, 127 base
 tiles) and Europe (a more linear coastline with fewer deltaic features, 96
-base tiles) - then on the full global set of 7,417 base tiles, all using a
+base tiles) - then on the full global set of 7,105 base tiles, all using a
 20-30 million cell target domain size (hard ceiling 100 million):
 
 | | Southeast Asia | Europe | Global |
 |---|---|---|---|
-| Base tiles | 127 | 96 | 7,417 |
-| Connected components | 18 | 11 | 1,002 |
-| Final domains | 102 | 63 | 4,504 |
-| hop = 0 (direct ocean forcing) | 77 (75%) | 55 (87%) | 3,761 (81%) |
-| hop 1-3 | 22 (22%) | 7 (11%) | 658 (15%) |
-| hop >= 4 | 0 | 0 | 85 (2%) |
+| Base tiles | 127 | 96 | 7,105 |
+| Connected components | 18 | 11 | 802 |
+| Final domains | 102 | 63 | 3,354 |
+| hop = 0 (direct ocean forcing) | 77 (75%) | 55 (87%) | 2,873 (86%) |
+| hop 1-3 | 22 (22%) | 7 (11%) | 432 (13%) |
+| hop >= 4 | 0 | 0 | 49 (1%) |
 | Maximum hop-chain length | 2 | 1 | 10 |
-| Dropped as unreachable | 3 | 1 | 114 (3%) |
-| Median domain size | 25.0 M cells | 26.0 M cells | 24.8 M cells |
-| p25 / p75 domain size | - | - | 21.2 / 30.7 M cells |
+| Dropped as unreachable | 3 | 1 | 110 (3%) |
+| Median domain size | 25.0 M cells | 26.0 M cells | 24.7 M cells |
+| p25 / p75 domain size | - | - | 20.6 / 30.7 M cells |
 | Domains exceeding the hard ceiling | 0% | 0% | 0% |
+
+Domain sizes are before the coastal buffer, which grows the hop-0 domains to a median
+38.5 M cells (p25 / p75 31.1 / 46.7 M) and the largest to 99.6 M, still under the hard ceiling.
 
 A meaningful fraction of domains in every test require relayed (hop >= 1)
 ocean forcing. Every domain dropped as
@@ -221,7 +224,7 @@ is the least certain, so the constants are tested offshore.
 The first two parts explain the mean of every ocean to within 4 mm (South-east Asian seas 11 mm). They are small at the equator (0.17 m) and grow
 poleward (0.46 m at 60°), so the misalignment looks regional only because regions lie at different latitudes. What is
 left is the shape of the geoid; it is largest in the South-east Asian seas, and is the reason for the next step.
-Figure and numbers: `input_analysis/vertical_datum_check.py` (in git at 7d9ba17).
+Figure and numbers: [findings/vertical_reference.md](findings/vertical_reference.md).
 
 *Which geoid did the producer subtract?* The CNES-CLS22 mean sea surface is the one the MDT was made from (Jousset
 et al., 2026; same ellipsoid and period, 1993-2012). Sea surface minus MDT therefore gives back the subtracted geoid
@@ -329,7 +332,7 @@ raise above the robust one used elsewhere):
 Measured sea level is altimetry, from which the MDT was made; at the 104 gauges the scatter (with Δ) is 0.498 m for GOCO06s to degree
 300 and 0.119 m as used. Their values on GOCO2025s and EGM-DIR R4 (Supplementary Fig. 9, Extended Data Fig. 9) come from 1° grids, which
 resolve degree 180 of the 300 and 260 in the models, and are not compared. They give the MDT's period as 1993-2021; the
-product file states 1993-2012. Tables: `published_levels.csv`, `published_errors.csv` of `input_analysis/vertical_datum_check.py` (in git at 7d9ba17).
+product file states 1993-2012. Tables: `published_levels.csv`, `published_errors.csv` ([findings/vertical_reference.md](findings/vertical_reference.md)).
 
 **Conventions of the two references** (`boundary_conditions.mdt_correction.convert_conventions`).
 A gravity model fixes the shape of a geoid, not its absolute height. Two
@@ -429,8 +432,8 @@ of the same sites is too high by 0.25 m with the MDT as released (Southeast Asia
 Land height above mean sea level against lidar and gauges is −0.07 m at 125 US gauges and +0.10 m in
 England (53 tiles).
 
-Tables and figures: `python input_analysis/vertical_datum_check.py fetch`, then `run` (in git at 7d9ba17; public data,
-about 2 h of downloads and 10 minutes; `<data_root>/investigations/vertical_reference/`, figures in its `figures/`).
+Tables and figures: `<data_root>/investigations/vertical_reference/`, figures in its `figures/`; the script that
+makes them, from public data: [findings/vertical_reference.md](findings/vertical_reference.md).
 
 *Not included.*
 
@@ -466,8 +469,12 @@ always has a usable estimate.
 
 **Combined water level.** For each return period and sea-level-rise
 scenario, the water level used at a station is the sum of the storm-tide
-extreme value, the vertical reference (MDT) correction, and the
-sea-level-rise increment for that scenario.
+extreme value, the vertical reference (MDT) correction, the rise to 2020,
+and the sea-level-rise increment for that scenario. The rise to 2020 is
+AR6's global-mean rise from its 1995-2014 baseline to 2020 (0.049 m,
+`boundary_conditions.slr_baseline_offset_m`), regionalised with the same
+pattern, so the 0 m scenario is the sea level of 2020, where the analysis's
+sea-level-rise axis starts.
 
 **Assigning stations to a domain.** For each ocean-fronting simulation
 domain, candidate stations are drawn from within the domain's own
@@ -490,8 +497,9 @@ small number of domains this affects.
 **Hinterland domains.** Domains with no ocean edge of their own do not
 draw on storm-tide stations at all. Instead, once their lower-distance
 neighbour domain(s) (section 3) have already been simulated for a given
-scenario, the flood water levels those neighbours produced along the
-shared domain edge are used directly as the boundary condition for the
-next domain inland, for that same scenario. This lets a storm surge or
+scenario, every wet cell those neighbours produced inside their overlap
+with the next domain inland seeds it at that cell's water level (terrain
+plus depth; the highest where several fall on one cell), for that same
+scenario. This lets a storm surge or
 sea-level-rise signal propagate progressively further inland, one domain
 at a time, following the "distance from ocean" simulation order.
