@@ -26,8 +26,8 @@ local tide between the stations: the inverse-distance blend of the nearest stati
 skew-surge models (quantiles and GPD parameters averaged) and TC levels, convolved with the
 node's own gauge-corrected FES tide. They have no hydrograph; the volume cap takes the
 nearest station's.
-Method and validation: boundary_test/INPUT_ANALYSIS.md §8.3-8.5,
-input_analysis/boundary_forcing/boundary_forcing_input_analysis.md §9. Stages are run by
+Method and validation: studies/boundary_forcing/INPUT_ANALYSIS.md §8.3-8.5,
+studies/boundary_forcing/boundary_forcing_input_analysis.md §9. Stages are run by
 preparation/prepare_storm_tide_product.py.
 """
 
@@ -68,7 +68,7 @@ GTSM_QA_JUMPS = 5  # hourly residual jumps > SPIKE_M that mark a station's GTSM 
 # Station record: GTSM-ERA5 1950-2024; the main store starts in 1979 (gtsm_series.FOLDERS)
 RECORD_START = np.datetime64("1950-01-01T00:00")
 EARLY_YEARS = (1950, 1978)
-# GPD shape pooling (boundary_test/open_guesses.py pooled_shape): 300 km halves the change of a
+# GPD shape pooling (studies/boundary_forcing/open_guesses.py pooled_shape): 300 km halves the change of a
 # station's shape between 1979-2024 and 1950-2024 against the station alone
 SHAPE_GRID = np.round(np.arange(-0.5, 0.805, 0.01), 2)
 POOL_KM = 300.0

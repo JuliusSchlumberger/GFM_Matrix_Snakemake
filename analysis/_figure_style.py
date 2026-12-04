@@ -28,7 +28,7 @@ B_ONLY_COLOR = "#e41a1c"
 LAND_LABEL = "Land"
 WATER_LABEL = "Permanent water"
 
-# Muted ink/grid theme (input_analysis/make_boundary_forcing_figures.py): near-black text,
+# Muted ink/grid theme (studies/boundary_forcing/make_boundary_forcing_figures.py): near-black text,
 # grey de-emphasised series, light grid - an alternative to apply_style()'s defaults for
 # figures with many overlaid series where full-black ink would be too heavy.
 INK = "#0b0b0b"
@@ -104,7 +104,7 @@ CONTINENT_COLORS = {
     "Oceania": "#ffd92f",
 }
 
-# Storm-tide level sources and rule variants (docs/figure_scripts/plot_gauge_validation.py),
+# Storm-tide level sources and rule variants (studies/boundary_forcing/plot_gauge_validation.py),
 # Okabe-Ito, each with its own marker. The production variant is blue in every panel.
 STORM_TIDE_SOURCE_STYLES = {
     "GFM product": ("#0072B2", "o"),

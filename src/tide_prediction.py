@@ -34,7 +34,7 @@ HOURLY_START = np.datetime64("1979-01-01T00:00")
 HOURLY_END = np.datetime64("2025-01-01T00:00")
 FIT_YEARS = (1996, 2014)  # the GTSM tide period
 MIN_FIT_YEARS = 3.0  # >= 1 y separates S2/K2/T2; 3 y keeps the long-period terms stable
-# Version rule (boundary_test/INPUT_ANALYSIS.md test 6): FES2014 where FES2022's MHWS exceeds it
+# Version rule (studies/boundary_forcing/INPUT_ANALYSIS.md test 6): FES2014 where FES2022's MHWS exceeds it
 # by both; grown to neighbours on the same artefact by `consistent_version_flag`.
 VERSION_RATIO = 1.5
 VERSION_DIFF_M = 1.25

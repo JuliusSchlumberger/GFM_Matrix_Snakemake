@@ -1,10 +1,8 @@
-"""Event-volume corrections to the eikonal flood depth (candidates A and C).
+"""Storm-volume cap on the eikonal flood depth (`VolumeCap`) and the spill level of each cell.
 
-A, `basin_volume_cap`: the volume entering each enclosed basin over its sill (broad-crested
-weir, storm-tide hydrograph) caps the basin's fill, as RFSM (Gouldby et al. 2008).
-C, `VolumeCap`: the most water each coast-connected flood patch can store during the
-hydrograph, with in- and outflow at a constant velocity, caps the patch; cells are kept in
-access order.
+`VolumeCap`: the most water each coast-connected flood patch can store during the hydrograph, with
+in- and outflow at a constant velocity, caps the patch; cells are kept in access order.
+`spill_level`: the lowest water level at which a cell connects to the sea (priority flood).
 """
 
 from __future__ import annotations
@@ -22,15 +20,6 @@ from scipy import ndimage
 from sklearn.neighbors import BallTree
 
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
-
-# Broad-crested weir discharge per metre of crest: q = C * h^1.5 (m^0.5/s, SI).
-WEIR_COEFFICIENT = 1.7
-
-# Cells whose spill level exceeds the ground by more than this lie in an enclosed basin (m).
-BASIN_MIN_DEPTH_M = 0.05
-
-# Crest cells: ring cells within this height of the sill level (m).
-CREST_TOLERANCE_M = 0.10
 
 
 @njit(cache=True)
@@ -69,86 +58,6 @@ def spill_level(dem: np.ndarray, sources: np.ndarray) -> np.ndarray:
     crest inside an enclosed basin. Unreachable cells are +inf.
     """
     return _priority_flood(np.asarray(dem, dtype=np.float64), np.asarray(sources, dtype=np.bool_))
-
-
-def weir_inflow_volume(sill_hydrograph: np.ndarray, sill_level: float, crest_width_m: float, dt_s: float,
-                       coefficient: float = WEIR_COEFFICIENT) -> float:
-    """Return the volume (m³) crossing a sill: sum of C * W * (h - z_sill)^1.5 * dt over h > z_sill."""
-    head = np.clip(np.asarray(sill_hydrograph, dtype=np.float64) - sill_level, 0.0, None)
-    return float(coefficient * crest_width_m * np.sum(head**1.5) * dt_s)
-
-
-def level_pool_level(dem_cells: np.ndarray, cell_area_m2: float, volume_m3: float) -> float:
-    """Return the level L (m) with sum(max(0, L - dem) * area) = volume over the given cells."""
-    z = np.sort(np.asarray(dem_cells, dtype=np.float64))
-    if volume_m3 <= 0 or z.size == 0:
-        return float(z[0]) if z.size else float("nan")
-    # Storage below each sorted ground level, then linear in L within each interval.
-    storage = (np.arange(1, z.size + 1) * z - np.cumsum(z)) * cell_area_m2
-    i = int(np.searchsorted(storage, volume_m3, side="right"))
-    base = z[i - 1] if i > 0 else z[0]
-    stored = storage[i - 1] if i > 0 else 0.0
-    return float(base + (volume_m3 - stored) / (max(i, 1) * cell_area_m2))
-
-
-def label_basins(dem: np.ndarray, fill: np.ndarray, wet: np.ndarray) -> tuple[np.ndarray, int]:
-    """Label 8-connected wet cells lying more than BASIN_MIN_DEPTH_M below their spill level."""
-    return ndimage.label(wet & np.isfinite(fill) & (fill - dem > BASIN_MIN_DEPTH_M), structure=_STRUCTURE_8)
-
-
-def basin_volume_cap(
-    depth: np.ndarray,
-    dem: np.ndarray,
-    fill: np.ndarray,
-    hydrograph_for_cell,
-    dt_s: float,
-    cell_area_m2: float,
-    cell_size_m: float,
-    coefficient: float = WEIR_COEFFICIENT,
-) -> tuple[np.ndarray, list[dict]]:
-    """Cap each enclosed basin's eikonal fill at the volume that crosses its sill.
-
-    `hydrograph_for_cell(row, col)` returns the coastal storm-tide series (m) forcing that
-    location; at the sill it is shifted down by the eikonal attenuation loss, i.e. so its
-    peak equals the eikonal water level on the basin rim. One level pool per basin
-    (nested basins are filled as one). Returns the corrected depth and per-basin records.
-    """
-    out = depth.copy()
-    wet = depth > 0
-    labels, n = label_basins(dem, fill, wet)
-    records = []
-    if n == 0:
-        return out, records
-    level = np.where(wet, dem + depth, -np.inf)
-    objects = ndimage.find_objects(labels)
-    for lab, slc in enumerate(objects, start=1):
-        if slc is None:
-            continue
-        pad = tuple(slice(max(s.start - 1, 0), s.stop + 1) for s in slc)
-        comp = labels[pad] == lab
-        ring = ndimage.binary_dilation(comp, structure=_STRUCTURE_8) & ~comp
-        z_sill = float(np.median(fill[pad][comp]))
-        ring_level = level[pad][ring]
-        rim_level = float(ring_level.max()) if np.isfinite(ring_level).any() else float(level[pad][comp].max())
-        crest = ring & (dem[pad] <= z_sill + CREST_TOLERANCE_M)
-        width_m = max(1, int(crest.sum())) * cell_size_m
-        rows, cols = np.nonzero(comp)
-        centre = (int(rows.mean()) + pad[0].start, int(cols.mean()) + pad[1].start)
-        h = np.asarray(hydrograph_for_cell(*centre), dtype=np.float64)
-        h_sill = h - (h.max() - rim_level)
-        v_in = weir_inflow_volume(h_sill, z_sill, width_m, dt_s, coefficient)
-        v_eik = float(depth[pad][comp].sum() * cell_area_m2)
-        capped = v_in < v_eik
-        if capped:
-            pool = level_pool_level(dem[pad][comp], cell_area_m2, v_in)
-            new = np.clip(pool - dem[pad], 0.0, None)
-            out[pad][comp] = new[comp]
-        touches_edge = (slc[0].start == 0 or slc[1].start == 0
-                        or slc[0].stop == depth.shape[0] or slc[1].stop == depth.shape[1])
-        records.append({"basin": lab, "n_cells": int(comp.sum()), "sill_m": z_sill, "rim_level_m": rim_level,
-                        "crest_width_m": width_m, "inflow_m3": v_in, "eikonal_m3": v_eik,
-                        "capped": bool(capped), "touches_edge": bool(touches_edge)})
-    return out, records
 
 
 # COAST-HG RP100 storm-tide hydrographs; only the shape around the peak is used, so the

@@ -133,7 +133,7 @@ The hydrograph peak *is* the return level, so the level method is part of the hy
 ### 3.4 Hydrograph generator
 
 Per station and RP (`station_product`, `rp_hydrograph`). Validated as the "generator, smoothed
-surge" variant of `boundary_test/INPUT_ANALYSIS.md` §8.3.
+surge" variant of `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.3.
 
 1. **Events.** Annual maxima of the hourly total level (despiked GTSM surge + station FES tide),
    1950-2024; a year counts with ≥ 80% data, its maximum with a ≥ 90% complete window. Empirical
@@ -208,11 +208,15 @@ over stations and nodes in the same ocean component. Leave-one-out at 22,670 sta
   global mean 0.556 m; the rest is vertical land motion in the relative field).
 - **Volume cap** (correction C): each coast-connected flood patch holds at most what it can store
   during the nearest station's hydrograph at that RP (docs/methods_02 §2.4).
-- **SFINCS**: forcing points every ≤ 2 km along the boundary line, each with the IDW blend (k = 5,
-  power 3, ≤ 55 km) of its nearest stations' RP100 hydrograph shapes over the
-  whole window all of the tile's stations have, shifted so its maximum equals the eikonal seed level at the nearest
-  coastline cell (stations + coastline nodes, RP100 SLR_0 incl. MDT and 2020 offset). SFINCS
-  interpolates between the points.
+- **SFINCS** (`sfincs_tiles/build_coast_forcing.py`, docs/methods_04a): every waterlevel-boundary
+  cell, 3 cells (360 m) seaward of the eikonal's coastline, gets its own series: the IDW blend
+  (k = 5, power 3) of the RP100 hydrographs of the stations within 55 km, each relative to its own
+  peak (the nearest station's shape where none is that close), shifted so its maximum equals the
+  eikonal seed level at the nearest coastline cell (stations + coastline nodes, RP100 SLR_0 incl.
+  MDT and 2020 offset). SFINCS builds each boundary cell's series from its two nearest forcing
+  points; the points start at one per 4 × 4 block of cells and are densified until that
+  reproduces every cell's series within 5 cm (`choose_points`). The window is the one all blended
+  hydrographs share.
 
 ### 3.8 Fallback source
 
@@ -228,22 +232,22 @@ a config asking for the other source stops instead of mixing them.
 python preparation/run_preparation.py storm_tide_product   # then: boundary_conditions
 ```
 
-[prepare_storm_tide_product.run](../preparation/prepare_storm_tide_product.py#L291) runs, in order:
+[prepare_storm_tide_product.run](../preparation/prepare_storm_tide_product.py) runs, in order:
 
 | Step | Function | Output |
 |---|---|---|
 | FES2022 decompressed, tide bases (hourly 1979-2024 for gauges, hourly 1950-2024 for stations, 10-min nodal cycle) | `tide_prediction.ensure_local_fes`, `_bases` | cache |
-| GESLA records, gauge-GTSM pairs, gauge harmonic fits, gauge/FES MHWS, ratios r | [gauge_table](../preparation/prepare_storm_tide_product.py#L96) | `gauges/gauges.parquet` |
+| GESLA records, gauge-GTSM pairs, gauge harmonic fits, gauge/FES MHWS, ratios r | [gauge_table](../preparation/prepare_storm_tide_product.py) | `gauges/gauges.parquet` |
 | COAST-RP stations matched to GTSM points | `stp.match_stations` | `stations.csv` |
 | GTSM series at stations (1979-2024 and 1950-1978 stores) | `gtsm_series.extract_series` | cache (int16 mm, station-major) |
-| Tide-correction gauges | [tide_gauge_table](../preparation/prepare_storm_tide_product.py#L139), [tide_correction.gauge_table](../src/tide_correction.py#L103) | `gauges/tide_gauges.parquet` |
-| Atlas choice and tide factor per station | [station_atlas](../preparation/prepare_storm_tide_product.py#L151) | cache (`fes_constants.npz`, `fes_mhws.npz`) |
+| Tide-correction gauges | [tide_gauge_table](../preparation/prepare_storm_tide_product.py), [tide_correction.gauge_table](../src/tide_correction.py) | `gauges/tide_gauges.parquet` |
+| Atlas choice and tide factor per station | [station_atlas](../preparation/prepare_storm_tide_product.py) | cache (`fes_constants.npz`, `fes_mhws.npz`) |
 | Station r, power-law fallback, TC levels, IBTrACS mask and basin | `stp.station_ratios`, `ratio_covariate`, `tc_hours`, `station_basins` | in memory |
-| GPD profile likelihoods, pooled shape | `stp.build_profiles`, [pooled_shapes](../src/storm_tide_product.py#L461) | `shape_profiles.parquet` |
-| TC basin shift fit | [tc_shift_fit](../preparation/prepare_storm_tide_product.py#L249), [loo_basin_fit](../src/storm_tide_product.py#L407) | `tc_shifts.csv`, `tc_shift_gauges.parquet` |
-| Levels and hydrographs per station | `stp.build_stations` → [station_product](../src/storm_tide_product.py#L644) | `levels.parquet`, `hydrographs.npy`, `hydrograph_info.parquet`, `surge_models.npy` |
-| Coastline nodes | [node_levels](../preparation/prepare_storm_tide_product.py#L182), `stp.build_nodes` | `node_levels.parquet` |
-| Product files | [export_levels](../src/storm_tide_product.py#L805), [export_hydrographs](../src/storm_tide_product.py#L856) | `GFM_storm_tide_levels.nc`, `GFM_storm_tide_hydrographs.nc` |
+| GPD profile likelihoods, pooled shape | `stp.build_profiles`, [pooled_shapes](../src/storm_tide_product.py) | `shape_profiles.parquet` |
+| TC basin shift fit | [tc_shift_fit](../preparation/prepare_storm_tide_product.py), [loo_basin_fit](../src/storm_tide_product.py) | `tc_shifts.csv`, `tc_shift_gauges.parquet` |
+| Levels and hydrographs per station | `stp.build_stations` → [station_product](../src/storm_tide_product.py) | `levels.parquet`, `hydrographs.npy`, `hydrograph_info.parquet`, `surge_models.npy` |
+| Coastline nodes | [node_levels](../preparation/prepare_storm_tide_product.py), `stp.build_nodes` | `node_levels.parquet` |
+| Product files | [export_levels](../src/storm_tide_product.py), [export_hydrographs](../src/storm_tide_product.py) | `GFM_storm_tide_levels.nc`, `GFM_storm_tide_hydrographs.nc` |
 
 Stations are processed in chunks of 25 in a process pool (`storm_tide_product.workers`). The
 cache (~30-45 GB) holds derived copies of raw inputs only and is reused across runs; `force=True`
@@ -254,17 +258,17 @@ in full) and two passes over the stations.
 
 | Module | Content |
 |---|---|
-| [src/storm_tide_product.py](../src/storm_tide_product.py) | constants (L55-101), gauge ratios, TC mask/basins/shift, pooled shape, [rp_levels](../src/storm_tide_product.py#L622), [station_surge_model](../src/storm_tide_product.py#L596), [station_product](../src/storm_tide_product.py#L644), nodes, export |
+| [src/storm_tide_product.py](../src/storm_tide_product.py) | constants, gauge ratios, TC mask/basins/shift, pooled shape, [rp_levels](../src/storm_tide_product.py), [station_surge_model](../src/storm_tide_product.py), [station_product](../src/storm_tide_product.py), nodes, export |
 | [src/skew_surge.py](../src/skew_surge.py) | high waters, skew surges, declustering, GPD fit and profile likelihood, r scaling, exceedance, convolution |
-| [src/storm_tide_hydrograph.py](../src/storm_tide_hydrograph.py) | [annual_maximum_events](../src/storm_tide_hydrograph.py#L175), [rp_event_selection](../src/storm_tide_hydrograph.py#L199), [median_surge_shape](../src/storm_tide_hydrograph.py#L210), [high_water_window](../src/storm_tide_hydrograph.py#L152), [rp_hydrograph](../src/storm_tide_hydrograph.py#L276) / [scale_to_peak](../src/storm_tide_hydrograph.py#L287). Also holds the HGRAPHER port (`cell_hydrograph`), used only in the validation scripts. |
-| [src/tide_prediction.py](../src/tide_prediction.py) | FES models via pyTMD, constant extraction (20 km extrapolation), basis prediction, harmonic fit, MHWS, [version rule](../src/tide_prediction.py#L259) |
-| [src/tide_correction.py](../src/tide_correction.py) | GESLA short harmonic fits, [correction_factors](../src/tide_correction.py#L116) |
+| [src/storm_tide_hydrograph.py](../src/storm_tide_hydrograph.py) | [annual_maximum_events](../src/storm_tide_hydrograph.py), [rp_event_selection](../src/storm_tide_hydrograph.py), [median_surge_parts](../src/storm_tide_hydrograph.py), [high_water_window](../src/storm_tide_hydrograph.py), [rp_hydrograph](../src/storm_tide_hydrograph.py) / [scale_to_peak](../src/storm_tide_hydrograph.py). The HGRAPHER port (`cell_hydrograph`) is in studies/boundary_forcing/cell_hydrograph.py. |
+| [src/tide_prediction.py](../src/tide_prediction.py) | FES models via pyTMD, constant extraction (20 km extrapolation), basis prediction, harmonic fit, MHWS, [version rule](../src/tide_prediction.py) |
+| [src/tide_correction.py](../src/tide_correction.py) | GESLA short harmonic fits, [correction_factors](../src/tide_correction.py) |
 | [src/gesla.py](../src/gesla.py), [src/gtsm_series.py](../src/gtsm_series.py) | GESLA metadata, deduplication, record extraction (UTC, QC 1-2); GTSM station-major store |
-| [src/boundaries.py](../src/boundaries.py#L159) | product file names, `storm_tide_levels_path`, [storm_tide_hydrograph_path](../src/boundaries.py#L193), static level |
+| [src/boundaries.py](../src/boundaries.py) | product file names, `storm_tide_levels_path`, [storm_tide_hydrograph_path](../src/boundaries.py), static level |
 | [preparation/prepare_boundary_conditions.py](../preparation/prepare_boundary_conditions.py) | MDT, 2020 offset, SLR fingerprints → scenario NetCDFs |
 | [src/event_volume.py](../src/event_volume.py) | `VolumeCap`, [load_coast_hg](../src/event_volume.py) (reads both COAST-HG and the product) |
-| [src/eikonal_runner.py](../src/eikonal_runner.py#L200) | `build_volume_cap`: hydrograph at the scenario RP |
-| [sfincs_tiles/build_line_forcing.py](../sfincs_tiles/build_line_forcing.py#L40) | RP100 hydrograph on COAST-HG's axis, shifted to the boundary level |
+| [src/eikonal_runner.py](../src/eikonal_runner.py) | `build_volume_cap`: hydrograph at the scenario RP |
+| [sfincs_tiles/build_coast_forcing.py](../sfincs_tiles/build_coast_forcing.py) | RP100 series per coast-boundary cell (IDW of the stations' peak-relative hydrographs, shifted to the eikonal seed level) and its forcing points (`choose_points`) |
 
 ### 4.3 Configuration
 
@@ -307,8 +311,8 @@ the code version:
 
 ## 5. Validation evidence
 
-Main sources: `boundary_test/INPUT_ANALYSIS.md` §3-8 and
-`input_analysis/boundary_forcing/boundary_forcing_input_analysis.md` (figures fig01-fig31).
+Main sources: `studies/boundary_forcing/INPUT_ANALYSIS.md` §3-8 and
+`studies/boundary_forcing/boundary_forcing_input_analysis.md` (figures fig01-fig31).
 
 **Tide.** GTSM's tide is 7-8% too high against gauges; FES matches better. Gauge correction of the
 FES amplitude (2,500 usable gauges, own site left out, FES2022): mean relative amplitude error

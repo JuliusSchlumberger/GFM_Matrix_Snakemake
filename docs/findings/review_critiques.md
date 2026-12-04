@@ -5,9 +5,8 @@ land-cover friction stays, described as a land-cover-indexed attenuation rate; o
 corrections only the storm-volume cap (C) is in the code, off by default; the protection rule is
 configurable. Counting permanent inundation in the EAI is decided but not built (TODO.md).
 
-Scripts: `review_critiques/` (removed; in git at 7d9ba17). `review_critiques/calibration_experiments.py`
-stays while `boundary_test/fes_tide_stats.py` imports its `load_tile`. Results, figures R1-R3 and the
-summary page: `<data_root>/investigations/review_critiques/`.
+Scripts: `review_critiques/` (removed; in git at 7d9ba17, `calibration_experiments.py` at 804b11a).
+Results, figures R1-R3 and the summary page: `<data_root>/investigations/review_critiques/`.
 
 The experiments scored eikonal variants against the SFINCS RP100 calibration tiles on SFINCS's 30 m
 subgrid (land and SFINCS-active cells, wet > 0.10 m). Friction factors below are effective factors
@@ -34,9 +33,9 @@ CSI on 498 random tiles, with and without correction B.
 
 ## 3. Event volume
 
-- A, weir cap (`event_volume.basin_volume_cap`): the volume entering each enclosed basin over its
-  sill (broad-crested weir) caps the basin's fill. It changes nothing; it stays in
-  `src/event_volume.py` for the experiments only.
+- A, weir cap (`event_volume.basin_volume_cap`; not in the code, in git at 804b11a): the volume
+  entering each enclosed basin over its sill (broad-crested weir) caps the basin's fill. It changes
+  nothing.
 - B, duration correction (`event_volume.DurationCorrection`; not in the code, in git at b5e1d8f~1):
   where the first solve's water stands above the spill level for only T hours of the COAST-HG peak,
   the attenuation rate is multiplied by (t_ref / T)^alpha (alpha 1, t_ref 12 h, clipped to [1, 10])

@@ -111,7 +111,7 @@ boundary_conditions:
   # stations, so MDT, SLR fingerprints and the station search are the same.
   #   gfm_product: GTSM-ERA5 skew surges on the FES tide, scaled by the gauge surge ratio, plus
   #     COAST-RP's TC part; one hydrograph per RP (run_preparation.py storm_tide_product, which
-  #     writes storm_tide_product_dir; boundary_test/INPUT_ANALYSIS.md §8.4-8.5)
+  #     writes storm_tide_product_dir; studies/boundary_forcing/INPUT_ANALYSIS.md §8.4-8.5)
   #   coast_rp: COAST-RP levels (data catalog `coast_rp`) and COAST-HG's RP100 hydrograph for
   #     every RP (coast_hg_path)
   storm_tide_source: "gfm_product"
@@ -226,7 +226,7 @@ simulation: # Used by: preprocessing rules
     # Station interpolation of every water level onto the tile (coastline seeds and the static
     # level), for either storm_tide_source: inverse-distance weighting over the knn nearest
     # stations, weights distance^-idw_power. Leave-one-out at 22,670 stations, RP100 MAE: k 5 /
-    # power 3 5.7 cm, k 15 / power 2 7.0 cm (boundary_test/INPUT_ANALYSIS.md §8.5).
+    # power 3 5.7 cm, k 15 / power 2 7.0 cm (studies/boundary_forcing/INPUT_ANALYSIS.md §8.5).
     knn: 5
     idw_power: 3
     # "friction" = the land-cover-indexed attenuation rate (water-level loss per metre), with

@@ -3,7 +3,7 @@
 
 Entry point: run(config), via `python run_preparation.py storm_tide_product`; read when
 boundary_conditions.storm_tide_source is gfm_product. Method: src/storm_tide_product.py and
-boundary_test/INPUT_ANALYSIS.md §8.4-8.5. Raw inputs: GESLA-4.1, GTSM-ERA5 surge residual,
+studies/boundary_forcing/INPUT_ANALYSIS.md §8.4-8.5. Raw inputs: GESLA-4.1, GTSM-ERA5 surge residual,
 FES2022 and FES2014, COAST-RP (+ _ETC, _TC), IBTrACS (config `storm_tide_product`), OSM land
 polygons (data catalog land_polygons).
 

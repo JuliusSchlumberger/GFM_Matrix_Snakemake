@@ -5,8 +5,10 @@
 the IBTrACS mask at stations with a COAST-RP TC part, a GPD shape pooled over 300 km without a cap,
 COAST-RP_TC raised by one shift for all cyclone basins (0.223 m), the gauge ratio r with a covariate
 fallback, a kriged gauge correction of the FES tide with through-water (OSM) neighbours, and
-coastline nodes. Method and gauge validation: `boundary_test/INPUT_ANALYSIS.md` §8 (§8.7 for the
-production levels); figures `docs/gauge_validation_*`. Review brief:
+coastline nodes. Method and gauge validation: `studies/boundary_forcing/INPUT_ANALYSIS.md` §8 (§8.7 for
+the production levels); figures `figS4_cyclone_raise` (`<data_root>/figures/input_forcing_qa/`) and
+`gauge_validation_{regions,tide_neighbours}` (`<data_root>/investigations/boundary_forcing/figures/`). Study data:
+`<data_root>/investigations/boundary_forcing/`. Review brief:
 `<data_root>/inputs/Storm-tide product review.md`. Open questions: TODO.md, Boundary forcing.
 
 Scores are at the GESLA gauges, gauge left out of r and of the tide factor; "TC-dominated" are the
@@ -35,7 +37,7 @@ gauges whose COAST-RP station has a dominant TC part.
    GTSM is right: East Africa (Zanzibar r 0.79, Lamu 1.08, S10 ~0.24 m) gets r ~1.6, a surge-signal
    uncertainty of 0.59 m (fig29).
 4. Record length (`long_record`; all 23,211 stations rebuilt on 1950-2024, method unchanged; store
-   and FES basis in `.cleanup_baseline/storm_tide_product/open_guesses/long_record`): the cyclone
+   and FES basis in `<data_root>/investigations/boundary_forcing/product_checks/open_guesses/long_record`): the cyclone
    tail stays. TC-part shapes > 0.35: 737 instead of 753, the 75-year median at those stations still
    0.40; 245 drop out and 229 enter, so single storms set the shape (Hangzhou Bay, Pilbara RP1000 up
    to +3.2 m from 1950-1978 storms). Without a TC part 33 instead of 70 (heavy ETC shapes are mostly
@@ -83,7 +85,7 @@ than 3 gauges within 500 km).
 
 ## First production build against the gauges
 
-618 gauges (levels) and 698 (hydrographs), `.cleanup_baseline/phase1_build_a`; `level_product_gauges.GaugeCheck`
+618 gauges (levels) and 698 (hydrographs), `<data_root>/investigations/boundary_forcing/builds/phase1_build_a`; `level_product_gauges.GaugeCheck`
 builds from production's inputs (in-sample parity with `levels.parquet`: 0.00 m).
 
 - RP100 MAE 0.219 m (build of 2026-11-07: 0.217, COAST-RP 0.298), RP2 0.099 (0.088); TC-dominated
@@ -102,7 +104,7 @@ builds from production's inputs (in-sample parity with `levels.parquet`: 0.00 m)
 
 ## Diagnostics and the production choices
 
-`boundary_test/review_diagnostics.py`, `.cleanup_baseline/phase2`, gauge left out:
+`studies/boundary_forcing/review_diagnostics.py`, `<data_root>/investigations/boundary_forcing/builds/phase2`, gauge left out:
 
 - Basin shift: own-basin fits differ (WP 0.26, NA 0.09, SP 0.26, SI 0.13, NI 0.03 m); with the basin
   left out each basin gets the others' (WP 0.14, NA 0.25). Bootstrap 90 %: WP own 0.20-0.29, NA own
@@ -131,10 +133,10 @@ builds from production's inputs (in-sample parity with `levels.parquet`: 0.00 m)
   MAE of 0.22 m, and r absorbs part of it at gauges.
 - Despike: 0 hours dropped within the IBTrACS mask hours at 9,232 TC-part stations.
 
-The production build with both choices (`.cleanup_baseline/phase3_build_b`): RP100 MAE 0.215 m
+The production build with both choices (`<data_root>/investigations/boundary_forcing/builds/phase3_build_b`): RP100 MAE 0.215 m
 (0.219 before the two choices), TC-dominated bias -0.001 (-0.044), EAS RP100 bias -0.020 (-0.082),
 NWN 0.278 (0.339); RP2 at TC-part stations +0.048 (+0.040), EAS RP2 MAE 0.075 (0.060), SEA 0.199
-(0.170). Tables in `boundary_test/input_analysis_data/gauge_validation/`.
+(0.170). Tables in `<data_root>/investigations/boundary_forcing/tables/gauge_validation/`.
 
 ## Tide-gauge data checks and the kriged tide factor
 
@@ -233,7 +235,7 @@ RP100).
   an unweighted mean every SLR fingerprint and the 2020 offset scale by 0.892 (global mean 2100 0.548
   instead of 0.489 m; median coastal rise at I = 1 m 0.909 instead of 1.019 m).
 - FES extraction: pyTMD alters a cached atlas grid in place, so later extraction groups come back
-  NaN (never wrong values); `extract_constants` in `boundary_test/fes_tide_stats.py` guards against
+  NaN (never wrong values); `tide_prediction.extract_constants` guards against
   it. Without the guard
   `levels_tides.py` lost 15 gauges / 6 GTSM stations (2 tide-set sites) and part of the ~13,600
-  "invalid" FES nodes in `.cleanup_baseline/boundary_test/fes_nodes.parquet` are NaN from it.
+  "invalid" FES nodes in `<data_root>/investigations/boundary_forcing/inventory/fes_nodes.parquet` are NaN from it.

@@ -578,8 +578,8 @@ fes2014_ocean_tide:
     description: >
       FES2014b ocean tide atlas, extrapolated onto the coast, 34 constituents on a 1/16 deg
       grid, amplitude in cm and phase in degrees. Fallback for FES2022 at the boundary nodes
-      where the version rule fires (basin-head artefacts of FES2022; boundary_test,
-      INPUT_ANALYSIS.md test 6).
+      where the version rule fires (basin-head artefacts of FES2022;
+      studies/boundary_forcing/INPUT_ANALYSIS.md test 6).
     source_author: F. H. Lyard, D. J. Allain, M. Cancet, L. Carrère, N. Picot (LEGOS, NOVELTIS,
       CLS, CNES; AVISO+)
     source_url: https://www.aviso.altimetry.fr/en/data/products/auxiliary-products/global-tide-fes.html

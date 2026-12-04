@@ -58,7 +58,7 @@ Cells with no assigned land-cover class get `default_friction: 0.002`
 ($n = 0.2$ in table terms).
 
 Whether the land-cover indexing earns its complexity was tested against a
-single uniform rate (review_critiques/calibration_experiments.py). On 498
+single uniform rate (review_critiques/calibration_experiments.py, in git at 804b11a). On 498
 random SFINCS tiles (RP100), each at its best rate, the two are within 0.005
 pooled CSI; the land-cover
 index is kept for its spatial realism.

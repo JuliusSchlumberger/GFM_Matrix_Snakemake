@@ -163,7 +163,7 @@ of COAST-RP, for return periods of 2 to 1000 years, from one of two sources
   return period.
 
 The method and its validation against the gauges are in
-`boundary_test/INPUT_ANALYSIS.md` §8. Antarctic stations are excluded, since
+`studies/boundary_forcing/INPUT_ANALYSIS.md` §8. Antarctic stations are excluded, since
 the underlying storm-tide estimates are considered unreliable there and the
 coastline is not populated.
 
