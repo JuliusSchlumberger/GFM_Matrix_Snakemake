@@ -20,6 +20,11 @@ def _static_level_input(wildcards):
         return_period=wildcards.return_period, waterlevel_name=n)) for n in names] + [s["mdt_path"]]
 
 
+def _neighbour_waterdepths(wildcards):
+    return expand(rules.run_eikonal.output.waterdepth, tile_id=LOWER_HOP_NEIGHBOURS[int(wildcards.tile_id)],
+                  return_period=wildcards.return_period, waterlevel_name=wildcards.waterlevel_name)
+
+
 rule run_eikonal:
     """Run the flood model for a single tile, return period and SLR scenario.
 
@@ -43,6 +48,7 @@ rule run_eikonal:
         lake_river_surface=rules.compute_lake_river_surface.output.lake_river_surface,
         boundaries=rules.extract_boundaries.output.boundaries,
         tile_grid=config["tile_grid"]["path"],  # hop_distance and the hop>=1 neighbours
+        neighbour_waterdepths=_neighbour_waterdepths,  # a hop>=1 tile's seeds
         hydrograph=_hydrograph_input,
         static_level=_static_level_input,
     output:

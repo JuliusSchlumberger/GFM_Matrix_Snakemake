@@ -46,7 +46,7 @@ from config_utils import (  # noqa: E402
     DELTADTM_PIXEL_SIZE_M, _expand_paths, dem_source_by_tile, dem_source_meta, get_data_catalog,
     merged_waterlevel_names, path_substitutions,
 )
-from tiles import build_chunk_grid, lower_hop_neighbours  # noqa: E402
+from tiles import build_chunk_grid, load_tile_grid, lower_hop_neighbours  # noqa: E402
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
 
 # GFM_CONFIG_PATH selects a materialized scenario config via the `configfile:`
@@ -67,10 +67,11 @@ if not config["paths"].get("root"):
 config = _expand_paths(config, path_substitutions(config["paths"]))
 
 
-_tile_gdf = gpd.read_file(config["tile_grid"]["path"])
+_tile_gdf = load_tile_grid(config["tile_grid"]["path"])
 _tile_gdf["tile_id"] = _tile_gdf["tile_id"].astype(str)
 TILE_IDS = sorted(_tile_gdf["tile_id"].astype(int).tolist())
-# A hop>=1 tile's channels are rooted on these tiles' lake/river surface (compute_lake_river_surface).
+# A hop>=1 tile is seeded from these tiles' water depths and roots its channels on their lake/river
+# surface (run_eikonal, compute_lake_river_surface).
 LOWER_HOP_NEIGHBOURS = lower_hop_neighbours(_tile_gdf)
 RETURN_PERIODS = [f"RP{rp}" for rp in config["boundary_conditions"]["return_periods"]]
 
