@@ -253,7 +253,7 @@ def mosaic(outdir):
 def run(config: dict) -> None:
     """Build the coastal tile grid, download EA LIDAR DTM tiles, mosaic to a VRT.
 
-    All three stages write flat into inputs/validation/England/new_inputs/lidar_dem
+    All three stages write flat into inputs/validation/England/new_inputs/lidar_dem_2m
     under paths.root, alongside this repo's other England validation inputs. Each stage
     is resumable: coastal_tiles.gpkg is rebuilt only if missing, prune_stale_tiles
     removes any already-downloaded tile no longer in the current selection (e.g.
@@ -261,10 +261,8 @@ def run(config: dict) -> None:
     whatever's still on disk and fetches only what's newly missing, and mosaic
     always rescans and rewrites the VRT (cheap - just a rglob + BuildVRT).
     """
-    # Separate directory from the existing 1m tiles (lidar_dem/): both use the
-    # same OS 5km tile-name convention, so sharing a directory would make
-    # download_wcs's dst.exists() skip-check silently keep stale 1m tiles
-    # instead of fetching the 2m coverage.
+    # Per-resolution directory: EA's 1m and 2m products share the OS 5km tile names, so in one
+    # directory download_wcs's dst.exists() skip-check would keep tiles of the other resolution.
     out_root = Path(config["paths"]["root"]) / "inputs" / "validation" / "England" / "new_inputs" / "lidar_dem_2m"
     retry_transient_io(out_root.mkdir, parents=True, exist_ok=True)
 

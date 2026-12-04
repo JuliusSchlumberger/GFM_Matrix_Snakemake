@@ -9,15 +9,18 @@ a README recording the formula and grid versions used - produced by converting
 each of the EA 5km OS-grid tiles in place rather than materializing the whole
 coastal strip as one in-memory raster.
 
+The DTM is the data catalog's `england_lidar_dem` (data_catalog_local_input.yml, layered by
+england_local_input.yml), the hybrid grid its meta `hybrid_grid_raster_path`; the outputs go to
+`<DTM folder>_goco06s/` beside the DTM's folder.
+
 Usage (repo pipeline):
-  python run_preparation.py england_dtm_goco06s --config snakemake_workflow/config/config.yml
+  python run_preparation.py england_dtm_goco06s --config snakemake_workflow/config/england_local_input_materialized.yml
 
 Usage (standalone):
-  python preparation/convert_england_dtm_to_goco06s.py --config snakemake_workflow/config/config.yml
+  python preparation/convert_england_dtm_to_goco06s.py --config snakemake_workflow/config/england_local_input_materialized.yml
 
-Requires: the England lidar_dem VRT (ea_coastal_dtm.py), the OSGM15 hybrid grid
-alongside it, and the cached GOCO06s absolute raster
-(vertical_datum_correction.goco06s_absolute_raster_path, rule
+Requires: the England DTM VRT (ea_coastal_dtm.py), the OSGM15 hybrid grid, and the cached GOCO06s
+absolute raster (vertical_datum_correction.goco06s_absolute_raster_path, rule
 compute_goco06s_absolute_raster) to already exist.
 """
 import argparse
@@ -30,7 +33,7 @@ from affine import Affine
 from osgeo import gdal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from config_utils import atomic_write, load_config, retry_transient_io  # noqa: E402
+from config_utils import atomic_write, dem_source_meta, load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from vertical_datum import compute_vertical_datum_offset  # noqa: E402
 
 _FORMULA = (
@@ -115,7 +118,7 @@ Converts `{vrt_path}` (ODN via OSGM15) to the GOCO06s geoid, per EA 5km OS-grid 
 
 ## Grids
 
-- Source DTM: EA LIDAR Composite DTM 1m (2022), `dtm_1m_2022_coastal.vrt`
+- Source DTM: EA LIDAR Composite DTM (2022), `{vrt_path.name}`
   ({n_tiles} tiles converted, {n_skipped} no-coverage tiles excluded - see
   `ea_coastal_dtm.py::mosaic`).
 - Hybrid grid (N_OSGM15): `{hybrid_grid_raster.name}` (PROJ, `cdn.proj.org`).
@@ -151,16 +154,17 @@ def run(config: dict) -> None:
 
     Resumable: a tile whose dtm/diff output already exists is skipped.
     """
-    root = Path(config["paths"]["root"])
-    lidar_dir = root / "inputs" / "validation" / "England" / "new_inputs" / "lidar_dem"
-    vrt_path = lidar_dir / "dtm_1m_2022_coastal.vrt"
-    hybrid_grid_raster = lidar_dir / "uk_os_OSGM15_GB.tif"
+    catalog = load_data_catalog(config)
+    vrt_path = Path(catalog.get_source("england_lidar_dem").path)
+    lidar_dir = vrt_path.parent
+    hybrid_grid_raster = Path(dem_source_meta(catalog, "england_lidar_dem", "hybrid_grid_raster_path", None,
+                                              config["paths"]["root"]))
 
     vc_cfg = config["vertical_datum_correction"]  # load_config already expanded {root} in these paths
     geoid_offset_raster = Path(vc_cfg["offset_raster_path"])
     goco06s_absolute_raster = Path(vc_cfg["goco06s_absolute_raster_path"])
 
-    out_dir = lidar_dir.parent / "lidar_dem_goco06s"
+    out_dir = lidar_dir.parent / f"{lidar_dir.name}_goco06s"
     dtm_dir, diff_dir = out_dir / "dtm", out_dir / "diff"
     retry_transient_io(dtm_dir.mkdir, parents=True, exist_ok=True)
     retry_transient_io(diff_dir.mkdir, parents=True, exist_ok=True)
@@ -198,7 +202,7 @@ def run(config: dict) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--config", default="snakemake_workflow/config/config.yml")
+    ap.add_argument("--config", required=True, help="a config layering data_catalog_local_input.yml (england_local_input)")
     args = ap.parse_args()
     run(load_config(Path(args.config).resolve()))
 

@@ -26,7 +26,7 @@ Usage:
         --local-dem-key wales_lidar_dem
     python cache_local_waterlevel_stations.py --config <scotland_local_input_materialized.yml> \\
         --boundary-native-datum odn_osgm15 \\
-        --hybrid-grid-raster-path "{root}/inputs/validation/England/new_inputs/lidar_dem/uk_os_OSGM15_GB.tif"
+        --hybrid-grid-raster-path "{root}/inputs/validation/Wales/new_inputs/lidar_dem/uk_os_OSGM15_GB.tif"
 """
 
 import argparse

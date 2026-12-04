@@ -21,8 +21,7 @@ england_lidar_dem:
       EA LIDAR Composite DTM 2m (2022), fetched tile-by-tile via WCS 2.0.1
       (preparation/ea_coastal_dtm.py) over a 30 km coastal buffer, mosaicked as
       a VRT. Local-input counterpart to deltadtm for England. Same source
-      dataset as the 1m product (whose tiles/VRT remain on disk under the
-      sibling lidar_dem/ directory), different WCS coverage
+      dataset as EA's 1m product, different WCS coverage
       (09ea3b37-df3a-4e8b-ac69-fb0842227b04__Lidar_Composite_Elevation_DTM_2m).
     vertical_reference: ODN (Newlyn) via OSGM15 - confirmed via the EA Survey
       Data Catalogue's vertical-accuracy page (absolute height error <=15cm
@@ -33,7 +32,9 @@ england_lidar_dem:
       boundary are already mutually consistent; bridging both would only add
       the geoid grids' own resampling noise to freeboard. See docs/findings/local_input_validation.md.
     native_datum: native # extract_dem's per-tile dem_source/native_datum/pixel_size_m lookup - no-op (docs/findings/local_input_validation.md)
-    hybrid_grid_raster_path: "{root}/inputs/validation/England/new_inputs/lidar_dem/uk_os_OSGM15_GB.tif" # unused while native_datum=native; kept for a future mixed-source scenario
+    # The GB-wide OSGM15 grid (PROJ, cdn.proj.org), its one copy on disk beside the Wales DTM. Read by
+    # preparation/convert_england_dtm_to_goco06s.py; the runs use the DTM natively (native_datum).
+    hybrid_grid_raster_path: "{root}/inputs/validation/Wales/new_inputs/lidar_dem/uk_os_OSGM15_GB.tif"
     pixel_size_m: 2
     nodata_value: -3.4028235e+38
     source_author: Environment Agency
