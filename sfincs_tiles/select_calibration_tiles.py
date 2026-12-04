@@ -14,7 +14,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
-from calibration_paths import ANALYSIS_DIR  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, FIGURES_DIR  # noqa: E402
 from gfm_config import read_figures_root, tile_grid_path  # noqa: E402
 
 ANTIMERIDIAN_WIDTH_DEG = 60.0  # wider than any real tile's bbox
@@ -52,7 +52,7 @@ def select_tiles(config_path: Path, base: Path) -> list[str]:
         analysis / "tile_selection_metadata.csv", index=False)
     ids = [str(t) for t in tiles["tile_id"]]
     (base / "tile_ids.txt").write_text("".join(f"{t}\n" for t in ids), newline="\n")
-    fig_dir = read_figures_root(config_path) / "sfincs_runs" / base.name
+    fig_dir = read_figures_root(config_path) / FIGURES_DIR / base.name
     fig_dir.mkdir(parents=True, exist_ok=True)
     _plot_map(tiles, all_tiles, fig_dir / "tile_selection_map.png")
     print(f"{len(all_tiles)} tiles -> {len(hop0)} hop-0 -> {len(ids)} selected (not crossing the antimeridian): "

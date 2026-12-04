@@ -1,7 +1,7 @@
 """Downscale a SFINCS tile run's peak water level onto the 30 m subgrid (hmax_subgrid.tif).
 
-Optionally runs SFINCS first (--sfincs-exe). Run under the hydromt-sfincs-dev env:
-    python run_sfincs_tile.py --tile-id 1907 --skip-run
+Reads the run's sfincs_map.nc in the tile's sfincs_model/. Run under the hydromt-sfincs-dev env:
+    python run_sfincs_tile.py --tile-id 1907
 """
 
 from __future__ import annotations
@@ -24,18 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import BASE_DIR_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
-from sfincs_run import run_sfincs_subprocess  # noqa: E402
 from tile_steps import HMAX_NAME, install_file  # noqa: E402
-
-
-class _SimpleLog:
-    """No-op logger: run_sfincs_subprocess already prints each SFINCS line to stderr."""
-
-    def info(self, msg):
-        pass
-
-    def warning(self, msg):
-        pass
 
 
 def _mask_polygon_wgs84(mask_path: Path, code: int) -> gpd.GeoDataFrame:
@@ -125,33 +114,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tile-id", required=True)
     parser.add_argument("--config", default=str(_repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--sfincs-exe", default=None, help="required unless --skip-run")
-    parser.add_argument("--timeout-s", type=float, default=14400.0)
-    parser.add_argument(
-        "--skip-run", action="store_true",
-        help="skip run_sfincs_subprocess and go straight to postprocessing - for a tile "
-             "already run elsewhere (e.g. run_final_tile.sh's apptainer run on HPC), "
-             "whose sfincs_map.nc has already been copied back into sfincs_model/.",
-    )
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
     args = parser.parse_args()
-    if not args.skip_run and not args.sfincs_exe:
-        parser.error("--sfincs-exe is required unless --skip-run is given")
 
     root = read_root(Path(args.config))
     sfincs_dir = root / args.base_dir_name / args.tile_id / "sfincs_model"
     # The model is built from base_dir_name's mask.tif, so the doublecheck must use that one.
     land_mask_path = root / args.base_dir_name / args.tile_id / "inputs" / "mask.tif"
-
-    if args.skip_run:
-        map_path = sfincs_dir / "sfincs_map.nc"
-        if not map_path.exists():
-            raise FileNotFoundError(f"--skip-run given but {map_path} doesn't exist - has the HPC batch job for this tile actually finished and copied its output back?")
-        print(f"--skip-run: using existing {map_path}")
-    else:
-        log = _SimpleLog()
-        run_sfincs_subprocess(Path(args.sfincs_exe), sfincs_dir, args.timeout_s, log, label=f"SFINCS tile {args.tile_id}")
-
     hmax, _ = compute_max_inundation(sfincs_dir, land_mask_path)
     n_flooded = int(np.isfinite(hmax).sum())
     print(f"Flooded cells (UTM grid): {n_flooded} of {hmax.size} ({100 * n_flooded / hmax.size:.1f}%)")

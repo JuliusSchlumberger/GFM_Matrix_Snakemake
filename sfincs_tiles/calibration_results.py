@@ -32,7 +32,7 @@ DISPLAY_LABEL = {
 }
 COUNTS = ("matched_km2", "model_only_km2", "sfincs_only_km2")
 COUNTS_POP = ("matched_pop", "model_only_pop", "sfincs_only_pop")  # people; absent in results without population
-CV_BLOCK_DEG = 15.0  # lon/lat block of the blocked cross-validation: the bins of the stratified tile sample
+CV_BLOCK_DEG = 15.0  # side of the lon/lat blocks the blocked cross-validation keeps in one fold
 CV_FOLDS = 5  # blocks are dealt into this many folds, so a fold holds out about 1 / CV_FOLDS of the tiles
 CV_SEED = 0
 

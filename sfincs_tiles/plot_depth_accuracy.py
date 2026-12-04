@@ -26,8 +26,8 @@ from scipy.stats import norm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, SELECTION_NAME, sweep_grid,
-    threaded_map,
+    ANALYSIS_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, FIGURES_DIR, SELECTION_NAME,
+    sweep_grid, threaded_map,
 )
 from calibration_results import (  # noqa: E402
     DISPLAY_LABEL, RESULT_NAME, depth_accuracy_table, load_results, read_hists, run_tables,
@@ -608,7 +608,7 @@ def main() -> None:
         depth = depth_accuracy_table(base_dir, results, grid, available_cpus())
     selection_path = analysis / SELECTION_NAME
     selection = json.loads(selection_path.read_text()) if selection_path.exists() else {}
-    fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
+    fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
     plot(depth, pooled, selection, fig_dir / "depth_accuracy_by_run.png")
 

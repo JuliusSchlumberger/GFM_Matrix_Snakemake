@@ -63,7 +63,7 @@ Dropped for the next stage: nothing. Not answerable from the result files: the 1
 
 ## Stage 1: population-weighted agreement, one raster pass (friction factor 12)
 
-`exposure_depth_pass.py select | stage1`, `exposure_depth.py report`; outputs in
+`exposure_depth_pass.py select | pass`, `exposure_depth.py report`; outputs in
 `<data_root>/investigations/exposure_depth/stage1/`. Subset: 92 tiles with SFINCS flooding, 25 per tile
 density class (people per km2 of tile land), all 14 tiles above 1000/km2, plus two SF Bay
 tiles (728, 817) and one Bay of Fundy tile (891); no calibration tile covers the Severn. Population per subgrid pixel = WorldPop count x pixel
@@ -150,7 +150,7 @@ differences included, under half of CoSMoS's flooded area is within 50 cm.
 
 ### Stage 1b: the full 1000-tile pass
 
-`exposure_depth_pass.py stage1 --all-tiles`, `exposure_depth.py report|cdf --all-tiles`; outputs in
+`exposure_depth_pass.py pass --all-tiles`, `exposure_depth.py report|cdf --all-tiles`; outputs in
 `<data_root>/investigations/exposure_depth/stage1/full/`. 997 of 1000 tiles; three fail in the pass (1359:
 window outside the subgrid; 2059, 3164: subgrid stored south-up, which the nesting check rejects).
 

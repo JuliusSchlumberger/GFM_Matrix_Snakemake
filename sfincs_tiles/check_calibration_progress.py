@@ -20,16 +20,16 @@ def _ids(p: Path) -> list[str]:
     return [t.strip() for t in p.read_text().split() if t.strip()] if p.exists() else []
 
 
-def stage2(base: Path, list_failed: bool) -> None:
-    """Print stage-2 done/failed/running/pending counts per job file."""
-    jobs = sorted((base / JOBS_DIR / "stage2").glob("tiles_*.txt"))
+def tile_progress(base: Path, list_failed: bool) -> None:
+    """Print the tiles' done/failed/running/pending counts per tile list of the tile jobs."""
+    jobs = sorted((base / JOBS_DIR).glob("tiles_*.txt"))
     print(f"tile_ids.txt {'present (' + str(len(_ids(base / 'tile_ids.txt'))) + ' tiles)' if (base / 'tile_ids.txt').exists() else 'not yet'}, "
-          f"stage-2 jobs {'written (' + str(len(jobs)) + ')' if jobs else 'not yet'}")
+          f"tile jobs {'written (' + str(len(jobs)) + ' tile lists)' if jobs else 'not yet'}")
     if not jobs:
         return
     totals = {"done": 0, "failed": 0, "running": 0, "pending": 0}
     failed = []
-    print("stage 2    done  failed  running  pending  total   current")
+    print("tile job   done  failed  running  pending  total   current")
     for j in jobs:
         n = {"done": 0, "failed": 0, "running": 0, "pending": 0}
         current = ""
@@ -70,7 +70,7 @@ def main() -> None:
     base = read_root(Path(args.config)) / args.base_dir_name
     while True:
         print(time.strftime("%Y-%m-%d %H:%M:%S"))
-        stage2(base, args.list_failed)
+        tile_progress(base, args.list_failed)
         if not args.watch:
             break
         time.sleep(args.watch)

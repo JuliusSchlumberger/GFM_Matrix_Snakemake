@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, SELECTION_NAME  # noqa: E402
 from calibration_results import load_results, metrics_overview, run_label, tile_table  # noqa: E402
 from flood_agreement import metrics_from_counts  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
@@ -134,19 +134,17 @@ def main() -> None:
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--run-key", required=True, help="the run to plot (variant_runs_per_tile.csv)")
-    parser.add_argument("--reference-run-key", default=None,
-                        help="default: the connected bathtub's run in variant_selection.json")
     parser.add_argument("--tile-ids-file", default=None, help="restrict to these tiles (default: every tile with a result)")
     args = parser.parse_args()
     apply_style()
 
     base_dir = read_root(Path(args.config)) / args.base_dir_name
-    fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
+    fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
     analysis = base_dir / ANALYSIS_DIR
     selection = json.loads((analysis / SELECTION_NAME).read_text())
     key = args.run_key
-    ref_key = args.reference_run_key or selection["variants"]["bathtub_connected"]["run_key"]
+    ref_key = selection["variants"]["bathtub_connected"]["run_key"]
     sfx = f"_{key}"
 
     ids = Path(args.tile_ids_file).read_text().split() if args.tile_ids_file else None

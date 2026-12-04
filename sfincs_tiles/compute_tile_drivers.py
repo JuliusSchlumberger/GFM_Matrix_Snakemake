@@ -33,15 +33,12 @@ from retry_io import retry_transient_io  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from event_volume import spill_level  # noqa: E402
 from config_utils import atomic_write  # noqa: E402
-from flood_model import LAND_CODE, open_sea_mask  # noqa: E402
+from flood_model import open_sea_mask  # noqa: E402
+from lake_river_surface import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
-from rasters import decode_friction_int16  # noqa: E402
+from rasters import WATERLEVEL_SCALE, decode_dem_cm, decode_friction_int16, grid_spacing_m  # noqa: E402
 
 DRIVERS_NAME = "tile_drivers.csv"
-OCEAN_CODE = 1
-LAKE_CODE = 2
-RIVER_CODE = 3
-DEM_SCALE = 100.0  # dem.tif is int16 cm
 ENCLOSED_DEPTH_M = 0.2  # a cell is behind a sill when its spill level is this far above its ground
 PEAK_HOLD_FRACTION = 0.8  # of the hydrograph's own range, from its minimum
 DRIVER_COLUMNS = ["coast_km", "bathtub_zone_km2", "reach_km", "friction_m_per_km", "river_pct", "lake_pct",
@@ -146,12 +143,10 @@ def _longest_run(flags: np.ndarray) -> int:
 
 def _read_tile(tile_dir: Path) -> dict:
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "dem.tif") as src:
-        dem = src.read(1).astype(np.float32)
-        dem[dem == src.nodata] = np.nan
-        dem /= DEM_SCALE
-        lat = (src.bounds.top + src.bounds.bottom) / 2.0
-        dx = abs(src.res[0]) * 111320.0 * np.cos(np.radians(lat))
-        dy = abs(src.res[1]) * 110540.0
+        dem_cm = src.read(1)
+        dem = decode_dem_cm(dem_cm)
+        dem[dem_cm == src.nodata] = np.nan
+        dx, dy = grid_spacing_m(src.transform, src.crs, src.height)
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
         mask = src.read(1)
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "friction.tif") as src:
@@ -159,7 +154,7 @@ def _read_tile(tile_dir: Path) -> dict:
     levels = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME)[WATERLEVEL_NAME]  # cm
     hydro = read_hydrograph_table(tile_dir / "sfincs_model" / HYDROGRAPHS_NAME).set_index("elapsed_hr")
     inputs = {"dem_m": dem, "mask": mask, "friction_per_m": friction,
-              "peak_levels_m": levels.to_numpy(dtype=float) / DEM_SCALE,
+              "peak_levels_m": levels.to_numpy(dtype=float) / WATERLEVEL_SCALE,
               "hydrographs_m": hydro.to_numpy(dtype=float),
               "hydrograph_dt_s": float(np.diff(hydro.index.to_numpy(dtype=float)).mean() * 3600.0),
               "cell_dx_m": dx, "cell_dy_m": dy}

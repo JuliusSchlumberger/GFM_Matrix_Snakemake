@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retry_io import retry_transient_io  # noqa: E402
 
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
-LAND_CODE, OCEAN_CODE, LAKE_CODE = 0, 1, 2
+# DeltaDTM mask codes of a tile's mask.tif; = src/lake_river_surface's (validate_sfincs_src_parity.py).
+LAND_CODE, OCEAN_CODE, LAKE_CODE, RIVER_CODE = 0, 1, 2, 3
 NODATA_CODE = 4  # subgrid cells the native lon/lat mask.tif does not cover
 
 
@@ -32,7 +33,7 @@ def native_mask_on_grid(native_mask_path: Path, transform, crs, shape: tuple[int
             dst_transform=transform, dst_crs=crs,
             resampling=Resampling.nearest,
         )
-    valid_code = np.isin(mask_f, [0, 1, 2, 3])
+    valid_code = np.isin(mask_f, [LAND_CODE, OCEAN_CODE, LAKE_CODE, RIVER_CODE])
     return np.where(valid_code, mask_f, np.float32(NODATA_CODE)).astype(np.int8)
 
 

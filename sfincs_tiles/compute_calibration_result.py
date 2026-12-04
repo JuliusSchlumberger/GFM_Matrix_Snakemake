@@ -38,17 +38,14 @@ from flood_agreement import (  # noqa: E402
     DEPTH_CATEGORY_EDGES, DEPTH_CORR_FINE_EDGES, WET_THRESHOLD_M, confusion_counts, depth_corr_sufficient_stats,
     depth_diff_hists, depth_given_model_hists, depth_joint_hist, metrics_from_counts,
 )
-from gfm_config import read_root, resolve_catalog_path  # noqa: E402
+from gfm_config import DATA_CATALOG, read_root, resolve_catalog_path  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 from sfincs_grid import coverage_weight, load_footprints  # noqa: E402
+from subgrid_coast import LAND_CODE  # noqa: E402
 
 # Appended, not inserted: most of src/ needs the gfm env's hydromt; population_grid does not.
 sys.path.append(str(Path(__file__).resolve().parents[1] / "src"))
 from population_grid import population_per_pixel  # noqa: E402
-
-DEFAULT_CATALOG = Path(__file__).resolve().parents[1] / "snakemake_workflow" / "config" / "data_catalog_gfm.yml"
-
-LAND_CODE, OCEAN_CODE = 0, 1
 
 
 def _depth_stats(depth: np.ndarray, wet: np.ndarray) -> dict:
@@ -196,9 +193,9 @@ def write_result(out_dir: Path, result: dict, hists: dict[str, np.ndarray],
     retry_transient_io(np.savez_compressed, out_dir / DEPTH_GIVEN_MODEL_NAME, **given_model)
 
 
-def population_path(config_path: Path, catalog_path: Path = DEFAULT_CATALOG) -> Path:
+def population_path(config_path: Path) -> Path:
     """Return the data catalog's ``population`` raster (WorldPop counts)."""
-    return resolve_catalog_path(catalog_path, read_root(config_path), "population")
+    return resolve_catalog_path(DATA_CATALOG, read_root(config_path), "population")
 
 
 def score_tile(tile_dir: Path, flooding: dict, pop_path: Path | None, footprints: gpd.GeoDataFrame) -> dict:
@@ -228,7 +225,6 @@ def main() -> None:
     parser.add_argument("--tile-id", default=None, help="one tile (default: every tile of tile_ids.txt with a result)")
     parser.add_argument("--shard", default=None, metavar="K/N", help="every N-th tile from the K-th (K = 0..N-1)")
     parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use")
-    parser.add_argument("--catalog", default=str(DEFAULT_CATALOG), help="data catalog holding the population raster")
     args = parser.parse_args()
 
     with open(args.config, encoding="utf-8") as f:
@@ -236,7 +232,7 @@ def main() -> None:
     root = read_root(Path(args.config))
     base = root / args.base_dir_name
     flooding = config["simulation"]["flooding"]
-    pop_path = population_path(Path(args.config), Path(args.catalog))
+    pop_path = population_path(Path(args.config))
     footprints = load_footprints(base / ANALYSIS_DIR / "tile_selection.gpkg")
     if args.tile_id:
         result = score_tile(base / args.tile_id, flooding, pop_path, footprints)

@@ -31,10 +31,10 @@ from calibration_paths import (  # noqa: E402
     RUNS_NAME, WATERLEVEL_NAME,
 )
 from gfm_config import (  # noqa: E402
-    load_config, msl_inputs, read_root, resolve_catalog_path, storm_tide_hydrograph_path, tile_inputs_root,
+    DATA_CATALOG, load_config, msl_inputs, read_root, resolve_catalog_path, storm_tide_hydrograph_path,
+    tile_inputs_root,
 )
 
-CATALOG = Path(__file__).resolve().parents[1] / "snakemake_workflow" / "config" / "data_catalog_gfm.yml"
 MODEL_DIR = "sfincs_model"
 STAMPS_DIR = "outputs/stamps"
 INPUT_NAMES = ("tile_geometry.gpkg", "dem.tif", "mask.tif", "friction.tif", BOUNDARIES_FILENAME)
@@ -43,7 +43,6 @@ INPUT_NAMES = ("tile_geometry.gpkg", "dem.tif", "mask.tif", "friction.tif", BOUN
 KEPT_BUILD_FILES = ("sfincs.inp", "sfincs.bnd", "sfincs.bzs.gz", "sfincs.msk", "sfincs.ind",
                     "matched_boundary_points.gpkg", HYDROGRAPHS_NAME, "subgrid/dep_subgrid.tif",
                     "subgrid/manning_subgrid.tif")
-KEPT_RUN_FILES = ("sfincs_map.nc", "sfincs.log", "sfincs_hpc_run.log")
 HMAX_NAME = "hmax_subgrid.tif"
 STEPS = ("build", "models", "sfincs_run", "downscale", "result")
 # Config entries each step depends on (dotted keys of the resolved config).
@@ -216,7 +215,7 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
     inputs, model = tile_dir / "inputs", tile_dir / MODEL_DIR
     root = read_root(config_path)
     msl_stations = msl_inputs(config_path)[0]
-    build_inputs = [*(inputs / n for n in INPUT_NAMES), resolve_catalog_path(CATALOG, root, "gebco"), msl_stations,
+    build_inputs = [*(inputs / n for n in INPUT_NAMES), resolve_catalog_path(DATA_CATALOG, root, "gebco"), msl_stations,
                     storm_tide_hydrograph_path(config_path)]
     build_files = [model / n for n in KEPT_BUILD_FILES]
     grid = [model / n for n in ("sfincs.inp", "sfincs.msk", "sfincs.ind")]
@@ -237,7 +236,7 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
         runs = sorted(outputs.glob(f"*_waterdepth_{RETURN_PERIOD}_{WATERLEVEL_NAME}.tif"))
         return ([model / HMAX_NAME, *grid, model / "matched_boundary_points.gpkg", inputs / "mask.tif",
                  outputs / RUNS_NAME, *runs, tile_dir.parent / ANALYSIS_DIR / "tile_selection.gpkg",
-                 resolve_catalog_path(CATALOG, root, "population")],
+                 resolve_catalog_path(DATA_CATALOG, root, "population")],
                 RESULT_KEYS, [outputs / n for n in ("calibration_result.json", DEPTH_ACCURACY_NAME,
                                                     DEPTH_GIVEN_MODEL_NAME)])
     raise ValueError(f"unknown step {step!r} (one of {', '.join(STEPS)})")

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the SFINCS calibration (stage 2) for ONE tile: inputs -> SFINCS model -> flood-model runs
+# Run the SFINCS calibration for ONE tile: inputs -> SFINCS model -> flood-model runs
 # -> SFINCS run -> downscale -> calibration_result.json.
 # The model is built, run and downscaled on node-local scratch ($TMPDIR); the tile folder keeps only
 # what a later step reads (tile_steps.py), and its inputs are hardlinks to production's (copies where
@@ -7,10 +7,11 @@
 # Each step records what it was made from (outputs/stamps/<step>.json: input sizes and mtimes,
 # settings) and runs again when that changes; the SFINCS run rebuilds the model on scratch first.
 # A failure appends to outputs/calibration_run.failed (cleared on success) and exits 0 so the job's
-# tile loop continues. calibration_run.done skips the tile; calibration_run.step holds the running step.
+# tile loop continues; the job fails after its loop when a tile is not done.
+# calibration_run.done skips the tile; calibration_run.step holds the running step.
 # SFINCS is forced SFINCS_COAST_OFFSET_CELLS (default 3) cells seaward of the eikonal's coastline with
 # its seed levels (docs/findings/sfincs_coast_boundary.md).
-# Site values come from the exports of the stage-2 job header (generate_calibration_jobs.py).
+# Site values come from the exports of the tile job's header (generate_calibration_jobs.py).
 # Usage: BASE_DIR_NAME=sfincs_comparison [SFINCS_THREADS=4] bash run_final_tile.sh <tile_id>
 set -uo pipefail
 unset PROJ_LIB PROJ_DATA GDAL_DATA
@@ -21,7 +22,7 @@ SFINCS_THREADS="${SFINCS_THREADS:-${SLURM_CPUS_PER_TASK:-4}}"
 COAST_OFFSET_CELLS="${SFINCS_COAST_OFFSET_CELLS:-3}"
 
 for var in GFM_PY SFINCS_PY GFM_DATA_ROOT GFM_CODE_ROOT CONTAINER_CMD SFINCS_IMAGE SFINCS_TIMEOUT_S; do
-  [ -n "${!var:-}" ] || { echo "run_final_tile.sh: $var is not set (exported by the stage-2 job header)" >&2; exit 1; }
+  [ -n "${!var:-}" ] || { echo "run_final_tile.sh: $var is not set (exported by the tile job's header)" >&2; exit 1; }
 done
 BASE="$GFM_DATA_ROOT/$BASE_DIR_NAME"
 CONFIG="$BASE/resolved_config.yml"
@@ -94,10 +95,9 @@ fi
 
 # Runs missing from the sweep grid are added; all are redone when their inputs or settings changed.
 step "models"
-overwrite=""
-current models || overwrite="--overwrite"
-"$GFM_PY" run_calibration_models.py --tile-id "$TILE_ID" --config "$CONFIG" --base-dir-name "$BASE_DIR_NAME" \
-  $overwrite || fail "run_calibration_models.py failed"
+models_args=(--tile-id "$TILE_ID" --config "$CONFIG" --base-dir-name "$BASE_DIR_NAME")
+current models || models_args+=(--overwrite)
+"$GFM_PY" run_calibration_models.py "${models_args[@]}" || fail "run_calibration_models.py failed"
 record models
 
 if ! current sfincs_run "${RUN_SETTINGS[@]}"; then
@@ -121,7 +121,7 @@ fi
 
 if ! current downscale; then
   step "downscale"
-  "$SFINCS_PY" run_sfincs_tile.py --tile-id "$TILE_ID" --config "$CONFIG" --skip-run --base-dir-name "$BASE_DIR_NAME" \
+  "$SFINCS_PY" run_sfincs_tile.py --tile-id "$TILE_ID" --config "$CONFIG" --base-dir-name "$BASE_DIR_NAME" \
     || fail "run_sfincs_tile.py downscaling failed"
   record downscale
 fi

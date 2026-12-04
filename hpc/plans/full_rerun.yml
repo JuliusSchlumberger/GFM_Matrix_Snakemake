@@ -65,7 +65,7 @@ steps:
 
   - id: sfincs_sweep
     after: [check_production_inputs, reset_sfincs]
-    run: gfm_hpc sfincs stage2 $SFINCS_POST --submit
+    run: gfm_hpc sfincs run $SFINCS_POST --submit
 
   # ── decision: flood model, from the SFINCS calibration ──
   - id: choose_parameters

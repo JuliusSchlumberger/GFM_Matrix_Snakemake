@@ -1,7 +1,8 @@
 """Hydromt-version-independent config/catalog helpers for sfincs_tiles/.
 
 src/config_utils.py fails to import under hydromt-sfincs-dev's hydromt 1.4.1
-(`cannot import name 'setuplog' from 'hydromt.log'`).
+(`cannot import name 'setuplog' from 'hydromt.log'`). The copies of src/ helpers here are pinned
+by tests/metric_parity_validation/validate_sfincs_src_parity.py.
 """
 
 from __future__ import annotations
@@ -13,8 +14,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+DATA_CATALOG = Path(__file__).resolve().parents[1] / "snakemake_workflow" / "config" / "data_catalog_gfm.yml"
 PRODUCT_HYDROGRAPHS_FILENAME = "GFM_storm_tide_hydrographs.nc"  # = boundaries.PRODUCT_HYDROGRAPHS_FILENAME
-PRODUCT_LEVELS_FILENAME = "GFM_storm_tide_levels.nc"  # = boundaries.PRODUCT_LEVELS_FILENAME
 
 
 def read_root(config_path: Path) -> Path:
@@ -132,14 +133,6 @@ def msl_inputs(config_path: Path) -> tuple[Path, bool, float | None]:
     static_level_m = cfg["boundary_conditions"].get("static_level_m")
     return (Path(subs["processed_inputs_dir"]) / MDT_STATIONS_FILENAME, mdt_converted(config_path),
             None if static_level_m is None else float(static_level_m))
-
-
-def storm_tide_product_levels_path(config_path: Path) -> Path | None:
-    """Return the product's level NetCDF, or None when ``storm_tide_source`` is coast_rp."""
-    cfg, subs = _config_and_substitutions(config_path)
-    if cfg["boundary_conditions"]["storm_tide_source"] != "gfm_product":
-        return None
-    return Path(expand(cfg["boundary_conditions"]["storm_tide_product_dir"], subs)) / PRODUCT_LEVELS_FILENAME
 
 
 def resolve_catalog_path(catalog_path: Path, root: Path, source_name: str) -> Path:

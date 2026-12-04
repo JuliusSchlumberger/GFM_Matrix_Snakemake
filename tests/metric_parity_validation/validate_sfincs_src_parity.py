@@ -20,12 +20,15 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "sfincs_tiles"))
 sys.path.insert(0, str(REPO / "preparation"))
 import boundaries as src_boundaries  # noqa: E402
+import build_roughness as sf_roughness  # noqa: E402
 import calibration_paths as sf_paths  # noqa: E402
 import config_utils  # noqa: E402
 import flood_agreement as sf_agree  # noqa: E402
 import gfm_config as sf_config  # noqa: E402
+import lake_river_surface  # noqa: E402
 import rasters  # noqa: E402
 import retry_io as sf_retry  # noqa: E402
+import subgrid_coast as sf_coast  # noqa: E402
 import validation as src_val  # noqa: E402
 from merge import EIKONAL_NODATA  # noqa: E402
 
@@ -107,9 +110,34 @@ def test_sfincs_config_paths_expand_as_src_does(tmp_path: Path) -> None:
                                                         or src["simulation"]["model_outputs"])
         assert sf_config.tile_grid_path(path) == Path(src["tile_grid"]["path"])
         assert sf_config.read_figures_root(path) == Path(src["paths"]["figures_root"])
-        assert sf_config.storm_tide_product_levels_path(path).parent == Path(
-            src["boundary_conditions"]["storm_tide_product_dir"])
     print("PASS: sfincs_tiles expands the config's path placeholders as config_utils.load_config")
+
+
+def test_sfincs_boundary_inputs_of_the_config_are_src_boundaries(tmp_path: Path) -> None:
+    paths = {"root": "/data", "processed_inputs_dir": "{root}/processed_inputs"}
+    for source, convert_mdt, static_level_m in (("gfm_product", True, None), ("coast_rp", False, 0.42)):
+        bc = {"storm_tide_source": source, "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
+              "coast_hg_path": "{root}/inputs/COAST-HG.nc", "waterlevel_nc_dir": "{processed_inputs_dir}/levels",
+              "nc_filename_template": "levels.nc", "nc_variable_template": "level",
+              "mdt_correction": {"convert_conventions": convert_mdt}}
+        if static_level_m is not None:
+            bc["static_level_m"] = static_level_m
+        path = tmp_path / "config.yml"
+        path.write_text(yaml.safe_dump({"paths": paths, "boundary_conditions": bc}))
+        src = config_utils.load_config(path)
+        assert sf_config.mdt_converted(path) is src_boundaries.mdt_converted(src) is convert_mdt
+        assert sf_config.storm_tide_hydrograph_path(path) == src_boundaries.storm_tide_hydrograph_path(src)
+        msl = src_boundaries.static_level_inputs(src)
+        assert sf_config.msl_inputs(path) == (Path(msl["mdt_path"]), msl["convert_mdt"], msl.get("static_level_m"))
+    print("PASS: MDT convention, hydrograph file and MSL inputs read from the config as src/boundaries does")
+
+
+def test_sfincs_mask_codes_and_friction_scale_are_src_ones() -> None:
+    codes = ("LAND_CODE", "OCEAN_CODE", "LAKE_CODE", "RIVER_CODE")
+    assert [getattr(sf_coast, c) for c in codes] == [getattr(lake_river_surface, c) for c in codes]
+    assert sf_coast.NODATA_CODE not in [getattr(lake_river_surface, c) for c in codes]
+    assert sf_roughness.FRICTION_SCALE == rasters.FRICTION_SCALE
+    print("PASS: DeltaDTM mask codes and the friction.tif scale identical")
 
 
 def test_retry_semantics_match() -> None:
@@ -141,6 +169,9 @@ def main() -> None:
         test_calibration_boundaries_read_the_rp100_slr0_scenario_as_src_does(Path(td))
     with tempfile.TemporaryDirectory() as td:
         test_sfincs_config_paths_expand_as_src_does(Path(td))
+    with tempfile.TemporaryDirectory() as td:
+        test_sfincs_boundary_inputs_of_the_config_are_src_boundaries(Path(td))
+    test_sfincs_mask_codes_and_friction_scale_are_src_ones()
     test_retry_semantics_match()
     print("\nAll sfincs_tiles/src parity checks passed.")
 

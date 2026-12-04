@@ -2,6 +2,7 @@
 
 import gzip
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -69,7 +70,11 @@ def test_the_tile_keeps_what_later_steps_read_and_not_the_subgrid_tables(tmp_pat
     assert set(ts.KEPT_BUILD_FILES) == {
         "sfincs.inp", "sfincs.bnd", "sfincs.bzs.gz", "sfincs.msk", "sfincs.ind", "matched_boundary_points.gpkg",
         HYDROGRAPHS_NAME, "subgrid/dep_subgrid.tif", "subgrid/manning_subgrid.tif"}
-    kept = {*ts.KEPT_BUILD_FILES, *ts.KEPT_RUN_FILES, ts.HMAX_NAME}
+    # The SFINCS run's files run_final_tile.sh copies from scratch into the tile's model folder.
+    run_files = set(re.findall(r'cp -f "\$WORK/([\w.]+)" "\$SM/',
+                               (REPO_ROOT / "sfincs_tiles" / "run_final_tile.sh").read_text()))
+    assert run_files == {"sfincs_map.nc", "sfincs.log", "sfincs_hpc_run.log"}
+    kept = {*ts.KEPT_BUILD_FILES, *run_files, ts.HMAX_NAME}
     tile = tmp_path / "root" / "sfincs_comparison" / "7"
     config = _config(tmp_path)
     for step in ("models", "downscale", "result"):

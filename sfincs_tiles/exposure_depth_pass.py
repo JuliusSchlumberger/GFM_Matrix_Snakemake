@@ -1,4 +1,4 @@
-"""Stage-1 raster pass of the exposure/depth assessment: population-weighted agreement per tile.
+"""Raster pass of the exposure/depth assessment: population-weighted agreement per tile.
 
 For each tile, on SFINCS's 30 m subgrid over SFINCS-active land, each cell weighted by its coverage
 share as in the calibration scoring: area- and population-weighted matched / model-only /
@@ -7,11 +7,12 @@ class on both-wet cells, and the depths in each model's own-only cells, of one r
 default the best variant's run of variant_selection.json). Population: WorldPop counts, each subgrid
 pixel weighted count x pixel area / cell area (production's equal share, average_pool_to_grid).
 Reads the calibration directory; writes one npz + json per tile to --out-dir/tiles (default
-<base>/_analysis/exposure_depth); a tile already passed for the same run is kept.
+<base>/_analysis/exposure_depth); a tile already passed for the same run is kept. Exits 1 when
+a tile failed, after passing the others.
 
 Usage (a step of the calibration's post job, generate_calibration_jobs.py):
     python exposure_depth_pass.py select --config <config.yml>
-    python exposure_depth_pass.py stage1 --config <config.yml> [--run-key KEY] [--workers 4]
+    python exposure_depth_pass.py pass --config <config.yml> [--run-key KEY] [--workers 4]
 """
 
 from __future__ import annotations
@@ -33,15 +34,15 @@ from calibration_paths import (  # noqa: E402
     ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME, decode_waterdepth_cm, run_path,
 )
 from flood_agreement import DIFF_EDGES, SFINCS_CLASS_EDGES, WET_THRESHOLD_M  # noqa: E402
-from gfm_config import read_root, resolve_catalog_path  # noqa: E402
+from gfm_config import DATA_CATALOG, read_root, resolve_catalog_path  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
 from sfincs_grid import active_on_subgrid, coverage_weight, load_footprints  # noqa: E402
+from subgrid_coast import LAND_CODE  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from population_grid import population_per_pixel  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 
-LAND_CODE = 0
 DENSITY_EDGES = (10.0, 100.0, 1000.0)  # people per km2: classes < 10, 10-100, 100-1000, > 1000
 DENSITY_LABELS = ("<10", "10-100", "100-1000", ">1000")
 DEPTH_EDGES = np.round(np.arange(0.0, 3.001, 0.1), 1)  # m, own-only cell depths (+ > 3 m)
@@ -56,7 +57,7 @@ def _weighted_hist(values: np.ndarray, weights: np.ndarray, edges: np.ndarray) -
 
 
 def tile_pass(tile_dir: Path, run_key: str, pop_path: Path, footprints) -> dict:
-    """Compute one tile's stage-1 accumulators of run `run_key` (dict of arrays and scalars)."""
+    """Compute one tile's accumulators of run `run_key` (dict of arrays and scalars)."""
     sfincs_dir = tile_dir / "sfincs_model"
     with retry_transient_io(rasterio.open, sfincs_dir / "hmax_subgrid.tif") as src:
         sf = src.read(1).astype(np.float32)
@@ -113,7 +114,7 @@ def select(args) -> None:
     """Stratify tiles with SFINCS flooding by population density; write subset_tiles.csv."""
     root = read_root(Path(args.config))
     base = root / args.base_dir_name
-    pop_path = resolve_catalog_path(Path(args.catalog), root, "population")
+    pop_path = resolve_catalog_path(DATA_CATALOG, root, "population")
     rows = []
     for p in sorted(base.glob("*/outputs/calibration_result.json")):
         r = json.loads(p.read_text())
@@ -157,10 +158,10 @@ def _passed(tiles_out: Path, tile_id: str, run_key: str) -> bool:
             and json.loads(info.read_text()).get("run_key") == run_key)
 
 
-def stage1(args) -> None:
+def pass_tiles(args) -> None:
     root = read_root(Path(args.config))
     base = root / args.base_dir_name
-    pop_path = resolve_catalog_path(Path(args.catalog), root, "population")
+    pop_path = resolve_catalog_path(DATA_CATALOG, root, "population")
     run_key = args.run_key or selected_run_key(base)
     tiles_out = args.out_dir / "tiles"
     tiles_out.mkdir(parents=True, exist_ok=True)
@@ -179,6 +180,9 @@ def stage1(args) -> None:
                 print(f"  tile {tid} failed: {err}", flush=True)
             if k % 10 == 0 or k == len(jobs):
                 print(f"  {k}/{len(jobs)} done, {len(failed)} failed", flush=True)
+    if failed:
+        print(f"Failed tiles: {', '.join(sorted(failed, key=int))}", flush=True)
+        sys.exit(1)
 
 
 def add_common_arguments(parser: argparse.ArgumentParser) -> None:
@@ -195,17 +199,15 @@ def resolve_out_dir(args) -> Path:
 
 
 def main() -> None:
-    repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=["select", "stage1"])
+    parser.add_argument("stage", choices=["select", "pass"])
     add_common_arguments(parser)
-    parser.add_argument("--catalog", default=str(repo / "snakemake_workflow" / "config" / "data_catalog_gfm.yml"))
-    parser.add_argument("--run-key", default=None, help="stage1: default the best variant's run (variant_selection.json)")
+    parser.add_argument("--run-key", default=None, help="pass: default the best variant's run (variant_selection.json)")
     parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use (the job's allocation)")
     args = parser.parse_args()
     args.workers = args.workers or available_cpus()
     args.out_dir = resolve_out_dir(args)
-    {"select": select, "stage1": stage1}[args.stage](args)
+    {"select": select, "pass": pass_tiles}[args.stage](args)
 
 
 if __name__ == "__main__":

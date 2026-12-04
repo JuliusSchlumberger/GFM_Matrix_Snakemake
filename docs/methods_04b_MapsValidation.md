@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This validates the GFM eikonal model's own production flood-extent output against official government coastal flood hazard maps. It is a separate, standalone exercise from `docs/methods_04a_SFINCSvalidation.md` (which validates the eikonal model against a SFINCS hydrodynamic re-simulation on a sample of tiles) — different code (`validation/` + `src/validation.py` at the repo root, not `sfincs_tiles/`), different question (does production match real-world government maps, not does eikonal match a physics reference), different inputs (existing production `merged_results/` output, not a fresh solve).
+This validates the GFM eikonal model's own production flood-extent output against official government coastal flood hazard maps. It is a separate, standalone exercise from `docs/methods_04a_SFINCSvalidation.md` (which validates the eikonal model against a SFINCS hydrodynamic re-simulation of every tile with its own ocean boundary) — different code (`validation/` + `src/validation.py` at the repo root, not `sfincs_tiles/`), different question (does production match real-world government maps, not does eikonal match a physics reference), different inputs (existing production `merged_results/` output, not a fresh solve).
 
 Scope: **Wales, Scotland, England (GBR), New Brunswick (CAN) and San Francisco Bay (USA)**, plus their named sub-regions. Every benchmark is a sub-national product covering its whole territory's coastline.
 

@@ -35,7 +35,7 @@ from sklearn.model_selection import StratifiedKFold, permutation_test_score
 from sklearn.tree import DecisionTreeClassifier
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, SELECTION_NAME  # noqa: E402
 from calibration_results import DISPLAY_LABEL, best_runs  # noqa: E402
 from collect_solver_diagnostics import SOLVER_NAME  # noqa: E402
 from compute_tile_drivers import read_drivers  # noqa: E402
@@ -948,7 +948,7 @@ def main() -> None:
 
     root = read_root(Path(args.config))
     analysis = root / args.base_dir_name / ANALYSIS_DIR
-    fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
+    fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
     selection = json.loads((analysis / SELECTION_NAME).read_text())
     entries = selection["variants"]

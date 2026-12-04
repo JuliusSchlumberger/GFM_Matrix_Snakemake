@@ -295,19 +295,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tile-id", required=True)
     parser.add_argument("--config", default=str(_repo_root / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--resolution-m", type=float, default=MAIN_RES_M_DEFAULT, help="main computational grid resolution")
-    parser.add_argument("--subgrid-nr-pixels", type=int, default=SUBGRID_NR_PIXELS_DEFAULT, help="subgrid refinement factor (must be a multiple of 2) - subgrid res = resolution-m / this")
-    parser.add_argument("--subgrid-nr-levels", type=int, default=SUBGRID_NR_LEVELS_DEFAULT)
-    parser.add_argument("--subgrid-nrmax", type=int, default=SUBGRID_NRMAX_DEFAULT)
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
     parser.add_argument("--model-dir", type=Path, default=None,
                         help="where the model is built (default: the tile's sfincs_model/); holds the prep rasters")
     parser.add_argument("--coast-offset-cells", type=int, default=0,
                         help="put the boundary this many cells seaward of the coastline")
-    parser.add_argument(
-        "--no-rotated", dest="rotated", action="store_false",
-        help="use an axis-aligned UTM grid instead of the default rotated grid",
-    )
     args = parser.parse_args()
 
     root = read_root(Path(args.config))
@@ -318,10 +310,7 @@ def main() -> None:
                  "river_code": config["tile_generation"]["river_code"]}
     build_sfincs_tile(
         args.tile_id, root, seed_rule, storm_tide_hydrograph_path(Path(args.config)),
-        resolution_m=args.resolution_m,
-        subgrid_nr_pixels=args.subgrid_nr_pixels, subgrid_nr_levels=args.subgrid_nr_levels, subgrid_nrmax=args.subgrid_nrmax,
-        base_dir_name=args.base_dir_name, rotated=args.rotated,
-        coast_offset_cells=args.coast_offset_cells, model_dir=args.model_dir,
+        base_dir_name=args.base_dir_name, coast_offset_cells=args.coast_offset_cells, model_dir=args.model_dir,
     )
 
 

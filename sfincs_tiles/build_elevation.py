@@ -177,7 +177,7 @@ def main() -> None:
 
     _repo_root = Path(__file__).resolve().parent.parent
     from calibration_paths import BASE_DIR_NAME
-    from gfm_config import msl_inputs, read_root, resolve_catalog_path
+    from gfm_config import DATA_CATALOG, msl_inputs, read_root, resolve_catalog_path
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tile-id", required=True)
@@ -188,13 +188,12 @@ def main() -> None:
 
     config_path = Path(args.config)
     root = read_root(config_path)
-    catalog_path = _repo_root / "snakemake_workflow" / "config" / "data_catalog_gfm.yml"
     flooding = yaml.safe_load(config_path.read_text(encoding="utf-8"))["simulation"]["flooding"]
     surface = flooding["lake_river_surface"]
 
     tile_dir = root / args.base_dir_name / args.tile_id / "inputs"
     combined, info = build_combined_elevation(
-        tile_dir / "dem.tif", tile_dir / "mask.tif", resolve_catalog_path(catalog_path, root, "gebco"),
+        tile_dir / "dem.tif", tile_dir / "mask.tif", resolve_catalog_path(DATA_CATALOG, root, "gebco"),
         read_msl_stations(*msl_inputs(config_path)), int(flooding["knn"]), float(flooding["idw_power"]), surface,
     )
 

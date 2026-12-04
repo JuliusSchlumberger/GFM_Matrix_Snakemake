@@ -14,9 +14,10 @@ from typing import NamedTuple
 
 BASE_DIR_NAME = "sfincs_comparison"  # the calibration under paths.root; tile folders directly inside
 # Non-tile entries of the base dir. tile_ids.txt and resolved_config.yml stay at its top level.
-JOBS_DIR = "_jobs"  # HPC job scripts, tile lists and logs: stage2/
+JOBS_DIR = "_jobs/tiles"  # HPC job scripts (tile and post jobs), tile lists and logs
 ANALYSIS_DIR = "_analysis"  # tile selection, run tables, variant_selection.json, drivers, exposure_depth/
 ARCHIVE_DIR = "_archive"  # earlier sweeps' tables, one folder per --archive suffix
+FIGURES_DIR = "sfincs_runs"  # under paths.figures_root: one folder of figures per base dir
 RETURN_PERIOD = "RP100"
 WATERLEVEL_NAME = "SLR_0"
 # SFINCS grid: 120 m main cells of 4 x 4 subgrid pixels at 30 m (DeltaDTM's resolution), the grid the

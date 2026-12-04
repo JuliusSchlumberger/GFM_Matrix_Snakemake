@@ -35,8 +35,8 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, SELECTION_NAME, WATERLEVEL_NAME,
-    read_calibration_boundaries, read_hydrograph_table,
+    ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, FIGURES_DIR, HYDROGRAPHS_NAME, SELECTION_NAME,
+    WATERLEVEL_NAME, read_calibration_boundaries, read_hydrograph_table,
 )
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from sfincs_grid import read_sfincs_mask  # noqa: E402
@@ -44,6 +44,7 @@ from plot_worst_tiles_panel import (  # noqa: E402
     CATEGORY_COLORS, CATEGORY_LABELS, DRY, EIKONAL_ONLY, SFINCS_ONLY,
     build_classification,
 )
+from subgrid_coast import LAND_CODE, OCEAN_CODE  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
@@ -52,8 +53,6 @@ from _figure_style import (  # noqa: E402
     save_figure,
 )
 from rasters import decode_waterlevel_cm  # noqa: E402
-
-OCEAN_CODE = 1
 
 INACTIVE, ACTIVE, BOUNDARY = 0, 1, 2
 MASK_COLORS = ["#f5f5f2", "#a8c8e8", BOUNDARY_CELL_COLOR]  # inactive, active, boundary
@@ -345,7 +344,7 @@ def _zsmax_lonlat(sfincs_dir: Path, crs: str):
 def _land_sea_background(ax, ctx: dict) -> None:
     mask_native, bounds = ctx["mask"], ctx["bounds"]
     step = max(1, mask_native.shape[0] // 1500)
-    ax.imshow(np.where(mask_native[::step, ::step] == 0, 1, 0),
+    ax.imshow(np.where(mask_native[::step, ::step] == LAND_CODE, 1, 0),
               extent=[bounds.left, bounds.right, bounds.bottom, bounds.top],
               cmap=ListedColormap([WATER_COLOR, "#e4e4e0"]), vmin=0, vmax=1, interpolation="nearest")
     ax.set_xlim(bounds.left, bounds.right)
@@ -415,7 +414,7 @@ def _legend_corner_map(ctx: dict, extra_lon=(), extra_lat=(), box_w: float = 0.5
         n_pts = np.mean((fx >= x0) & (fx <= x0 + box_w) & (fy >= y0) & (fy <= y0 + box_h)) if len(fx) else 0.0
         r0, r1 = int((1 - y0 - box_h) * h), int((1 - y0) * h)  # mask rows run north -> south
         c0, c1 = int(x0 * w), int((x0 + box_w) * w)
-        land = float(np.mean(m[r0:r1, c0:c1] == 0)) if r1 > r0 and c1 > c0 else 1.0
+        land = float(np.mean(m[r0:r1, c0:c1] == LAND_CODE)) if r1 > r0 and c1 > c0 else 1.0
         score = n_pts + 0.05 * min(land, 1 - land)
         if score < best_score:
             best, best_score = name, score
@@ -524,7 +523,7 @@ def main(argv: list[str] | None = None) -> None:
     tile_dir = root / args.base_dir_name / args.tile_id
     sfincs_dir = tile_dir / "sfincs_model"
     fig_dir = (Path(args.fig_dir) if args.fig_dir
-               else read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name / args.tile_id)
+               else read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name / args.tile_id)
     fig_dir.mkdir(parents=True, exist_ok=True)
 
     def out_path(figure: str) -> Path:

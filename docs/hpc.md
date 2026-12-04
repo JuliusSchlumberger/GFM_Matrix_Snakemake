@@ -59,7 +59,7 @@ python hpc/gfm_hpc.py run preprocess --scenario NAME [--preprocess-only | --fuse
 python hpc/gfm_hpc.py run simulate|postprocess|exposure --scenario NAME [--resume] [--submit]
 python hpc/gfm_hpc.py run flood-totals --scenario NAME [--submit]
 python hpc/gfm_hpc.py product [--build-dir DIR] [--submit]
-python hpc/gfm_hpc.py sfincs stage2|post|rerun|sweep [...] [--submit]
+python hpc/gfm_hpc.py sfincs run|post|rerun|sweep [...] [--submit]
 python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
 python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch SECONDS]
 python hpc/gfm_hpc.py failures --scenario NAME [--out <report.csv>]
@@ -170,19 +170,20 @@ The HPC results sit at the paths `run_eikonal` writes, so Snakemake treats the s
 ## SFINCS calibration
 
 ```
-python hpc/gfm_hpc.py sfincs stage2 --submit
+python hpc/gfm_hpc.py sfincs run --submit
 python hpc/gfm_hpc.py sfincs rerun --part models [--reset-runs] [--dry-run] [--submit]
 python hpc/gfm_hpc.py sfincs rerun --part sfincs [--dry-run] [--submit]
 python hpc/gfm_hpc.py sfincs rerun --part eikonal --archive previous --n-jobs 4 [--dry-run] [--submit]
 ```
 
-`stage2` starts a calibration without `tile_ids.txt` by selecting every hop-0 tile (`select_calibration_tiles.py`; `--uniform-rates-m-per-km` / `--friction-scale-factors` set its sweep grid, default the full grids), then spreads the unfinished tiles over `--n-jobs` jobs (default 50; longest first by `tile_cost`, a job's `--time` its tiles' estimate x `--time-margin`) and adds the post jobs (tile characteristics, variant selection, analyses, exposure/depth of the best variant). Run again, it writes the jobs of the tiles not yet done.
-Results land in `<data_root>/sfincs_comparison/` (`--base-dir-name`): a folder per tile (its inputs hardlinked, the kept SFINCS files, outputs/), `_jobs/stage2/`, `_analysis/` and `_archive/`.
+`run` starts a calibration without `tile_ids.txt` by selecting every hop-0 tile (`select_calibration_tiles.py`; `--uniform-rates-m-per-km` / `--friction-scale-factors` set its sweep grid, default the full grids), then spreads the unfinished tiles over `--n-jobs` jobs (default 50; longest first by `tile_cost`, a job's `--time` its tiles' estimate x `--time-margin`) and adds the post jobs (tile characteristics, variant selection, analyses, exposure/depth of the best variant). Run again, it writes the jobs of the tiles not yet done.
+A tile job fails after its tile loop when one of its tiles is not done (`outputs/calibration_run.failed` says why); a post job runs all its steps and fails at the end when one did, except that a failed analysis ends it before the exposure/depth steps, which read its `variant_selection.json`. The post jobs wait for the tile jobs to end, failed or not.
+Results land in `<data_root>/sfincs_comparison/` (`--base-dir-name`): a folder per tile (its inputs hardlinked, the kept SFINCS files, outputs/), `_jobs/tiles/` (job scripts, tile lists, logs), `_analysis/` and `_archive/`.
 `rerun` reruns part of a finished calibration in place: `--part models` one phase of the flood-model runs (`--reset-runs` deletes every model raster first; the post job, unless `--no-post`, writes `variant_selection.json` for the next phase, which a non-sweep phase requires), `--part sfincs` the forcing, SFINCS model build and run, downscaling and scores, then the post job.
 `--part eikonal` reruns only the eikonal runs with the current solver: it deletes their rasters, their `model_runs.json` entries and every tile's scores (bathtub and straight-line rasters stay and are rescored).
-All delete the tile markers that make `run_final_tile.sh` skip a tile and the stage-2 job files of the previous run, and rewrite the calibration's `resolved_config.yml` from the current config, so the rerun uses today's solver settings; within a tile each step then reruns where its inputs or settings changed (`outputs/stamps/`). `--dry-run` only reports what would be archived and reset.
+All delete the tile markers that make `run_final_tile.sh` skip a tile and the tile job files of the previous run, and rewrite the calibration's `resolved_config.yml` from the current config, so the rerun uses today's solver settings; within a tile each step then reruns where its inputs or settings changed (`outputs/stamps/`). `--dry-run` only reports what would be archived and reset.
 `--archive SUFFIX` first copies the result tables (`*.csv`, `*.json`, `*.yml`, `*.txt`) of the base dir and its `_analysis/` to `_archive/SUFFIX/` and moves its figure folder (`<figures_root>/sfincs_runs/<dir>`) to `<dir>_SUFFIX`; it refuses when a target exists.
-A stage-2 job runs up to `--max-lanes` tiles at once (default: one per core), each on cores/N and memory/N (`GFM_CPUS`, `GFM_MEM_MB`, `SFINCS_THREADS`) as far as its subgrid fits (`calibration_paths.SOLVE_BYTES_PER_CELL`; before a tile's build, estimated from its area in `_analysis/tile_selection.gpkg`); each job runs its tiles grouped by lane count, the most first, and a lane's log is `_jobs/stage2/logs/final_<job>_x<N>_<lane>_<jobid>.out`.
+A tile job runs up to `--max-lanes` tiles at once (default: one per core), each on cores/N and memory/N (`GFM_CPUS`, `GFM_MEM_MB`, `SFINCS_THREADS`) as far as its subgrid fits (`calibration_paths.SOLVE_BYTES_PER_CELL`; before a tile's build, estimated from its area in `_analysis/tile_selection.gpkg`); each job runs its tiles grouped by lane count, the most first, and a lane's log is `_jobs/tiles/logs/final_<job>_x<N>_<lane>_<jobid>.out`.
 Within a tile, `run_calibration_models.py` runs as many solves at once as the cores and memory allow.
 The raw analysis also writes `variant_runs_solver.csv` (per tile and run: the eikonal run's wet cells, solve seconds, and the tile's SFINCS run time and mean time step from its `sfincs.log`) and its per-variant summary `variant_runs_solver_summary.csv`, with SFINCS as one more row. The core-seconds per tile of each variant's runs are panel (d) of `metric_distributions.png` (plausibility step), SFINCS's in its caption; table `metric_distributions.csv`.
 The phases and the calibration/validation split are in [methods_04a](methods_04a_SFINCSvalidation.md#flood-model-variants).

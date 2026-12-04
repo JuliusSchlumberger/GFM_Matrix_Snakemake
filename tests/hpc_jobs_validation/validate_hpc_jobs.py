@@ -1,7 +1,10 @@
 """Generated HPC job chains on a synthetic site: job count, tiles per job, dependencies, job shape."""
 
 import csv
+import os
 import shlex
+import shutil
+import subprocess
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -279,41 +282,123 @@ def test_exposure_standalone(tmp_path) -> None:
     assert len(jobs) == 6 and jobs["exposure_pass1_batch_000"]["after"] == []
 
 
-def test_sfincs_stage2_lpt_and_post(tmp_path) -> None:
+def _sfincs_run(tmp_path: Path, **kw) -> tuple[Path, dict[str, dict]]:
     cfg = fx.make_fixture(tmp_path)
-    base = fx.add_sfincs_stage2(tmp_path)
-    args = Namespace(config=str(cfg), base_dir_name=base.name, n_jobs=2, max_lanes=1, time_margin=1.5, post=True,
-                     submit=False, profile_set=["sfincs_post.mem=120G"], post_shards=4,
-                     uniform_rates_m_per_km=None, friction_scale_factors=None)
-    jobs = _chain(tmp_path, sfincs.cmd_stage2(args))
+    base = fx.add_sfincs_calibration(tmp_path)
+    args = Namespace(**{**dict(config=str(cfg), base_dir_name=base.name, n_jobs=2, max_lanes=1, time_margin=1.5,
+                               post=True, submit=False, profile_set=[], post_shards=4,
+                               uniform_rates_m_per_km=None, friction_scale_factors=None), **kw})
+    return base, _chain(tmp_path, sfincs.cmd_run(args))
+
+
+def test_sfincs_run_lpt_and_post(tmp_path) -> None:
+    base, jobs = _sfincs_run(tmp_path, profile_set=["sfincs_post.mem=120G"])
     shards = [f"cal_post_sweep_shard{k}" for k in range(4)]
     assert list(jobs) == ["cal_final_000", "cal_final_001", *shards, "cal_post_sweep"]
-    out = base / "_jobs" / "stage2"
+    out = base / "_jobs" / "tiles"
     assert [(out / f"tiles_00{j}.txt").read_text().split() for j in (0, 1)] == [["3"], ["1", "2"]]
     assert all(jobs[s]["after"] == ["cal_final_000", "cal_final_001"] for s in shards)
     assert jobs["cal_post_sweep"]["after"] == shards
     assert jobs["cal_post_sweep"]["mem"] == "120G"
     analysis = (out / "post_models_sweep.sbatch").read_text()
     steps = ["run_calibration_sweep_analysis.py", "exposure_depth_pass.py select --config",
-             "exposure_depth_pass.py stage1 --all-tiles", "exposure_depth.py report --all-tiles",
+             "exposure_depth_pass.py pass --all-tiles", "exposure_depth.py report --all-tiles",
              "exposure_depth.py cdf --all-tiles"]
     assert [analysis.index(s) for s in steps] == sorted(analysis.index(s) for s in steps)
     assert "--fsf" not in analysis
+    assert f'--config "{fx.LINUX_ROOT}/{base.name}/resolved_config.yml" --base-dir-name "{base.name}"' in analysis
     shard2 = (out / "post_sweep_shard2.sbatch").read_text()
     assert "compute_tile_drivers.py" in shard2 and "--shard 2/4" in shard2 and "dedup" not in shard2
     final = (out / "final_000.sbatch").read_text()
     assert "SFINCS_THREADS" not in final and THREAD_ENV in final  # run_final_tile.sh: the job's cores
     for var in ("GFM_DATA_ROOT", "GFM_CODE_ROOT", "CONTAINER_CMD", "SFINCS_IMAGE", "SFINCS_TIMEOUT_S"):
         assert f"export {var}=" in final
+    assert f'bash "{fx.LINUX_CODE}/sfincs_tiles/run_final_tile.sh" "$TILE"' in final
+    assert f'done < "{fx.LINUX_ROOT}/{base.name}/_jobs/tiles/tiles_000.txt"' in final
+
+
+# Stand-ins for the steps of a generated job: an interpreter logs "<script> <first arg>" to $STEP_LOG and
+# fails where that matches the glob $FAIL; run_final_tile.sh marks its tile done, failed ($FAILED_TILES)
+# or nothing ($DEAD_TILES: a tile that died before recording its failure).
+JOB_STUBS = r"""
+cd() { :; }
+py_step() {
+  echo "$1 $2" >> "$STEP_LOG"
+  [[ -z "$FAIL" || "$1 $2" != $FAIL ]]
+}
+bash() {
+  local out="$GFM_DATA_ROOT/$BASE_DIR_NAME/$2/outputs"
+  mkdir -p "$out"
+  case " $DEAD_TILES " in *" $2 "*) return 0 ;; esac
+  case " $FAILED_TILES " in *" $2 "*) echo x > "$out/calibration_run.failed"; return 0 ;; esac
+  echo x > "$out/calibration_run.done"
+}
+"""
+
+
+def _run_job(script: Path, tmp_path: Path, fail: str = "", failed_tiles: str = "",
+             dead_tiles: str = "") -> tuple[int, list[str], str]:
+    """Run a generated job script in bash on the local fixture; return its exit code, steps run and stderr."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    text = (script.read_text().replace(fx.LINUX_ROOT, (tmp_path / "root").as_posix())
+            .replace(f'export GFM_PY="{fx.GFM_PY}"', "export GFM_PY=py_step")
+            .replace(f'export SFINCS_PY="{fx.SFINCS_PY}"', "export SFINCS_PY=py_step"))
+    log = tmp_path / "steps.log"
+    log.unlink(missing_ok=True)
+    env = {**os.environ, "STEP_LOG": log.as_posix(), "FAIL": fail, "FAILED_TILES": failed_tiles,
+           "DEAD_TILES": dead_tiles, "SLURM_JOB_ID": "1"}
+    res = subprocess.run([bash, "-c", JOB_STUBS + text], env=env, capture_output=True, text=True)
+    return res.returncode, log.read_text().splitlines() if log.exists() else [], res.stderr
+
+
+def test_sfincs_tile_job_fails_after_its_loop_when_a_tile_is_not_done(tmp_path) -> None:
+    base, _ = _sfincs_run(tmp_path)
+    final = base / "_jobs" / "tiles" / "final_001.sbatch"  # tiles 1 and 2
+
+    def outcome(**kw) -> tuple[int, str, dict[str, list[str]]]:
+        for t in ("1", "2"):
+            shutil.rmtree(base / t, ignore_errors=True)
+        rc, _, err = _run_job(final, tmp_path, **kw)
+        return rc, err, {t: sorted(p.name for p in (base / t / "outputs").iterdir()) for t in ("1", "2")}
+
+    rc, err, markers = outcome()
+    assert rc == 0 and markers == {"1": ["calibration_run.done"], "2": ["calibration_run.done"]}, err
+    rc, err, markers = outcome(failed_tiles="1")
+    assert rc == 1 and "tile(s) not done: 1 " in err and markers["2"] == ["calibration_run.done"]  # loop went on
+    rc, err, _ = outcome(dead_tiles="2")
+    assert rc == 1 and "tile(s) not done: 2 " in err
+
+
+def test_sfincs_post_jobs_run_every_step_and_fail_at_the_end_when_one_failed(tmp_path) -> None:
+    base, _ = _sfincs_run(tmp_path)
+    post = base / "_jobs" / "tiles" / "post_models_sweep.sbatch"
+    every = ["check_calibration_progress.py --config", "run_calibration_sweep_analysis.py --config",
+             "exposure_depth_pass.py select", "exposure_depth_pass.py pass", "exposure_depth.py report",
+             "exposure_depth.py cdf"]
+    assert _run_job(post, tmp_path)[:2] == (0, every)
+    for fail in ("check_calibration_progress.py*", "exposure_depth_pass.py select", "exposure_depth.py report"):
+        assert _run_job(post, tmp_path, fail=fail)[:2] == (1, every), fail
+    # The exposure/depth steps read the analysis's variant_selection.json.
+    assert _run_job(post, tmp_path, fail="run_calibration_sweep_analysis.py*")[:2] == (1, every[:2])
+
+    sfincs.cmd_post(Namespace(config=str(tmp_path / "config" / "config.yml"), base_dir_name=base.name,
+                              submit=False, profile_set=[], post_shards=2, rescore=True))
+    shard = base / "_jobs" / "tiles" / "post_sweep_shard1.sbatch"
+    both = ["compute_calibration_result.py --config", "compute_tile_drivers.py --config"]
+    assert _run_job(shard, tmp_path)[:2] == (0, both)
+    assert _run_job(shard, tmp_path, fail="compute_calibration_result.py*")[:2] == (1, both)
+    assert _run_job(shard, tmp_path, fail="compute_tile_drivers.py*")[:2] == (1, both)
 
 
 def test_sfincs_post_reruns_the_drivers_and_the_analysis_only(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
-    base = fx.add_sfincs_stage2(tmp_path)
+    base = fx.add_sfincs_calibration(tmp_path)
     args = Namespace(config=str(cfg), base_dir_name=base.name, submit=False, profile_set=[], post_shards=2,
                      rescore=False)
     jobs = _chain(tmp_path, sfincs.cmd_post(args))
-    out = base / "_jobs" / "stage2"
+    out = base / "_jobs" / "tiles"
     scripts = "".join(f.read_text() for f in out.glob("post_*.sbatch"))
     assert list(jobs) == ["cal_post_sweep_shard0", "cal_post_sweep_shard1", "cal_post_sweep"]
     assert "compute_calibration_result.py" not in scripts and "dedup" not in scripts
@@ -321,11 +406,11 @@ def test_sfincs_post_reruns_the_drivers_and_the_analysis_only(tmp_path) -> None:
 
 def test_sfincs_post_rescore_scores_each_shard_before_its_drivers(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
-    base = fx.add_sfincs_stage2(tmp_path)
+    base = fx.add_sfincs_calibration(tmp_path)
     args = Namespace(config=str(cfg), base_dir_name=base.name, submit=False, profile_set=[], post_shards=2,
                      rescore=True)
     _chain(tmp_path, sfincs.cmd_post(args))
-    shard1 = (base / "_jobs" / "stage2" / "post_sweep_shard1.sbatch").read_text()
+    shard1 = (base / "_jobs" / "tiles" / "post_sweep_shard1.sbatch").read_text()
     rescore = shard1.index("compute_calibration_result.py")
-    assert "--shard 1/2 || exit 1" in shard1[rescore:].splitlines()[0]
+    assert "--shard 1/2 || rc=1" in shard1[rescore:].splitlines()[0]
     assert rescore < shard1.index("compute_tile_drivers.py")

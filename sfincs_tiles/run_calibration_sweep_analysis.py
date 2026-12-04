@@ -36,8 +36,10 @@ _THIS_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _THIS_DIR.parent
 
 sys.path.insert(0, str(_THIS_DIR))
-from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, SELECTION_NAME  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
+
+FORCING_CHECK_WORKERS = 4  # step 6: tiles drawn at once (worker processes)
 
 
 def _run(cmd: list[str]) -> None:
@@ -62,11 +64,9 @@ def main() -> None:
         help="'CSI': highest pooled area CSI (default). 'CSI_pop': highest pooled population-weighted CSI. "
              "'bias': |bias-1| closest to 0 (least over/under-prediction overall).",
     )
-    parser.add_argument("--forcing-checks-workers", type=int, default=4,
-                        help="step 6: tiles drawn in parallel (worker processes)")
     parser.add_argument("--forcing-checks-all", action="store_true",
                         help="step 6 for every scored tile (default: only the tiles of the worst-tile panels, "
-                             "worst_tiles_selection_fsf<X>.csv from step 3)")
+                             "worst_tiles_selection_<run key>.csv from step 3)")
     parser.add_argument("--forcing-checks-only", action="store_true",
                         help="only step 6 (forcing figures), from the existing pooled + per-tile metrics")
     args = parser.parse_args()
@@ -127,7 +127,7 @@ def _draw_forcing_checks(argv: list[str]) -> str | None:
 def _forcing_checks(args, root: Path, key: str) -> None:
     # A failing tile is reported at the end (exit 1) instead of aborting the rest.
     base = root / args.base_dir_name
-    fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
+    fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     out_dir = fig_dir / "forcing_checks"
     per_tile = pd.read_csv(base / ANALYSIS_DIR / "variant_runs_per_tile.csv")
     rows = per_tile[per_tile["run_key"] == key].sort_values("tile_id")
@@ -152,7 +152,7 @@ def _forcing_checks(args, root: Path, key: str) -> None:
     print(f"\nforcing figures ({', '.join(figures)}) for {len(rows)} tile(s) -> {out_dir}", flush=True)
     failed = []
     # Worker processes import the plotting stack once, not once per tile.
-    with ProcessPoolExecutor(args.forcing_checks_workers) as ex:
+    with ProcessPoolExecutor(FORCING_CHECK_WORKERS) as ex:
         for k, ((prefix, _), error) in enumerate(zip(jobs, ex.map(_draw_forcing_checks, [a for _, a in jobs])), 1):
             if error:
                 print(f"  {prefix} FAILED: {error}", flush=True)

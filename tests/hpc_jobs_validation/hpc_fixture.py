@@ -96,7 +96,7 @@ def add_sim_results(base: Path) -> None:
             (d / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
 
 
-def add_sfincs_stage2(base: Path, base_dir_name: str = "sfincs_comparison") -> Path:
+def add_sfincs_calibration(base: Path, base_dir_name: str = "sfincs_comparison") -> Path:
     """Tiles 1, 2, 3, 5 selected, 5 done; footprints of 0.5, 0.2 and 1 deg. Return the base dir."""
     b = base / "root" / base_dir_name
     (b / "_analysis").mkdir(parents=True, exist_ok=True)

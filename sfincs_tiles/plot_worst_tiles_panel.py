@@ -27,10 +27,11 @@ from matplotlib.patches import Patch
 from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, decode_waterdepth_cm, run_path  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, decode_waterdepth_cm, run_path  # noqa: E402
 from flood_agreement import WET_THRESHOLD_M  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from sfincs_grid import active_on_subgrid  # noqa: E402
+from subgrid_coast import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
@@ -41,8 +42,8 @@ from _figure_style import (  # noqa: E402
 
 FIG_WIDTH_IN = DOUBLE_COLUMN_MM / MM_PER_INCH
 
-LAND_CODE = 0
-WATER_CODES = (1, 2, 3)  # ocean, lake, river in inputs/mask.tif
+WATER_CODES = (OCEAN_CODE, LAKE_CODE, RIVER_CODE)
+MIN_MODEL_ONLY_KM2 = 50.0  # model-over-predicting panel: a tile's model-only area must reach this
 
 # Repo-wide convention: SFINCS=A_ONLY/blue, EA-bathtub=B_ONLY/red, matched=AGREE/green.
 DRY, MATCHED, EIKONAL_ONLY, SFINCS_ONLY = 0, 1, 2, 3
@@ -203,8 +204,6 @@ def main() -> None:
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--run-key", required=True, help="the run to rank and plot (variant_runs_per_tile.csv)")
     parser.add_argument("--n-panel-tiles", type=int, default=6, help="tiles in the panel")
-    parser.add_argument("--min-eikonal-only-km2", type=float, default=50.0,
-                        help="EA-bathtub-over-predicting panel: the EA-bathtub-only area itself must be at least this")
     parser.add_argument("--min-union-km2", type=float, default=10.0,
                          help="minimum matched+EA-bathtub-only+SFINCS-only area (CSI's own denominator) "
                               "for a tile to be eligible")
@@ -212,7 +211,7 @@ def main() -> None:
 
     base_dir = read_root(Path(args.config)) / args.base_dir_name
     raster_dir = base_dir
-    fig_dir = read_figures_root(Path(args.config)) / "sfincs_runs" / args.base_dir_name
+    fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
     key = args.run_key
 
@@ -228,7 +227,7 @@ def main() -> None:
     n = args.n_panel_tiles
     sfincs_over = df[df["eikonal_sfincs_only_km2"] > df["eikonal_only_km2"]].sort_values("csi").head(n)
     eikonal_over = df[(df["eikonal_only_km2"] > df["eikonal_sfincs_only_km2"])
-                      & (df["eikonal_only_km2"] >= args.min_eikonal_only_km2)].sort_values("csi").head(n)
+                      & (df["eikonal_only_km2"] >= MIN_MODEL_ONLY_KM2)].sort_values("csi").head(n)
 
     cols = ["tile_id", "csi", "union_km2", "matched_km2", "eikonal_only_km2", "eikonal_sfincs_only_km2"]
     print(f"\nWorst {len(sfincs_over)} tile(s), SFINCS over-predicting:")

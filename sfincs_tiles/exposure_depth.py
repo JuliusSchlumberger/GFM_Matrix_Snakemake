@@ -2,12 +2,12 @@
 
 Pools the exposure_depth_pass.py tiles in --out-dir/tiles (default <base>/_analysis/exposure_depth):
 `report` writes the extent agreement by population-density class, the exposed population per tile
-and the exact depth reliability by SFINCS depth class; `cdf` the cumulative depth agreement (with
-SF Bay CoSMoS if given). A step of the calibration's post job (generate_calibration_jobs.py).
+and the exact depth reliability by SFINCS depth class; `cdf` the cumulative depth agreement.
+A step of the calibration's post job (generate_calibration_jobs.py).
 
 Usage:
     python exposure_depth.py report --config <config.yml> [--all-tiles]
-    python exposure_depth.py cdf --config <config.yml> [--all-tiles] [--sf-bay-cdf <csv>]
+    python exposure_depth.py cdf --config <config.yml> [--all-tiles]
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def report(args) -> None:
     meta = pd.DataFrame(meta)
     run_keys = sorted(meta.run_key.unique())
     if len(run_keys) != 1:
-        raise SystemExit(f"the passed tiles mix runs {run_keys}: rerun exposure_depth_pass.py stage1")
+        raise SystemExit(f"the passed tiles mix runs {run_keys}: rerun exposure_depth_pass.py pass")
     density = pd.read_csv(args.out_dir / "tile_density.csv")
     meta = meta.merge(density[["tile_id", "density", "density_class"]].astype({"tile_id": str}), on="tile_id")
 
@@ -166,12 +166,12 @@ DENOMINATORS = {"both_wet": ("both flood", "#9ecae1"), "reference_wet": ("refere
                 "either_wet": ("either floods", "#a50f15")}
 
 
-def pass_tile_ids(stage1_dir: Path, all_tiles: bool) -> list[str]:
-    """Tiles of the stage-1 pass to pool: the stratified subset, or every passed tile."""
-    done = sorted(p.stem for p in (stage1_dir / "tiles").glob("*.npz"))
+def pass_tile_ids(pass_dir: Path, all_tiles: bool) -> list[str]:
+    """Tiles of the pass to pool: the stratified subset, or every passed tile."""
+    done = sorted(p.stem for p in (pass_dir / "tiles").glob("*.npz"))
     if all_tiles:
         return done
-    subset = set(pd.read_csv(stage1_dir / "subset_tiles.csv").tile_id.astype(str))
+    subset = set(pd.read_csv(pass_dir / "subset_tiles.csv").tile_id.astype(str))
     return [t for t in done if t in subset]
 
 
@@ -213,37 +213,30 @@ def sfincs_cdfs(tiles_dir: Path, ids: list[str]) -> dict[str, tuple[np.ndarray, 
 
 
 def cdf(args) -> None:
-    """Plot the cumulative depth agreement against SFINCS and, if given, SF Bay CoSMoS."""
+    """Plot the cumulative depth agreement against SFINCS."""
     ids = pass_tile_ids(args.out_dir, args.all_tiles)
     out = _report_dir(args)
     sf = sfincs_cdfs(args.out_dir / "tiles", ids)
-    bay = pd.read_csv(args.sf_bay_cdf) if args.sf_bay_cdf else None
     rows = {"tau_m": CDF_TAUS_M}
     for k, (lo, hi) in sf.items():
         rows[f"{k}_low"], rows[f"{k}_high"] = lo, hi
     pd.DataFrame(rows).to_csv(out / "sfincs_depth_cdf.csv", index=False)
 
-    panels = [("a", f"eikonal vs SFINCS ({len(ids)} tiles, same DEM and forcing)", sf)]
-    if bay is not None:
-        panels.append(("b", "eikonal vs CoSMoS, SF Bay (includes DEM and forcing differences)",
-                       {c: (bay[c].to_numpy(), bay[c].to_numpy()) for c in bay.columns if c != "tau_m"}))
-    fig, axes = plt.subplots(1, len(panels), figsize=(6.2 * len(panels), 4.8), squeeze=False)
-    for ax, (letter, title, curves) in zip(axes[0], panels):
-        taus = CDF_TAUS_M if curves is sf else bay.tau_m.to_numpy()
-        for den, (label, color) in DENOMINATORS.items():
-            for w, ls in (("area", "-"), ("pop", "--")):
-                lo, hi = curves[f"{den}_{w}"]
-                ax.plot(taus, (lo + hi) / 2, color=color, ls=ls, lw=1.6,
-                        label=f"{label}, {'area' if w == 'area' else 'population'}")
-                if not np.allclose(lo, hi):
-                    ax.fill_between(taus, lo, hi, color=color, alpha=0.15, lw=0)
-        for t in (0.1, 0.2, 0.3, 0.5):
-            ax.axvline(t, color="#d9d9d9", lw=0.8, zorder=0)
-        ax.set(xlim=(0, 1.5), ylim=(0, 1), xlabel="|eikonal depth - reference depth| (m)",
-               ylabel="share of cells within", title=title)
-        ax.title.set_fontsize(9)
-        panel_letters(ax, letter)
-    axes[0][0].legend(frameon=False, fontsize=7, loc="lower right")
+    fig, ax = plt.subplots(figsize=(6.2, 4.8))
+    for den, (label, color) in DENOMINATORS.items():
+        for w, ls in (("area", "-"), ("pop", "--")):
+            lo, hi = sf[f"{den}_{w}"]
+            ax.plot(CDF_TAUS_M, (lo + hi) / 2, color=color, ls=ls, lw=1.6,
+                    label=f"{label}, {'area' if w == 'area' else 'population'}")
+            if not np.allclose(lo, hi):
+                ax.fill_between(CDF_TAUS_M, lo, hi, color=color, alpha=0.15, lw=0)
+    for t in (0.1, 0.2, 0.3, 0.5):
+        ax.axvline(t, color="#d9d9d9", lw=0.8, zorder=0)
+    ax.set(xlim=(0, 1.5), ylim=(0, 1), xlabel="|eikonal depth - reference depth| (m)",
+           ylabel="share of cells within", title=f"eikonal vs SFINCS ({len(ids)} tiles, same DEM and forcing)")
+    ax.title.set_fontsize(9)
+    panel_letters(ax, "a")
+    ax.legend(frameon=False, fontsize=7, loc="lower right")
     fig.tight_layout()
     save_figure(fig, out / "X1c_depth_cdf_by_denominator.png")
     plt.close(fig)
@@ -254,7 +247,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stage", choices=["report", "cdf"])
     add_common_arguments(parser)
-    parser.add_argument("--sf-bay-cdf", default=None, help="cdf: sf_bay_depth_cdf.csv of sf_bay_depth_reliability.py")
     args = parser.parse_args()
     args.out_dir = resolve_out_dir(args)
     apply_style()
