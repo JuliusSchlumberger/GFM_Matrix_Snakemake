@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config_utils import atomic_write, load_config, load_hpc_config, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from hpc_common import (  # noqa: E402
-    JobChain, add_profile_set_argument, apply_profile_sets, lpt_pack, tile_grid_override_lines,
+    JobChain, add_profile_set_argument, apply_profile_sets, lpt_pack, resolve_profile, tile_grid_override_lines,
 )
 from tiles import lower_hop_neighbours  # noqa: E402
 
@@ -66,7 +66,7 @@ def _wave_batches(wave: int, n_items: int, n_tiles: int, hpc_cfg: dict) -> tuple
         profile = packing["profile"]
         if profile not in hpc_cfg["profiles"]:
             raise ValueError(f"hpc.wave_packing.profile {profile!r} is not in hpc.profiles (config_hpc.yml)")
-        cpus = int(hpc_cfg["profiles"][profile]["cpus_per_task"])
+        cpus = int(resolve_profile(hpc_cfg, profile)["cpus_per_task"])
         return packed_batch_count(n_items, n_tiles, packing, cpus), profile, None
     if hpc_cfg["wave_tiers"]:
         tier = _resolve_wave_tier(wave, hpc_cfg["wave_tiers"])

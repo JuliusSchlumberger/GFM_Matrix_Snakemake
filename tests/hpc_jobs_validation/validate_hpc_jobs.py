@@ -191,6 +191,15 @@ def test_resume_redoes_a_hop1_output_older_than_its_neighbours(tmp_path) -> None
     assert items == [("4", "RP100", "SLR_0", "1")]
 
 
+def test_a_packed_profile_without_cores_takes_the_default_profiles() -> None:
+    hpc_cfg = {"account": "", "n_nodes": 1, "wave_tiers": [],
+               "wave_packing": {"solve_minutes": 6.0, "target_hours": 1.0, "profile": "packed"},
+               "profiles": {"default": {"partition": "p", "time": "0-01:00:00", "mem": "8G", "cpus_per_task": 8},
+                            "packed": {"cpus_per_task": None}}}
+    batches, profile, resources = sim._wave_batches(0, 160, 160, hpc_cfg)
+    assert (batches, profile, resources) == (sim.packed_batch_count(160, 160, hpc_cfg["wave_packing"], 8), "packed", None)
+
+
 def test_wave_packing_sizes_jobs_from_solve_count() -> None:
     packing = {"solve_minutes": 2.0, "target_hours": 2.0}
     assert sim.packed_batch_count(1200, 600, packing, 4) == 5  # 40 core-hours / 8 per job
