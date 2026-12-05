@@ -59,8 +59,8 @@ preparation: # Used by: preparation/run_preparation.py
 # Algorithms: src/connectivity_tiling.py; design: docs/methods_01_tile_processing_and_waterlevels.md §3.
 # Depends only on mask, DEM and elev_threshold_m (never on scenario), so the manifest is
 # computed once and frozen.
-# Unlike the exposure filter of earlier tilings, domains over uninhabited floodable land
-# (e.g. Arctic tundra) are kept.
+# There is no exposure filter: domains over uninhabited floodable land (e.g. Arctic tundra)
+# are kept.
 tile_generation:
   elev_threshold_m: 30 # floodable = valid DEM AND elevation < this (DeltaDTM's <=30m validity
   # envelope); land without a valid DEM reading is not floodable
@@ -226,7 +226,7 @@ simulation: # Used by: preprocessing rules
   dem_gap_fill: # missing-land DEM cells: large 4-connected gaps are hard-filled, the rest IDW-interpolated
     # Both stored as physical quantities (m / m^2), not cell counts: extract_dem.py converts to
     # the tile's own DEM pixel size at read time (gap_fill_cfg["pixel_size_m"], resolved per
-    # dem_source - deltadtm's 30.0 default reproduces today's 15 cells / 100 px exactly).
+    # dem_source - deltadtm's 30.0 m gives 15 cells / 100 px).
     min_hard_fill_component_size_m2: 13500 # 15 cells x 30.0^2 m^2 at the deltadtm reference resolution
     interp_max_search_distance_m: 3000 # 100 px x 30.0 m at the deltadtm reference resolution
     interp_smoothing_iterations: 0
@@ -447,8 +447,7 @@ analysis: # Used by: analysis/run_analysis.py
   compute_flood_totals:  true   # per-country flooded area/exposed population per (RP, SLR), no
   # protection/adaptation
   plot_burning_ember:    true   # impact-matrix (SLR × growth) figures
-  plot_timeseries:       false  # EAI along SSP SLR trajectories to 2100;
-                                # superseded by plot_extended_pathways' continent time series
+  plot_timeseries:       false  # EAI along SSP SLR trajectories to 2100
   plot_tipping_points:   true   # tipping-point figure (visualization.tipping_points)
   plot_extended_pathways: true  # continent time series to 2150 (visualization.extended_pathways)
   plot_slr_vs_population: true  # SLR vs population decomposition: waterfalls + scatter (visualization.slr_vs_population)
