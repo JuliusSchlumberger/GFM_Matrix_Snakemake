@@ -13,17 +13,16 @@ CLI names and config.yml preparation.* switches):
                         FES and COAST-RP (only with boundary_conditions.storm_tide_source:
                         gfm_product, unless named explicitly; ~6 h)
   boundary_conditions - storm-tide levels + SLR fingerprint scenario NetCDFs
-  sync_gtsm           - download raw hourly GTSM reanalysis water levels (opt-in
-                        only - name it explicitly; not part of the default step set)
+  sync_gtsm           - download raw hourly GTSM reanalysis water levels (opt-in:
+                        off in preparation.*, as are the steps below)
   ea_coastal_dtm      - download the EA LIDAR Composite DTM 2m (2022) for coastal
-                        England (opt-in only, same reason as sync_gtsm)
+                        England (opt-in)
   sf_bay_usgs10m_dem  - reproject the (hand-downloaded) USGS 3DEP 10m DEM for SF Bay
-                        to the repo's working grid (opt-in only, same reason as
-                        sync_gtsm)
+                        to the repo's working grid (opt-in)
   scotland_lidar_dem  - download Scottish public-sector LIDAR DTM tiles for the
-                        Firth of Forth region (opt-in only, same reason as sync_gtsm)
+                        Firth of Forth region (opt-in)
   wales_resample_2m_dem - resample the NRW Wales 1m LIDAR composite COG to 2m
-                        (opt-in only, same reason as sync_gtsm)
+                        (opt-in)
 
 Usage:
     python preparation/run_preparation.py \
@@ -31,8 +30,9 @@ Usage:
         [--skip-existing] [--fail-fast]
 
     With no STEP given, runs whichever steps are enabled in config.yml's
-    preparation.* block (the default: all of them). Name one or more STEPs
-    to run exactly those instead, ignoring preparation.* entirely:
+    preparation.* block, which has one switch per step (by default all but the
+    opt-in ones). Name one or more STEPs to run exactly those instead, ignoring
+    preparation.* entirely:
 
         python run_preparation.py boundary_conditions
         python run_preparation.py tile_generation
@@ -77,15 +77,20 @@ ALL_STEPS = [
     "wales_resample_2m_dem",
 ]
 
-# Opt-in only: excluded from the default step set even though no config.yml
-# preparation.* switch says so (see main()'s `selected` below) - a 75-year,
-# two-variable, credentialed CDS download (sync_gtsm), two many-tile coastal
-# LIDAR downloads (ea_coastal_dtm, scotland_lidar_dem) and a large single-raster
-# reproject (sf_bay_usgs10m_dem) should never start just because someone ran
-# `run_preparation.py` with no arguments.
-_OPT_IN_STEPS = {
-    "sync_gtsm", "ea_coastal_dtm", "sf_bay_usgs10m_dem", "scotland_lidar_dem", "wales_resample_2m_dem",
-}
+
+def select_steps(named_steps: list[str], switches: dict[str, bool]) -> set[str]:
+    """Return `named_steps` if any, else the steps switched on in preparation.*.
+
+    Raises ValueError unless `switches` holds exactly one switch per step.
+    """
+    if named_steps:
+        return set(named_steps)
+    unknown = sorted(set(switches) - set(ALL_STEPS))
+    missing = [name for name in ALL_STEPS if name not in switches]
+    if unknown or missing:
+        raise ValueError(f"preparation.* needs one switch per step ({', '.join(ALL_STEPS)}); "
+                         f"unknown: {unknown}, missing: {missing}")
+    return {name for name in ALL_STEPS if switches[name]}
 
 
 def _run_step(fn, label: str, fail_fast: bool, **kwargs) -> bool:
@@ -146,11 +151,7 @@ def main() -> None:
     config_path = Path(args.config).resolve()
     cfg = load_config(config_path)
 
-    if args.steps:
-        selected = set(args.steps)
-    else:
-        sw = cfg["preparation"]
-        selected = {name for name in ALL_STEPS if sw.get(name, name not in _OPT_IN_STEPS)}
+    selected = select_steps(args.steps, cfg["preparation"])
 
     results: dict[str, bool] = {}
     t_start = time.time()

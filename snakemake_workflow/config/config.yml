@@ -45,7 +45,7 @@ vertical_datum_correction: # Used by: rules compute_geoid_offset_raster / extrac
   goco06s_absolute_raster_path: "{root}/inputs/ICGM/geoid_goco06s_absolute.tif"
 
 # ── PREPARATION PIPELINE SWITCHES ─────────────────────────────────────────────
-preparation: # Used by: preparation/run_preparation.py
+preparation: # Used by: preparation/run_preparation.py; one switch per step, an unknown one is refused
   sync_deltadtm:       true   # download DeltaDTM DEM/mask tiles from 4TU.ResearchData
   fix_ocean_mask:      true   # correct ocean_code misclassification against OSM land polygons,
   # IN PLACE on the per-tile mask .tif files, before the VRT mosaic is built
@@ -54,6 +54,12 @@ preparation: # Used by: preparation/run_preparation.py
   tile_generation:     true   # build the connectivity-first domain manifest -> tile_grid.path
   storm_tide_product:  true   # storm-tide levels + hydrographs from GESLA, GTSM, FES, IBTrACS (~6 h)
   boundary_conditions: true   # storm-tide levels + SLR fingerprint scenario NetCDFs
+  # Opt-in, off: long or credentialed downloads and the local-input DEMs (run one by naming it).
+  sync_gtsm:           false  # raw hourly GTSM reanalysis water levels (75-year CDS download, credentials)
+  ea_coastal_dtm:      false  # EA LIDAR Composite DTM 2m, coastal England (many-tile download)
+  sf_bay_usgs10m_dem:  false  # reproject the hand-downloaded USGS 3DEP 10 m DEM of SF Bay
+  scotland_lidar_dem:  false  # Scottish LIDAR DTM tiles, Firth of Forth (many-tile download)
+  wales_resample_2m_dem: false  # resample the NRW Wales 1 m LIDAR composite to 2 m
 
 # ── TILE GENERATION (connectivity-first domains) ──────────────────────────────
 # Algorithms: src/connectivity_tiling.py; design: docs/methods_01_tile_processing_and_waterlevels.md §3.
