@@ -134,18 +134,16 @@ _data_catalog = get_data_catalog(
 )
 _vc_cfg = config["vertical_datum_correction"]
 
-# Per-tile dem_source override for the local-input validation framework
-# (docs/findings/local_input_validation.md): "deltadtm" (today's unconditional behaviour) for every tile
-# unless simulation.dem_source_manifest names a CSV (tile_id,dem_source) -
-# e.g. build_england_validation_tiles.py's output. dem_source's own catalog
-# meta (native_datum, pixel_size_m, hybrid_grid_raster_path) travels with it
-# so the three can never drift apart; a source with no such meta key falls
-# back to deltadtm's own production defaults (egm2008, 30.0, none).
-_dem_source_by_tile = dem_source_by_tile(config)
+# DEM source per tile: deltadtm, unless simulation.dem_source_manifest names a CSV (tile_id,dem_source)
+# covering every tile, as preparation/build_*_fine_tiles.py write for the local-input validation
+# (docs/findings/local_input_validation.md). A source's DEM settings (native_datum, pixel_size_m,
+# hybrid_grid_raster_path, flat_fill_value) come from its catalog meta, so they cannot drift apart from
+# it; only deltadtm, whose entry declares none, has defaults (config_utils.dem_source_meta).
+_dem_source_by_tile = dem_source_by_tile(config, TILE_IDS)
 
 
 def _dem_source_for_tile(tile_id) -> str:
-    return _dem_source_by_tile.get(int(tile_id), "deltadtm")
+    return _dem_source_by_tile[int(tile_id)] if _dem_source_by_tile else "deltadtm"
 
 
 def _dem_source_meta_for_tile(tile_id, key, default):

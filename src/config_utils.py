@@ -8,7 +8,7 @@ import os
 import time
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Iterable, TypeVar
 
 import yaml
 
@@ -367,18 +367,36 @@ def return_period_years(label: str) -> int:
     return int(s[2:])
 
 
-def dem_source_by_tile(config: dict) -> dict[int, str]:
-    """Return tile_id -> dem_source from simulation.dem_source_manifest (empty: all deltadtm)."""
+def dem_source_by_tile(config: dict, tile_ids: Iterable[int] = ()) -> dict[int, str]:
+    """Return tile_id -> dem_source from simulation.dem_source_manifest (empty: all deltadtm).
+
+    Raises ValueError if a manifest leaves out any of `tile_ids`.
+    """
     manifest = config["simulation"]["dem_source_manifest"]
     if not manifest:
         return {}
     with open(manifest, newline="") as f:
-        return {int(row["tile_id"]): row["dem_source"] for row in csv.DictReader(f)}
+        sources = {int(row["tile_id"]): row["dem_source"] for row in csv.DictReader(f)}
+    unlisted = sorted(set(tile_ids) - set(sources))
+    if unlisted:
+        raise ValueError(f"{manifest} gives no dem_source for {len(unlisted)} tile(s), e.g. {unlisted[:5]}")
+    return sources
 
 
 def dem_source_meta(catalog: hydromt.DataCatalog, source: str, key: str, default: Any, root: str | Path) -> Any:
-    """Return catalog meta `key` of a DEM source ({root} expanded), else `default`."""
-    value = (catalog.get_source(source).meta or {}).get(key, default)
+    """Return catalog meta `key` of a DEM source ({root} expanded).
+
+    `default` is deltadtm's value, as its catalog entry declares no DEM meta. Any other source
+    must declare `key` (KeyError otherwise), unless `default` is None: an optional key.
+    """
+    meta = catalog.get_source(source).meta or {}
+    if key in meta:
+        value = meta[key]
+    elif source == "deltadtm" or default is None:
+        value = default
+    else:
+        raise KeyError(f"DEM source {source!r} declares no {key!r} in its data-catalog meta; "
+                       f"only deltadtm falls back to {default!r}")
     return value.format(root=str(root)) if isinstance(value, str) else value
 
 
