@@ -17,7 +17,7 @@ config_hpc.yml layered): a plan's state lives in <hpc.state_root>/<plan name> ($
 in its steps), and its steps run in paths.code_root, unless the plan sets `state_dir` or `cwd`.
 
 Usage (on the cluster login node, in tmux; GFM_REAL_SBATCH if sbatch is not /usr/bin/sbatch):
-    python hpc/harness.py run --plan hpc/plans/full_rerun.yml [--allow-destructive] [--only a,b]
+    python hpc/harness.py run --plan hpc/plans/full_rerun.yml [--allow-destructive] [--only STEP ...]
     python hpc/harness.py status --plan hpc/plans/full_rerun.yml
     python hpc/harness.py retry --plan ... [<step>]     # this step, or every failed/interrupted one -> pending
     python hpc/harness.py mark-done --plan ... <step>   # accept a step without rerunning it
@@ -647,7 +647,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("command", choices=["run", "status", "retry", "mark-done", "cancel"])
     parser.add_argument("step", nargs="?")
     parser.add_argument("--plan", required=True)
-    parser.add_argument("--only", default=None, help="run: comma-separated step ids (their own order and waits)")
+    parser.add_argument("--only", nargs="+", default=None, metavar="STEP",
+                        help="run: only these steps (their own order and waits)")
     parser.add_argument("--allow-destructive", action="store_true", help="run: also run steps marked destructive")
     parser.add_argument("--poll-s", type=float, default=60.0)
     return parser
@@ -664,7 +665,7 @@ def main() -> None:
     plan = load_plan(Path(args.plan), site_config())
     if args.command == "run":
         check_requires(plan)
-        Controller(plan, set(args.only.split(",")) if args.only else None, args.allow_destructive, args.poll_s).run()
+        Controller(plan, set(args.only) if args.only else None, args.allow_destructive, args.poll_s).run()
     elif args.command == "status":
         print_status(plan)
     elif args.command == "retry":

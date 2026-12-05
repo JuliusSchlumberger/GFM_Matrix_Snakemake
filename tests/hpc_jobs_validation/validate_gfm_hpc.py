@@ -78,6 +78,19 @@ def test_an_option_prefix_is_no_abbreviation() -> None:
     assert parse(["run", "simulate", "--scenario", "s", "--resume"])[0].resume
 
 
+def test_config_takes_the_scenario_as_name_or_option(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(gfm_hpc, "scenario_config", lambda name, variant=None: Path(f"{name}{variant or ''}.yml"))
+    for argv in (["config", "s"], ["config", "--scenario", "s"]):
+        gfm_hpc.main(argv)
+        assert capsys.readouterr().out.strip() == "s.yml"
+    gfm_hpc.main(["config", "--scenario", "s", "--variant", "_v"])
+    assert capsys.readouterr().out.strip() == "s_v.yml"
+    gfm_hpc.main(["config"])
+    assert capsys.readouterr().out.strip() == "production.yml"
+    with pytest.raises(SystemExit, match="once"):
+        gfm_hpc.main(["config", "s", "--scenario", "t"])
+
+
 def test_dispatch_gate_counts_missing_preprocessing_outputs(tmp_path, capsys, monkeypatch) -> None:
     import config_utils
 

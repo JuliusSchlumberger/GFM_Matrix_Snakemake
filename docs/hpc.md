@@ -63,7 +63,7 @@ python hpc/gfm_hpc.py sfincs run|post|rerun|sweep [...] [--submit]
 python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
 python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch SECONDS]
 python hpc/gfm_hpc.py failures --scenario NAME [--out <report.csv>]
-python hpc/gfm_hpc.py config NAME [--hpc] [--key dotted.key]
+python hpc/gfm_hpc.py config [NAME | --scenario NAME] [--variant V] [--hpc] [--key dotted.key]
 ```
 
 `--scenario NAME` means `snakemake_workflow/config/<NAME>_materialized.yml` (`production`: `config.yml`), `--variant V` its flood-model variant `<NAME>__<V>_materialized.yml`; `--config PATH` takes any config file.
@@ -218,7 +218,7 @@ The steps run in `<code_root>`, and the plan's state lives in `<hpc.state_root>/
 ```
 tmux new -s harness
 python hpc/harness.py run --plan hpc/plans/smoke.yml --poll-s 10   # once per cluster: a few minutes
-python hpc/harness.py run --plan hpc/plans/<plan>.yml [--allow-destructive] [--only a,b]
+python hpc/harness.py run --plan hpc/plans/<plan>.yml [--allow-destructive] [--only STEP ...]
 python hpc/harness.py status --plan hpc/plans/<plan>.yml           # from another shell
 python hpc/harness.py retry --plan ... [<step>]                     # this step, or every failed or interrupted one
 python hpc/harness.py mark-done --plan ... <step>                   # accept a failed step as it is

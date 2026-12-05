@@ -380,6 +380,13 @@ def test_an_option_prefix_is_no_abbreviation() -> None:
         parse(["run", "--plan", "p.yml", "--a"])
 
 
+def test_only_takes_space_separated_steps() -> None:
+    args = harness.build_parser().parse_intermixed_args(["run", "--plan", "p.yml", "--only", "a", "b"])
+    assert (args.only, args.step) == (["a", "b"], None)
+    args = harness.build_parser().parse_intermixed_args(["retry", "s", "--plan", "p.yml"])
+    assert (args.step, args.only) == ("s", None)
+
+
 def test_check_proj_accepts_a_proj_that_reads_its_database(capsys) -> None:
     import check_proj
 

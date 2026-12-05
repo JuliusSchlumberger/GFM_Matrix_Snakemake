@@ -12,7 +12,7 @@ Usage (on the cluster login node, with the gfm env's python):
     python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch S]
     python hpc/gfm_hpc.py failures --scenario NAME
     python hpc/gfm_hpc.py check-run --scenario NAME [--variant V]   # exit 3 while the run is incomplete
-    python hpc/gfm_hpc.py config NAME [--hpc] [--key dotted.key]
+    python hpc/gfm_hpc.py config [NAME | --scenario NAME] [--variant V] [--hpc] [--key dotted.key]
 """
 
 from __future__ import annotations
@@ -258,7 +258,10 @@ def cmd_config(args) -> None:
     import yaml
     from config_utils import load_config, load_hpc_config
 
-    path = Path(args.config) if args.config else scenario_config(args.name, args.variant)
+    if args.name and args.scenario:
+        raise SystemExit("config: give the scenario once, as NAME or as --scenario NAME")
+    path = Path(args.config) if args.config else scenario_config(args.scenario or args.name or "production",
+                                                                 args.variant)
     if args.key:
         value = _lookup((load_hpc_config if args.hpc else load_config)(path), args.key)
         print(value if not isinstance(value, (dict, list)) else yaml.safe_dump(value, sort_keys=False).rstrip())
@@ -393,9 +396,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default=None)
 
     p = add_command("config", "print a scenario's config path, the HPC view (--hpc) or one value")
-    p.add_argument("name", nargs="?", default="production")
-    p.add_argument("--variant", default=None)
-    p.add_argument("--config", default=None)
+    p.add_argument("name", nargs="?", default=None, help="the scenario, as --scenario (default: production)")
+    _scenario_args(p)
     p.add_argument("--hpc", action="store_true", help="the compute nodes' view (config_hpc.yml layered)")
     p.add_argument("--key", default=None, help="dotted key, e.g. hpc.jobs_dir")
 
