@@ -475,6 +475,10 @@ def load_analysis_context(cfg: dict) -> AnalysisContext:
         traj_full = load_slr_trajectories(traj_path)
         p50_cols = {c: c.replace("_p50", "") for c in traj_full.columns if c.endswith("_p50")}
         slr_traj = traj_full[list(p50_cols)].rename(columns=p50_cols)
+        no_trajectory = [s for s in ssps if s not in slr_traj.columns]
+        if no_trajectory:
+            raise ValueError(f"{traj_path} has no median trajectory for population_growth.ssps {no_trajectory}: "
+                             "rerun preparation/extract_slr_trajectories.py with their AR6 files")
 
     catalog = load_data_catalog(cfg)
     flopros = catalog.get_dataframe("flopros_protection_standards")
@@ -553,24 +557,23 @@ def build_exposure_tasks(
         ))
 
     for slr_int in ctx.slr_intensities:
-        share_retreat = shares_by_intensity.get(slr_int, {})
+        share_retreat = shares_by_intensity[slr_int]
         tasks.append(ExposureTask(
             key=f"retreat_{slr_int}", kind="retreat", design_intensity=slr_int, slr_int=slr_int,
             share_retreat=share_retreat,
         ))
 
-    available_ssps = [s for s in ctx.ssps if ctx.slr_traj is not None and s in ctx.slr_traj.columns]
     growth_pct_labels = [int(round(g * 100)) for g in ctx.growth_rates]
 
     for variant, keeps_baseline in AVOID_VARIANTS.items():
         existing_intensity = ctx.slr_baseline if keeps_baseline else None
         for slr_int in ctx.slr_intensities:
-            share_retreat = shares_by_intensity.get(slr_int, {})
+            share_retreat = shares_by_intensity[slr_int]
 
             if ctx.growth_df is not None and ctx.slr_traj is not None:
                 # Thousands of geogunits but ~200 ISOs; first-occurrence order kept.
                 unique_isos = list(dict.fromkeys(ctx.iso_lookup.values()))
-                for ssp in available_ssps:
+                for ssp in ctx.ssps:
                     for yr in ctx.output_years:
                         growth_by_iso = {
                             iso: interpolate_growth_factor(ctx.growth_df, ssp, iso, yr, default=1.0)
@@ -736,15 +739,20 @@ def write_exposure_outputs(
     results: dict[str, pd.DataFrame],
     out_dir: Path,
 ) -> None:
-    """Write every File 1/2/3 CSV from fully chunk-summed per-task EAI results."""
+    """Write every File 1/2/3 CSV from fully chunk-summed per-task EAI results.
+
+    Pass 2 adds every task of every populated chunk, so a task without a result means the
+    parts do not match the tasks of this config: it raises before anything is written.
+    """
+    missing = [task.key for task in tasks if task.key not in results]
+    if missing:
+        raise ValueError(f"{len(missing)} of {len(tasks)} exposure task(s) have no pass-2 result (parts from "
+                         f"another config, or no populated chunk): {', '.join(missing)}")
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
     expect_ssp = ctx.growth_df is not None and ctx.slr_traj is not None
 
     for task in tasks:
         if task.kind not in ("baseline", "protect", "retreat"):
-            continue
-        if task.key not in results:
-            print(f"  WARNING: no result for {task.key}; skipping.")
             continue
         _write_base_scenario_files(
             task.key, results[task.key], out_dir, ctx.slr_mm_sorted, ctx.slr_interp_mm, ctx.growth_rates,
@@ -757,9 +765,7 @@ def write_exposure_outputs(
             for task in tasks:
                 if task.kind != "avoid_ssp" or task.variant != variant or task.slr_int != slr_int:
                     continue
-                avoid_eai = results.get(task.key)
-                if avoid_eai is None or ctx.slr_traj is None or task.ssp not in ctx.slr_traj.columns:
-                    continue
+                avoid_eai = results[task.key]
                 traj_years = ctx.slr_traj.index.to_numpy(dtype=float)
                 traj_mm = ctx.slr_traj[task.ssp].to_numpy(dtype=float)
                 slr_at_yr = float(np.interp(float(task.year), traj_years, traj_mm))
@@ -774,10 +780,7 @@ def write_exposure_outputs(
             for task in tasks:
                 if task.kind != "avoid_growth" or task.variant != variant or task.slr_int != slr_int:
                     continue
-                avoid_eai = results.get(task.key)
-                if avoid_eai is None:
-                    continue
-                dense = interpolate_eai_linear(avoid_eai, ctx.slr_mm_sorted, ctx.slr_interp_mm)
+                dense = interpolate_eai_linear(results[task.key], ctx.slr_mm_sorted, ctx.slr_interp_mm)
                 dense.columns = [f"EAI_{c}_g{task.g_pct}" for c in dense.columns]
                 growth_dfs.append(dense)
 
@@ -927,17 +930,11 @@ def main() -> None:
             print(f"  Skipping {v.upper()} exposure ({s}) (--skip-existing, files already present).")
         avoid_units = [u for u in avoid_units if u not in done_units]
 
-    # An SSP without a trajectory column would never reach expected_ssp, so no
-    # avoid CSV would be written for that slr_intensity.
-    available_ssps = [s for s in ssps if slr_traj is not None and s in slr_traj.columns]
-    missing_ssps = [s for s in ssps if s not in available_ssps]
-    if missing_ssps:
-        print(f"  WARNING: no SLR trajectory for {missing_ssps} - excluded from AVOID File 3 (*_ssp.csv).")
     growth_pct_labels = [int(round(g * 100)) for g in growth_rates]
     ssp_tasks = [
         (v, slr_int, ssp, yr)
         for v, slr_int in avoid_units
-        for ssp in available_ssps
+        for ssp in ssps
         for yr in output_years
     ] if (growth_df is not None and slr_traj is not None) else []
     growth_tasks = [

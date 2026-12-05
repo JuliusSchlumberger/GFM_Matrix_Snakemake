@@ -310,3 +310,27 @@ def test_every_country_without_a_growth_factor_is_named_in_one_warning(
     out = capsys.readouterr().out
     assert out.count("WARNING") == 1 and "2 FLOPROS ISO(s) have no SSP2 growth factor" in out
     assert out.rstrip().endswith(": ATA XKO")
+
+
+def test_tasks_need_every_design_share_and_the_outputs_every_task(tmp_path: Path) -> None:
+    from config_utils import load_config
+
+    _write_ssp_inputs(tmp_path)
+    ctx = compute_exposure_analysis.load_analysis_context(load_config(_write_config(tmp_path, "flood_fraction")))
+    with pytest.raises(KeyError, match="SLR_1000"):
+        compute_exposure_analysis.build_exposure_tasks(ctx, {"SLR_500": {}})
+    tasks = compute_exposure_analysis.build_exposure_tasks(ctx, {design: {} for design in DESIGNS})
+    out = tmp_path / "exposure"
+    with pytest.raises(ValueError, match=r"^1 of \d+ exposure task\(s\) have no pass-2 result .*: baseline$"):
+        compute_exposure_analysis.write_exposure_outputs(ctx, tasks, {t.key: pd.DataFrame() for t in tasks[1:]}, out)
+    assert not out.exists()
+
+
+def test_a_configured_ssp_without_a_trajectory_raises(tmp_path: Path) -> None:
+    from config_utils import load_config
+
+    _write_ssp_inputs(tmp_path)
+    cfg = load_config(_write_config(tmp_path, "flood_fraction"))
+    cfg["population_growth"]["ssps"] = ["SSP2", "SSP5"]
+    with pytest.raises(ValueError, match=r"population_growth.ssps \['SSP5'\]"):
+        compute_exposure_analysis.load_analysis_context(cfg)

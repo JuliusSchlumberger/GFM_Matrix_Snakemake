@@ -79,12 +79,14 @@ def main() -> None:
         print(f"ERROR: SLR CSV directory not found: {slr_csv_dir}")
         sys.exit(1)
 
+    csv_paths = {ssp: slr_csv_dir / f"SLR_{code}_wg1.csv" for ssp, code in sorted(ssp_rcp_codes.items())}
+    missing = [f"{p.name} ({ssp})" for ssp, p in csv_paths.items() if not p.exists()]
+    if missing:
+        print(f"ERROR: AR6 file(s) of visualization.ssp_rcp_codes missing in {slr_csv_dir}: {', '.join(missing)}")
+        sys.exit(1)
+
     frames: dict[str, pd.DataFrame] = {}
-    for ssp, code in sorted(ssp_rcp_codes.items()):
-        csv_path = slr_csv_dir / f"SLR_{code}_wg1.csv"
-        if not csv_path.exists():
-            print(f"  WARNING: {csv_path.name} not found — skipping {ssp}.")
-            continue
+    for ssp, csv_path in csv_paths.items():
         print(f"  Reading {csv_path.name} -> {ssp}...")
         df_ssp = load_slr_csv(csv_path)
         df_ssp.columns = [f"{ssp}_{col}" for col in df_ssp.columns]
