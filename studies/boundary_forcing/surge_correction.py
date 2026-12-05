@@ -52,6 +52,7 @@ from tide_prediction import HOURLY_START, on_hourly_grid, remove_annual_means  #
 from skew_surge import (  # noqa: E402
     HW_PROMINENCE, high_waters, scaled, skew_level, skew_surges, surge_model, tide_peaks, total_level)
 from earth import EARTH_RADIUS_KM
+from storm_tide_product import _STATION_ERRORS  # noqa: E402
 
 RPS = (2, 5, 10, 25, 50, 100)
 YEAR_COVERAGE = 0.8
@@ -105,7 +106,7 @@ def _site_models(out: Path, site: dict, surge: np.ndarray, surge_idx: np.ndarray
             "n_years": len(common)}
 
 
-def _site_task(args) -> list[dict]:
+def _site_task(args) -> tuple[list[dict], list[str]]:
     out, sites = args
     out = Path(out)
     bases = {"b_re": np.load(out / "hourly_basis_re.npy", mmap_mode="r"),
@@ -115,16 +116,17 @@ def _site_task(args) -> list[dict]:
     surge_st, surge_time, surge = load_series(out, "surge")
     pos = dict(zip(surge_st.gtsm_index, range(len(surge_st))))
     surge_idx, _ = on_hourly_grid(surge_time.to_numpy(), np.zeros(len(surge_time)))
-    rows = []
+    rows, skipped = [], []
     for site in sites:
         try:
             m = _site_models(out, site, surge, surge_idx, pos, bases)
-        except Exception as err:  # one bad site must not stop the pool; it is reported and skipped
+        except _STATION_ERRORS as err:  # a site's own numbers failing (storm_tide_product's rule)
             print(f"  skipped {site['file_name']}: {type(err).__name__}: {err}", flush=True)
+            skipped.append(site["file_name"])
             continue
         if m is not None:
             rows.append({"file_name": site["file_name"], **m})
-    return rows
+    return rows, skipped
 
 
 def levels_row(m: dict, ratio: float = 1.0) -> dict:
@@ -200,10 +202,11 @@ def main() -> None:
     sites = sites[:args.limit] if args.limit else sites
     print(f"{len(sites)} sites", flush=True)
     chunks = [(str(out), sites[i:i + SITES_PER_TASK]) for i in range(0, len(sites), SITES_PER_TASK)]
-    results = []
+    results, skipped = [], []
     with ProcessPoolExecutor(args.workers) as pool:
-        for k, r in enumerate(pool.map(_site_task, chunks)):
+        for k, (r, failed) in enumerate(pool.map(_site_task, chunks)):
             results += r
+            skipped += failed
             print(f"  {min((k + 1) * SITES_PER_TASK, len(sites))}/{len(sites)} sites", flush=True)
     by_site = {r["file_name"]: r for r in results}
 
@@ -300,6 +303,7 @@ def main() -> None:
             r_nb = cal.ratio.to_numpy()[i[:, k]]
             print(f"  neighbour {k}: median distance {np.median(far[sel]):.0f} km, "
                   f"r = {np.corrcoef(cal.ratio.to_numpy()[sel], r_nb[sel])[0, 1]:.2f}")
+    print(f"\n{len(skipped)} of {len(sites)} site(s) skipped" + (f": {' '.join(skipped)}" if skipped else ""))
 
 
 if __name__ == "__main__":

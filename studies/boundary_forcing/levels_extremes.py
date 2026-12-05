@@ -28,7 +28,7 @@ from pathlib import Path
 import netCDF4
 import numpy as np
 import pandas as pd
-from scipy.stats import genextreme
+from scipy.stats import FitError, genextreme
 from sklearn.neighbors import BallTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -59,9 +59,10 @@ def remove_linear_trend(idx: np.ndarray, z: np.ndarray) -> np.ndarray:
     return z - np.polyval(np.polyfit(t, z, 1), t)
 
 
-def gev_levels(am: np.ndarray, rng: np.random.Generator) -> dict:
+def gev_levels(am: np.ndarray, rng: np.random.Generator) -> tuple[dict, int]:
+    """Return the GEV RP levels with a bootstrap 5-95 % interval, and the resamples that failed to fit."""
     if len(am) < MIN_ANNUAL_MAXIMA:
-        return {"n_annual_maxima": len(am)}
+        return {"n_annual_maxima": len(am)}, 0
     p = 1.0 - 1.0 / np.asarray(RPS, dtype=float)
     c, loc, scale = genextreme.fit(am)
     est = genextreme.ppf(p, c, loc, scale)
@@ -70,16 +71,16 @@ def gev_levels(am: np.ndarray, rng: np.random.Generator) -> dict:
         s = rng.choice(am, len(am), replace=True)
         try:
             boot.append(genextreme.ppf(p, *genextreme.fit(s, c, loc=loc, scale=scale)))
-        except Exception:  # degenerate resample; the interval uses the others
+        except (ValueError, ArithmeticError, FitError):  # degenerate resample; the interval uses the others
             continue
     lo, hi = np.nanquantile(np.array(boot), [0.05, 0.95], axis=0)
     row = {"n_annual_maxima": len(am), "gev_shape": -c, "am_max_m": float(am.max())}
     for k, rp in enumerate(RPS):
         row.update({f"rp{rp}_m": est[k], f"rp{rp}_p05_m": lo[k], f"rp{rp}_p95_m": hi[k]})
-    return row
+    return row, BOOTSTRAP - len(boot)
 
 
-def _site_task(args) -> list[dict]:
+def _site_task(args) -> tuple[list[dict], int]:
     out, sites, hc_gtsm, msl = args
     out = Path(out)
     b_re = np.load(out / "hourly_basis_re.npy", mmap_mode="r")
@@ -88,22 +89,24 @@ def _site_task(args) -> list[dict]:
     pos = dict(zip(surge_st.gtsm_index, range(len(surge_st))))
     surge_idx, _ = on_hourly_grid(surge_time.to_numpy(), np.zeros(len(surge_time)))
     rng = np.random.default_rng(0)
-    rows = []
+    rows, n_failed = [], 0
     for site, h in zip(sites, hc_gtsm):
         data = np.load(out / "gesla" / f"{site['file_name']}.npz")
         idx, z = on_hourly_grid(data["t"], data["z"])
         detrend = remove_annual_means if msl == "annual" else remove_linear_trend
-        rows.append({"file_name": site["file_name"], "source": "gesla",
-                     **(gev_levels(annual_maxima(idx, detrend(idx, z)), rng) if len(idx) else {})})
+        levels, failed = gev_levels(annual_maxima(idx, detrend(idx, z)), rng) if len(idx) else ({}, 0)
+        rows.append({"file_name": site["file_name"], "source": "gesla", **levels})
+        n_failed += failed
         if msl != "annual":
             continue
         x = station_series(surge, pos[site["gtsm_index"]])
         ok = np.isfinite(x)
         if np.isfinite(h).all() and ok.any():
             tide = np.asarray(b_re[surge_idx[ok]]) @ h.real + np.asarray(b_im[surge_idx[ok]]) @ h.imag
-            rows.append({"file_name": site["file_name"], "source": "gtsm",
-                         **gev_levels(annual_maxima(surge_idx[ok], tide + x[ok]), rng)})
-    return rows
+            levels, failed = gev_levels(annual_maxima(surge_idx[ok], tide + x[ok]), rng)
+            rows.append({"file_name": site["file_name"], "source": "gtsm", **levels})
+            n_failed += failed
+    return rows, n_failed
 
 
 def coast_rp_levels(pairs: pd.DataFrame) -> pd.DataFrame:
@@ -141,20 +144,22 @@ def main() -> None:
     sites = pairs[["file_name", "gtsm_index"]].to_dict("records")
     tasks = [(str(out), sites[i:i + SITES_PER_TASK], hc["gtsm_harm"][i:i + SITES_PER_TASK], args.msl)
              for i in range(0, len(sites), SITES_PER_TASK)]
-    rows = []
+    rows, n_failed = [], 0
     with ProcessPoolExecutor(args.workers) as pool:
-        for k, r in enumerate(pool.map(_site_task, tasks)):
+        for k, (r, failed) in enumerate(pool.map(_site_task, tasks)):
             rows += r
+            n_failed += failed
             if k % 10 == 0:
                 print(f"  {min((k + 1) * SITES_PER_TASK, len(sites))}/{len(sites)} sites", flush=True)
     gev = pd.DataFrame(rows)
     if args.msl != "annual":
         gev.to_parquet(out / f"extremes_{args.msl}.parquet")
-        return
-    gev.to_parquet(out / "extremes_gev.parquet")
-    table = gev.merge(coast_rp_levels(pairs), on="file_name", how="left")
-    table.to_parquet(out / "extremes.parquet")
-    print(table.groupby("source")[["n_annual_maxima", "rp100_m"]].describe().round(2).to_string())
+    else:
+        gev.to_parquet(out / "extremes_gev.parquet")
+        table = gev.merge(coast_rp_levels(pairs), on="file_name", how="left")
+        table.to_parquet(out / "extremes.parquet")
+        print(table.groupby("source")[["n_annual_maxima", "rp100_m"]].describe().round(2).to_string())
+    print(f"{n_failed} bootstrap resample(s) of {BOOTSTRAP} per fit failed to fit; their intervals use the rest")
 
 
 if __name__ == "__main__":

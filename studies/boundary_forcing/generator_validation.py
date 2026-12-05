@@ -95,7 +95,7 @@ from storm_tide_hydrograph import (  # noqa: E402
     rp_hydrograph,
 )
 from storm_tide_product import (  # noqa: E402
-    EARLY_YEARS, GAUSSIAN_HALF_WIDTH_HR, RECORD_START, kinked, running_mean, smoothed_surge_parts,
+    _STATION_ERRORS, EARLY_YEARS, GAUSSIAN_HALF_WIDTH_HR, RECORD_START, kinked, running_mean, smoothed_surge_parts,
 )
 from tide_statistics import spring_high_waters  # noqa: E402
 
@@ -143,12 +143,14 @@ def _rmse(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.sqrt(np.nanmean(d ** 2)))
 
 
-def _site_task(args) -> tuple[list[dict], dict]:
+def _site_task(args) -> tuple[list[dict], dict, str | None]:
+    # A site whose own numbers fail (storm_tide_product's rule) is reported, left out and named in
+    # the third element; a read error or any other exception stops the run.
     try:
-        return _score_site(args)
-    except Exception as err:  # one bad site must not stop the pool; it is reported and skipped
+        return (*_score_site(args), None)
+    except _STATION_ERRORS as err:
         print(f"  skipped {args[1]['file_name']}: {type(err).__name__}: {err}", flush=True)
-        return [], {}
+        return [], {}, args[1]["file_name"]
 
 
 def _score_site(args) -> tuple[list[dict], dict]:
@@ -377,11 +379,12 @@ def main() -> None:
         tasks = [tasks[i] for i in np.random.default_rng(0).choice(len(tasks), min(args.sample, len(tasks)),
                                                                     replace=False)]
     tasks = tasks[:args.limit] if args.limit else tasks
-    rows, profiles = [], {}
+    rows, profiles, skipped = [], {}, []
     with ProcessPoolExecutor(args.workers) as pool:
-        for k, (r, p) in enumerate(pool.map(_site_task, tasks)):
+        for k, (r, p, failed) in enumerate(pool.map(_site_task, tasks)):
             rows += r
             profiles.update(p)
+            skipped += [failed] if failed else []
             if k % 50 == 0:
                 print(f"  {k + 1}/{len(tasks)} sites", flush=True)
     scores = pd.DataFrame(rows)
@@ -397,6 +400,7 @@ def main() -> None:
                      "nb24", "gauge_nb24", "ex090_ratio", "ex075_ratio", "pass_shape", "pass_rmse",
                      "pass_overflow"]]
               .round(2).to_string(index=False))
+    print(f"\n{len(skipped)} of {len(tasks)} site(s) skipped" + (f": {' '.join(skipped)}" if skipped else ""))
 
 
 if __name__ == "__main__":
