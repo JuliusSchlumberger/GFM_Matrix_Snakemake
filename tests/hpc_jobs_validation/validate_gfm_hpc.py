@@ -554,6 +554,18 @@ def test_every_progress_monitor_path_exists() -> None:
     assert all((fx.REPO / script).is_file() for script in gfm_hpc.PROGRESS.values())
 
 
+def test_preprocess_monitor_counts_one_boundaries_file_per_tile(tmp_path) -> None:
+    sys.path.insert(0, str(fx.REPO / "hpc" / "monitor"))
+    import check_preprocess_progress as monitor
+
+    for tid in (1, 2):
+        (tmp_path / str(tid) / "inputs").mkdir(parents=True)
+        (tmp_path / str(tid) / "inputs" / "dem.tif").write_bytes(b"x")
+    (tmp_path / "1" / "inputs" / "boundaries.gpkg").write_bytes(b"x")
+    report = monitor._count_progress(tmp_path, [1, 2, 3])
+    assert report["n_tiles"] == 3 and report["counts"]["dem.tif"] == 2 and report["counts"]["boundaries.gpkg"] == 1
+
+
 def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
     from config_utils import load_config
     from flood_variants import variant_config

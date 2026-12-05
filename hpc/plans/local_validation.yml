@@ -79,7 +79,7 @@ steps:
         done
       done
 
-  # The storm-tide product was rebuilt after these caches.
+  # England's and Wales' station caches, from the current storm-tide product.
   - id: local_station_caches
     after: [materialize]
     job: {profile: preprocess, time: "1-00:00:00"}
