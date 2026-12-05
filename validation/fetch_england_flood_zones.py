@@ -138,7 +138,7 @@ def main(out_dir: str, cache_dir: str) -> None:
     gdf = pd.concat(all_parts, ignore_index=True) if all_parts else gpd.GeoDataFrame()
     print(f"\nTotal coastal-relevant features (sea / river and sea, modelled): {len(gdf)}", flush=True)
     if gdf.empty:
-        return
+        raise SystemExit("No coastal-relevant feature in any tile - no flood-zone file was written.")
     print(gdf.groupby(["flood_zone", "flood_source"]).size(), flush=True)
 
     for zone, name in [("FZ3", "fz3_sea_modelled"), ("FZ2", "fz2_sea_modelled")]:

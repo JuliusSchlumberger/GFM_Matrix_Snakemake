@@ -114,8 +114,7 @@ def main() -> None:
             rows.append(row)
 
     if not rows:
-        print("No rows produced - nothing written.")
-        return
+        sys.exit("No rows produced - nothing written.")
 
     for row in rows:
         out_path = v.standalone_metrics_path(

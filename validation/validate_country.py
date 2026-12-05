@@ -440,26 +440,25 @@ def main() -> None:
         country_iso, cfg, gfm_catalog, bench_catalog,
     )
     if df.empty:
-        print("No extent rows produced.")
-    else:
-        if args.run_tag:
-            df["run_tag"] = args.run_tag
-        out_path = out_dir / f"metrics_{country_iso}_{rp}_{slr}.csv"
-        atomic_write(out_path, lambda f: df.to_csv(f, index=False), mode="w", encoding="utf-8", newline="")
-        print(f"\nMetrics written: {out_path} ({len(df)} row(s))")
+        sys.exit("No extent rows produced - nothing written.")
+    if args.run_tag:
+        df["run_tag"] = args.run_tag
+    out_path = out_dir / f"metrics_{country_iso}_{rp}_{slr}.csv"
+    atomic_write(out_path, lambda f: df.to_csv(f, index=False), mode="w", encoding="utf-8", newline="")
+    print(f"\nMetrics written: {out_path} ({len(df)} row(s))")
 
-        has_blended = df["region"].eq(_BLENDED_REGION)
-        printed = df[has_blended] if has_blended.any() else df
-        for _, row in printed.iterrows():
-            print(
-                f"\n[{row['region']}] Primary threshold ({val_cfg['primary_threshold_m']}m):\n"
-                f"  HR={row['HR']:.3f} FAR={row['FAR']:.3f} CSI={row['CSI']:.3f} EB={row['EB']:.3f}\n"
-                f"  CSI_tol={row['CSI_tol']:.3f} (tolerance={val_cfg['coastline_tolerance_m']}m, "
-                f"{row['pct_disagreement_forgiven']:.1f}% of strict disagreement forgiven - diagnostic only, "
-                "not the headline number)\n"
-                f"  benchmark_wet_outside_model_domain_pct={row['benchmark_wet_outside_model_domain_pct']:.1f}%"
-                " - health check: if this is high, don't quote the rest of this row as a model result."
-            )
+    has_blended = df["region"].eq(_BLENDED_REGION)
+    printed = df[has_blended] if has_blended.any() else df
+    for _, row in printed.iterrows():
+        print(
+            f"\n[{row['region']}] Primary threshold ({val_cfg['primary_threshold_m']}m):\n"
+            f"  HR={row['HR']:.3f} FAR={row['FAR']:.3f} CSI={row['CSI']:.3f} EB={row['EB']:.3f}\n"
+            f"  CSI_tol={row['CSI_tol']:.3f} (tolerance={val_cfg['coastline_tolerance_m']}m, "
+            f"{row['pct_disagreement_forgiven']:.1f}% of strict disagreement forgiven - diagnostic only, "
+            "not the headline number)\n"
+            f"  benchmark_wet_outside_model_domain_pct={row['benchmark_wet_outside_model_domain_pct']:.1f}%"
+            " - health check: if this is high, don't quote the rest of this row as a model result."
+        )
 
 
 if __name__ == "__main__":

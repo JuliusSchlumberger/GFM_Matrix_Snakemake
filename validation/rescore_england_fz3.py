@@ -130,8 +130,7 @@ def main() -> None:
             rows.append(row)
 
     if not rows:
-        print("No rows produced - nothing written.")
-        return
+        sys.exit("No rows produced - nothing written.")
     write_results(rows, val_cfg["output_dir"])
 
 

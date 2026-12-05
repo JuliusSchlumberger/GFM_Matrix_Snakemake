@@ -101,8 +101,7 @@ def main() -> None:
         plot_country(cfg, country_iso)
 
     if not summary_rows:
-        print("\nNo comparison_return_periods benchmarks found (or none produced data) - nothing to write.")
-        return
+        sys.exit("No comparison_return_periods benchmarks found (or none produced data) - nothing written.")
 
     out_path = Path(val_cfg["output_dir"]) / "multi_rp_summary.csv"
     summary_df = pd.DataFrame(summary_rows)

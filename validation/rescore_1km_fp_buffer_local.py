@@ -92,8 +92,7 @@ def main() -> None:
             print(f"  {row}")
 
     if not rows:
-        print("No rows produced.")
-        return
+        sys.exit("No rows produced.")
     df = pd.DataFrame(rows)
     pd.set_option("display.width", 200)
     print("\n" + df.to_string(index=False))
