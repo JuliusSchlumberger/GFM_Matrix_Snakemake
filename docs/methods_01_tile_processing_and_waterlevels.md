@@ -2,7 +2,7 @@
 
 Description of the full data-preparation pipeline that runs
 before flood simulation: (1) acquiring the source elevation and coastal
-water-mask data, (2) mosaicking it for efficient access, (3) dividing the
+water-mask data and correcting the mask's ocean class, (2) mosaicking it for efficient access, (3) dividing the
 global coastline into individual simulation domains, and (4) deriving and
 correcting the water levels used to force those domains.
 
@@ -12,9 +12,15 @@ The elevation data underlying the model is DeltaDTM v1.1 (Pronk et al.,
 2024, 4TU.ResearchData), a global, ~30m resolution coastal digital terrain
 model built specifically for near-coast flood applications, together with
 its accompanying land/ocean/lake/river classification mask. Both are
-distributed as a global set of 1°×1° tiles and are downloaded once,
-per continent, from their public repository, then unpacked into a local
+distributed as a global set of 1°×1° tiles and are downloaded once from
+their public repository (the elevation tiles per continent, the mask tiles
+as one archive), then unpacked into a local
 tile archive that the rest of the pipeline reads from directly.
+
+DeltaDTM codes some inland water as ocean (river confluences, aquaculture
+ponds, thermokarst lakes). Before the mosaics are built, every ocean cell
+inside an OpenStreetMap land polygon is recoded as river, in place in the
+mask tiles (`preparation.fix_ocean_mask`, `preparation/fix_ocean_mask_with_osm_land.py`).
 
 ## 2. Mosaic construction
 
@@ -22,9 +28,10 @@ The individual 1°×1° elevation and mask tiles are combined into two
 virtual, globally-seamless mosaics, so that any later processing step can
 read an arbitrary geographic window directly, without needing to know in
 advance which individual tile(s) it falls in or to open more files than
-necessary. This is a lightweight indexing step: it does not resample or
-duplicate the underlying data, it only records where each tile sits within
-the global mosaic.
+necessary. This is a lightweight indexing step: it copies no data, it only
+records where each tile sits within the global mosaic. Both mosaics share one
+1″ grid, so a read resamples every tile onto it (bilinear for the elevation,
+nearest for the mask), which upsamples the coarser high-latitude tiles.
 
 ## 3. Simulation domains
 
@@ -50,13 +57,14 @@ operates on. Base tiles south of 60° S and north of 80° N are left out
 (`tile_generation.lat_min_deg` / `lat_max_deg`): the land cover behind the
 friction stops at both limits, and the population grid holds no people
 beyond them. A connected lowland that crosses 80° N is cut there, with no
-overlap.
+overlap; only the coastal buffer of a hop-0 domain (below) reaches up to
+~0.18° beyond either limit.
 
 **Hydraulic-connectivity graph.** A graph is built with one node per base
 tile. An edge is added between two laterally adjacent tiles only if real,
-physically floodable land is present and touching across their shared
-border, checked by sampling a thin strip of cells on each side of the
-border. Open ocean is deliberately never treated as a connector: two tiles
+physically floodable land (valid elevation below `elev_threshold_m`, 30 m)
+lies within a thin strip (0.02°, ~2 km, sampled at 500 m) on each side of
+their shared border; the land on the two sides need not meet. Open ocean is deliberately never treated as a connector: two tiles
 sharing only open sea at their border are not linked, even though they are
 geographically adjacent. A tile's exposure to the open ocean is already
 fully represented through its own direct coastal boundary forcing.
@@ -86,11 +94,14 @@ longer axis - the one case a synthetic domain boundary is introduced
 through real floodable content, and it is compensated by a
 bounded overlap margin, so that flood connectivity which would, in
 reality, cross that line is still represented in both resulting domains.
-Each domain's record of which of these three cases produced it is kept
-alongside it, so the provenance of every domain boundary is traceable.
-Undersized domains are subsequently merged with a same-component neighbour
-where that keeps the result near the target band, to keep the total number
-of domains manageable - merging, like the forced-split overlap above, only
+Each domain's record of which of these three cases produced it, or `merged`
+(below), is kept alongside it (`split_reason`), so the provenance of every
+domain boundary is traceable.
+Undersized domains (below 20 M cells) are subsequently merged, smallest first,
+to keep the total number of domains manageable: with the nearest
+same-component domain (by bounding-box gap) whose union stays within 30 M
+cells, or, where there is none, with the one giving the smallest union within
+the 100 M-cell hard ceiling. Merging, like the forced-split overlap above, only
 ever happens within one connected component, never across one.
 
 **Simulation order and boundary forcing.** Once domains are finalised,
@@ -109,7 +120,10 @@ domain within its own component - i.e. one that could never receive
 boundary forcing of any kind - is dropped from the final domain set.
 
 **Coastal buffer.** Every hop-0 domain's bbox is padded outward by a fixed
-margin (20 km on each side) after the hop-distance assignment above. The
+margin after the hop-distance assignment above, unless the padded domain would
+exceed the 100 M-cell hard ceiling. The margin is `coastal_buffer_km` (20 km)
+over 111.32 km per degree, about 0.18° on every side: ~20 km north-south and
+20·cos(latitude) km east-west (10 km at 60°). The
 trimming step earlier already gives an *implicit* buffer around a coastal
 nose or headland for free (water within the land's own row/column bounding
 extent survives, since domains are rectangles, not per-pixel masks), but
@@ -120,10 +134,10 @@ would otherwise matter. Hinterland (hop >= 1) domains are forced from an
 already-simulated neighbour's wave rather than from direct coastline
 geometry, so they have no analogous need and are left untouched.
 
-**Validation.** The method was first tested on two structurally different
+**Validation.** The method is tested on two structurally different
 coastal regions - Southeast Asia (complex multi-delta coastline, 127 base
 tiles) and Europe (a more linear coastline with fewer deltaic features, 96
-base tiles) - then on the full global set of 7,105 base tiles, all using a
+base tiles) - and on the full global set of 7,105 base tiles, all using a
 20-30 million cell target domain size (hard ceiling 100 million):
 
 | | Southeast Asia | Europe | Global |
@@ -166,8 +180,10 @@ of COAST-RP, for return periods of 2 to 1000 years, from one of two sources
   return period.
 
 **Coastline nodes.** The storm-tide product also gives levels at one node per FES2022 grid cell
-(1/30°) holding DeltaDTM coastline (`src/coastline_nodes.py`, with the coastline definition of the
-eikonal seeds), to carry the local tide between the stations: the inverse-distance blend of the nearest
+(1/30°) holding DeltaDTM coastline (`src/coastline_nodes.py`). The coastline is that of the eikonal
+seeds: the open-sea cells (8-connected ocean touching the edge of the 1° mask tile) adjacent
+(8-neighbour) to any land, lake or river cell, so where a lake or river meets the open sea, the sea
+cells there are coastline. The nodes carry the local tide between the stations: the inverse-distance blend of the nearest
 stations' skew-surge models and tropical-cyclone levels, combined with the node's own gauge-corrected
 FES tide. Its levels file lists the nodes after the stations (`station_id` `node_<n>`), so every later
 step uses them as stations: the scenario files, each tile's station search and the inverse-distance
@@ -494,7 +510,8 @@ connectivity to the domain: a station that falls within the search area
 by straight-line distance but is separated from the domain by land (for
 example, on the far shore of a narrow strait or isthmus) is excluded.
 The water levels of the remaining, ocean-connected stations are
-interpolated onto the domain's own coastal cells to produce its boundary
+interpolated onto the domain's own coastline cells (as defined under Coastline nodes, with the
+domain's edge in place of the mask tile's) to produce its boundary
 forcing, by inverse-distance weighting over the nearest stations
 (`simulation.flooding.knn` and `idw_power`; the same setting interpolates the
 static sea level). An ocean-fronting domain that finds no ocean-connected station
@@ -503,12 +520,14 @@ coast) is not dropped from the simulation set - it is instead assigned an
 explicitly empty boundary forcing, which is a known limitation for the
 small number of domains this affects.
 
-**Hinterland domains.** Domains with no ocean edge of their own do not
-draw on storm-tide stations at all. Instead, once their lower-distance
-neighbour domain(s) (section 3) have already been simulated for a given
-scenario, every wet cell those neighbours produced inside their overlap
-with the next domain inland seeds it at that cell's water level (terrain
-plus depth; the highest where several fall on one cell), for that same
+**Hinterland domains.** Domains with no ocean edge of their own take no
+storm-tide levels from the stations (they still interpolate the stations'
+local mean sea level and static sea level). Instead, once every domain of
+lower hop distance that overlaps them, of any connected component, has been
+simulated for a given scenario, every wet cell those neighbours produced inside their overlap
+with the next domain inland seeds it at that cell's water level (the neighbour's
+ground plus depth, the ground being the water surface on ocean, lake and river cells;
+the highest where several fall on one cell), for that same
 scenario. This lets a storm surge or
 sea-level-rise signal propagate progressively further inland, one domain
 at a time, following the "distance from ocean" simulation order.
