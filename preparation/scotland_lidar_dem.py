@@ -34,10 +34,10 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import retry_transient_io  # noqa: E402
 import validation as v  # noqa: E402
+from ea_coastal_dtm import OS_GRID_LETTERS, raise_if_failed  # noqa: E402
 
 BUCKET = "https://srsp-open-data.s3.eu-west-2.amazonaws.com"
 PHASES = ["phase-1", "phase-2", "phase-3", "phase-4", "phase-5"]
-LETTERS = "ABCDEFGHJKLMNOPQRSTUVWXYZ"  # OS grid letters, matches ea_coastal_dtm.py (no I)
 _GRID_RE = re.compile(r"^([A-Za-z]{2})(\d)(\d)([NS][EW])?_")
 NS = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
 _BENCHMARK_KEY = "scotland_sepa_coastal_m"
@@ -58,7 +58,7 @@ def grid_ref_bbox(filename: str) -> tuple[float, float, float, float] | None:
         return None
     l1, l2 = m.group(1)[0].upper(), m.group(1)[1].upper()
     e10, n10, quad = int(m.group(2)), int(m.group(3)), m.group(4)
-    idx1, idx2 = LETTERS.index(l1), LETTERS.index(l2)
+    idx1, idx2 = OS_GRID_LETTERS.index(l1), OS_GRID_LETTERS.index(l2)
     e = (idx1 % 5) * 500_000 + (idx2 % 5) * 100_000 + e10 * 10_000 - 1_000_000
     n = (4 - idx1 // 5) * 500_000 + (4 - idx2 // 5) * 100_000 + n10 * 10_000 - 500_000
     size = 10_000
@@ -139,13 +139,6 @@ def download(sel: list[tuple[str, int]], outdir: Path, workers: int = 6) -> list
     return sorted(failed)
 
 
-def _raise_if_failed(failed: list[str]) -> None:
-    # A VRT over a partial tile set would read as complete coverage.
-    if failed:
-        raise RuntimeError(f"{len(failed)} tile download(s) failed, rerun to fetch them (tiles on disk are kept): "
-                           f"{', '.join(failed)}")
-
-
 # ----------------------------------------------------------------- mosaic --
 
 def mosaic(indir: Path, out: Path) -> None:
@@ -200,7 +193,7 @@ def run(config: dict) -> None:
         print(f"  {len(sel)}/{len(keys)} tiles intersect {_REGION}", file=sys.stderr, flush=True)
         failed += download(sel, out_root, workers=6)
 
-    _raise_if_failed(failed)
+    raise_if_failed(failed)
     mosaic(out_root, out_root / "firth_of_forth_dtm.vrt")
 
 
@@ -250,7 +243,7 @@ def main() -> None:
         for k, s in sel_all:
             print(f"{s / 1e6:9.1f} MB  {k}")
         return
-    _raise_if_failed(download(sel_all, outdir, args.workers))
+    raise_if_failed(download(sel_all, outdir, args.workers))
 
 
 if __name__ == "__main__":

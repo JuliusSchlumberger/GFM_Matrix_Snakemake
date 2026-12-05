@@ -53,7 +53,7 @@ _RATE_LIMIT_RETRIES = 4
 _RATE_LIMIT_BACKOFF_S = 20
 
 BNG = "EPSG:27700"
-LETTERS = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
+OS_GRID_LETTERS = "ABCDEFGHJKLMNOPQRSTUVWXYZ"  # no I
 TILE = 5000
 
 # The script originally shipped with two download methods (a Defra ArcGIS GP
@@ -82,8 +82,8 @@ WCS_COVERAGE_ID = "09ea3b37-df3a-4e8b-ac69-fb0842227b04__Lidar_Composite_Elevati
 def os_tile_name(e, n):
     """5 km OS grid name (e.g. TM33nw) for the tile whose SW corner is (e, n)."""
     E, N = e + 1_000_000, n + 500_000
-    l1 = LETTERS[(4 - N // 500_000) * 5 + E // 500_000]
-    l2 = LETTERS[(4 - (N % 500_000) // 100_000) * 5 + (E % 500_000) // 100_000]
+    l1 = OS_GRID_LETTERS[(4 - N // 500_000) * 5 + E // 500_000]
+    l2 = OS_GRID_LETTERS[(4 - (N % 500_000) // 100_000) * 5 + (E % 500_000) // 100_000]
     e10, n10 = (e % 100_000) // 10_000, (n % 100_000) // 10_000
     q = ("n" if (n % 10_000) >= TILE else "s") + ("e" if (e % 10_000) >= TILE else "w")
     return f"{l1}{l2}{e10}{n10}{q}"
@@ -216,8 +216,8 @@ def download_wcs(tiles, outdir) -> list[str]:
     return failed
 
 
-def _raise_if_failed(failed: list[str]) -> None:
-    # A VRT over a partial tile set would read as complete coverage.
+def raise_if_failed(failed: list[str]) -> None:
+    """Raise if any tile download failed: a VRT over a partial tile set reads as complete coverage."""
     if failed:
         raise RuntimeError(f"{len(failed)} tile download(s) failed, rerun to fetch them (tiles on disk are kept): "
                            f"{', '.join(failed)}")
@@ -279,7 +279,7 @@ def run(config: dict) -> None:
 
     tiles = gpd.read_file(tiles_path).to_crs(BNG)
     prune_stale_tiles(tiles, out_root)
-    _raise_if_failed(download_wcs(tiles, out_root))
+    raise_if_failed(download_wcs(tiles, out_root))
     mosaic(out_root)
 
 
@@ -311,7 +311,7 @@ def main():
         outdir = Path(args.out_dir)
         outdir.mkdir(parents=True, exist_ok=True)
         prune_stale_tiles(tiles, outdir)
-        _raise_if_failed(download_wcs(tiles, outdir))
+        raise_if_failed(download_wcs(tiles, outdir))
     else:
         mosaic(Path(args.out_dir))
 

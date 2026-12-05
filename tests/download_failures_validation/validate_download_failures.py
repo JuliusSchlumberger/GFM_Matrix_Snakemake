@@ -82,7 +82,7 @@ def test_scotland_download_returns_the_keys_that_failed(tmp_path: Path, monkeypa
     sel = [("lidar/a_good.tif", 1), ("lidar/b_bad.tif", 1), ("lidar/c_bad.tif", 1)]
     assert scot.download(sel, tmp_path, workers=2) == ["lidar/b_bad.tif", "lidar/c_bad.tif"]
     with pytest.raises(RuntimeError, match="2 tile download"):
-        scot._raise_if_failed(["lidar/b_bad.tif", "lidar/c_bad.tif"])
+        scot.raise_if_failed(["lidar/b_bad.tif", "lidar/c_bad.tif"])
 
 
 @pytest.mark.parametrize("build_mosaic", [ea.mosaic, lambda tile_dir: scot.mosaic(tile_dir, tile_dir / "dtm.vrt")])
