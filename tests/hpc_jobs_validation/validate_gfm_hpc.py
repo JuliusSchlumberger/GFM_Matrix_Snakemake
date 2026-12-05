@@ -501,7 +501,10 @@ def test_full_rerun_plan_keeps_its_step_ids() -> None:
         "sfincs_sweep", "choose_parameters", "rematerialize", "approve_production", "production_run"]
     assert steps["product"]["after"] == ["check_proj"]
     assert {s for s in steps if steps[s].get("destructive")} == {"product", "reset_sfincs"}
-    assert {s for s in steps if "resume" in steps[s]} == {"production_preprocess", "sfincs_sweep", "production_run"}
+    assert {s for s in steps if "resume" in steps[s]} == {
+        "product", "production_preprocess", "sfincs_sweep", "production_run"}
+    assert (steps["product"]["run"], steps["product"]["resume"]) == (
+        "gfm_hpc product --submit", "gfm_hpc product --skip-existing --submit")
     assert "check_production_inputs" in steps["sfincs_sweep"]["after"]
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
 
@@ -525,6 +528,54 @@ def test_product_build_dir_leaves_the_current_product_alone(tmp_path, monkeypatc
     args.build_dir = str(current)
     with pytest.raises(SystemExit, match="current product directory"):
         gfm_hpc.cmd_product(args)
+
+
+def test_product_skip_existing_resumes_a_build_past_its_deletions_and_recomputes_the_boundaries(
+        tmp_path, monkeypatch, capsys) -> None:
+    from boundaries import PRODUCT_HYDROGRAPHS_FILENAME, PRODUCT_LEVELS_FILENAME
+
+    product = tmp_path / "product"
+    product.mkdir()
+    view = tmp_path / "config.yml"
+    view.write_text(yaml.safe_dump({"boundary_conditions": {"storm_tide_product_dir": str(product)}}))
+    monkeypatch.setattr(gfm_hpc, "hpc_view", lambda config: view)
+    calls = []
+    monkeypatch.setattr(gfm_hpc, "_python", lambda script, *args: calls.append([script, *args]))
+    prep = "preparation/run_preparation.py"
+    rebuild = [[prep, "storm_tide_product", "boundary_conditions", "--config", view]]
+    resume = [[prep, "storm_tide_product", "--skip-existing", "--config", view],
+              [prep, "boundary_conditions", "--config", view]]
+    parse = gfm_hpc.build_parser().parse_args
+    for present, skip_existing, expected in (
+            ([], False, rebuild),  # the first run recomputes every derived file
+            ([], True, resume),  # failed past its deletions: keep what it wrote; boundaries in full
+            ([PRODUCT_LEVELS_FILENAME], True, resume),  # failed writing the hydrographs file
+            ([PRODUCT_LEVELS_FILENAME, PRODUCT_HYDROGRAPHS_FILENAME], True, rebuild),  # nothing of it on disk
+            ([PRODUCT_LEVELS_FILENAME, PRODUCT_HYDROGRAPHS_FILENAME], False, rebuild)):
+        for p in product.iterdir():
+            p.unlink()
+        for name in present:
+            (product / name).write_bytes(b"")
+        calls.clear()
+        gfm_hpc.cmd_product(parse(["product", *(["--skip-existing"] if skip_existing else [])]))
+        assert calls == expected, (present, skip_existing)
+        assert ("nothing to resume" in capsys.readouterr().out) == (skip_existing and expected == rebuild)
+    with pytest.raises(SystemExit):
+        parse(["product", "--skip-existing", "--build-dir", str(tmp_path / "rebuild")])
+
+
+def test_product_job_carries_skip_existing(tmp_path, submitted, monkeypatch) -> None:
+    cfg = fx.make_fixture(tmp_path)
+    monkeypatch.setattr(gfm_hpc, "CONFIG_DIR", cfg.parent)
+    view = tmp_path / "state" / "configs" / "config.yml"  # the node reads the HPC view, complete in itself
+    for flags in ([], ["--skip-existing"]):
+        submitted.clear()
+        gfm_hpc.main(["product", *flags, "--submit"])
+        job = fx.jobs(fx.local_path(submitted[0], tmp_path))["storm_tide_product"]
+        script = fx.local_path(job["script"], tmp_path)
+        fx.assert_common_job_shape(script)
+        command = " ".join(["hpc/gfm_hpc.py product", *flags, "--config", shlex.quote(str(view))])
+        assert command in script.read_text(), flags
 
 
 def test_local_validation_plan_covers_every_case_and_group() -> None:

@@ -58,7 +58,7 @@ Run `preparation/run_preparation.py` before the first dispatch; its outputs (VRT
 python hpc/gfm_hpc.py run preprocess --scenario NAME [--preprocess-only | --fuse] [--submit]
 python hpc/gfm_hpc.py run simulate|postprocess|exposure --scenario NAME [--resume] [--submit]
 python hpc/gfm_hpc.py run flood-totals --scenario NAME [--submit]
-python hpc/gfm_hpc.py product [--build-dir DIR] [--submit]
+python hpc/gfm_hpc.py product [--build-dir DIR | --skip-existing] [--submit]
 python hpc/gfm_hpc.py sfincs run|post|rerun|sweep [...] [--submit]
 python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
 python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch SECONDS]
@@ -71,6 +71,7 @@ A command stops when a materialized file differs from what `materialize_configs.
 `config --key` exits non-zero for a null value.
 A generator writes its job scripts, a submit script and `<submit script>.jobs.json` (jobs, resources, dependencies) and prints the submit script; `--submit` also runs it.
 `product` and `validate` run in place, or with `--submit` as one job.
+`product --skip-existing` resumes a failed `product`: it keeps the derived files that run wrote and recomputes the boundary conditions; while both product files are still in place (`product` deletes them first) it rebuilds in full.
 `config --hpc` writes the compute nodes' view to `<hpc.state_root>/configs/` and prints its path, for scripts called directly; `--key` prints one value.
 
 ## The pipeline chain
@@ -232,6 +233,6 @@ A job asking for more cores than the budget is refused (`TOO_BIG`), and one with
 
 ### Timeouts and retries
 
-A step may add a `resume:` command that does what its `run` left undone: a pipeline chain run again skips what exists (Snakemake targets, current waterdepths), `run_missing` resubmits only an incomplete run, and `sfincs_resume` (full_rerun) writes the unfinished tiles' jobs, or the post jobs alone once every tile is done.
+A step may add a `resume:` command that does what its `run` left undone: a pipeline chain run again skips what exists (Snakemake targets, current waterdepths), `run_missing` resubmits only an incomplete run, `sfincs_resume` (full_rerun) writes the unfinished tiles' jobs, or the post jobs alone once every tile is done, and full_rerun's `product` resumes with `product --skip-existing`.
 When a job of the step ends in `TIMEOUT`, the controller runs `resume` once, after every job of the step has ended (`status` marks the step `[resume]`); a timeout of that attempt, a timeout of a step without `resume`, or any other failure fails the step and holds its dependants.
 `retry` reruns a failed or interrupted step with its `resume` command when it has one, else with `run`; its dependants start once it is done.

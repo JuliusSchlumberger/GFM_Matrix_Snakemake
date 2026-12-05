@@ -7,7 +7,8 @@
 # `python hpc/harness.py mark-done --plan hpc/plans/full_rerun.yml <gate>`. Run the harness with
 # the gfm env's python.
 # A step's `resume` runs when one of its jobs hits its time limit (once) and on `retry`: a pipeline
-# chain run again skips what exists (Snakemake, current waterdepths).
+# chain run again skips what exists (Snakemake, current waterdepths); the product build keeps the
+# files it wrote.
 #   python hpc/harness.py run --plan hpc/plans/full_rerun.yml --allow-destructive
 name: full_rerun
 max_cores: 200
@@ -45,6 +46,7 @@ steps:
     after: [check_proj]
     destructive: true
     run: gfm_hpc product --submit
+    resume: gfm_hpc product --skip-existing --submit
 
   - id: materialize
     after: [product]

@@ -6,7 +6,7 @@ jobs.json, and print the submit script; `--submit` also runs it. See docs/hpc.md
 
 Usage (on the cluster login node, with the gfm env's python):
     python hpc/gfm_hpc.py run preprocess|simulate|postprocess|exposure|flood-totals --scenario NAME [--submit]
-    python hpc/gfm_hpc.py product [--build-dir DIR] [--submit]
+    python hpc/gfm_hpc.py product [--build-dir DIR | --skip-existing] [--submit]
     python hpc/gfm_hpc.py sfincs run|post|rerun|sweep [...] [--submit]
     python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
     python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch S]
@@ -204,10 +204,26 @@ def _product_build_config(config: Path, build_dir: str) -> Path:
     return out
 
 
+def _product_complete(view: Path) -> bool:
+    """Return whether both storm-tide product files exist.
+
+    A build deletes them before its first stage and writes them last. Both in place after a failed
+    build: it failed before its deletions (every derived file is the previous build's) or after the
+    product, in the boundary conditions.
+    """
+    import yaml
+    from boundaries import PRODUCT_HYDROGRAPHS_FILENAME, PRODUCT_LEVELS_FILENAME
+
+    bc = yaml.safe_load(view.read_text(encoding="utf-8"))["boundary_conditions"]
+    product_dir = Path(bc["storm_tide_product_dir"])
+    return all((product_dir / name).exists() for name in (PRODUCT_LEVELS_FILENAME, PRODUCT_HYDROGRAPHS_FILENAME))
+
+
 def cmd_product(args) -> None:
     config = CONFIG_DIR / "config.yml"
     if args.submit:
-        argv = ["product", *(["--build-dir", args.build_dir] if args.build_dir else [])]
+        argv = ["product", *(["--build-dir", args.build_dir] if args.build_dir else []),
+                *(["--skip-existing"] if args.skip_existing else [])]
         _finish(_inline_job(config, "storm_tide_product", "product", argv, args.profile_set), args)
         return
     config = Path(args.config) if args.config else config
@@ -215,9 +231,16 @@ def cmd_product(args) -> None:
         # Without --skip-existing the step also deletes the cached coastline nodes.
         _python("preparation/run_preparation.py", "storm_tide_product", "--skip-existing",
                 "--config", _product_build_config(config, args.build_dir))
-    else:
-        _python("preparation/run_preparation.py", "storm_tide_product", "boundary_conditions",
-                "--config", hpc_view(config))
+        return
+    view = hpc_view(config)
+    if args.skip_existing and not _product_complete(view):
+        _python("preparation/run_preparation.py", "storm_tide_product", "--skip-existing", "--config", view)
+        # Without --skip-existing: its cached intermediates hold the levels of the product being replaced.
+        _python("preparation/run_preparation.py", "boundary_conditions", "--config", view)
+        return
+    if args.skip_existing:
+        print("both product files are in place, and a build deletes them first: nothing to resume, rebuilding")
+    _python("preparation/run_preparation.py", "storm_tide_product", "boundary_conditions", "--config", view)
 
 
 def cmd_sfincs(args) -> None:
@@ -406,8 +429,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add_command("product", "rebuild the storm-tide product + boundary conditions (production)")
     p.add_argument("--config", default=None, help="run inline with this config (as the job does)")
-    p.add_argument("--build-dir", default=None,
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--build-dir", default=None,
                    help="build the product into this directory only; no boundary conditions, current files untouched")
+    g.add_argument("--skip-existing", action="store_true",
+                   help="resume a failed build: keep the derived files it wrote, recompute the boundary conditions")
     p.add_argument("--submit", action="store_true", help="as a job (profile product)")
     add_profile_set_argument(p)
 

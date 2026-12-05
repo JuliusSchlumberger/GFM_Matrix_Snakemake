@@ -245,6 +245,25 @@ def test_retry_reruns_a_step_with_its_resume_command_then_its_dependants(tmp_pat
     assert ctl.states["b"]["status"] == "running" and scripts[-1].endswith("true")
 
 
+def test_full_rerun_product_resumes_with_skip_existing_after_a_timeout_and_on_retry(tmp_path, monkeypatch) -> None:
+    plan = harness.load_plan(Path(harness.__file__).parent / "plans" / "full_rerun.yml")
+    plan["state_dir"] = tmp_path / "state"
+    product = next(s for s in plan["steps"] if s["id"] == "product")
+    ctl = Controller(plan, {"product"}, True, 0)
+    ctl.states["check_proj"] = {"status": "done"}
+    scripts = _launches(monkeypatch)
+    assert ctl.start_ready_steps() == 1 and scripts[-1].endswith("\ngfm_hpc product --submit")
+    ctl.states["product"]["started"] = 1000.0
+    _attempt_ended(ctl, "product", "TIMEOUT")
+    ctl.update_steps(load_tasks(ctl.queue_dir))
+    assert ctl.states["product"]["command"] == "resume" and scripts[-1].endswith(f"\n{product['resume']}")
+    ctl.states["product"] = {"status": "failed"}
+    harness.save_step_states(plan, ctl.states)
+    harness.retry(plan, "product")
+    ctl.apply_requests()
+    assert ctl.start_ready_steps() == 1 and scripts[-1].endswith("\ngfm_hpc product --skip-existing --submit")
+
+
 def test_resume_goes_with_run(tmp_path) -> None:
     import pytest
     plan = tmp_path / "p.yml"
