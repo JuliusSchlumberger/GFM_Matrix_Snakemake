@@ -2,7 +2,7 @@
 
 A) "coarsen": CoSMoS 2m EPSG:26910 depth averaged onto the model grid (~30m, EPSG:4326).
 B) "refine": model depth bilinear-resampled onto the CoSMoS 2m grid.
-Each gives HT/FAR/CSI/bias at primary_threshold_m and RMSE/MAE (m) over the whole
+Each gives HR/FAR/CSI/bias at primary_threshold_m and RMSE/MAE (m) over the whole
 domain and over benchmark-wet pixels only. Grid A also gets validate_country.py's
 exposure columns (v.exposure_columns; both depth maps thresholded at each threshold).
 
@@ -100,7 +100,7 @@ def _iter_subwindows(window: rasterio.windows.Window, size: int = _WINDOW_PX):
 class _Accumulator:
     """Running confusion-matrix counts and squared/absolute depth-error sums.
 
-    Summing disjoint windows this way is exact (not an approximation): HT/FAR/CSI/bias
+    Summing disjoint windows this way is exact (not an approximation): HR/FAR/CSI/bias
     depend only on the aggregate tp/fp/fn/tn, and RMSE/MAE on the aggregate sum of
     squared/absolute error and pixel count.
     """
