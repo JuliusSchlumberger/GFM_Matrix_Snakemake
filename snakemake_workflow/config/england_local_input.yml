@@ -69,13 +69,16 @@ validation:
          "--global-config", "{config:england_global_input{variant}}", "--return-period", "RP100",
          "--bbox", "-0.1717", "52.5678", "0.2529", "53.0819",
          "--out", "{run_root}/validation/agreement_wash_RP100.png"]
-    # Local vs global input, area- and population-weighted, England and Wales.
+    # Local vs global input, area- and population-weighted: England, Wales and SF Bay (Alameda sample,
+    # validate_sf_bay.py's model-grid row).
     exposure_table:
       - ["validation/exposure_validation_report.py", "--out-dir", "{run_root}/validation/local_vs_global_exposure",
          "--local-vs-global", "england", "{run_root}/validation",
          "{run_root:england_global_input}{variant}/validation",
          "--local-vs-global", "wales", "{run_root:wales_local_input}{variant}/validation",
-         "{run_root:wales_global_input}{variant}/validation"]
+         "{run_root:wales_global_input}{variant}/validation",
+         "--local-vs-global", "sf_bay", "{run_root:sf_bay_local_input}{variant}/validation",
+         "{run_root:sf_bay_global_input}{variant}/validation"]
 hpc:
   n_nodes: 32  # preprocess: 32 x 4 cores of the plan's 200
   # 1 m fine tiles: ~20 s per solve in earlier runs, x6 margin for the solver caps.
