@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
@@ -12,6 +13,8 @@ from plot_depth_accuracy import plot, plot_slr_confidence, selected_label, slr_c
 
 RATES = (0.05, 0.1, 0.2)
 RUNS = {"eikonal_uniform_cap": "eikonal_uniform_cap_rate0.1", "bathtub_connected": "bathtub_connected"}
+SWEPT_VARIANTS = ("straight_line", "straight_line_cap", "eikonal_uniform", "eikonal_uniform_cap", "eikonal_landcover",
+                  "eikonal_landcover_cap")
 
 
 def _tables() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -32,6 +35,18 @@ def test_depth_accuracy_figure_renders_the_depth_errors_and_csi_per_run(tmp_path
     plot(depth, pooled, selection, tmp_path / "depth_accuracy_by_run.png")
     caption = (tmp_path / "depth_accuracy_by_run.txt").read_text()
     assert (tmp_path / "depth_accuracy_by_run.png").exists() and "RMSE" in caption and "MAE" in caption
+
+
+@pytest.mark.filterwarnings("error:constrained_layout not applied")
+def test_depth_accuracy_figure_fits_all_six_swept_variants_without_collapsing_the_axes(tmp_path) -> None:
+    # The column headers are wider than their columns, so constrained layout widens the gaps to fit them;
+    # longer headers or more columns collapse the axes to zero width.
+    depth = pd.DataFrame([{"run_key": f"{v}_{r:g}", "variant": v, "parameter": r, "n_tiles": 3, "MAE_m": 0.1 + r,
+                           "RMSE_m": 0.2 + r, "MAE_m_pop": 0.12 + r, "RMSE_m_pop": 0.25 + r}
+                          for v in SWEPT_VARIANTS for r in RATES])
+    pooled = depth[["run_key", "variant", "parameter"]].assign(CSI=0.6, CSI_pop=0.5)
+    plot(depth, pooled, {}, tmp_path / "depth_accuracy_by_run.png")
+    assert (tmp_path / "depth_accuracy_by_run.png").exists()
 
 
 def test_slr_confidence_rises_with_the_increment_and_falls_with_the_rmse(tmp_path) -> None:
