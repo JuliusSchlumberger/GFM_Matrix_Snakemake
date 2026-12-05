@@ -30,13 +30,10 @@ def _run(tmp_path, monkeypatch, solve, triples="7,RP100,SLR_0\n8,RP100,SLR_0\n7,
     def run_tile(_python, _config, tile_id, scenarios, _timeout):
         with lock:
             calls.append((tile_id, list(scenarios)))
-        code, err = solve(tile_id, marker, calls)
+        code, err, *stdout = solve(tile_id, marker, calls)  # stdout: the lines of the events it ended
         if code == 0:
-            for s in scenarios:
-                path = out / tile_id / "results" / f"waterdepth_{s}.tif"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b"x")
-        return tile_id, scenarios, code, 1.0, "", err
+            stdout = ["".join(f"tile {tile_id} {s}: solved (1.0 s)\n" for s in scenarios)]
+        return tile_id, scenarios, code, 1.0, "".join(stdout), err
 
     monkeypatch.setattr(batch, "_run_tile", run_tile)
     monkeypatch.setattr(sys, "argv", ["x", "--triples-file", str(triples_file), "--config", str(config),
@@ -110,14 +107,24 @@ def test_a_tile_process_gets_its_events_as_separate_words(monkeypatch) -> None:
     assert calls[0][-5:] == ["--tile-id", "7", "--events", "RP100_SLR_0", "RP10_SLR_500"]
 
 
-def test_failed_scenarios_are_the_reported_ones_and_those_without_output(tmp_path) -> None:
-    (tmp_path / "RP10_SLR_0.tif").write_bytes(b"x")
-    (tmp_path / "RP100_SLR_0.tif").write_bytes(b"x")
-    def output(s):
-        return tmp_path / f"{s}.tif"
+def test_failed_scenarios_are_those_the_process_did_not_print_done() -> None:
     scenarios = ["RP10_SLR_0", "RP100_SLR_0", "RP250_SLR_0"]
-    assert batch.failed_scenarios(0, "", scenarios, output) == []
-    assert batch.failed_scenarios(1, "FAILED RP100_SLR_0: x", scenarios, output) == ["RP100_SLR_0", "RP250_SLR_0"]
+    stdout = "tile 7 RP10_SLR_0: solved (3.0 s)\ntile 7 RP100_SLR_0: current\n"
+    assert batch.failed_scenarios(0, "", scenarios) == []
+    assert batch.failed_scenarios(1, stdout, scenarios) == ["RP250_SLR_0"]
+    assert batch.failed_scenarios(batch._TIMED_OUT, "", scenarios) == scenarios
+
+
+def test_an_output_left_by_an_earlier_run_does_not_count_after_a_crash(tmp_path, monkeypatch) -> None:
+    stale = tmp_path / "out" / "7" / "results" / "waterdepth_RP250_SLR_0.tif"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"old")
+
+    def solve(tile_id, *_):  # tile 7 ends RP100, then dies before RP250
+        return (1, "Segmentation fault", "tile 7 RP100_SLR_0: solved (1.0 s)\n") if tile_id == "7" else (0, "")
+
+    _, fail_log, rc = _run(tmp_path, monkeypatch, solve)
+    assert rc == 1 and fail_log.read_text().splitlines() == ["7 RP250 SLR_0"]
 
 
 @pytest.mark.parametrize(("code", "stderr", "expected"), [

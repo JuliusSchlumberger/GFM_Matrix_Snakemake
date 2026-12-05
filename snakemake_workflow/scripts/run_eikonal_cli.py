@@ -2,9 +2,10 @@
 
 HPC entry point of the wave jobs (generate_hpc_simulation_jobs.py, via run_simulation_batch.py).
 One process per tile: what its scenarios share is read once (eikonal_runner.TileScenarioRunner).
-A scenario whose output is current is skipped; every other outcome gets a run-timing record. A
-failed scenario does not stop the others; the exit code is 1 if any failed, and each failure is
-printed to stderr as "FAILED <scenario>: <error>".
+A scenario whose output is current is skipped; every other outcome gets a run-timing record. Each
+scenario that ends prints "tile <id> <scenario>: <outcome>" to stdout ("current" when skipped),
+which run_simulation_batch.py counts as done. A failed scenario does not stop the others; the exit
+code is 1 if any failed, and each failure is printed to stderr as "FAILED <scenario>: <error>".
 
 Usage:
     python run_eikonal_cli.py --config <resolved_config.yml> --tile-id <id> --events RP100_SLR_0 RP10_SLR_500
@@ -72,6 +73,7 @@ def main() -> None:
             try:
                 # No timing record for a current output: the earlier solve wrote the real one.
                 if runner.output_current(output_path, return_period, waterlevel_name):
+                    print(f"tile {tile_id} {scenario}: current", flush=True)
                     continue
                 result = runner.run(return_period, waterlevel_name, output_path)
             except Exception as exc:

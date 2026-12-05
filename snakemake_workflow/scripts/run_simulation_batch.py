@@ -6,8 +6,10 @@ N cpus is not oversubscription. Tiles start in the order of the triples file (th
 the largest first). An optional fourth column holds the tile's hop distance: hops run in
 ascending order, each only after the previous one has finished, because a hop>=1 tile is seeded
 from its lower-hop neighbours' outputs. A failed scenario is logged to --fail-log and does not
-abort the batch. Tiles that ran out of memory are solved again after the others of their hop,
-one at a time with the job's whole memory; only a second failure counts.
+abort the batch. A scenario counts as done only when its tile process printed it done
+(run_eikonal_cli.py's "tile <id> <scenario>: <outcome>"): after a crash or a timeout, an output an
+earlier run left does not count. Tiles that ran out of memory are solved again after the others of
+their hop, one at a time with the job's whole memory; only a second failure counts.
 
 --timeout-min: a shared-mount hang on a compute node can block run_eikonal_cli.py's
 first `open(args.config)` indefinitely without raising (so retry_transient_io
@@ -23,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import re
 import subprocess
 import sys
@@ -42,7 +43,7 @@ RUNNER = Path(__file__).resolve().parent / "run_eikonal_cli.py"
 # The kernel's out-of-memory killer: SIGKILL as a signal, or as a shell's exit code.
 _KILLED = (-9, 137)
 _TIMED_OUT = "timeout"
-_FAILED_LINE = re.compile(r"^FAILED (\S+):", flags=re.MULTILINE)
+_DONE_LINE = re.compile(r"^tile \S+ (\S+): ", flags=re.MULTILINE)
 
 
 def ran_out_of_memory(code: int | str, stderr: str) -> bool:
@@ -76,15 +77,12 @@ def _run_tile(python_exe: str, config_path: str, tile_id: str, scenarios: list[s
                 f"TIMEOUT after {timeout_s:.0f}s (likely a hung shared-mount read on this node - see module docstring)")
 
 
-def failed_scenarios(code, stderr: str, scenarios: list[str], output_for) -> list[str]:
-    """Return the scenarios of a finished tile process without a result.
-
-    Those it reported as FAILED, and, when it did not end normally, those without an output.
-    """
+def failed_scenarios(code, stdout: str, scenarios: list[str]) -> list[str]:
+    """Return the scenarios of an ended tile process that it did not print done."""
     if code == 0:
         return []
-    reported = set(_FAILED_LINE.findall(stderr))
-    return [s for s in scenarios if s in reported or not os.path.exists(output_for(s))]
+    done = set(_DONE_LINE.findall(stdout))
+    return [s for s in scenarios if s not in done]
 
 
 def main() -> None:
@@ -118,8 +116,7 @@ def main() -> None:
     def record(result: tuple) -> None:
         nonlocal n_ok, n_fail, n_timeout, n_done
         tile_id, scenarios, code, elapsed, out, err = result
-        failed = failed_scenarios(code, err, scenarios,
-                                  lambda s: model_outputs / tile_id / "results" / f"waterdepth_{s}.tif")
+        failed = failed_scenarios(code, out, scenarios)
         n_done += len(scenarios)
         n_fail += len(failed)
         n_ok += len(scenarios) - len(failed)
@@ -143,11 +140,9 @@ def main() -> None:
                        for tile_id, scenarios in hop_tiles]
             for fut in as_completed(futures):
                 result = fut.result()
-                tile_id, scenarios, code, _, _, err = result
+                tile_id, scenarios, code, _, out, err = result
                 if code != 0 and ran_out_of_memory(code, err):
-                    left = failed_scenarios(code, err, scenarios,
-                                            lambda s: model_outputs / tile_id / "results" / f"waterdepth_{s}.tif")
-                    left = left or scenarios
+                    left = failed_scenarios(code, out, scenarios) or scenarios
                     n_done += len(scenarios) - len(left)
                     n_ok += len(scenarios) - len(left)
                     out_of_memory.append((tile_id, left))

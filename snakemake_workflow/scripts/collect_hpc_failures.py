@@ -30,7 +30,7 @@ def _classify_skip_reason(reason: str) -> str:
 
 
 def collect_job_errors(jobs_dir: Path) -> list[dict]:
-    """Collect non-zero-exit (tile, RP, SLR) lines written by the sbatch run_job()."""
+    """Collect the failed (tile, RP, SLR) lines of the wave jobs (run_simulation_batch.py --fail-log)."""
     rows = []
     logs_dir = jobs_dir / "logs"
     for fail_file in sorted(logs_dir.glob("*wave*_batch_*_failures.txt")):
