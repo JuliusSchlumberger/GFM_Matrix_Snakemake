@@ -118,7 +118,10 @@ def test_sfincs_config_paths_expand_as_src_does(tmp_path: Path) -> None:
 
 def test_sfincs_boundary_inputs_of_the_config_are_src_boundaries(tmp_path: Path) -> None:
     paths = {"root": "/data", "processed_inputs_dir": "{root}/processed_inputs",
-             "hydromt_data_catalog": "snakemake_workflow/config/data_catalog_gfm.yml"}
+             "hydromt_data_catalog": "snakemake_workflow/config/data_catalog_gfm.yml",
+             "figures_root": "{root}/figures", "investigations_root": "{root}/investigations",
+             "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "prod",
+             "production_run_root": "{root}/{production_run}"}
     for source, convert_mdt, static_level_m in (("gfm_product", True, None), ("coast_rp", False, 0.42)):
         bc = {"storm_tide_source": source, "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
               "waterlevel_nc_dir": "{processed_inputs_dir}/levels",

@@ -127,7 +127,11 @@ def _write_config(root: Path, rule: str) -> Path:
     }
     (root / "data_catalog.yml").write_text(yaml.safe_dump(catalog), encoding="utf-8")
     config = {
-        "paths": {"root": str(root), "hydromt_data_catalog": str(root / "data_catalog.yml")},
+        "paths": {"root": str(root), "hydromt_data_catalog": str(root / "data_catalog.yml"),
+                  "processed_inputs_dir": "{root}/processed_inputs", "figures_root": "{root}/figures",
+                  "investigations_root": "{root}/investigations", "run": "{production_run}",
+                  "run_root": "{root}/{run}", "production_run": "main_production",
+                  "production_run_root": "{root}/{production_run}"},
         "boundary_conditions": {"return_periods": RPS, "waterlevel_names": SLRS,
                                 "waterlevel_nc_dir": str(root / "wl"),
                                 "nc_filename_template": WATERLEVEL_TEMPLATE + ".nc",
