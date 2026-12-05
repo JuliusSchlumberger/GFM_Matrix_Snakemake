@@ -65,8 +65,8 @@ steps:
     destructive: true
     run: |
       FIGURES=$(gfm_hpc config production --hpc --key paths.figures_root)
-      if [ -d "$R/sfincs_comparison" ]; then
-        find "$R/sfincs_comparison" -mindepth 1 -maxdepth 1 ! -name _archive -exec rm -rf {} +
+      if [ -d "${R:?}/sfincs_comparison" ]; then
+        find "${R:?}/sfincs_comparison" -mindepth 1 -maxdepth 1 ! -name _archive -exec rm -rf {} +
       fi
       rm -rf "${FIGURES:?}/sfincs_runs/sfincs_comparison"
 

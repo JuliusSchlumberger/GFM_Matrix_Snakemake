@@ -316,8 +316,27 @@ def test_every_plan_step_parses_as_bash() -> None:
         # Each run step as a function: the preamble and the step, as the controller runs them.
         script = "\n".join(f"step_{i}() {{\n{plan.get('preamble', '')}\n{s['run']}\n}}"
                            for i, s in enumerate(plan["steps"]) if "run" in s)
-        res = subprocess.run([bash, "-n"], input="set -eo pipefail\n" + script, capture_output=True, text=True)
+        res = subprocess.run([bash, "-n"], input=f"{harness.STEP_SHELL}\n{script}", capture_output=True, text=True)
         assert res.returncode == 0, f"{path.name}: {res.stderr}"
+
+
+def test_every_plan_preamble_runs_under_the_step_shell(tmp_path) -> None:
+    import os
+    import shutil
+    import subprocess
+
+    import pytest
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    for path in PLANS:
+        plan = harness.load_plan(path)
+        # The interpreter (and so gfm_hpc) prints a directory; only the preamble's own lines run.
+        script = "\n".join([harness.STEP_SHELL, f'stub_python() {{ echo "{tmp_path.as_posix()}"; }}',
+                            plan.get("preamble", ""), "echo preamble done"])
+        res = subprocess.run([bash, "-c", script], env={**os.environ, "GFM_HARNESS_PYTHON": "stub_python"},
+                             cwd=tmp_path, capture_output=True, text=True)
+        assert res.returncode == 0 and res.stdout.endswith("preamble done\n"), f"{path.name}: {res.stderr}"
 
 
 def test_every_plan_resolves_against_the_example_site(tmp_path) -> None:
@@ -335,6 +354,7 @@ def test_every_plan_resolves_against_the_example_site(tmp_path) -> None:
 
 
 def test_run_missing_resumes_only_an_incomplete_run() -> None:
+    import os
     import shutil
     import subprocess
 
@@ -346,10 +366,11 @@ def test_run_missing_resumes_only_an_incomplete_run() -> None:
         plan = harness.load_plan(Path(harness.__file__).parent / "plans" / name)
         for rc, resumed, ok in ((0, False, True), (3, True, True), (1, False, False)):
             # The plan's own functions, with a gfm_hpc that only says how it was called.
-            script = "\n".join(["set -eo pipefail", plan["preamble"],
+            script = "\n".join([harness.STEP_SHELL, plan["preamble"],
                                 f'gfm_hpc() {{ echo "gfm_hpc $*"; [ "$1" != check-run ] || return {rc}; }}',
                                 "run_missing --scenario s", "echo finished"])
-            res = subprocess.run([bash, "-c", script], capture_output=True, text=True)
+            res = subprocess.run([bash, "-c", script], env={**os.environ, "GFM_HARNESS_PYTHON": "python"},
+                                 capture_output=True, text=True)
             assert ((res.returncode == 0) == ok and ("run simulate --resume" in res.stdout) == resumed
                     and ("finished" in res.stdout) == ok), (name, rc, res.stdout, res.stderr)
 

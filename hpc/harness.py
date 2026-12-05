@@ -48,6 +48,8 @@ CONFIG = HOME.parent / "snakemake_workflow" / "config" / "config.yml"
 # A job step may change these of its profile; partition and account are site values (config_hpc.yml).
 JOB_OVERRIDES = ("time", "mem", "cpus_per_task")
 FAKE_ID_MIN = 10**11  # SLURM job ids are 32-bit, so anything this large is a placeholder
+# Every step's shell, on the controller host or in its job: a misspelt variable is an error, not "".
+STEP_SHELL = "set -euo pipefail"
 LIVE = {"PENDING", "RUNNING", "CONFIGURING", "COMPLETING", "REQUEUED", "RESIZING", "SUSPENDED", "SUBMITTED"}
 NO_VALUE_OPTIONS = {"--parsable", "--hold", "--exclusive", "--wait", "--requeue", "--no-requeue", "--test-only",
                     "--quiet", "-Q", "-H", "-W", "--overcommit", "-O", "--contiguous", "--spread-job",
@@ -373,7 +375,7 @@ def job_script(plan: dict, step: dict) -> Path:
              f"#SBATCH --error={logs}/{step['id']}_%j.err"]
     # An empty partition or account leaves the cluster's default, as in hpc_common.job_lines.
     lines += [f"#SBATCH --{k.replace('_', '-')}={v}" for k, v in step["resources"].items() if v not in (None, "")]
-    lines += ["set -eo pipefail", THREAD_ENV, plan.get("preamble", ""), step["run"]]
+    lines += [STEP_SHELL, THREAD_ENV, plan.get("preamble", ""), step["run"]]
     path = plan["state_dir"] / "steps" / f"{step['id']}.sbatch"
     path.write_text("\n".join(lines) + "\n")
     return path
@@ -420,7 +422,7 @@ class Controller:
             self.states[sid] = {"status": "running", "job_task": fake, "started": started}
         else:
             log_file = open(self.plan["state_dir"] / "logs" / f"{sid}.log", "a")
-            script = "\n".join(["set -eo pipefail", self.plan.get("preamble", ""), step["run"]])
+            script = "\n".join([STEP_SHELL, self.plan.get("preamble", ""), step["run"]])
             self.procs[sid] = subprocess.Popen(["bash", "-c", script], env=env, cwd=cwd,
                                                stdout=log_file, stderr=subprocess.STDOUT)
             self.states[sid] = {"status": "running", "started": started}

@@ -9,10 +9,9 @@ max_cores: 4
 partition_cores: {}
 requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
 preamble: |
-  set -euo pipefail
   PY="$GFM_HARNESS_PYTHON"
   R=$("$PY" hpc/gfm_hpc.py config production --hpc --key paths.root)
-  cd "$R"
+  cd "${R:?}"
   # Physical (ZFS-compressed) and logical size of every top-level folder, GB.
   sizes() {
     printf '%-40s %10s %10s\n' folder physical logical
