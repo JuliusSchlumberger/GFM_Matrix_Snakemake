@@ -63,10 +63,15 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#22** Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `<data_root>/investigations/lake_river_surface/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
 - [ ] **#23** Tide in the static level: should S = MDT + SLR include a tidal high water (MHHW)? Needs a tide dataset (GTSM tide statistics or FES); COAST-RP cannot separate tide from surge.
 - [ ] **#24** SLR fingerprints scale vertical land motion with global SLR: `compute_slr_fingerprints` (preparation/prepare_boundary_conditions.py:219) takes the nearest AR6 point within 1 deg (tide gauges included), whose 2100 relative SLR contains VLM, and scales it by T / GMSL (upper Gulf of Thailand 5.16 m at T = 1.5 m; global 0.1-99.9 % -3.9 / +4.3 m). Left as is so far.
-- [ ] **#25** Only with the next tile-grid rebuild (the full rerun reuses the grid; changing the builder alone
-  desyncs code and grid): `_mosaic_nearest_coarse` (src/connectivity_tiling.py:126) sizes coarse cells at
-  111,320 m/deg on both axes (a 500 m cell is ~250 m east-west at 60 N), and the hop-0 pad
-  (src/connectivity_tiling.py:651) is 0.18 deg on every side, 20 km north-south but 20 cos(lat) km east-west.
+- [ ] **#25** `src/connectivity_tiling.py` turns km into degrees at 111.32 km/deg on both axes, so east-west
+  lengths shrink with cos(lat). It matters for the forced-split overlap (`overlap_target_km` 20, :437): each
+  side of a forced cut is solved 0.18 deg past it, 20 km north-south but 10 km east-west at 60 N and 7 km at
+  70 N; a flood from a coast on the other side that runs further past the cut is cut off when both sides have
+  the same hop (they do not seed each other). At least 113 of the grid's 812 forced-split tiles lie above
+  60 deg. The hop-0 pad (:651, an ocean margin, of which a few km suffice) and the coarse cell (:126, also
+  `min_split_gap_coarse_cells`) have the same slip without consequence. After the full rerun: check whether
+  floods reach the outer edge of the overlap at forced cuts above ~55 deg; if they do, convert per axis with
+  the next tile-grid rebuild (the rerun reuses the grid; changing the builder alone desyncs code and grid).
 - [ ] **#26** SLR fingerprint ratio: does station SLR / global-mean SLR change with time horizon or SSP? The fingerprints (2100 median) assume not.
 
 ## SFINCS calibration
