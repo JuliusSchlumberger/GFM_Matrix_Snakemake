@@ -148,7 +148,8 @@ def test_main_takes_scenarios_variants_and_catalog_from_the_config(tmp_path: Pat
     _write_inputs(tmp_path)
     variants = {"stabilise": {"mode": "constant", "label": "stabilized"},
                 "decline": {"mode": "rate", "annual": -0.01, "label": "decline"}}
-    config = {"paths": {"root": tmp_path.as_posix(), "hydromt_data_catalog": (tmp_path / "catalog.yml").as_posix()},
+    config = {"paths": {"root": tmp_path.as_posix(), "hydromt_data_catalog": (tmp_path / "catalog.yml").as_posix(),
+                        "processed_inputs_dir": "{root}/processed_inputs", "figures_root": "{root}/figures", "investigations_root": "{root}/investigations", "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production", "production_run_root": "{root}/{production_run}"},
               "population_growth": {"ssps": ["SSP5"], "output_years": [2150, 2040]},
               "visualization": {"extended_pathways": {"variants": variants}}}
     (tmp_path / "config.yml").write_text(yaml.safe_dump(config), encoding="utf-8")

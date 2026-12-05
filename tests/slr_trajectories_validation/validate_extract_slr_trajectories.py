@@ -20,7 +20,8 @@ def _config(root: Path, codes: dict[str, int]) -> Path:
                       "0.83": [0.06, 0.3, 0.8]}).to_csv(slr_dir / f"SLR_{code}_wg1.csv", index=False)
     catalog = {"ipcc_ar6_slr_wg1_csv": {"data_type": "DataFrame", "driver": "csv", "path": "SLR"}}
     (root / "catalog.yml").write_text(yaml.safe_dump(catalog), encoding="utf-8")
-    config = {"paths": {"root": root.as_posix(), "hydromt_data_catalog": (root / "catalog.yml").as_posix()},
+    config = {"paths": {"root": root.as_posix(), "hydromt_data_catalog": (root / "catalog.yml").as_posix(),
+                        "processed_inputs_dir": "{root}/processed_inputs", "figures_root": "{root}/figures", "investigations_root": "{root}/investigations", "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production", "production_run_root": "{root}/{production_run}"},
               "visualization": {"ssp_rcp_codes": codes, "slr_trajectories_csv": (root / "traj.csv").as_posix()}}
     (root / "config.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
     return root / "config.yml"
