@@ -73,6 +73,15 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   floods reach the outer edge of the overlap at forced cuts above ~55 deg; if they do, convert per axis with
   the next tile-grid rebuild (the rerun reuses the grid; changing the builder alone desyncs code and grid).
 - [ ] **#26** SLR fingerprint ratio: does station SLR / global-mean SLR change with time horizon or SSP? The fingerprints (2100 median) assume not.
+- [ ] **#78** Tiles as a partition with edge exchange instead of overlaps: no overlap beyond a small sea
+  margin; each tile is seeded by its own coast and by its neighbours' levels along the shared edges, and
+  neighbours are updated until no edge level changes (the result of one solve over all tiles; the order
+  only sets the number of rounds). The SFINCS comparison keeps each tile's first, isolated solve. Today
+  5,258 of the 6,575 touching tile pairs have equal hop and exchange nothing (resolves #20, #25), and the
+  grid solves 1.62x the area it covers (the hop-0 pad is 31 % of it). Needs edge exchange for the static
+  flood, open-sea detection, the new sea's nearest-seed level, lake/river surfaces and (if enabled) the
+  volume cap, an iterating workflow and a new grid. First: solve 2-3 test regions as one domain and
+  compare with the tiled result (flood the overlaps miss, rounds a partition needs).
 
 ## SFINCS calibration
 
