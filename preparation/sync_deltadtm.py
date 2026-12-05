@@ -4,15 +4,17 @@ Entry point: run(config), via `python run_preparation.py sync_deltadtm`.
 Tiles only; VRT mosaics are built by build_deltadtm_vrt.py.
 """
 
+import shutil
 import sys
 import time
 import zipfile
+from functools import partial
 from pathlib import Path
 
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from config_utils import load_data_catalog, retry_transient_io  # noqa: E402
+from config_utils import atomic_write, load_data_catalog, retry_transient_io  # noqa: E402
 
 # Copied from https://data.4tu.nl/datasets/1da2e70f-6c4d-4b03-86bd-b53e789cc629
 # (right-click each download link -> Copy Link Address); None skips a continent.
@@ -58,7 +60,11 @@ def download_file(url: str, dest_path: Path, chunk_size: int = 1024 * 1024) -> N
 
 
 def extract_tifs(zip_path: Path, out_dir: Path) -> int:
-    """Extract new .tif files from a zip into out_dir, flattened; return the count."""
+    """Extract new .tif files from a zip into out_dir, flattened; return the count.
+
+    Each file is written under a temporary name and then renamed, so an interrupted run
+    leaves no truncated .tif that a rerun would skip as already extracted.
+    """
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
     count = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
@@ -69,8 +75,8 @@ def extract_tifs(zip_path: Path, out_dir: Path) -> int:
             target = out_dir / filename
             if target.exists():
                 continue
-            with zf.open(member) as src, open(target, "wb") as dst:
-                dst.write(src.read())
+            with zf.open(member) as src:
+                atomic_write(target, partial(shutil.copyfileobj, src), mode="wb")
             count += 1
     return count
 

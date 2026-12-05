@@ -1,6 +1,7 @@
 """Benchmark and DEM downloads report failed tiles and stop before a mosaic of a partial set."""
 
 import sys
+import zipfile
 from pathlib import Path
 
 import geopandas as gpd
@@ -17,6 +18,7 @@ sys.path.insert(0, str(REPO / "validation"))
 import ea_coastal_dtm as ea  # noqa: E402
 import fetch_england_flood_zones as fez  # noqa: E402
 import scotland_lidar_dem as scot  # noqa: E402
+import sync_deltadtm  # noqa: E402
 
 TIFF = b"II*\x00" + bytes(16)
 
@@ -93,6 +95,25 @@ def test_a_mosaic_over_a_tile_gdal_cannot_open_fails(tmp_path: Path, build_mosai
     (tmp_path / "b.tif").write_bytes(b"truncated download")
     with pytest.raises(RuntimeError, match="b.tif"):
         build_mosaic(tmp_path)
+
+
+def test_a_tile_extraction_cut_short_leaves_no_file_a_rerun_would_skip(tmp_path: Path, monkeypatch) -> None:
+    zip_path = tmp_path / "Europe.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Europe/DeltaDTM_v1_1_N50E000.tif", TIFF * 1000)
+    out_dir = tmp_path / "tiles"
+
+    def copy_cut_short(src, dst):
+        dst.write(src.read(100))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sync_deltadtm.shutil, "copyfileobj", copy_cut_short)
+    with pytest.raises(KeyboardInterrupt):
+        sync_deltadtm.extract_tifs(zip_path, out_dir)
+    assert list(out_dir.iterdir()) == []
+    monkeypatch.undo()
+    assert sync_deltadtm.extract_tifs(zip_path, out_dir) == 1
+    assert (out_dir / "DeltaDTM_v1_1_N50E000.tif").read_bytes() == TIFF * 1000
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, *answers) -> list:
