@@ -134,4 +134,4 @@ def assert_common_job_shape(script: Path, env: str = "gfm") -> None:
     for banned in ("env_activate", "module load", "conda activate", "site_env"):
         assert banned not in text
     assert not re.search(r"(^|[\s(])python\s", text, re.M), "bare python on PATH"
-    assert not re.search(r"(^\s*|run_snakemake_with_retry\s+)snakemake\s", text, re.M), "snakemake not via $GFM_PY -m"
+    assert not re.search(r"(?<!-m )\bsnakemake\s", text), "snakemake not via $GFM_PY -m"

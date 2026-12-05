@@ -90,8 +90,7 @@ def job_lines(
 
     Header from profile `profile` (+ `resources`), logs `<log_dir>/<name>_%j.out/.err`.
     `errexit` False writes `set -uo pipefail` for scripts whose later commands must run after an
-    earlier one failed. `helpers` names bash functions to define: "retry" (run_snakemake_with_retry),
-    "stage_config", "stage_tile_grid".
+    earlier one failed. `helpers` names bash functions to define: "stage_config", "stage_tile_grid".
     """
     res = resolve_profile(hpc_cfg, profile, resources)
     lines = ["#!/bin/bash", f"#SBATCH --job-name={name}"]
@@ -247,31 +246,6 @@ def read_targets_lines(var: str, targets_file: str) -> list[str]:
     ]
 
 
-def retry_wrapper_lines() -> list[str]:
-    """Bash fn retrying snakemake: shared data root reads can hit stale caches (UnicodeDecodeError).
-
-    Each failure dumps checksum/mtime of the candidate config files for forensics.
-    """
-    return [
-        "run_snakemake_with_retry() {",
-        "  local attempt=1 max_attempts=3 delay=30",
-        '  while [ "$attempt" -le "$max_attempts" ]; do',
-        '    if "$@"; then',
-        "      return 0",
-        "    fi",
-        '    echo "  [retry $attempt/$max_attempts] snakemake invocation failed - retrying in ${delay}s..." >&2',
-        '    echo "  [forensics] candidate config files at time of failure:" >&2',
-        '    sha256sum snakemake_workflow/config/config.yml snakemake_workflow/config/config_local.yml "$LOCAL_CONFIGFILE" >&2 || true',
-        '    stat snakemake_workflow/config/config.yml snakemake_workflow/config/config_local.yml "$LOCAL_CONFIGFILE" >&2 || true',
-        '    sleep "$delay"',
-        "    attempt=$((attempt + 1))",
-        "  done",
-        '  echo "  snakemake invocation failed after $max_attempts attempts - giving up." >&2',
-        "  return 1",
-        "}",
-    ]
-
-
 def stage_configfile_lines() -> list[str]:
     """Bash fn staging a config file to node-local disk, validated as UTF-8 YAML.
 
@@ -346,7 +320,7 @@ def _stage_file_locally(src_path: str) -> str:
     return dst
 
 
-_HELPERS = {"retry": retry_wrapper_lines, "stage_config": stage_configfile_lines, "stage_tile_grid": stage_tile_grid_lines}
+_HELPERS = {"stage_config": stage_configfile_lines, "stage_tile_grid": stage_tile_grid_lines}
 
 
 def submit_script(path: str) -> None:

@@ -34,7 +34,7 @@ from config_utils import (  # noqa: E402
 )
 from hpc_common import (  # noqa: E402
     SNAKEMAKE, JobChain, add_profile_set_argument, apply_profile_sets, env_lines, even_split, read_targets_lines,
-    retry_wrapper_lines, stage_configfile_lines,
+    stage_configfile_lines,
 )
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
 
@@ -135,7 +135,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
 
     kind = "fuse" if fuse else "preprocess_only" if preprocess_only else "dispatch"
     submit_script_name = SUBMIT_NAMES[kind]
-    snakemake_batch = (f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" run_snakemake_with_retry {SNAKEMAKE} --cores "$SLURM_CPUS_PER_TASK" '
+    snakemake_batch = (f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" {SNAKEMAKE} --cores "$SLURM_CPUS_PER_TASK" '
                        '--nolock --rerun-incomplete')
 
     chain = JobChain(hpc_cfg, local_jobs_dir, linux_jobs_dir)
@@ -186,14 +186,14 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
                 *read_targets_lines("SIMULATE_TARGETS", f"{linux_jobs_dir}/{name}_simulate_targets.txt"),
                 f'{snakemake_batch} "${{SIMULATE_TARGETS[@]}}"',
             ]
-        chain.add(name, "preprocess", body, helpers=("retry", "stage_config"))
+        chain.add(name, "preprocess", body, helpers=("stage_config",))
         print(f"  wrote {name} ({len(batch_tiles)} tiles, {len(targets)} target files)")
     if later_surface_tiles:
         name = "preprocess_lake_river_surfaces"
         targets = [f"{linux_preprocessing_inputs_dir}/{t}/inputs/lake_river_surface.tif" for t in later_surface_tiles]
         chain.add(name, "preprocess",
                   snakemake_body(name, f"Lake/river surfaces of {len(targets)} hop>=1 tiles", targets),
-                  after=chain.names(), helpers=("retry", "stage_config"))
+                  after=chain.names(), helpers=("stage_config",))
         print(f"  wrote {name} ({len(targets)} hop>=1 tiles, after every batch)")
 
     stale_dispatch = local_jobs_dir / "generate_jobs_and_dispatch.sbatch"
@@ -220,7 +220,6 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
     prelude = [
         *env_lines(hpc_cfg),
         "",
-        *retry_wrapper_lines(),
         *stage_configfile_lines(),
         "",
         f'cd "{linux_code_root}"',
@@ -228,7 +227,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         f'stage_configfile_locally "{linux_resolved_config}" LOCAL_CONFIGFILE || exit 1',
         *read_targets_lines("SHARED_TARGETS", linux_shared_targets_file),
         (
-            f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" run_snakemake_with_retry {SNAKEMAKE} --cores 1 --nolock '
+            f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" {SNAKEMAKE} --cores 1 --nolock '
             f'"${{SHARED_TARGETS[@]}}" 2>&1 | tee "{linux_jobs_dir}/logs/build_shared_inputs.log"'
         ),
         "",

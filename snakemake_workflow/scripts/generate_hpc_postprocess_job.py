@@ -113,10 +113,10 @@ def _add_batches(chain: JobChain, linux_code_root: str, phase_name: str, batches
             *read_targets_lines("TARGETS", f"{chain.linux_dir}/{name}_targets.txt"),
             # --rerun-incomplete: redo outputs a killed earlier job left flagged incomplete
             # instead of aborting the batch.
-            f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" run_snakemake_with_retry {SNAKEMAKE} --cores "$SLURM_CPUS_PER_TASK" --nolock '
+            f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" {SNAKEMAKE} --cores "$SLURM_CPUS_PER_TASK" --nolock '
             # --allowed-rules takes several values: keep another option between it and the targets.
             f'--allowed-rules {allowed_rules} --rerun-incomplete "${{TARGETS[@]}}"',
-        ], after=after, needs_success=True, helpers=("retry", "stage_config", "stage_tile_grid"))
+        ], after=after, needs_success=True, helpers=("stage_config", "stage_tile_grid"))
         names.append(name)
         print(f"  {name}: {len(batch_targets)} target(s)")
     return names

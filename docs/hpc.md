@@ -90,7 +90,6 @@ runs the whole pipeline as one self-continuing chain:
 `afterany` (not `afterok`) lets a failed job fail only what reads its output, which a `--resume` dispatch picks up.
 A scenario with `postprocessing.merge_only` (the local-input validation scenarios) gets the merges only: `merge_chunk`, or, with a `simulation.dem_source_manifest` (tiles in the local DEM's projected CRS, never reprojected), per return period and SLR level `postprocessing.native_merge_jobs` `preparation/merge_england_local_tiles.py` jobs over square `postprocessing.native_chunk_m` chunks in that CRS, then one job writing `<merged_outputs>/local_native/waterdepth_<RP>_<SLR>.vrt` over them, which the local scorers read.
 `--preprocess-only` stops after step 1 (inputs for the SFINCS calibration); `--fuse` (every tile at hop 0) preprocesses and simulates each batch in one job.
-Each Snakemake call inside a job is retried as a whole against transient read errors on the shared mount.
 
 ## Resource profiles
 

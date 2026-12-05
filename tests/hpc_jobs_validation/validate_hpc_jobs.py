@@ -265,7 +265,7 @@ def test_postprocess_batches_may_not_rebuild_tile_results(tmp_path) -> None:
 
     post.generate(fx.make_fixture(tmp_path, n_nodes=5), flood_totals=False)
     batch = (tmp_path / "root" / JOBS_DIR / "postprocess_postprocess_merge_batch_000.sbatch").read_text()
-    line = next(x for x in batch.splitlines() if "run_snakemake_with_retry" in x and "-m snakemake" in x)
+    line = next(x for x in batch.splitlines() if "-m snakemake" in x)
     argv = shlex.split(line.split("-m snakemake", 1)[1].replace('"${TARGETS[@]}"', "a.tif b.tif"))
     args = get_argument_parser().parse_args([a.replace("$SLURM_CPUS_PER_TASK", "1") for a in argv])
     assert args.target == ["a.tif", "b.tif"]
