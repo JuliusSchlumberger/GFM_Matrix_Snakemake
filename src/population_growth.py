@@ -92,7 +92,8 @@ def load_ssp_growth_factors(
     the raw projections (2025-2100, million people) in `scenario_sheet` and the
     base-year population in `baseline_sheet`. The workbook's `growth_factors` sheet
     is not used: its lookup copied SSP1 into every SSP. Countries without an ISO-3
-    match or base-year population are dropped with a warning.
+    match or base-year population are dropped with a warning; two country names of one
+    (scenario, ISO) raise.
     """
     xlsx_path = Path(xlsx_path)
     # Row 0 of both sheets is an Excel-table header ("Column1", ...); the real header is row 1.
@@ -132,6 +133,8 @@ def load_ssp_growth_factors(
     df = df.set_index(["scenario", "ISO"])
     df.columns = [int(c) for c in df.columns]
     df = df[sorted(df.columns)].sort_index()
+    if not df.index.is_unique:
+        raise ValueError(f"{xlsx_path}: several country names map to the same (scenario, ISO)")
     return df
 
 

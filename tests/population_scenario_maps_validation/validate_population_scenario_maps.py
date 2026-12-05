@@ -4,6 +4,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import hydromt
 import numpy as np
 import pandas as pd
 import pytest
@@ -33,6 +34,9 @@ ANNUAL_CHANGE = {
     "SSP5": {"Viet Nam": 0.002, "Germany": 0.003, "Atlantis": 0.0},
 }
 ISO_BY_GEOGUNIT = {1: "VNM", 2: "DEU", 3: "XXX"}
+CONFIG_DIR = REPO_ROOT / "snakemake_workflow" / "config"
+VARIANTS = yaml.safe_load((CONFIG_DIR / "config.yml").read_text(encoding="utf-8"))[
+    "visualization"]["extended_pathways"]["variants"]
 
 
 def _iamc_sheet(rows: list[list]) -> pd.DataFrame:
@@ -41,16 +45,18 @@ def _iamc_sheet(rows: list[list]) -> pd.DataFrame:
     return pd.DataFrame([header, *rows], columns=[f"Column{i}" for i in range(1, len(header) + 1)])
 
 
-def _write_workbook(path: Path) -> Path:
+def _write_workbook(path: Path, extra_names: dict[str, str] | None = None) -> Path:
+    # extra_names: another spelling of a country in BASE_POP, as a second row in both sheets.
+    names = {name: name for name in BASE_POP} | (extra_names or {})
     projections = [
         ["million", "IIASA-WiC POP 2025", ssp, "projection", name, "Population", 1,
-         *[BASE_POP[name] * (1 + rate) ** (yr - 2020) for yr in YEARS]]
-        for ssp, rates in ANNUAL_CHANGE.items() for name, rate in rates.items()
+         *[BASE_POP[base] * (1 + rates[base]) ** (yr - 2020) for yr in YEARS]]
+        for ssp, rates in ANNUAL_CHANGE.items() for name, base in names.items()
     ]
     history = [
         ["million", "Historical", "Historical Reference", "history", name, "Population", 1,
-         *[pop if yr == 2020 else None for yr in YEARS]]
-        for name, pop in BASE_POP.items()
+         *[BASE_POP[base] if yr == 2020 else None for yr in YEARS]]
+        for name, base in names.items()
     ]
     with pd.ExcelWriter(path) as writer:
         _iamc_sheet(projections).to_excel(writer, sheet_name="SSP_scenarios", index=False)
@@ -80,26 +86,32 @@ def _write_inputs(root: Path) -> tuple[np.ndarray, np.ndarray]:
                  index=pd.Index(list(ISO_BY_GEOGUNIT), name="FID_Aque")).to_excel(root / "flopros.xlsx")
     _write_workbook(root / "ssp.xlsx")
 
-    catalog = yaml.safe_load(maps.CATALOG.read_text(encoding="utf-8"))
-    for key, name in {maps.POPULATION: "pop.tif", maps.GEOGUNITS: "geo.nc",
-                      maps.ISO_TABLE: "flopros.xlsx", maps.GROWTH_TABLE: "ssp.xlsx"}.items():
-        catalog[key]["path"] = name
+    # The pipeline catalog's entries, pointed at the synthetic files.
+    master = yaml.safe_load((CONFIG_DIR / "data_catalog_gfm.yml").read_text(encoding="utf-8"))
+    files = {maps.POPULATION: "pop.tif", maps.GEOGUNITS: "geo.nc", maps.ISO_TABLE: "flopros.xlsx",
+             maps.GROWTH_TABLE: "ssp.xlsx"}
+    catalog = {key: {**master[key], "path": name} for key, name in files.items()}
     (root / "catalog.yml").write_text(yaml.safe_dump(catalog), encoding="utf-8")
     return pop, np.where(geo >= 0, geo, -1).astype("int32")[1:5, 1:7]
 
 
-def test_growth_table_matches_pipeline(tmp_path: Path) -> None:
-    xlsx = _write_workbook(tmp_path / "ssp.xlsx")
-    got = maps.load_ssp_growth_factors(xlsx)
-    pd.testing.assert_frame_equal(got, population_growth.load_ssp_growth_factors(xlsx))
-    assert set(got.index.get_level_values("ISO")) == {"VNM", "DEU"}
+def _catalog(root: Path) -> hydromt.DataCatalog:
+    catalog = hydromt.DataCatalog(fallback_lib=None)
+    catalog.from_yml(str(root / "catalog.yml"), root=str(root))
+    return catalog
+
+
+def test_two_names_of_one_country_raise(tmp_path: Path) -> None:
+    growth = population_growth.load_ssp_growth_factors(_write_workbook(tmp_path / "ssp.xlsx"))
+    assert set(growth.index.get_level_values("ISO")) == {"VNM", "DEU"}
+    with pytest.raises(ValueError, match="same \\(scenario, ISO\\)"):
+        population_growth.load_ssp_growth_factors(_write_workbook(tmp_path / "dup.xlsx", {"Vietnam": "Viet Nam"}))
 
 
 def test_interpolated_and_continued_factors_match_pipeline(tmp_path: Path) -> None:
     growth = population_growth.load_ssp_growth_factors(_write_workbook(tmp_path / "ssp.xlsx"))
-    for spec in maps.VARIANTS.values():
+    for spec in VARIANTS.values():
         extended = population_extension.extend_growth_factors(growth, spec, to_year=2150)
-        pd.testing.assert_frame_equal(maps.extend_growth_factors(growth, spec, to_year=2150), extended)
         for year in (2020, 2037, 2100, 2123, 2150):
             got = maps.growth_factors_at(extended, "SSP5", year)
             assert got == {iso: population_growth.interpolate_growth_factor(extended, "SSP5", iso, year) for iso in got}
@@ -109,13 +121,13 @@ def test_interpolated_and_continued_factors_match_pipeline(tmp_path: Path) -> No
 def test_maps_equal_pipeline_scaling_across_bands(tmp_path: Path, monkeypatch, band_rows: int) -> None:
     pop, geo_ids = _write_inputs(tmp_path)
     monkeypatch.setattr(maps, "BAND_ROWS", band_rows)
-    catalog = maps.open_catalog(tmp_path / "catalog.yml", tmp_path)
-    paths = maps.make_maps(catalog, tmp_path / "out", ["SSP2"], [2050, 2150], [99.0, 13.0, 101.0, 15.0])
-    assert [p.stem for p in paths] == ["population_SSP2_2050"] + [f"population_SSP2_2150_{v}" for v in maps.VARIANTS]
+    paths = maps.make_maps(_catalog(tmp_path), tmp_path / "out", ["SSP2"], [2050, 2150], VARIANTS,
+                           [99.0, 13.0, 101.0, 15.0])
+    assert [p.stem for p in paths] == ["population_SSP2_2050"] + [f"population_SSP2_2150_{v}" for v in VARIANTS]
 
     growth = population_growth.load_ssp_growth_factors(tmp_path / "ssp.xlsx")
     tables = {"population_SSP2_2050": (growth, 2050)}
-    for name, spec in maps.VARIANTS.items():
+    for name, spec in VARIANTS.items():
         tables[f"population_SSP2_2150_{name}"] = (population_extension.extend_growth_factors(growth, spec), 2150)
     iso_index = _build_iso_index(geo_ids, ISO_BY_GEOGUNIT)
     valid = pop != maps.NODATA
@@ -132,15 +144,17 @@ def test_maps_equal_pipeline_scaling_across_bands(tmp_path: Path, monkeypatch, b
         assert not np.allclose(out[valid], pop[valid])
 
 
-def test_defaults_and_catalog_match_the_pipeline() -> None:
-    config_dir = REPO_ROOT / "snakemake_workflow" / "config"
-    cfg = yaml.safe_load((config_dir / "config.yml").read_text(encoding="utf-8"))
-    assert maps.DEFAULT_SSPS == cfg["population_growth"]["ssps"]
-    assert maps.DEFAULT_YEARS == [int(y) for y in cfg["population_growth"]["output_years"]]
-    variants = cfg["visualization"]["extended_pathways"]["variants"]
-    assert maps.VARIANTS == {name: {k: v for k, v in spec.items() if k != "label"} for name, spec in variants.items()}
-
-    master = yaml.safe_load((config_dir / "data_catalog_gfm.yml").read_text(encoding="utf-8"))
-    excerpt = yaml.safe_load(maps.CATALOG.read_text(encoding="utf-8"))
-    assert set(excerpt) == {maps.POPULATION, maps.GROWTH_TABLE, maps.GEOGUNITS, maps.ISO_TABLE}
-    assert excerpt == {key: master[key] for key in excerpt}
+def test_main_takes_scenarios_variants_and_catalog_from_the_config(tmp_path: Path, monkeypatch) -> None:
+    _write_inputs(tmp_path)
+    variants = {"stabilise": {"mode": "constant", "label": "stabilized"},
+                "decline": {"mode": "rate", "annual": -0.01, "label": "decline"}}
+    config = {"paths": {"root": tmp_path.as_posix(), "hydromt_data_catalog": (tmp_path / "catalog.yml").as_posix()},
+              "population_growth": {"ssps": ["SSP5"], "output_years": [2150, 2040]},
+              "visualization": {"extended_pathways": {"variants": variants}}}
+    (tmp_path / "config.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    out = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["make_population_scenario_maps", "--config", str(tmp_path / "config.yml"),
+                                      "--out-dir", str(out), "--bbox", "99.0", "13.0", "101.0", "15.0"])
+    maps.main()
+    assert sorted(p.stem for p in out.glob("*.tif")) == [
+        "population_SSP5_2040", "population_SSP5_2150_decline", "population_SSP5_2150_stabilise"]

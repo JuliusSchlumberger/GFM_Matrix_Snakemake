@@ -32,7 +32,7 @@ Two builders run by hand, outside `run_preparation.py`:
 | Script | Writes |
 |---|---|
 | `preparation/extract_slr_trajectories.py [--config <config.yml>] [--out <csv>]` | the AR6 global-mean SLR trajectories per SSP that the analysis reads (`visualization.slr_trajectories_csv`) |
-| `preparation/make_population_scenario_maps.py --data-root <data_root> --out-dir <dir> [--quicklook]` | SSP population maps: WorldPop 2020 counts x per-country SSP growth factors |
+| `preparation/make_population_scenario_maps.py [--config <config.yml>] --out-dir <dir> [--quicklook]` | SSP population maps: WorldPop 2020 counts x per-country SSP growth factors |
 
 ## 2. Scenario configs
 
