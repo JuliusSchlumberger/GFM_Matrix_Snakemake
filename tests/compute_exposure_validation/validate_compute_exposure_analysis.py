@@ -294,3 +294,19 @@ def test_a_missing_flood_fraction_stops_the_exposure_and_flood_totals_runs(
     with pytest.raises(SystemExit) as stop:
         _main(monkeypatch, compute_flood_totals, "--config", config, "--exposure-dir", str(tmp_path / "exposure"))
     assert stop.value.code == 1 and missing.name in capsys.readouterr().out
+
+
+def test_every_country_without_a_growth_factor_is_named_in_one_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture,
+) -> None:
+    from config_utils import load_config
+
+    _write_ssp_inputs(tmp_path)
+    config = _write_config(tmp_path, "flood_fraction")
+    flopros = pd.read_csv(tmp_path / "flopros.csv")
+    extra = pd.DataFrame([{"FID_Aque": 5, "ISO": "XKO", "Coastal": 10.0}, {"FID_Aque": 6, "ISO": "ATA", "Coastal": 10.0}])
+    pd.concat([flopros, extra]).to_csv(tmp_path / "flopros.csv", index=False)
+    compute_exposure_analysis.load_analysis_context(load_config(config))
+    out = capsys.readouterr().out
+    assert out.count("WARNING") == 1 and "2 FLOPROS ISO(s) have no SSP2 growth factor" in out
+    assert out.rstrip().endswith(": ATA XKO")

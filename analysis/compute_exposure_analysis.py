@@ -26,7 +26,7 @@ from _common import (  # noqa: E402
     _chunk_is_populated, _is_placeholder, _read_band, _read_band_and_transform, discover_chunk_ids,
 )
 from config_utils import load_config, load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
-from population_growth import load_ssp_growth_factors, interpolate_growth_factor  # noqa: E402
+from population_growth import load_ssp_growth_factors, interpolate_growth_factor, isos_without_growth_factor  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 from validation import load_iso_lookup  # noqa: E402
 from analysis_figures import load_slr_trajectories  # noqa: E402
@@ -489,6 +489,12 @@ def load_analysis_context(cfg: dict) -> AnalysisContext:
 
     xlsx_path = Path(catalog.get_source("ssp_population_growth_factors").path)
     growth_df = load_ssp_growth_factors(xlsx_path) if xlsx_path.exists() else None
+    if growth_df is not None:
+        no_growth = isos_without_growth_factor(growth_df, ssps, set(iso_lookup.values()))
+        if no_growth:
+            print(f"WARNING: {len(no_growth)} FLOPROS ISO(s) have no {'/'.join(ssps)} growth factor in "
+                  f"{xlsx_path.name}; their population stays at 2020 in every SSP output: {' '.join(no_growth)}",
+                  flush=True)
 
     if prot_cfg["rule"] == "water_level":
         wlp = load_water_level_protection(bc, return_periods, slr_scenarios, rp_applied, int(prot_cfg["minimum_rp"]))

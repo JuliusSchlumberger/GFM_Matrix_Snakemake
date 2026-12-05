@@ -138,6 +138,16 @@ def load_ssp_growth_factors(
     return df
 
 
+def isos_without_growth_factor(growth_df: pd.DataFrame, ssps: list[str], isos) -> list[str]:
+    """Return the sorted `isos` missing from the growth table under any of `ssps`.
+
+    interpolate_growth_factor gives them its default 1.0: population constant at the 2020 level.
+    """
+    scenarios = growth_df.index.get_level_values("scenario")
+    have = {ssp: set(growth_df.index[scenarios == ssp].get_level_values("ISO")) for ssp in ssps}
+    return sorted({iso for iso in isos for ssp in ssps if iso not in have[ssp]})
+
+
 def interpolate_growth_factor(
     growth_df: pd.DataFrame,
     ssp: str,
