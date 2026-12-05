@@ -1,0 +1,35 @@
+"""Paths of the per-tile, merged-chunk and flood-fraction outputs for Python callers.
+
+The Snakemake rules spell the same patterns out (protected); tests/output_paths_validation pins both.
+`return_period` is the wildcard form ("RP100"), `waterlevel_name` e.g. "SLR_0".
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def tile_waterdepth(model_outputs: str | Path, tile_id: int | str, return_period: str, waterlevel_name: str) -> Path:
+    """Return one tile's solved water depth for one (RP, SLR) event."""
+    return Path(model_outputs) / str(tile_id) / "results" / f"waterdepth_{return_period}_{waterlevel_name}.tif"
+
+
+def merged_waterdepth(merged_outputs: str | Path, chunk_id: str, return_period: str, waterlevel_name: str) -> Path:
+    """Return one chunk's merged water depth for one (RP, SLR) event."""
+    return Path(merged_outputs) / "chunks" / f"waterdepth_{chunk_id}_{return_period}_{waterlevel_name}.tif"
+
+
+def flood_fraction(merged_outputs: str | Path, chunk_id: str, return_period: str, waterlevel_name: str) -> Path:
+    """Return one chunk's flood fraction on the population grid for one (RP, SLR) event."""
+    return (Path(merged_outputs) / "chunks" / "flood_fraction"
+            / f"flood_fraction_{chunk_id}_{return_period}_{waterlevel_name}.tif")
+
+
+def exposure_population_grid(merged_outputs: str | Path, chunk_id: str) -> Path:
+    """Return one chunk's population raster (the exposure grid)."""
+    return Path(merged_outputs) / "chunks" / f"exposure_population_grid_{chunk_id}.tif"
+
+
+def exposure_geogunit_grid(merged_outputs: str | Path, chunk_id: str) -> Path:
+    """Return one chunk's FLOPROS geogunit ids on the exposure grid."""
+    return Path(merged_outputs) / "chunks" / f"exposure_geogunit_grid_{chunk_id}.tif"
