@@ -97,14 +97,24 @@ def load_benchmark_spec(catalog, key: str) -> BenchmarkSpec:
     )
 
 
-def find_benchmark_keys(catalog, country_isos: list[str]) -> list[str]:
-    """Return the sorted keys of the coastal benchmarks whose meta.country_iso is in `country_isos`."""
-    keys = []
+def _coastal_benchmark_isos(catalog) -> dict[str, str]:
+    """Map each coastal benchmark's key to its meta.country_iso."""
+    out = {}
     for key in catalog.sources.keys():
         meta = catalog.get_source(key).meta or {}
-        if meta.get("country_iso") in country_isos and meta.get("hazard_type") == "coastal":
-            keys.append(key)
-    return sorted(keys)
+        if meta.get("hazard_type") == "coastal" and meta.get("country_iso"):
+            out[key] = str(meta["country_iso"])
+    return out
+
+
+def coastal_benchmark_countries(catalog) -> list[str]:
+    """Return the sorted ISO-3 codes that have at least one coastal benchmark."""
+    return sorted(set(_coastal_benchmark_isos(catalog).values()))
+
+
+def find_benchmark_keys(catalog, country_isos: list[str]) -> list[str]:
+    """Return the sorted keys of the coastal benchmarks whose meta.country_iso is in `country_isos`."""
+    return sorted(key for key, iso in _coastal_benchmark_isos(catalog).items() if iso in country_isos)
 
 
 def primary_region_name(regions: dict[str, list[float]] | None) -> str | None:

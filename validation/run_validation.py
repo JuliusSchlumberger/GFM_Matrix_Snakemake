@@ -20,21 +20,10 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import atomic_write, load_config, retry_transient_io  # noqa: E402
 from step_runner import run_step  # noqa: E402
-from validation import load_benchmark_catalog  # noqa: E402
+from validation import coastal_benchmark_countries, load_benchmark_catalog  # noqa: E402
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 PYTHON = sys.executable
-
-
-def _discover_countries(cfg: dict) -> list[str]:
-    val_cfg = cfg["validation"]
-    catalog = load_benchmark_catalog(val_cfg)
-    isos = set()
-    for key in catalog.sources.keys():
-        meta = catalog.get_source(key).meta or {}
-        if meta.get("hazard_type") == "coastal" and meta.get("country_iso"):
-            isos.add(str(meta["country_iso"]))
-    return sorted(isos)
 
 
 def _run(cmd: list[str], label: str, fail_fast: bool) -> bool:
@@ -60,7 +49,7 @@ def main() -> None:
     val_cfg = cfg["validation"]
     rp, slr = val_cfg["return_period"], val_cfg["waterlevel_name"]
 
-    countries = args.countries or _discover_countries(cfg)
+    countries = args.countries or coastal_benchmark_countries(load_benchmark_catalog(val_cfg))
     if not countries:
         print("No countries with a coastal benchmark found in the validation catalog.")
         sys.exit(1)

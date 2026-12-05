@@ -41,11 +41,7 @@ def main() -> None:
     gfm_catalog = load_data_catalog(base_cfg)
     bench_catalog = v.load_benchmark_catalog(val_cfg)
 
-    all_isos = {
-        meta["country_iso"] for key in bench_catalog.sources.keys()
-        if (meta := bench_catalog.get_source(key).meta or {}).get("hazard_type") == "coastal"
-    }
-    countries = args.countries or sorted(all_isos)
+    countries = args.countries or v.coastal_benchmark_countries(bench_catalog)
 
     summary_rows: list[dict] = []
     # plot_country() finds every RP itself, so it runs once per country after scoring.
