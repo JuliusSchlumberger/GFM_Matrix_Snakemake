@@ -25,24 +25,23 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
+from _common import _is_placeholder, _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
 from config_utils import atomic_write, load_config, load_data_catalog, retry_transient_io, return_period_label  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 from exposure_analysis import _build_iso_index, _safe, country_sums  # noqa: E402
+from output_paths import exposure_geogunit_grid, exposure_population_grid, flood_fraction  # noqa: E402
 from validation import load_iso_lookup  # noqa: E402
 
 
 def _process_chunk(
-    cid: str, return_periods: list[int], waterlevel_names: list[str],
-    flood_frac_dir: Path, chunks_dir: Path, iso_lookup: dict[int, str],
+    cid: str, return_periods: list[int], waterlevel_names: list[str], merged_dir: Path, iso_lookup: dict[int, str],
 ) -> dict[str, dict[tuple[int, str], dict[str, float]]]:
     chunk_totals: dict[str, dict[tuple[int, str], dict[str, float]]] = defaultdict(dict)
 
-    pop_path = chunks_dir / f"exposure_population_grid_{cid}.tif"
-    pop, transform = _read_band_and_transform(pop_path, "float64", 0.0)
+    pop, transform = _read_band_and_transform(exposure_population_grid(merged_dir, cid), "float64", 0.0)
     pop[~np.isfinite(pop)] = 0.0
-    geo = _read_band(chunks_dir / f"exposure_geogunit_grid_{cid}.tif", "int32", -1)
+    geo = _read_band(exposure_geogunit_grid(merged_dir, cid), "int32", -1)
     geo[geo < 0] = -1
     iso_index = _build_iso_index(geo, iso_lookup)
     if not iso_index[0]:
@@ -52,8 +51,8 @@ def _process_chunk(
 
     for rp in return_periods:
         for slr in waterlevel_names:
-            p = flood_frac_dir / f"flood_fraction_{cid}_RP{rp}_{slr}.tif"
-            if not (p.exists() and p.stat().st_size > 0):
+            p = flood_fraction(merged_dir, cid, return_period_label(rp), slr)
+            if _is_placeholder(p):
                 continue
             ff = _safe(_read_band(p, "float64", -1.0))
             exposed_pop, flooded_area = country_sums(ff * pop, ff * area_km2, geo, iso_lookup, iso_index)
@@ -114,7 +113,7 @@ def main() -> None:
     failed_chunks: list[str] = []
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = {
-            pool.submit(_process_chunk, cid, return_periods, waterlevel_names, flood_frac_dir, chunks_dir, iso_lookup): cid
+            pool.submit(_process_chunk, cid, return_periods, waterlevel_names, merged_dir, iso_lookup): cid
             for cid in chunk_ids
         }
         for i, fut in enumerate(as_completed(futures), 1):

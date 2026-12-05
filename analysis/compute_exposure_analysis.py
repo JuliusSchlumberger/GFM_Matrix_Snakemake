@@ -22,7 +22,9 @@ from sklearn.neighbors import BallTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import _chunk_is_populated, _read_band, _read_band_and_transform, discover_chunk_ids  # noqa: E402
+from _common import (  # noqa: E402
+    _chunk_is_populated, _is_placeholder, _read_band, _read_band_and_transform, discover_chunk_ids,
+)
 from config_utils import load_config, load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from population_growth import load_ssp_growth_factors, interpolate_growth_factor  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
@@ -67,8 +69,8 @@ class ChunkData:
     """Hold one chunk's nodata-cleaned rasters plus its country-index arrays.
 
     pop: people per cell (nodata -> 0.0); geo: geogunit id (nodata -> -1);
-    ff: flood fraction 0-1 per available (return_period, slr_scenario), missing
-    files omitted; iso_index: `(iso_list, iso_idx, cell_idx)` from _build_iso_index.
+    ff: flood fraction 0-1 per (return_period, slr_scenario), zero-byte placeholders
+    omitted; iso_index: `(iso_list, iso_idx, cell_idx)` from _build_iso_index.
     station_idx / design_rp: nearest COAST-RP station and design RP per cell, set only
     under the water-level protection rule.
     """
@@ -156,7 +158,7 @@ def _load_chunk(
     for rp in return_periods:
         for slr in slr_scenarios:
             p = flood_frac_dir / f"flood_fraction_{cid}_RP{rp}_{slr}.tif"
-            if p.exists() and p.stat().st_size > 0:
+            if not _is_placeholder(p):
                 ff[(rp, slr)] = _safe(_read_band(p, "float64", -1.0))
 
     chunk = ChunkData(pop=pop, geo=geo, ff=ff, iso_index=_build_iso_index(geo, iso_lookup))

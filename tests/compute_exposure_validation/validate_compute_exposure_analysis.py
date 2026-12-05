@@ -18,7 +18,9 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "analysis"))
 sys.path.insert(0, str(REPO / "snakemake_workflow" / "scripts"))
 import compute_exposure_analysis  # noqa: E402
+import compute_flood_totals  # noqa: E402
 import reduce_exposure_shares  # noqa: E402
+from _common import discover_chunk_ids  # noqa: E402
 import reduce_exposure_write  # noqa: E402
 import run_exposure_pass1  # noqa: E402
 import run_exposure_pass2  # noqa: E402
@@ -266,3 +268,29 @@ def test_hpc_passes_write_the_same_csvs_as_the_single_machine_run(run: dict) -> 
     for name in EXPECTED_FILES:
         single, hpc = (pd.read_csv(d / name, index_col=0) for d in (run["out"], run["hpc"]))
         pd.testing.assert_frame_equal(hpc, single, check_like=True, check_exact=False, rtol=1e-9, atol=1e-12, obj=name)
+
+
+def test_a_zero_byte_population_grid_is_unpopulated_and_a_missing_one_raises(tmp_path: Path) -> None:
+    _write_chunks(tmp_path / "merged")
+    chunks = tmp_path / "merged" / "chunks"
+    populated, every = discover_chunk_ids(chunks / "flood_fraction", chunks)
+    assert populated == sorted(CHUNK_ORIGINS) and every == sorted([*CHUNK_ORIGINS, OCEAN_CHUNK])
+    (chunks / f"exposure_population_grid_{OCEAN_CHUNK}.tif").unlink()
+    (chunks / "exposure_population_grid_N10E021.tif").unlink()
+    with pytest.raises(FileNotFoundError, match=f"2 chunk.*exposure_population_grid_N10E021.tif, "
+                                                f"exposure_population_grid_{OCEAN_CHUNK}.tif"):
+        discover_chunk_ids(chunks / "flood_fraction", chunks)
+
+
+def test_a_missing_flood_fraction_stops_the_exposure_and_flood_totals_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+) -> None:
+    _write_chunks(tmp_path / "merged")
+    config = str(_write_config(tmp_path, "flood_fraction"))
+    missing = tmp_path / "merged" / "chunks" / "flood_fraction" / "flood_fraction_N10E021_RP10_SLR_500.tif"
+    missing.unlink()
+    with pytest.raises(FileNotFoundError, match=missing.name):
+        _main(monkeypatch, compute_exposure_analysis, "--config", config, "--out-dir", str(tmp_path / "exposure"))
+    with pytest.raises(SystemExit) as stop:
+        _main(monkeypatch, compute_flood_totals, "--config", config, "--exposure-dir", str(tmp_path / "exposure"))
+    assert stop.value.code == 1 and missing.name in capsys.readouterr().out

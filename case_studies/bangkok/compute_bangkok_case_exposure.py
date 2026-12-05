@@ -21,9 +21,10 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-from _common import _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
+from _common import _is_placeholder, _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
 from config_utils import atomic_write, load_config, merged_waterlevel_names, retry_transient_io, return_period_label  # noqa: E402
 from exposure_analysis import _safe  # noqa: E402
+from output_paths import exposure_population_grid, flood_fraction  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from rasters import polygon_domain_mask  # noqa: E402
 
@@ -66,8 +67,7 @@ def main() -> None:
     chunks_with_overlap = 0
 
     for i, cid in enumerate(chunk_ids, 1):
-        pop_path = chunks_dir / f"exposure_population_grid_{cid}.tif"
-        pop, transform = _read_band_and_transform(pop_path, "float64", 0.0)
+        pop, transform = _read_band_and_transform(exposure_population_grid(merged_dir, cid), "float64", 0.0)
         pop[~np.isfinite(pop)] = 0.0
         height, width = pop.shape
 
@@ -81,8 +81,8 @@ def main() -> None:
 
         for rp in return_periods:
             for slr in waterlevel_names:
-                p = flood_frac_dir / f"flood_fraction_{cid}_RP{rp}_{slr}.tif"
-                if not (p.exists() and p.stat().st_size > 0):
+                p = flood_fraction(merged_dir, cid, return_period_label(rp), slr)
+                if _is_placeholder(p):
                     continue
                 ff = _safe(_read_band(p, "float64", -1.0))
                 flooded_km2 = float((ff * area_km2)[mask].sum())
