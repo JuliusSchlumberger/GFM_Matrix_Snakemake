@@ -12,13 +12,8 @@ Target paths mirror preprocessing.smk's templates.
 fuse: when EVERY tile is hop_distance==0, each batch preprocesses then simulates its own tiles
 (no cross-node dependency); writes submit_fused_batches.sh instead.
 preprocess_only: no dispatch job; writes submit_preprocess_batches.sh.
-
-Usage:
-    python generate_hpc_preprocess_job.py [--config path] [--fuse | --preprocess-only] [--profile-set P.F=V]
-    bash <printed submit script>
 """
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -33,7 +28,7 @@ from config_utils import (  # noqa: E402
     merged_waterlevel_names, retry_transient_io,
 )
 from hpc_common import (  # noqa: E402
-    SNAKEMAKE, JobChain, add_profile_set_argument, apply_profile_sets, env_lines, even_split, read_targets_lines,
+    SNAKEMAKE, JobChain, apply_profile_sets, env_lines, even_split, read_targets_lines,
     stage_configfile_lines,
 )
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
@@ -243,21 +238,3 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
     print(f"Done: shared-inputs build + {len(batches)} {kind} batch(es)"
           f"{' + dispatch job' if kind == 'dispatch' else ''} -> {local_jobs_dir}")
     return submit
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1] / "config" / "config.yml"))
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--fuse", action="store_true",
-                      help="every tile hop_distance==0: each batch preprocesses then simulates its own tiles")
-    mode.add_argument("--preprocess-only", action="store_true",
-                      help="no simulation dispatch (e.g. inputs for the SFINCS calibration)")
-    add_profile_set_argument(parser)
-    args = parser.parse_args()
-    submit = generate(args.config, fuse=args.fuse, preprocess_only=args.preprocess_only, profile_sets=args.profile_set)
-    print(f"Submit on the cluster with: bash {submit}")
-
-
-if __name__ == "__main__":
-    main()

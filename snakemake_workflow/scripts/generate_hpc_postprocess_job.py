@@ -13,13 +13,8 @@ flood totals: merge_chunk, or, with a simulation.dem_source_manifest (tiles in t
 DEM's projected CRS, which merge_chunk rejects), per (RP, SLR) postprocessing.native_merge_jobs
 merge_england_local_tiles.py jobs over native-CRS chunks and one VRT job, under
 merged_outputs/local_native/.
-
-Usage:
-    python generate_hpc_postprocess_job.py [--config path] [--resume] [--no-flood-totals-and-plots] [--profile-set P.F=V]
-    bash <printed submit script>
 """
 
-import argparse
 import os
 import re
 import sys
@@ -35,7 +30,6 @@ from hpc_common import (  # noqa: E402
     SNAKEMAKE,
     JobChain,
     _stage_file_locally,
-    add_profile_set_argument,
     apply_profile_sets,
     even_split,
     lpt_pack,
@@ -122,8 +116,7 @@ def _add_batches(chain: JobChain, linux_code_root: str, phase_name: str, batches
     return names
 
 
-def generate(config_path: str | Path, *, resume: bool = False, flood_totals: bool = True,
-             profile_sets: list[str] | None = None) -> str:
+def generate(config_path: str | Path, *, resume: bool = False, profile_sets: list[str] | None = None) -> str:
     """Write the postprocessing + exposure (+ flood totals/plots) chain; return its submit script's Linux path."""
     config_path = Path(config_path)
     local_config = load_config(config_path)
@@ -268,32 +261,8 @@ def generate(config_path: str | Path, *, resume: bool = False, flood_totals: boo
             exposure_last = add_exposure_resume_jobs(chain, local_config, linux_config, after=last)
         else:
             exposure_last = add_exposure_jobs(chain, local_config, linux_config, chunk_ids, after=last)
-        if flood_totals:
-            add_flood_totals_job(chain, linux_config, after=[exposure_last])
+        add_flood_totals_job(chain, linux_config, after=[exposure_last])
 
     submit = chain.write_submit(submit_name)
     print(f"Done: {len(chain.jobs)} job(s) -> {local_jobs_dir}")
     return submit
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False,
-    )
-    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1] / "config" / "config.yml"))
-    parser.add_argument(
-        "--resume", action="store_true",
-        help="only the still-missing targets per phase, rebalanced over the node budget; cancel the "
-             "original dispatch's still-running jobs first",
-    )
-    parser.add_argument("--no-flood-totals-and-plots", action="store_true",
-                        help="end the chain after the exposure analysis")
-    add_profile_set_argument(parser)
-    args = parser.parse_args()
-    submit = generate(args.config, resume=args.resume, flood_totals=not args.no_flood_totals_and_plots,
-                      profile_sets=args.profile_set)
-    print(f"Submit on the cluster with: bash {submit}")
-
-
-if __name__ == "__main__":
-    main()

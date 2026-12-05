@@ -251,19 +251,19 @@ def test_postprocess_per_chunk_then_exposure_then_flood_totals(tmp_path) -> None
 
 
 def test_postprocess_three_phases_chain(tmp_path) -> None:
-    jobs = _chain(tmp_path, post.generate(fx.make_fixture(tmp_path, n_nodes=5), flood_totals=False))
+    jobs = _chain(tmp_path, post.generate(fx.make_fixture(tmp_path, n_nodes=5)))
     phase = {p: [n for n in jobs if n.startswith(f"postprocess_postprocess_{p}_")]
              for p in ("merge", "exposure_grid", "flood_fraction")}
     assert all(phase.values())
     assert all(jobs[n]["after"] == phase["merge"] for n in phase["exposure_grid"])
     assert all(jobs[n]["after"] == phase["exposure_grid"] for n in phase["flood_fraction"])
-    assert "flood_totals_and_plots" not in jobs
+    assert jobs["exposure_pass1_batch_000"]["after"] == phase["flood_fraction"]
 
 
 def test_postprocess_batches_may_not_rebuild_tile_results(tmp_path) -> None:
     from snakemake import get_argument_parser
 
-    post.generate(fx.make_fixture(tmp_path, n_nodes=5), flood_totals=False)
+    post.generate(fx.make_fixture(tmp_path, n_nodes=5))
     batch = (tmp_path / "root" / JOBS_DIR / "postprocess_postprocess_merge_batch_000.sbatch").read_text()
     line = next(x for x in batch.splitlines() if "-m snakemake" in x)
     argv = shlex.split(line.split("-m snakemake", 1)[1].replace('"${TARGETS[@]}"', "a.tif b.tif"))

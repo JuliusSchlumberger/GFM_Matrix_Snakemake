@@ -178,7 +178,7 @@ def cmd_run(args) -> None:
         submit = gen.generate(config, resume=args.resume, profile_sets=sets)
     elif args.stage == "postprocess":
         import generate_hpc_postprocess_job as gen
-        submit = gen.generate(config, resume=args.resume, flood_totals=not args.no_flood_totals, profile_sets=sets)
+        submit = gen.generate(config, resume=args.resume, profile_sets=sets)
     elif args.stage == "exposure":
         import generate_hpc_exposure_jobs as gen
         submit = gen.generate(config, resume=args.resume, profile_sets=sets)
@@ -398,7 +398,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true", help="simulate/postprocess/exposure: only what is missing")
     p.add_argument("--preprocess-only", action="store_true", help="preprocess: no simulation dispatch")
     p.add_argument("--fuse", action="store_true", help="preprocess: every tile hop 0, simulate in the same job")
-    p.add_argument("--no-flood-totals", action="store_true", help="postprocess: end after the exposure analysis")
     p.add_argument("--submit", action="store_true")
     add_profile_set_argument(p)
 

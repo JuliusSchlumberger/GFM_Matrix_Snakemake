@@ -72,7 +72,6 @@ A command stops when a materialized file differs from what `materialize_configs.
 A generator writes its job scripts, a submit script and `<submit script>.jobs.json` (jobs, resources, dependencies) and prints the submit script; `--submit` also runs it.
 `product` and `validate` run in place, or with `--submit` as one job.
 `config --hpc` writes the compute nodes' view to `<hpc.state_root>/configs/` and prints its path, for scripts called directly; `--key` prints one value.
-The generators also run alone (`snakemake_workflow/scripts/generate_hpc_*.py`, `sfincs_tiles/generate_calibration_jobs.py`), with the same options.
 
 ## The pipeline chain
 

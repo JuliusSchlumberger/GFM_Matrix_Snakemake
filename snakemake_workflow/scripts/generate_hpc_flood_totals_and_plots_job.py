@@ -3,13 +3,8 @@
 Runs compute_flood_totals.py (one thread per core of the flood_totals profile) then
 run_analysis.py --only-plots in one job. One node suffices: the work is
 I/O-bound reads of existing per-chunk files, so a wide thread pool saturates useful concurrency.
-
-Usage:
-    python generate_hpc_flood_totals_and_plots_job.py [--config path/to/config.yml] [--profile-set P.F=V]
-    bash <printed submit script>
 """
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -17,7 +12,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from config_utils import atomic_write, load_config, load_hpc_config, retry_transient_io  # noqa: E402
-from hpc_common import JobChain, add_profile_set_argument, apply_profile_sets  # noqa: E402
+from hpc_common import JobChain, apply_profile_sets  # noqa: E402
 
 NAME = "flood_totals_and_plots"
 
@@ -56,16 +51,3 @@ def generate(config_path: str | Path, *, profile_sets: list[str] | None = None) 
     chain = JobChain(hpc_cfg, local_jobs_dir, hpc_cfg["jobs_dir"])
     add_flood_totals_job(chain, linux_config, after=[])
     return chain.write_submit(f"submit_{NAME}.sh")
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1] / "config" / "config.yml"))
-    add_profile_set_argument(parser)
-    args = parser.parse_args()
-    submit = generate(args.config, profile_sets=args.profile_set)
-    print(f"Submit on the cluster with: bash {submit}")
-
-
-if __name__ == "__main__":
-    main()

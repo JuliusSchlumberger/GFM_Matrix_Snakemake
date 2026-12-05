@@ -12,16 +12,11 @@ cpus_per_task at a time. After the last wave, one job checks that every waterdep
 fails: rerun with --resume), then generates and submits the postprocessing chain. Does not check
 that preprocessing is complete: the preprocess chain's dispatch job does that before calling this.
 
---resume batches only the (tile, RP, SLR) items without a current output into resume_wave*.sbatch:
+`resume` batches only the (tile, RP, SLR) items without a current output into resume_wave*.sbatch:
 missing, or for a hop>=1 tile older than one of its lower-hop neighbours' outputs. Cancel the
 original dispatch's still-running jobs first: in-flight work counts as missing.
-
-Usage:
-    python generate_hpc_simulation_jobs.py [--config path/to/config.yml] [--resume] [--profile-set P.F=V]
-    bash <printed submit script>
 """
 
-import argparse
 import csv
 import math
 import os
@@ -35,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config_utils import atomic_write, load_config, load_hpc_config, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from hpc_common import (  # noqa: E402
-    JobChain, add_profile_set_argument, apply_profile_sets, lpt_pack, resolve_profile,
+    JobChain, apply_profile_sets, lpt_pack, resolve_profile,
 )
 from tiles import lower_hop_neighbours  # noqa: E402
 
@@ -238,17 +233,3 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
     if resume:
         print("Cancel the original dispatch's still-running wave jobs first (docs/hpc.md).")
     return submit
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1] / "config" / "config.yml"))
-    parser.add_argument("--resume", action="store_true", help="batch only the missing (tile, RP, SLR) items")
-    add_profile_set_argument(parser)
-    args = parser.parse_args()
-    submit = generate(args.config, resume=args.resume, profile_sets=args.profile_set)
-    print(f"Submit on the cluster with: bash {submit}")
-
-
-if __name__ == "__main__":
-    main()

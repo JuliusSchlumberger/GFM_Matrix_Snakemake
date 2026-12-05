@@ -5,20 +5,15 @@ the ones after it). `add_exposure_jobs()` is also called by generate_hpc_postpro
 (tile-grid chunk ids, appended to its chain); standalone, the chunk ids come from the
 flood_fraction files on the local mount. pass1/pass2 skip unpopulated chunks inline. Embedded
 paths use config_hpc.yml.
-
-Usage:
-    python generate_hpc_exposure_jobs.py [--config path/to/config.yml] [--resume] [--profile-set P.F=V]
-    bash <printed submit script>
 """
 
-import argparse
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config_utils import load_config, load_hpc_config, retry_transient_io  # noqa: E402
-from hpc_common import JobChain, add_profile_set_argument, apply_profile_sets, even_split  # noqa: E402
+from hpc_common import JobChain, apply_profile_sets, even_split  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
 from _common import discover_chunk_ids  # noqa: E402
@@ -163,18 +158,3 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         raise SystemExit(f"No populated chunk files found under {merged_dir}/chunks - run postprocessing first.")
     add_exposure_jobs(chain, local_config, linux_config, chunk_ids, after=[])
     return chain.write_submit("submit_exposure_analysis.sh")
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default=str(Path(__file__).resolve().parents[1] / "config" / "config.yml"))
-    parser.add_argument("--resume", action="store_true",
-                        help="only the pass1/pass2 batches still missing output, with their original chunks")
-    add_profile_set_argument(parser)
-    args = parser.parse_args()
-    submit = generate(args.config, resume=args.resume, profile_sets=args.profile_set)
-    print(f"Submit on the cluster with: bash {submit}")
-
-
-if __name__ == "__main__":
-    main()
