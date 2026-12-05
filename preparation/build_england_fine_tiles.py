@@ -51,7 +51,7 @@ from osgeo import gdal
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config, load_data_catalog  # noqa: E402
 from logs import configure_logging  # noqa: E402
-from tiles import fine_tiling_paths  # noqa: E402
+from tiles import fine_tiling_paths, load_tile_grid  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _fine_tiles import _BNG, _padded_domain, _write_fine_tiling  # noqa: E402
@@ -117,7 +117,7 @@ def run(config: dict, production_tile_id: int | None) -> None:
 
     real_tiles = _real_ea_tiles(lidar_dir)
     if production_tile_id is not None:
-        prod_tiles = gpd.read_file(config["tile_grid"]["path"])
+        prod_tiles = load_tile_grid(config["tile_grid"]["path"])
         prod_tiles["tile_id"] = prod_tiles["tile_id"].astype(int)
         prod_tile = prod_tiles.loc[prod_tiles["tile_id"] == production_tile_id].to_crs(_BNG)
         if prod_tile.empty:

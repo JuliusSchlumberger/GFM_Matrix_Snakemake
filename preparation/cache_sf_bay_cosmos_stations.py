@@ -27,6 +27,7 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from boundaries import STATION_INDEX  # noqa: E402
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
+from tiles import load_tile_grid  # noqa: E402
 
 DEM_KEY = "sf_bay_lidar_dem_navd88"
 WATERLEVEL_NAME = "SLR_0"
@@ -94,7 +95,7 @@ def run(config: dict) -> None:
     bc = config["boundary_conditions"]
     if bc["return_periods"] != [COSMOS_RP]:
         raise ValueError(f"the CoSMoS map is RP{COSMOS_RP}, not {bc['return_periods']}")
-    tiles = retry_transient_io(gpd.read_file, config["tile_grid"]["path"])
+    tiles = load_tile_grid(config["tile_grid"]["path"])
     bounds = tuple(tiles.to_crs("EPSG:4326").total_bounds)
     dem = catalog.get_source(DEM_KEY)
     stations = cosmos_stations(Path(config["validation"]["benchmark_root"]) / "California", Path(dem.path), bounds,
