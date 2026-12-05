@@ -26,20 +26,20 @@ _DST_EPSG = 26910
 _DST_RES_M = 10.0
 
 
-def reproject(src_path: Path, dst_path: Path, epsg: int = _DST_EPSG, res: float = _DST_RES_M) -> None:
-    """Warp the raw USGS10m download (NAD83 geographic) to EPSG:`epsg` at `res` m."""
+def reproject(src_path: Path, dst_path: Path, epsg: int = _DST_EPSG, resolution_m: float = _DST_RES_M) -> None:
+    """Warp the raw USGS10m download (NAD83 geographic) to EPSG:`epsg` at `resolution_m`."""
     from osgeo import gdal
 
     gdal.UseExceptions()
-    print(f"warping {src_path.name} -> EPSG:{epsg} @ {res} m ...", file=sys.stderr, flush=True)
+    print(f"warping {src_path.name} -> EPSG:{epsg} @ {resolution_m} m ...", file=sys.stderr, flush=True)
     retry_transient_io(dst_path.parent.mkdir, parents=True, exist_ok=True)
     gdal.Warp(
-        str(dst_path), str(src_path), dstSRS=f"EPSG:{epsg}", xRes=res, yRes=res,
+        str(dst_path), str(src_path), dstSRS=f"EPSG:{epsg}", xRes=resolution_m, yRes=resolution_m,
         resampleAlg="bilinear", srcNodata=_SRC_NODATA, dstNodata=_SRC_NODATA,
         creationOptions=["COMPRESS=DEFLATE", "TILED=YES", "BIGTIFF=YES"],
         callback=gdal.TermProgress_nocb,
     )
-    print(f"-> {dst_path}  (EPSG:{epsg}, {res} m, nodata {_SRC_NODATA})", flush=True)
+    print(f"-> {dst_path}  (EPSG:{epsg}, {resolution_m} m, nodata {_SRC_NODATA})", flush=True)
 
 
 def run(config: dict) -> None:
@@ -67,9 +67,9 @@ def main() -> None:
     parser.add_argument("--in", dest="in_path", required=True, help="raw USGS10m download (NAD83 geographic)")
     parser.add_argument("--out", required=True, help="reprojected output path")
     parser.add_argument("--epsg", type=int, default=_DST_EPSG)
-    parser.add_argument("--res", type=float, default=_DST_RES_M)
+    parser.add_argument("--resolution-m", type=float, default=_DST_RES_M, help="output pixel size (m)")
     args = parser.parse_args()
-    reproject(Path(args.in_path), Path(args.out), args.epsg, args.res)
+    reproject(Path(args.in_path), Path(args.out), args.epsg, args.resolution_m)
 
 
 if __name__ == "__main__":

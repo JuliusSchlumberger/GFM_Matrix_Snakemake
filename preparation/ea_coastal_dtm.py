@@ -2,13 +2,13 @@
 """
 Download the EA LIDAR Composite DTM 2m (2022) for coastal England.
 
-  1. build the OS 5 km tile grid and keep tiles within --buffer m of the coast
+  1. build the OS 5 km tile grid and keep tiles within --buffer-m of the coast
   2. fetch each tile via the Defra Data Services Platform's WCS 2.0.1 service
      (GetCoverage, one request per tile, LZW-compressed GeoTIFF)
   3. write a VRT mosaic
 
 Usage (standalone CLI, staged):
-  python ea_coastal_dtm.py tiles --land england.gpkg --buffer 30000 --out tiles.gpkg
+  python ea_coastal_dtm.py tiles --land england.gpkg --buffer-m 30000 --out tiles.gpkg
   python ea_coastal_dtm.py download --tiles tiles.gpkg --out-dir dtm
   python ea_coastal_dtm.py mosaic --out-dir dtm
 
@@ -29,7 +29,7 @@ from shapely.geometry import box
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import retry_transient_io  # noqa: E402
 
-# Shared defaults - both run(config) and the standalone CLI's own --buffer flag
+# Shared defaults - both run(config) and the standalone CLI's own --buffer-m flag
 # below read this, so they can't drift apart.
 #
 # 30 km, not the original 7.5 km: checked against the EA Flood Zone 3 (sea)
@@ -131,7 +131,7 @@ def prune_stale_tiles(tiles, outdir) -> int:
     """Delete any {tile}.tif in outdir not in the current tile selection.
 
     download_wcs already names files by tile ID and skips ones already on disk,
-    so re-running after the tile selection changes (a different --buffer, or the
+    so re-running after the tile selection changes (a different --buffer-m, or the
     2026-11-03 county-boundary fix in build_tiles) downloads only what's newly
     missing - but anything downloaded under the OLD selection that's no longer
     wanted would otherwise sit there forever. Returns the number removed.
@@ -260,7 +260,7 @@ def run(config: dict) -> None:
     under paths.root, alongside this repo's other England validation inputs. Each stage
     is resumable: coastal_tiles.gpkg is rebuilt only if missing, prune_stale_tiles
     removes any already-downloaded tile no longer in the current selection (e.g.
-    after a --buffer change or a build_tiles fix), download_wcs then skips
+    after a --buffer-m change or a build_tiles fix), download_wcs then skips
     whatever's still on disk and fetches only what's newly missing, and mosaic
     always rescans and rewrites the VRT (cheap - just a rglob + BuildVRT).
     """
@@ -291,7 +291,7 @@ def main():
 
     a = sub.add_parser("tiles")
     a.add_argument("--land", help="land polygon (any CRS); default Natural Earth England")
-    a.add_argument("--buffer", type=float, default=_BUFFER_M, help="coastal strip half-width, m")
+    a.add_argument("--buffer-m", type=float, default=_BUFFER_M, help="coastal strip half-width (m)")
     a.add_argument("--out", default="coastal_tiles.gpkg")
 
     b = sub.add_parser("download")
@@ -303,7 +303,7 @@ def main():
 
     args = ap.parse_args()
     if args.cmd == "tiles":
-        tiles = build_tiles(load_land(args.land), args.buffer)
+        tiles = build_tiles(load_land(args.land), args.buffer_m)
         tiles.to_file(args.out, driver="GPKG")
         print(f"{len(tiles)} coastal tiles -> {args.out}")
     elif args.cmd == "download":
