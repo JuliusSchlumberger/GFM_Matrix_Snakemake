@@ -381,13 +381,10 @@ def _avoid_existing_exceeded(c: ChunkData, key: tuple[int, str], variant: str, s
 
 def _avoid_ssp_worker_task(
     variant: str, slr_int: str, share_retreat: dict[str, float], ssp: str, yr: int,
-) -> tuple[str, str, str, int, "pd.Series | None"]:
+) -> tuple[str, str, str, int, pd.Series]:
     ctx = _AVOID_CTX
     growth_df = ctx["growth_df"]
     slr_traj = ctx["slr_traj"]
-
-    if slr_traj is None or ssp not in slr_traj.columns:
-        return variant, slr_int, ssp, yr, None
 
     iso_list = sorted(set(ctx["iso_lookup"].values()))
     growth_by_iso = {
@@ -1035,8 +1032,7 @@ def main() -> None:
         _init_avoid_worker(*init_args)
         for v, slr_int, ssp, yr in ssp_tasks:
             _, _, _, _, series = _avoid_ssp_worker_task(v, slr_int, shares_by_intensity[slr_int], ssp, yr)
-            if series is not None:
-                ssp_results[(v, slr_int)].append(series)
+            ssp_results[(v, slr_int)].append(series)
             print(f"  [{v} {slr_int}] {ssp} {yr} done.")
             _maybe_write_avoid((v, slr_int))
         for v, slr_int, g_pct in growth_tasks:
@@ -1057,8 +1053,7 @@ def main() -> None:
             for future in as_completed(futures):
                 if futures[future] == "ssp":
                     v, slr_int, ssp, yr, series = future.result()
-                    if series is not None:
-                        ssp_results[(v, slr_int)].append(series)
+                    ssp_results[(v, slr_int)].append(series)
                     print(f"  [{v} {slr_int}] {ssp} {yr} done.")
                 else:
                     v, slr_int, g_pct, df = future.result()

@@ -10,7 +10,10 @@ from rasterio.transform import from_origin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
-from population_grid import WGS84_A_KM, WGS84_F, cell_area_km2  # noqa: E402
+from earth import WGS84_A_M, WGS84_F  # noqa: E402
+from population_grid import cell_area_km2  # noqa: E402
+
+WGS84_A_KM = WGS84_A_M / 1000.0
 
 
 def _ellipsoid_area_km2() -> float:

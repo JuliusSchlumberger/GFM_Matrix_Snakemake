@@ -31,10 +31,10 @@ from rasterio.fill import fillnodata
 from rasterio.warp import reproject
 
 from config_utils import retry_transient_io
+from earth import WGS84_A_M, WGS84_F
 from mdt_conventions import GM_M3_S2, LOVE_NUMBER_K2
 
 EGM2008_RADIUS_M = 6378136.3
-WGS84_A_M, WGS84_F = 6378137.0, 1.0 / 298.257223563
 C20_TIDE_FREE_MINUS_ZERO = 1.39119e-8 * LOVE_NUMBER_K2  # Rapp (1989), in Hughes & Bingham (2008) §4.1
 GEOID_OFFSET_STEP_DEG = 0.05  # below the half wavelength (0.082 deg) of degree 2190
 

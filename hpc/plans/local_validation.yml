@@ -206,9 +206,9 @@ steps:
       validate_after_check "" sf_bay_local_input sf_bay_local_input
       validate_after_check "" sf_bay_global_input sf_bay_global_input
 
-  # Local vs global input, area- and population-weighted (England and Wales).
+  # Local vs global input, area- and population-weighted (England, Wales and SF Bay).
   - id: exposure_table
-    after: [validate_england_local, validate_england_global, validate_wales]
+    after: [validate_england_local, validate_england_global, validate_wales, validate_sf_bay]
     run: gfm_hpc validate --scenario england_local_input --only exposure_table
 
   # ── the same per variant ──
@@ -236,7 +236,7 @@ steps:
       done
 
   - id: exposure_tables_variants
-    after: [validate_variants_england, validate_variants_wales]
+    after: [validate_variants_england, validate_variants_wales, validate_variants_sf_bay]
     run: |
       for v in $VARIANTS; do
         gfm_hpc validate --scenario england_local_input --variant "$v" --only exposure_table

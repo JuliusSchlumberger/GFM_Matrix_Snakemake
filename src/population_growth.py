@@ -40,6 +40,7 @@ _NAME_TO_ISO_OVERRIDES: dict[str, str] = {
     "Guam":                          "GUM",
     "Hong Kong":                     "HKG",
     "Kiribati":                      "KIR",
+    "Kosovo":                        "XKO",
     "Macao":                         "MAC",
     "Maldives":                      "MDV",
     "Malta":                         "MLT",

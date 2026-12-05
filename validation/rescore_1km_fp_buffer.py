@@ -202,6 +202,8 @@ def main() -> None:
     print("=== Wales ===", flush=True)
     rows += _score_wales(cfg, gfm_catalog, bench_catalog, val_cfg, slr)
 
+    if not rows:
+        raise SystemExit("rescore_1km_fp_buffer: nothing scored")
     df = pd.DataFrame(rows)
     pd.set_option("display.width", 200)
     print("\n" + df.to_string(index=False))

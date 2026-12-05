@@ -10,9 +10,9 @@ import rasterio
 from rasterio.warp import Resampling, reproject, transform_bounds
 from rasterio.windows import Window
 
-# WGS84 ellipsoid: semi-major axis and flattening.
-WGS84_A_KM = 6378.137
-WGS84_F = 1 / 298.257223563
+from earth import WGS84_A_M, WGS84_F
+
+_WGS84_A_KM = WGS84_A_M / 1000.0
 _WGS84_E2 = WGS84_F * (2 - WGS84_F)
 _WGS84_E = np.sqrt(_WGS84_E2)
 
@@ -29,7 +29,7 @@ def cell_area_km2(lat_top, lat_bottom, dlon_deg: float):
     + atanh(e sin phi) / (2 e): the ellipsoid's area element integrated between the two parallels,
     exact (the global 1-degree grid sums to the WGS84 area, 510,065,621.7 km2).
     """
-    return (WGS84_A_KM ** 2 * (1 - _WGS84_E2) * np.radians(dlon_deg)
+    return (_WGS84_A_KM ** 2 * (1 - _WGS84_E2) * np.radians(dlon_deg)
             * np.abs(_authalic_q(lat_top) - _authalic_q(lat_bottom)))
 
 
