@@ -16,10 +16,10 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
 from build_coast_forcing import (  # noqa: E402
     INTERP_TOL_M, MAX_MATCH_KM, MSK_ACTIVE, MSK_BOUNDARY, blended_shapes, coarsen_mask, coast_forcing, coast_msk,
-    level_at_nearest_seed, open_sea, peak_relative_shapes, production_seed_levels,
+    level_at_nearest_seed, peak_relative_shapes, production_seed_levels,
 )
 from calibration_paths import BOUNDARIES_FILENAME  # noqa: E402
-from subgrid_coast import native_mask_on_grid  # noqa: E402
+from subgrid_coast import native_mask_on_grid, open_sea  # noqa: E402
 
 RULE = {"knn": 5, "idw_power": 3.0}  # production's seeding (simulation.flooding)
 OFFSET_CELLS = 3  # sfincs.coast_offset_cells

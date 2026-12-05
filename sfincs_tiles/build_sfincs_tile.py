@@ -87,8 +87,8 @@ def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, 
     # build_coast_forcing.py: msk from the native mask's ocean fraction per SFINCS cell. Writes the
     # forcing points and hydrographs to `sfincs_dir`; returns (msk, the start levels of the boundary
     # cells and the open sea inside them, NaN elsewhere).
-    from build_coast_forcing import MSK_ACTIVE, coarsen_mask, coast_forcing, coast_msk, open_sea
-    from subgrid_coast import native_mask_on_grid
+    from build_coast_forcing import MSK_ACTIVE, coarsen_mask, coast_forcing, coast_msk
+    from subgrid_coast import native_mask_on_grid, open_sea
     fine = native_mask_on_grid(tile_dir / "mask.tif", fine_transform, sf.crs, fine_shape)
     coarse = coarsen_mask(fine, factor)
     msk = coast_msk(coarse, offset_cells)

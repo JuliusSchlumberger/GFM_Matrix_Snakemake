@@ -1,7 +1,7 @@
 """SFINCS forced at the eikonal's coastline cells (variant C1 of docs/findings/sfincs_coast_boundary.md).
 
 Boundary cells (msk 2) are the coastline cells of the native mask coarsened to the SFINCS grid:
-ocean next to land or river in sea reaching the domain edge (subgrid_coast.subgrid_coastline_mask),
+ocean next to land, lake or river in sea reaching the domain edge (subgrid_coast.subgrid_coastline_mask),
 or, with an offset of k cells, the open-sea cells k cells (8-connected) seaward of them, the sea in
 between active. The rest of that sea is inactive, everything else active. Each boundary cell's series peaks at
 production's seed level (`production_seed_levels`, nearest seed) with the blended hydrograph shape
@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import BOUNDARIES_FILENAME, WATERLEVEL_NAME, read_calibration_boundaries  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
-from subgrid_coast import NODATA_CODE, OCEAN_CODE, subgrid_coastline_mask  # noqa: E402
+from subgrid_coast import NODATA_CODE, OCEAN_CODE, domain_edge, open_sea, subgrid_coastline_mask  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from flood_model import coastline_mask, idw_seed_values_at  # noqa: E402
@@ -42,7 +42,6 @@ HYDROGRAPH_VARIABLE = "hydrograph_average_tide_signal"
 PRODUCT_VARIABLE = "storm_tide_hydrograph"
 FORCING_RP = 100
 MAX_MATCH_KM = 55.0  # ~0.5 deg of latitude; the hydrograph stations are dense along real coastline
-_STRUCTURE_8 = np.ones((3, 3), dtype=bool)
 
 
 def coarsen_mask(mask: np.ndarray, factor: int, ocean_code: int = OCEAN_CODE) -> np.ndarray:
@@ -63,20 +62,6 @@ def coarsen_mask(mask: np.ndarray, factor: int, ocean_code: int = OCEAN_CODE) ->
     return np.where(ocean, ocean_code, out).astype(mask.dtype)
 
 
-def open_sea(mask: np.ndarray, ocean_code: int = OCEAN_CODE) -> np.ndarray:
-    """Return ocean cells in an ocean body reaching the domain edge or the no-data corners."""
-    ocean = mask == ocean_code
-    labels, _ = ndimage.label(ocean, structure=_STRUCTURE_8)
-    edge_labels = np.unique(labels[_domain_edge(mask) & ocean])
-    return np.isin(labels, edge_labels[edge_labels != 0])
-
-
-def _domain_edge(mask: np.ndarray) -> np.ndarray:
-    edge = np.zeros(mask.shape, dtype=bool)
-    edge[0, :] = edge[-1, :] = edge[:, 0] = edge[:, -1] = True
-    return edge | ndimage.binary_dilation(mask == NODATA_CODE, structure=_STRUCTURE_8)
-
-
 def coast_msk(mask: np.ndarray, offset_cells: int = 0, ocean_code: int = OCEAN_CODE) -> np.ndarray:
     """Return SFINCS msk: boundary 2, open sea beyond it and no-data 0, else 1.
 
@@ -85,8 +70,8 @@ def coast_msk(mask: np.ndarray, offset_cells: int = 0, ocean_code: int = OCEAN_C
     the domain edge or no-data (else a wall). Ocean bodies that do not reach the domain edge
     (unresolved lagoons) stay active and unforced, as in the eikonal.
     """
-    coast = subgrid_coastline_mask(mask, ocean_code)
     sea = open_sea(mask, ocean_code)
+    coast = subgrid_coastline_mask(mask, ocean_code, sea)
     msk = np.full(mask.shape, MSK_ACTIVE, dtype=np.int8)
     msk[sea | (mask == NODATA_CODE)] = MSK_INACTIVE
     if offset_cells == 0:
@@ -95,7 +80,7 @@ def coast_msk(mask: np.ndarray, offset_cells: int = 0, ocean_code: int = OCEAN_C
     dist = ndimage.distance_transform_cdt(~coast, metric="chessboard")
     band = sea & (dist < offset_cells)
     msk[band] = MSK_ACTIVE
-    msk[(sea & (dist == offset_cells)) | (band & _domain_edge(mask))] = MSK_BOUNDARY
+    msk[(sea & (dist == offset_cells)) | (band & domain_edge(mask))] = MSK_BOUNDARY
     return msk
 
 

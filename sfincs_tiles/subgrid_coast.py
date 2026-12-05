@@ -13,6 +13,10 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retry_io import retry_transient_io  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from flood_model import open_sea_mask  # noqa: E402
+from lake_river_surface import lake_river_cells  # noqa: E402
+
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
 # DeltaDTM mask codes of a tile's mask.tif; = src/lake_river_surface's (validate_sfincs_src_parity.py).
 LAND_CODE, OCEAN_CODE, LAKE_CODE, RIVER_CODE = 0, 1, 2, 3
@@ -37,18 +41,26 @@ def native_mask_on_grid(native_mask_path: Path, transform, crs, shape: tuple[int
     return np.where(valid_code, mask_f, np.float32(NODATA_CODE)).astype(np.int8)
 
 
-def subgrid_coastline_mask(mask: np.ndarray, ocean_code: int) -> np.ndarray:
+def domain_edge(mask: np.ndarray) -> np.ndarray:
+    """Mark the domain edge of a rotated grid: the array edge and the cells next to NODATA_CODE.
+
+    The NODATA_CODE corners lie outside the lon/lat tile, so the tile edge runs along them.
+    """
+    edge = np.zeros(mask.shape, dtype=bool)
+    edge[0, :] = edge[-1, :] = edge[:, 0] = edge[:, -1] = True
+    return edge | ndimage.binary_dilation(mask == NODATA_CODE, structure=_STRUCTURE_8)
+
+
+def open_sea(mask: np.ndarray, ocean_code: int = OCEAN_CODE) -> np.ndarray:
+    """Mark the ocean bodies reaching the domain edge (`domain_edge`)."""
+    return open_sea_mask(mask, ocean_code, seeds=domain_edge(mask))
+
+
+def subgrid_coastline_mask(mask: np.ndarray, ocean_code: int, sea: np.ndarray | None = None) -> np.ndarray:
     """Mark coastline cells on the rotated subgrid, as flood_model.coastline_mask does.
 
-    Ocean within 1 px of land, lake or river in an ocean body reaching the domain edge:
-    the array edge or the NODATA_CODE corners (the tile edge on this grid).
+    Ocean within 1 px of land, lake or river in `sea`, the open sea (default `open_sea`).
     """
-    ocean = mask == ocean_code
-    components, _ = ndimage.label(ocean, structure=_STRUCTURE_8)
-    edge = np.zeros_like(ocean)
-    edge[0, :] = edge[-1, :] = edge[:, 0] = edge[:, -1] = True
-    edge |= ndimage.binary_dilation(mask == NODATA_CODE, structure=_STRUCTURE_8)
-    edge_labels = np.unique(components[edge & ocean])
-    edge_connected_ocean = np.isin(components, edge_labels[edge_labels != 0])
-    shore = np.isin(mask, [LAND_CODE, LAKE_CODE, RIVER_CODE])
-    return ndimage.binary_dilation(shore, structure=_STRUCTURE_8) & edge_connected_ocean
+    shore = (mask == LAND_CODE) | lake_river_cells(mask)
+    sea = open_sea(mask, ocean_code) if sea is None else sea
+    return ndimage.binary_dilation(shore, structure=_STRUCTURE_8) & sea
