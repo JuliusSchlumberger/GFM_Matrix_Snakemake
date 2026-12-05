@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -40,26 +41,59 @@ RUN_INCOMPLETE = 3
 
 
 def scenario_config(name: str, variant: str | None = None, config_dir: Path = CONFIG_DIR) -> Path:
-    """Return the config file of scenario `name` (and flood-model `variant`); warn when it is stale.
+    """Return the config file of scenario `name` (and flood-model `variant`).
 
-    A materialized file older than its override, config.yml or config_local.yml misses their
-    latest edits: rerun materialize_configs.py.
+    Exits unless the materialized file is what materialize_configs.py writes from the current
+    config.yml, config_local.yml and override, so no command runs on stale values.
     """
+    import yaml
+
     if name == "production":
         if variant:
             raise SystemExit("production has no variant configs")
         return config_dir / "config.yml"
     stem = f"{name}__{variant}" if variant else name
     path = config_dir / f"{stem}_materialized.yml"
+    rerun = f"python snakemake_workflow/scripts/materialize_configs.py {name}" + (
+        f" --variants {variant} --calibrated" if variant else "")
     if not path.exists():
-        raise SystemExit(f"{path} not found: python snakemake_workflow/scripts/materialize_configs.py {name}"
-                         + (f" --variants {variant} --calibrated" if variant else ""))
-    sources = [config_dir / f"{name}.yml", config_dir / "config.yml", config_dir / "config_local.yml"]
-    newer = [s.name for s in sources if s.exists() and s.stat().st_mtime > path.stat().st_mtime]
-    if newer:
-        print(f"WARNING: {path.name} is older than {', '.join(newer)}: rerun "
-              f"python snakemake_workflow/scripts/materialize_configs.py {name}", file=sys.stderr)
+        raise SystemExit(f"{path} not found: {rerun}")
+    written = yaml.safe_load(path.read_text(encoding="utf-8"))
+    changed = _changed_keys(written, _materialized_now(config_dir, name, variant, written))
+    if changed:
+        raise SystemExit(f"{path.name} is stale ({', '.join(changed[:5])}{', ...' if len(changed) > 5 else ''} "
+                         f"differ from the current config files): {rerun}")
     return path
+
+
+def _materialized_now(config_dir: Path, name: str, variant: str | None, written: dict) -> dict:
+    """Return what materialize_configs.py writes for `name` (and `variant`) from the current files.
+
+    A variant keeps the parameter `written` holds: the selection it was calibrated from is not recorded.
+    """
+    from config_utils import materialize_config
+    from flood_variants import PARAMETER_KEY, VARIANTS, variant_config
+
+    merged = materialize_config(config_dir / "config.yml", [config_dir / f"{name}.yml"])
+    if variant is None:
+        return merged
+    if variant not in VARIANTS:
+        raise SystemExit(f"unknown flood-model variant {variant!r} (known: {', '.join(VARIANTS)})")
+    source = VARIANTS[variant]["friction_source"]
+    parameter = written["simulation"]["flooding"][PARAMETER_KEY[source]] if source else None
+    return materialize_config(config_dir / "config.yml", [variant_config(merged, variant, parameter)])
+
+
+def _changed_keys(old: dict, new: dict, prefix: str = "") -> list[str]:
+    missing = object()
+    out = []
+    for key in sorted(set(old) | set(new), key=str):
+        a, b = old.get(key, missing), new.get(key, missing)
+        if isinstance(a, dict) and isinstance(b, dict):
+            out += _changed_keys(a, b, f"{prefix}{key}.")
+        elif a != b:
+            out.append(f"{prefix}{key}")
+    return out
 
 
 def _config_from(args) -> Path:
@@ -121,8 +155,8 @@ def _inline_job(config_path: Path, name: str, profile: str, argv: list[str], pro
     code_root = linux["paths"]["code_root"]
     node_config = str(hpc_view(config_path))  # complete in itself, wherever config_path lives
     chain = JobChain(hpc, local_dir, hpc["jobs_dir"])
-    chain.add(name, profile, [f'cd "{code_root}"',
-                              " ".join(['"$GFM_PY" hpc/gfm_hpc.py', *argv, "--config", node_config])])
+    chain.add(name, profile, [f'cd "{code_root}"', " ".join(
+        ['"$GFM_PY" hpc/gfm_hpc.py', *(shlex.quote(a) for a in [*argv, "--config", node_config])])])
     return chain.write_submit(f"submit_{name}.sh")
 
 
@@ -264,6 +298,9 @@ def cmd_config(args) -> None:
                                                                  args.variant)
     if args.key:
         value = _lookup((load_hpc_config if args.hpc else load_config)(path), args.key)
+        if value is None:
+            # Printed, "None" would pass a plan's ${VAR:?} guard as a path.
+            raise SystemExit(f"{args.key} is null in {path.name}")
         print(value if not isinstance(value, (dict, list)) else yaml.safe_dump(value, sort_keys=False).rstrip())
     elif args.hpc:
         print(hpc_view(path))

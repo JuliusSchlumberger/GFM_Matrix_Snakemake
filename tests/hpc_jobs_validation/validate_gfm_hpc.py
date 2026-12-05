@@ -1,9 +1,8 @@
 """hpc/gfm_hpc.py and hpc_common: profiles, packers, scenario names, the dispatch gate, rerun, validate, plan."""
 
 import math
-import os
+import shlex
 import sys
-import time
 from argparse import Namespace
 from pathlib import Path
 
@@ -54,21 +53,48 @@ def test_packers() -> None:
     assert lpt_pack({"a": 1}, 3) == [["a"], [], []]
 
 
-def test_scenario_names_and_stale_warning(tmp_path, capsys) -> None:
-    for name in ("config.yml", "config_local.yml", "s.yml", "s_materialized.yml", "s__v_materialized.yml"):
-        (tmp_path / name).write_text("{}")
-    old = time.time() - 100
-    for name in ("config.yml", "config_local.yml", "s.yml"):
-        os.utime(tmp_path / name, (old, old))
+def test_scenario_names_and_stale_materialized_configs(tmp_path) -> None:
+    from config_utils import materialize_config
+    from flood_variants import variant_config
+
+    flooding = {"model": "eikonal", "friction_source": "landcover", "friction_scale_factor": 0.35,
+                "uniform_attenuation_m_per_km": 0.1, "volume_cap": {"enabled": False}}
+    (tmp_path / "config.yml").write_text(yaml.safe_dump({
+        "paths": {"root": "/r", "run": "production", "run_root": "{root}/{run}"},
+        "simulation": {"model_outputs": "{run_root}/mo", "preprocessing_inputs_dir": None, "flooding": flooding},
+        "validation": {"output_dir": "{run_root}/v", "runs": {}}}))
+    (tmp_path / "config_local.yml").write_text(yaml.safe_dump({"paths": {"root": "/local"}}))
+    (tmp_path / "s.yml").write_text(yaml.safe_dump({"paths": {"run": "case/s"}}))
+
+    def materialize() -> None:  # as materialize_configs.py, the variant at a calibrated rate
+        merged = materialize_config(tmp_path / "config.yml", [tmp_path / "s.yml"], tmp_path / "s_materialized.yml")
+        materialize_config(tmp_path / "config.yml", [variant_config(merged, "eikonal_uniform", 0.25)],
+                           tmp_path / "s__eikonal_uniform_materialized.yml")
+
+    materialize()
     assert gfm_hpc.scenario_config("production", config_dir=tmp_path) == tmp_path / "config.yml"
     assert gfm_hpc.scenario_config("s", config_dir=tmp_path) == tmp_path / "s_materialized.yml"
-    assert gfm_hpc.scenario_config("s", "v", config_dir=tmp_path) == tmp_path / "s__v_materialized.yml"
-    assert "WARNING" not in capsys.readouterr().err
-    os.utime(tmp_path / "s.yml", (old + 200, old + 200))
+    assert (gfm_hpc.scenario_config("s", "eikonal_uniform", config_dir=tmp_path)
+            == tmp_path / "s__eikonal_uniform_materialized.yml")
+    (tmp_path / "s.yml").write_text(yaml.safe_dump({"paths": {"run": "case/s"}}))  # newer, same content
     gfm_hpc.scenario_config("s", config_dir=tmp_path)
-    assert "older than s.yml" in capsys.readouterr().err
+    (tmp_path / "config_local.yml").write_text(yaml.safe_dump({"paths": {"root": "/moved"}}))
+    for variant in (None, "eikonal_uniform"):
+        with pytest.raises(SystemExit, match=r"stale \(paths.root differ.*materialize_configs.py s"):
+            gfm_hpc.scenario_config("s", variant, config_dir=tmp_path)
+    materialize()
+    gfm_hpc.scenario_config("s", "eikonal_uniform", config_dir=tmp_path)
     with pytest.raises(SystemExit, match="materialize_configs.py t"):
         gfm_hpc.scenario_config("t", config_dir=tmp_path)
+
+
+def test_config_key_refuses_a_null_value(tmp_path, capsys) -> None:
+    cfg = tmp_path / "c.yml"
+    cfg.write_text(yaml.safe_dump({"paths": {"root": "/r"}, "hpc": {"jobs_dir": None}}))
+    gfm_hpc.main(["config", "--config", str(cfg), "--key", "paths.root"])
+    assert capsys.readouterr().out.strip() == "/r"
+    with pytest.raises(SystemExit, match="hpc.jobs_dir is null"):
+        gfm_hpc.main(["config", "--config", str(cfg), "--key", "hpc.jobs_dir"])
 
 
 def test_an_option_prefix_is_no_abbreviation() -> None:
@@ -446,7 +472,7 @@ def test_validate_submit_writes_a_validation_job(tmp_path, submitted) -> None:
     fx.assert_common_job_shape(script)
     view = tmp_path / "state" / "configs" / "config.yml"  # the node reads the HPC view, complete in itself
     assert view.exists()
-    assert f"hpc/gfm_hpc.py validate --only scores --config {view}" in script.read_text()
+    assert f"hpc/gfm_hpc.py validate --only scores --config {shlex.quote(str(view))}" in script.read_text()
 
 
 def test_full_rerun_plan_keeps_its_step_ids() -> None:
