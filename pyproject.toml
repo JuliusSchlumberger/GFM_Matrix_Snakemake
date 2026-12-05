@@ -1,5 +1,5 @@
 # Tool configuration only - this repo is NOT an installable package (flat
-# sys.path layout, see README "Import convention"), so there is no [project]
+# sys.path layout, see CONTRIBUTING.md "Rules"), so there is no [project]
 # table.
 
 [tool.pytest.ini_options]
@@ -27,5 +27,5 @@ builtins = ["snakemake"]
 
 [tool.ruff.lint]
 # Conservative baseline: real errors only (undefined names, unused imports,
-# syntax). Widen once the cleanup phases are through.
+# syntax).
 select = ["F", "E9"]
