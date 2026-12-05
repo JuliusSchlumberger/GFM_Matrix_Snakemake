@@ -126,7 +126,7 @@ Runtime, memory and disk figures for this case are not documented; ask the proje
    ```
 2. Build the tile subset from the global tile grid (`tile_grid.path` of `config.yml` + `config_local.yml`): the tiles covering the case polygon plus their lower-hop seeding neighbours, written to the `tile_grid.path` that `bangkok_chao_phraya.yml` sets:
    ```
-   python preparation/select_country_tiles.py --footprint <run_root>/bangkok_chao_phraya_domain.gpkg \n       --out <data_root>/processed_inputs/tiling/subsets/bangkok_chao_phraya.gpkg
+   python preparation/select_country_tiles.py --footprint <run_root>/bangkok_chao_phraya_domain.gpkg --out <data_root>/processed_inputs/tiling/subsets/bangkok_chao_phraya.gpkg
    ```
 3. Materialize the config and preprocess:
    ```

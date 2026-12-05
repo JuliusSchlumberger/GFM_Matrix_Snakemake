@@ -55,7 +55,8 @@ python preparation/run_preparation.py        # global inputs, once
 python snakemake_workflow/scripts/materialize_configs.py bangkok_chao_phraya
 export GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialized.yml
 CASE=<data_root>/case_studies/bangkok/chao_phraya/global_input/bangkok_chao_phraya_domain.gpkg
-python preparation/select_country_tiles.py --footprint $CASE \n    --out <data_root>/processed_inputs/tiling/subsets/bangkok_chao_phraya.gpkg   # tile subset
+SUBSET=<data_root>/processed_inputs/tiling/subsets/bangkok_chao_phraya.gpkg
+python preparation/select_country_tiles.py --footprint $CASE --out $SUBSET   # tile subset
 snakemake preprocess --cores 3 --resources mem_mb=8000
 snakemake simulate --cores 3
 snakemake postprocess --cores 3
