@@ -42,7 +42,7 @@ POINT_COLOR = "#8a3ffc"
 
 # style-override: one shared colour bar per group of panels | the discrete 0.20 m depth
 # bands plus the three annotated sample-point values already give exact numbers, which a
-# colour bar on top of eight small panels would mostly just crowd. Flip to True to render
+# colour bar on top of nine small panels would mostly just crowd. Flip to True to render
 # the default shared colour bars instead (plumbing below is in place but not visually tuned,
 # since it's off by default).
 SHOW_COLORBARS = False
@@ -108,7 +108,7 @@ SAMPLE_POINTS = {
 # "near"/"far" labels can't collide despite sharing a row
 LABEL_OFFSET = {"pit": (0, -5, "bottom"), "near": (0, -5, "bottom"), "far": (0, 6, "top")}
 
-# Sized for this figure's actual 180 mm print width (eight small panels), not the ~14 inch
+# Sized for this figure's actual 180 mm print width (nine small panels), not the ~14 inch
 # draft size these were first tuned at - at that size the same point values read oversized
 # relative to each panel and ran the panel letters into the grey group boxes above them.
 # LABEL_FONTSIZE sits at section 9's 7 pt floor; LETTER_FONTSIZE one step above it so panel
