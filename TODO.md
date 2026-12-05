@@ -21,10 +21,14 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 ## Review leftovers
 
-- [ ] **#3** SFINCS lanes: the memory budget covers the eikonal solve only; measure SFINCS and build memory
-  under lanes (`sacct -o MaxRSS`) after the sweep. `sfincs_tiles/generate_calibration_jobs.py`
-- [ ] **#4** `validation/validate_sf_bay.py:224,373,394` open their windows their own way (rounded before clipping;
-  373 not clipped), unlike `_scoring._bbox_window`: sharing it would change SF Bay scores. Decide.
+- [ ] **#3** SFINCS calibration lanes: a job runs several tiles at once, each on cpus/lanes cores and memory/lanes, and
+  the lane count is sized for the eikonal solve and its inputs only (`lane_count`,
+  sfincs_tiles/generate_calibration_jobs.py:251), not for SFINCS or the model build. Measure their peak memory
+  (`sacct -o MaxRSS`) on the RP test's runs (#75), before the full sweep.
+- [ ] **#4** SF Bay reads raster windows its own way: `validation/validate_sf_bay.py:224,373,394` round a window's
+  pixel offsets before clipping it to the raster (373 does not clip), where the other validations use
+  `_scoring._bbox_window`. The shared helper can shift a window by a pixel and so change SF Bay's scores
+  slightly. Kept; switch only when SF Bay is rescored anyway.
 - [ ] **#5** Mask codes: config.yml `tile_generation.ocean_code` / `river_code` repeat `lake_river_surface`'s
   OCEAN_CODE / RIVER_CODE with no test pinning them; the mask nodata 255 is a literal in ~10 places in
   `src/rasters.py` and `src/tiles.py` (sfincs_tiles names it NODATA_CODE).
@@ -57,11 +61,25 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 ## Flood model and solver
 
-- [ ] **#19** Skip dry hops: once every tile of a hop is dry for a scenario, all higher hops are dry (seeds come only from lower hops); write them with `write_zero_waterdepth` (src/eikonal_runner.py:329) instead of solving, e.g. in `run_simulation_batch.py` (hops >= 2 in one job). England RP100 / SLR_0: hops 9-13 (66 tiles) dry (docs/findings/eikonal_solver.md).
+- [ ] **#19** Skip dry hops: a hop>=1 tile without seeds from its neighbours already writes a zero raster without
+  solving (src/eikonal_runner.py:531,581), after reading the neighbours' outputs. Left: once a whole hop is
+  dry for a scenario, skip the higher hops' jobs and reads too (England RP100 / SLR_0: hops 9-13, 66 tiles;
+  docs/findings/eikonal_solver.md). Saves little. Decide: close.
 - [ ] **#20** Lake/river sea connection between tiles of equal hop: a hop-0 tile's river whose sea connection lies in another hop-0 tile keeps the filled surface (`lake_river_surface._from_sea`, src/lake_river_surface.py:137); quantify on the grid before deciding (docs/findings/lake_river_surface.md).
-- [ ] **#21** Storm tide along statically inundated channels (`static_inundation`, src/flood_model.py:212): do channel cells keep the nearest coastline seed's level, or carry the storm tide attenuated at water friction? Bangkok 1194 SLR_1000: +139 km2 flooded land (docs/findings/lake_river_surface.md).
+- [ ] **#21** Storm tide along channels the static level floods (`static_inundation`, src/flood_model.py:212): the
+  static level (MSL + SLR) runs up lakes and rivers whose surface lies below it without attenuation, as
+  intended. The storm tide on top also arrives undiminished there: each static-wet cell takes its nearest
+  coastline seed's full level, where other channels attenuate it at water friction (~3 cm/km). Bangkok 1194,
+  RP100 / SLR_1000: channels static-wet up to 39 km inland, 139 km2 more flooded land, 84 km2 of it permanent
+  (docs/findings/lake_river_surface.md). Alternative: only the static level passes through such channels and
+  the storm tide above it attenuates along them. Decide after the SLR run of #75 (SFINCS at SLR_1000), which
+  shows which is closer.
 - [ ] **#22** Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `<data_root>/investigations/lake_river_surface/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
-- [ ] **#23** Tide in the static level: should S = MDT + SLR include a tidal high water (MHHW)? Needs a tide dataset (GTSM tide statistics or FES); COAST-RP cannot separate tide from surge.
+- [ ] **#23** Tide in the static level: events carry the tide already (storm tide = tide + surge), so this concerns only
+  the static level S = MDT + 2020 offset + SLR fingerprint: what counts as permanently flooded (the EAI's p =
+  1 anchor and the static exposure) and what reaches inland without attenuation. Option: S at mean higher high
+  water instead of mean sea level, the usual high-tide line of permanent-inundation estimates, from the
+  FES2022 tide the product build already predicts (high waters in src/skew_surge.py). Decide.
 - [ ] **#24** SLR fingerprints scale vertical land motion with global SLR: `compute_slr_fingerprints` (preparation/prepare_boundary_conditions.py:219) takes the nearest AR6 point within 1 deg (tide gauges included), whose 2100 relative SLR contains VLM, and scales it by T / GMSL (upper Gulf of Thailand 5.16 m at T = 1.5 m; global 0.1-99.9 % -3.9 / +4.3 m). Left as is so far.
 - [ ] **#25** `src/connectivity_tiling.py` turns km into degrees at 111.32 km/deg on both axes, so east-west
   lengths shrink with cos(lat). It matters for the forced-split overlap (`overlap_target_km` 20, :437): each
@@ -86,7 +104,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 ## SFINCS calibration
 
 - [ ] **#27** 150 of the 1,500 calibration tiles blend +-72 h and +-120 h stations and simulate only +-72 h (`common_window`, sfincs_tiles/build_coast_forcing.py:157); a seam-free +-120 h needs the product to build +-120 h series for the neighbours of long-surge stations.
-- [ ] **#28** Forcing points take the eikonal seed level of their nearest coastline cell (`level_at_nearest_seed`, build_coast_forcing.py:195); an offshore point can pick another stretch of coast (up to 6 cm below the nearest station; 2 % of 739 stations > 2 cm low in tiles 796/927/1248/1972/2862). Small; consider the stations' IDW at the point.
+- [ ] **#28** SFINCS is forced 3 cells (360 m) seaward of the coastline, each forcing point at the eikonal seed level of
+  its nearest coastline cell (`level_at_nearest_seed`, sfincs_tiles/build_coast_forcing.py:195); both models
+  use the same seeds. Where the coast bends, that nearest cell can lie on another stretch of coast, so SFINCS
+  is forced up to 6 cm below the eikonal there (2 % of 739 stations > 2 cm low; tiles 796/927/1248/1972/2862).
+  Decide: close as negligible.
 - [ ] **#29** `constrained_layout not applied because axes sizes collapsed to zero` during `run_calibration_sweep_analysis.py` (raised at the savefig of `src/figure_style.py:148`): identify the figure and fix its layout.
 
 - [ ] **#30** `docs/methods_02_flood_depth.md:78`: "optima are the same with and without the volume cap" comes from
@@ -102,8 +124,9 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   the argmax of CSI is too flat to compare (0.784 / 0.789 / 0.781 at 0.25 / 0.30 / 0.35). The RP is a
   constant now (`sfincs_tiles/calibration_paths.py:25`, `build_coast_forcing.py:137,167`,
   `run_calibration_models.py:246`): make it a setting with an output root per RP. ~1,000 new SFINCS runs,
-  ~1,600 core-h (median 26 min on 4 threads). Decide: run it before choose_parameters (#7), alongside the
-  sweep; add RP100 at SLR_1000 on the same tiles (tests the two-component SLR propagation).
+  ~1,600 core-h (median 26 min on 4 threads). Runs before the full SFINCS sweep, followed by a gate; the
+  sweep reuses its RP100 runs. Decide: add RP100 at SLR_1000 on the same tiles (tests the SLR propagation
+  and #21).
 
 ## Boundary forcing
 
@@ -156,7 +179,12 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 ## Exposure and adaptation
 
-- [ ] **#64** The flood-fraction rule never exposes saturated cells: where the design event floods the whole cell (ff = 1), no larger event or SLR exceeds it, so the cell stays protected (Bangkok: 33 % of the population in the design floodplain); the water-level rule has no such flaw.
+- [ ] **#64** The flood-fraction rule never exposes saturated cells: a defence holds where an event's flood fraction
+  does not exceed the design event's (`protect_exposure_grid`, src/exposure_analysis.py:247); where the design
+  event floods the whole cell (ff = 1) nothing can exceed it, so the cell stays protected at any RP and SLR
+  (Bangkok: 33 % of the population in the design floodplain). Fix options: compare the flood volume per cell
+  (ff x mean depth, which keeps growing after the extent saturates; needs a per-cell volume raster next to the
+  flood fraction), or use the water-level rule (exists; see #65). Decide.
 - [ ] **#65** The water-level rule with a binary breach is harsh under SLR: the median RP100 standard fails every year by ~0.25 m SLR (RP1000 by ~0.4 m) and the defence then counts as fully breached (Bangkok: protecting at the +1 m design equals no adaptation from +1.5 m); add freeboard or an overtopping volume before adopting it.
 - [ ] **#66** `analysis/compute_exposure_analysis.py:~470-489` reads the SLR trajectories and the SSP growth factors
   only when present: a missing file goes unnoticed.
