@@ -14,6 +14,10 @@ import pandas as pd
 
 _NODATA = -1.0
 
+# Key of the static (permanent) flood in the per-(return period, SLR) dicts: it is exceeded every
+# year (p = 1) and anchors the exceedance curve (rule compute_static_flood_fraction_chunk).
+STATIC_RETURN_PERIOD = 1
+
 
 def _valid(arr: np.ndarray) -> np.ndarray:
     return np.isfinite(arr) & (arr != _NODATA)
@@ -27,6 +31,13 @@ def _safe(arr: np.ndarray, fill: float = 0.0) -> np.ndarray:
     out = arr.astype("float64", copy=True)
     out[~_valid(out)] = fill
     return out
+
+
+def eai_return_periods(return_periods: list[int]) -> list[int]:
+    """Return the return periods the EAI integrates over: the static flood (p = 1), then `return_periods`."""
+    if STATIC_RETURN_PERIOD in return_periods:
+        raise ValueError(f"return period {STATIC_RETURN_PERIOD} is the static flood's key, not an event")
+    return [STATIC_RETURN_PERIOD, *return_periods]
 
 
 def _trapezoid_eai(exposures: np.ndarray, return_periods: list[int]) -> np.ndarray:
@@ -362,6 +373,40 @@ def compute_country_eai_from_cells(
             rows.setdefault(iso, {})[slr] = float(eai_arr[i])
 
     return pd.DataFrame.from_dict(rows, orient="index").fillna(0.0)
+
+
+def compute_country_static_exposure(
+    exposure_per_rp_slr: dict[tuple[int, str], np.ndarray],
+    slr_scenarios: list[str],
+    geo_ids: np.ndarray,
+    iso_lookup: dict[int, str],
+    iso_index: tuple[list[str], np.ndarray, np.ndarray] | None = None,
+) -> pd.DataFrame:
+    """Aggregate the static flood's exposure grids per country (index ISO, columns SLR scenario)."""
+    iso_list, iso_idx, cell_idx = (
+        iso_index if iso_index is not None else _build_iso_index(geo_ids, iso_lookup)
+    )
+    weights = {key: grid.ravel()[cell_idx] for key, grid in exposure_per_rp_slr.items()
+               if key[0] == STATIC_RETURN_PERIOD}
+    return compute_country_static_exposure_from_cells(weights, slr_scenarios, iso_list, iso_idx)
+
+
+def compute_country_static_exposure_from_cells(
+    weights_per_rp_slr: dict[tuple[int, str], np.ndarray],
+    slr_scenarios: list[str],
+    iso_list: list[str],
+    iso_idx: np.ndarray,
+) -> pd.DataFrame:
+    """Compute `compute_country_static_exposure` from exposure already gathered per cell.
+
+    Arrays as `compute_country_eai_from_cells`; a missing key counts as zero exposure.
+    """
+    zeros = np.zeros(len(iso_idx), dtype="float64")
+    return pd.DataFrame(
+        {slr: np.bincount(iso_idx, weights=weights_per_rp_slr.get((STATIC_RETURN_PERIOD, slr), zeros),
+                          minlength=len(iso_list)) for slr in slr_scenarios},
+        index=pd.Index(iso_list, dtype=object),
+    )
 
 
 def interpolate_eai_linear(

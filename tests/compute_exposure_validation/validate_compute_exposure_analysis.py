@@ -1,5 +1,7 @@
 """compute_exposure_analysis.py end to end on a synthetic run: two populated chunks and an ocean chunk.
 
+The static flood (p = 1) is the flood-fraction curve at RP 1, below every event by construction.
+
 The HPC exposure jobs (run_exposure_pass1/2, reduce_exposure_shares/write) must write the same CSVs.
 """
 
@@ -19,6 +21,7 @@ sys.path.insert(0, str(REPO / "analysis"))
 sys.path.insert(0, str(REPO / "snakemake_workflow" / "scripts"))
 import compute_exposure_analysis  # noqa: E402
 import compute_flood_totals  # noqa: E402
+from local_msl import MDT_STATIONS_FILENAME  # noqa: E402
 import reduce_exposure_shares  # noqa: E402
 from _common import discover_chunk_ids  # noqa: E402
 import reduce_exposure_write  # noqa: E402
@@ -77,6 +80,10 @@ def _write_chunks(merged: Path) -> dict[str, dict]:
                np.where(ocean, POP_NODATA, population).astype(np.float32), POP_NODATA, origin)
         _write(chunks / f"exposure_geogunit_grid_{cid}.tif", GEOGUNITS, GEO_NODATA, origin)
         flood = {}
+        for slr in SLRS:
+            flood[(1, slr)] = _flood_fraction(susceptibility, 1, slr)
+            _write(ff_dir / f"static_flood_fraction_{cid}_{slr}.tif",
+                   np.where(ocean, FF_NODATA, flood[(1, slr)]).astype(np.float32), FF_NODATA, origin)
         for rp in RPS:
             for slr in SLRS:
                 flood[(rp, slr)] = _flood_fraction(susceptibility, rp, slr)
@@ -85,15 +92,20 @@ def _write_chunks(merged: Path) -> dict[str, dict]:
         truth[cid] = {"population": np.where(ocean, 0.0, population), "flood": flood}
     for name in (f"exposure_population_grid_{OCEAN_CHUNK}.tif", f"exposure_geogunit_grid_{OCEAN_CHUNK}.tif"):
         (chunks / name).touch()
-    for rp in RPS:
-        for slr in SLRS:
+    for slr in SLRS:
+        (ff_dir / f"static_flood_fraction_{OCEAN_CHUNK}_{slr}.tif").touch()
+        for rp in RPS:
             (ff_dir / f"flood_fraction_{OCEAN_CHUNK}_RP{rp}_{slr}.tif").touch()
     return truth
 
 
 def _write_station_levels(wl_dir: Path) -> None:
-    # Total water level (m) per station, rising with return period and sea level.
+    # Total water level (m) per station, rising with return period and sea level; MSL 0, so the
+    # static level is the SLR.
     wl_dir.mkdir()
+    xr.Dataset({"MDT": ("stations", [0.0, 0.0]), "SLR_baseline_offset": ("stations", [0.0, 0.0])},
+               coords={"station_x_coordinate": ("stations", STATIONS[:, 0]),
+                       "station_y_coordinate": ("stations", STATIONS[:, 1])}).to_netcdf(wl_dir / MDT_STATIONS_FILENAME)
     for rp in RPS:
         for slr in SLRS:
             name = WATERLEVEL_TEMPLATE.format(return_period=f"RP{rp}", waterlevel_name=slr)
@@ -137,7 +149,8 @@ def _write_config(root: Path, rule: str) -> Path:
         "boundary_conditions": {"return_periods": RPS, "waterlevel_names": SLRS,
                                 "waterlevel_nc_dir": str(root / "wl"),
                                 "nc_filename_template": WATERLEVEL_TEMPLATE + ".nc",
-                                "nc_variable_template": WATERLEVEL_TEMPLATE},
+                                "nc_variable_template": WATERLEVEL_TEMPLATE, "station_inputs_dir": str(root / "wl"),
+                                "static_level_m": None, "mdt_correction": {"convert_conventions": False}},
         "adaptation": {"slr_intensities": DESIGNS},
         "protection": {"baseline_waterlevel_name": "SLR_0", "default_rp": 2, "rule": rule, "minimum_rp": 2},
         "population_growth": {"ssps": ["SSP2"], "output_years": [2100]},
@@ -193,13 +206,14 @@ def _unprotected_eai(truth: dict) -> pd.DataFrame:
     # Population x flood fraction summed per country, integrated as compute_country_eai documents:
     # trapezoid over exceedance probability 1/RP plus the tail beyond the largest RP.
     iso_of = {gid: iso for gid, (iso, _, _) in FLOPROS.items() if iso}
-    p = 1.0 / np.array(RPS, dtype=float)
+    rps = [1, *RPS]  # the static flood at p = 1 first
+    p = 1.0 / np.array(rps, dtype=float)
     eai = {}
     for iso in sorted(set(iso_of.values())):
         cells = np.isin(GEOGUNITS, [gid for gid, i in iso_of.items() if i == iso])
         for slr in SLRS:
             exposure = np.array([sum((c["population"] * c["flood"][(rp, slr)])[cells].sum() for c in truth.values())
-                                 for rp in RPS])
+                                 for rp in rps])
             eai[(iso, slr)] = (0.5 * (exposure[:-1] + exposure[1:]) * (p[:-1] - p[1:])).sum() + exposure[-1] * p[-1]
     return pd.Series(eai).unstack()[SLRS]
 
@@ -207,7 +221,7 @@ def _unprotected_eai(truth: dict) -> pd.DataFrame:
 BASE_SCENARIOS = ["baseline", *(f"{kind}_{d}" for kind in ("protect", "retreat") for d in DESIGNS)]
 AVOID_SCENARIOS = [f"{variant}_{d}" for variant in ("avoid", "protect_avoid") for d in DESIGNS]
 EXPECTED_FILES = sorted(
-    [f"exposure_{s}_{part}.csv" for s in BASE_SCENARIOS for part in ("base", "growth_matrix", "ssp")]
+    [f"exposure_{s}_{part}.csv" for s in BASE_SCENARIOS for part in ("base", "growth_matrix", "ssp", "static")]
     + [f"exposure_{s}_{part}.csv" for s in AVOID_SCENARIOS for part in ("growth_matrix", "ssp")])
 
 
@@ -229,6 +243,15 @@ def test_eai_grows_with_sea_level_rise(run: dict) -> None:
         assert (np.diff(eai, axis=1) >= -1e-9).all(), scenario
     baseline = _csv(run["out"], "baseline_base")
     assert (baseline["SLR_1000"] > baseline["SLR_0"]).all()
+
+
+def test_static_exposure_grows_with_sea_level_and_the_baseline_defences_hold_it_today(run: dict) -> None:
+    for scenario in BASE_SCENARIOS:
+        static = _csv(run["out"], f"{scenario}_static")[SLRS].to_numpy()
+        assert (np.diff(static, axis=1) >= -1e-9).all(), scenario
+    assert (_csv(run["out"], "baseline_static")["SLR_0"] == 0).all()
+    # Retreat to the SLR_500 design leaves SGP (design RP 2) below the SLR_1000 static flood.
+    assert _csv(run["out"], "retreat_SLR_500_static").loc["SGP", "SLR_1000"] > 0
 
 
 def test_protection_never_raises_exposure_and_a_higher_design_protects_more(run: dict) -> None:
@@ -321,8 +344,11 @@ def test_tasks_need_every_design_share_and_the_outputs_every_task(tmp_path: Path
         compute_exposure_analysis.build_exposure_tasks(ctx, {"SLR_500": {}})
     tasks = compute_exposure_analysis.build_exposure_tasks(ctx, {design: {} for design in DESIGNS})
     out = tmp_path / "exposure"
-    with pytest.raises(ValueError, match=r"^1 of \d+ exposure task\(s\) have no pass-2 result .*: baseline$"):
-        compute_exposure_analysis.write_exposure_outputs(ctx, tasks, {t.key: pd.DataFrame() for t in tasks[1:]}, out)
+    results = {key: pd.DataFrame() for t in tasks[1:]
+               for key in (t.key, compute_exposure_analysis.static_result_key(t.key))}
+    results[compute_exposure_analysis.static_result_key("baseline")] = pd.DataFrame()
+    with pytest.raises(ValueError, match=r"^1 pass-2 result\(s\) of \d+ exposure task\(s\) missing .*: baseline$"):
+        compute_exposure_analysis.write_exposure_outputs(ctx, tasks, results, out)
     assert not out.exists()
 
 

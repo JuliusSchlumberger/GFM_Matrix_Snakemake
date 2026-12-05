@@ -9,9 +9,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from exposure_analysis import (  # noqa: E402
+    STATIC_RETURN_PERIOD,
     _build_iso_index,
     compute_country_eai,
     compute_country_eai_from_cells,
+    compute_country_static_exposure,
+    eai_return_periods,
     interpolate_eai_linear,
 )
 from pathways import eai_along_pathway, slr_pathway  # noqa: E402
@@ -41,6 +44,19 @@ def test_cell_form_equals_grid_form_and_more_exposure_means_more_eai() -> None:
     pd.testing.assert_frame_equal(grid_form, compute_country_eai_from_cells(cells, [10, 100], ["SLR_0"], iso_list, iso_idx))
     doubled = compute_country_eai({k: 2 * v for k, v in EXPOSURE.items()}, [10, 100], ["SLR_0"], GEO_IDS, ISO)
     pd.testing.assert_frame_equal(doubled, 2 * grid_form)
+
+
+def test_the_static_flood_adds_the_trapezoid_from_p_1_to_the_first_event() -> None:
+    static = {(STATIC_RETURN_PERIOD, "SLR_0"): np.array([[0.5, 0.5], [1.0, 9.0]])}
+    plain = compute_country_eai(EXPOSURE, [10, 100], ["SLR_0"], GEO_IDS, ISO)
+    anchored = compute_country_eai({**EXPOSURE, **static}, eai_return_periods([10, 100]), ["SLR_0"], GEO_IDS, ISO)
+    # AAA: static 1, RP10 2 -> 0.5 x (1 + 2) x (1 - 0.1) more; BBB: static 1, RP10 5
+    assert anchored.loc["AAA", "SLR_0"] - plain.loc["AAA", "SLR_0"] == pytest.approx(1.35)
+    assert anchored.loc["BBB", "SLR_0"] - plain.loc["BBB", "SLR_0"] == pytest.approx(2.7)
+    exposure = compute_country_static_exposure({**EXPOSURE, **static}, ["SLR_0", "SLR_500"], GEO_IDS, ISO)
+    assert exposure.loc["AAA"].tolist() == [1.0, 0.0] and exposure.loc["BBB"].tolist() == [1.0, 0.0]
+    with pytest.raises(ValueError, match="static flood"):
+        eai_return_periods([STATIC_RETURN_PERIOD, 10])
 
 
 def test_eai_between_slr_levels_is_linear_and_never_negative() -> None:

@@ -1,7 +1,9 @@
 """Compute baseline/protect/retreat/avoid/protect+avoid flood exposure globally.
 
 Streams per-chunk flood-fraction, population and geogunit rasters one chunk at a
-time (no global mosaic) at ~1 km population-grid resolution.
+time (no global mosaic) at ~1 km population-grid resolution. The EAI integrates from the
+static (permanent) flood at p = 1, whose exposure is also written on its own
+(exposure_<label>_static.csv: people per country and SLR scenario).
 
 Usage:
     python compute_exposure_analysis.py \\
@@ -25,7 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
     _chunk_is_populated, _is_placeholder, _read_band, _read_band_and_transform, discover_chunk_ids,
 )
+from boundaries import static_level_inputs, static_station_levels  # noqa: E402
 from config_utils import load_config, load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
+from output_paths import static_flood_fraction  # noqa: E402
 from population_growth import load_ssp_growth_factors, interpolate_growth_factor, isos_without_growth_factor  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 from validation import load_iso_lookup  # noqa: E402
@@ -37,8 +41,12 @@ from exposure_analysis import (                                 # noqa: E402
     water_level_exceedance,
     compute_retreat,
     compute_avoid,
+    STATIC_RETURN_PERIOD,
     compute_country_eai,
     compute_country_eai_from_cells,
+    compute_country_static_exposure,
+    compute_country_static_exposure_from_cells,
+    eai_return_periods,
     interpolate_eai_linear,
     resolve_ssp_scenario_eai,
     apply_growth_rates_to_eai,
@@ -55,6 +63,14 @@ from exposure_analysis import (                                 # noqa: E402
 # equals protect at growth <= 0).
 AVOID_VARIANTS: dict[str, bool] = {"avoid": True, "protect_avoid": False}
 
+# Task kinds with growth-free files (File 1 and the static file).
+BASE_KINDS = ("baseline", "protect", "retreat")
+
+
+def static_result_key(task_key: str) -> str:
+    """Return the pass-2 result key of a task's static-flood exposure."""
+    return f"{task_key}:static"
+
 
 def _slr_mm(slr_name: str) -> int:
     return int(slr_name.split("_")[1])
@@ -69,8 +85,8 @@ class ChunkData:
     """Hold one chunk's nodata-cleaned rasters plus its country-index arrays.
 
     pop: people per cell (nodata -> 0.0); geo: geogunit id (nodata -> -1);
-    ff: flood fraction 0-1 per (return_period, slr_scenario), zero-byte placeholders
-    omitted; iso_index: `(iso_list, iso_idx, cell_idx)` from _build_iso_index.
+    ff: flood fraction 0-1 per (return_period, slr_scenario), STATIC_RETURN_PERIOD the static
+    flood, zero-byte placeholders omitted; iso_index: `(iso_list, iso_idx, cell_idx)` from _build_iso_index.
     station_idx / design_rp: nearest COAST-RP station and design RP per cell, set only
     under the water-level protection rule.
     """
@@ -88,7 +104,8 @@ class ChunkData:
 class WaterLevelProtection:
     """Hold COAST-RP station water levels for the water-level protection rule.
 
-    levels: (RP, SLR) -> total water level per station (m; storm tide + MDT + SLR).
+    levels: (RP, SLR) -> total water level per station (m; storm tide + MDT + 2020 offset + SLR);
+    (STATIC_RETURN_PERIOD, SLR) -> the static level (MDT + 2020 offset + SLR fingerprint).
     station_lonlat: (n, 2) in degrees. minimum_rp: lowest design return period.
     rp_applied: geogunit id -> FLOPROS-snapped design RP.
     """
@@ -101,8 +118,13 @@ class WaterLevelProtection:
 
 def load_water_level_protection(
     bc: dict, return_periods: list[int], slr_scenarios: list[str], rp_applied: dict[int, int], minimum_rp: int,
+    static_inputs: dict,
 ) -> WaterLevelProtection:
-    """Read the per-(RP, SLR) station water-level NetCDFs written by prepare_boundary_conditions."""
+    """Read the per-(RP, SLR) station water-level NetCDFs written by prepare_boundary_conditions.
+
+    `static_inputs` (`boundaries.static_level_inputs`) give each SLR scenario's static level, the
+    static flood's event level; its fingerprint is read at the first return period.
+    """
     levels: dict[tuple[int, str], np.ndarray] = {}
     lonlat = None
     for rp in return_periods:
@@ -113,6 +135,12 @@ def load_water_level_protection(
                 levels[(rp, slr)] = ds[bc["nc_variable_template"].format(**fmt)].values.astype("float64")
                 if lonlat is None:
                     lonlat = np.column_stack([ds["station_x_coordinate"].values, ds["station_y_coordinate"].values])
+    for slr in slr_scenarios:
+        static_lonlat, static_level = static_station_levels(**static_inputs, return_period=f"RP{return_periods[0]}",
+                                                            waterlevel_name=slr)
+        if not np.allclose(static_lonlat, lonlat):
+            raise ValueError("load_water_level_protection: static-level stations differ from the event levels'")
+        levels[(STATIC_RETURN_PERIOD, slr)] = static_level.astype("float64")
     return WaterLevelProtection(levels=levels, station_lonlat=lonlat, minimum_rp=minimum_rp, rp_applied=rp_applied)
 
 
@@ -160,6 +188,10 @@ def _load_chunk(
             p = flood_frac_dir / f"flood_fraction_{cid}_RP{rp}_{slr}.tif"
             if not _is_placeholder(p):
                 ff[(rp, slr)] = _safe(_read_band(p, "float64", -1.0))
+    for slr in slr_scenarios:
+        p = flood_frac_dir / static_flood_fraction(".", cid, slr).name
+        if not _is_placeholder(p):
+            ff[(STATIC_RETURN_PERIOD, slr)] = _safe(_read_band(p, "float64", -1.0))
 
     chunk = ChunkData(pop=pop, geo=geo, ff=ff, iso_index=_build_iso_index(geo, iso_lookup))
     if wlp is not None:
@@ -212,21 +244,25 @@ def _stream_eai(
     iso_lookup: dict[int, str],
     exposure_fn,
     wlp: "WaterLevelProtection | None" = None,
-) -> pd.DataFrame:
-    # Exact: _trapezoid_eai has fixed weights, so Σ_chunks trapezoid == trapezoid(Σ_chunks).
-    total = pd.DataFrame()
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    # Per-country EAI and static-flood exposure. Exact: _trapezoid_eai has fixed weights, so
+    # Σ_chunks trapezoid == trapezoid(Σ_chunks).
+    total, static = pd.DataFrame(), pd.DataFrame()
     for cid in chunk_ids:
         c = _load_chunk(cid, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, wlp)
         grids = {key: exposure_fn(c, key, ff) for key, ff in c.ff.items()}
         chunk_eai = compute_country_eai(
-            grids, return_periods, slr_scenarios, c.geo, iso_lookup, iso_index=c.iso_index,
+            grids, eai_return_periods(return_periods), slr_scenarios, c.geo, iso_lookup, iso_index=c.iso_index,
         )
         total = total.add(chunk_eai, fill_value=0.0)
-    return total
+        static = static.add(compute_country_static_exposure(grids, slr_scenarios, c.geo, iso_lookup, c.iso_index),
+                            fill_value=0.0)
+    return total, static
 
 
 def _scenario_done(label: str, out_dir: Path, expect_ssp: bool) -> bool:
-    required = [out_dir / f"exposure_{label}_base.csv", out_dir / f"exposure_{label}_growth_matrix.csv"]
+    required = [out_dir / f"exposure_{label}_base.csv", out_dir / f"exposure_{label}_static.csv",
+                out_dir / f"exposure_{label}_growth_matrix.csv"]
     if expect_ssp:
         required.append(out_dir / f"exposure_{label}_ssp.csv")
     return all(p.exists() for p in required)
@@ -240,13 +276,14 @@ def _avoid_done(variant: str, slr_int: str, out_dir: Path, expect_ssp: bool) -> 
 
 
 def _write_base_scenario_files(
-    label: str, eai: pd.DataFrame, out_dir: Path,
+    label: str, eai: pd.DataFrame, static: pd.DataFrame, out_dir: Path,
     slr_mm_sorted: list[float], slr_interp_mm: np.ndarray, growth_rates: np.ndarray,
     growth_df, ssps: list[str], output_years: list[int], slr_traj,
 ) -> None:
-    """Write File 1 (base), File 2 (growth matrix), File 3 (ssp) for one scenario.
+    """Write File 1 (base), File 2 (growth matrix), File 3 (ssp) and the static file for one scenario.
 
     File 1: per-country EAI at each modelled SLR, 2020 population, no growth.
+    Static file: per-country exposure of the static (permanent) flood at each modelled SLR.
     File 2: File 1 linearly interpolated onto visualization.slr_interp, scaled by
     the uniform visualization.growth_rates axis (exact: exposure is linear in a
     uniform population scaling). File 3: File 1 interpolated to each SSP's p50 SLR
@@ -255,6 +292,8 @@ def _write_base_scenario_files(
     """
     eai.to_csv(out_dir / f"exposure_{label}_base.csv")
     print(f"  Written: exposure_{label}_base.csv")
+    static.rename_axis("ISO").to_csv(out_dir / f"exposure_{label}_static.csv")
+    print(f"  Written: exposure_{label}_static.csv")
 
     dense = interpolate_eai_linear(eai, slr_mm_sorted, slr_interp_mm)
     apply_growth_rates_to_eai(dense, growth_rates).to_csv(
@@ -363,7 +402,7 @@ def _avoid_ssp_worker_task(
         return _avoid_exposure_fn(c, ff, apf, growth_by_iso, share_avoid, existing_pf,
                                   _avoid_existing_exceeded(c, key, variant, slr_int))
 
-    avoid_eai = _stream_eai(
+    avoid_eai, _ = _stream_eai(
         ctx["chunk_ids"], ctx["chunks_dir"], ctx["flood_frac_dir"],
         ctx["return_periods"], ctx["slr_scenarios"], ctx["iso_lookup"], exposure_fn, ctx["wlp"],
     )
@@ -393,7 +432,7 @@ def _avoid_growth_matrix_worker_task(
         return _avoid_exposure_fn(c, ff, apf, growth_by_iso_const, share_avoid, existing_pf,
                                   _avoid_existing_exceeded(c, key, variant, slr_int))
 
-    avoid_eai = _stream_eai(
+    avoid_eai, _ = _stream_eai(
         ctx["chunk_ids"], ctx["chunks_dir"], ctx["flood_frac_dir"],
         ctx["return_periods"], ctx["slr_scenarios"], ctx["iso_lookup"], exposure_fn, ctx["wlp"],
     )
@@ -501,7 +540,8 @@ def load_analysis_context(cfg: dict) -> AnalysisContext:
                   flush=True)
 
     if prot_cfg["rule"] == "water_level":
-        wlp = load_water_level_protection(bc, return_periods, slr_scenarios, rp_applied, int(prot_cfg["minimum_rp"]))
+        wlp = load_water_level_protection(bc, return_periods, slr_scenarios, rp_applied, int(prot_cfg["minimum_rp"]),
+                                          static_level_inputs(cfg))
     elif prot_cfg["rule"] == "flood_fraction":
         wlp = None
     else:
@@ -728,8 +768,13 @@ def pass2_all_tasks(
                                               existing_exceeded=None if eexc_k is None else eexc_k[key])
                            for key, ff in ff_k.items()}
 
-            chunk_eai = compute_country_eai_from_cells(weights, return_periods, slr_scenarios, iso_list, iso_k)
+            chunk_eai = compute_country_eai_from_cells(weights, eai_return_periods(return_periods), slr_scenarios,
+                                                       iso_list, iso_k)
             totals[task.key] = chunk_eai if task.key not in totals else totals[task.key].add(chunk_eai, fill_value=0.0)
+            if task.kind in BASE_KINDS:
+                static = compute_country_static_exposure_from_cells(weights, slr_scenarios, iso_list, iso_k)
+                key = static_result_key(task.key)
+                totals[key] = static if key not in totals else totals[key].add(static, fill_value=0.0)
     return totals
 
 
@@ -745,17 +790,19 @@ def write_exposure_outputs(
     parts do not match the tasks of this config: it raises before anything is written.
     """
     missing = [task.key for task in tasks if task.key not in results]
+    missing += [static_result_key(task.key) for task in tasks
+                if task.kind in BASE_KINDS and static_result_key(task.key) not in results]
     if missing:
-        raise ValueError(f"{len(missing)} of {len(tasks)} exposure task(s) have no pass-2 result (parts from "
+        raise ValueError(f"{len(missing)} pass-2 result(s) of {len(tasks)} exposure task(s) missing (parts from "
                          f"another config, or no populated chunk): {', '.join(missing)}")
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
     expect_ssp = ctx.growth_df is not None and ctx.slr_traj is not None
 
     for task in tasks:
-        if task.kind not in ("baseline", "protect", "retreat"):
+        if task.kind not in BASE_KINDS:
             continue
         _write_base_scenario_files(
-            task.key, results[task.key], out_dir, ctx.slr_mm_sorted, ctx.slr_interp_mm, ctx.growth_rates,
+            task.key, results[task.key], results[static_result_key(task.key)], out_dir, ctx.slr_mm_sorted, ctx.slr_interp_mm, ctx.growth_rates,
             ctx.growth_df, ctx.ssps, ctx.output_years, ctx.slr_traj,
         )
 
@@ -863,11 +910,11 @@ def main() -> None:
             exceeded = _exceedance(c, wlp, slr_baseline)
             return protect_exposure_grid(ff, apf, c.pop, None if exceeded is None else exceeded[key])
 
-        baseline_eai = _stream_eai(
+        baseline_eai, baseline_static = _stream_eai(
             chunk_ids, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, _baseline_fn, wlp,
         )
         _write_base_scenario_files(
-            "baseline", baseline_eai, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
+            "baseline", baseline_eai, baseline_static, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
             growth_df, ssps, output_years, slr_traj,
         )
 
@@ -883,11 +930,11 @@ def main() -> None:
             exceeded = _exceedance(c, wlp, slr_int)
             return protect_exposure_grid(ff, apf, c.pop, None if exceeded is None else exceeded[key])
 
-        protect_eai = _stream_eai(
+        protect_eai, protect_static = _stream_eai(
             chunk_ids, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, _protect_fn, wlp,
         )
         _write_base_scenario_files(
-            label, protect_eai, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
+            label, protect_eai, protect_static, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
             growth_df, ssps, output_years, slr_traj,
         )
 
@@ -915,11 +962,11 @@ def main() -> None:
             eff_pop = c.pop * (1.0 - apf) + redistributed
             return compute_retreat(ff, apf, eff_pop)
 
-        retreat_eai = _stream_eai(
+        retreat_eai, retreat_static = _stream_eai(
             chunk_ids, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, _retreat_fn,
         )
         _write_base_scenario_files(
-            label, retreat_eai, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
+            label, retreat_eai, retreat_static, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
             growth_df, ssps, output_years, slr_traj,
         )
 

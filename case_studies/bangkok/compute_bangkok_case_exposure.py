@@ -1,8 +1,9 @@
-"""Compute flooded area and exposed population inside a case polygon per (RP, SLR).
+"""Compute flooded area and exposed population inside a case polygon per (RP, SLR) and static flood.
 
 Streams the postprocess chunk outputs like compute_flood_totals.py, but scoped to the
 Bangkok / Chao Phraya case polygon. exposed_population = flood_fraction * pop assumes
-population is uniform within each population-grid cell.
+population is uniform within each population-grid cell. Rows with return_period "static" are
+the static (permanent) flood of each SLR scenario.
 
 Usage:
     python compute_bangkok_case_exposure.py \\
@@ -23,8 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
 from _common import _is_placeholder, _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
 from config_utils import atomic_write, load_config, merged_waterlevel_names, retry_transient_io, return_period_label  # noqa: E402
-from exposure_analysis import _safe  # noqa: E402
-from output_paths import exposure_population_grid, flood_fraction  # noqa: E402
+from exposure_analysis import STATIC_RETURN_PERIOD, _safe  # noqa: E402
+from output_paths import STATIC_EVENT, exposure_population_grid, flood_fraction, static_flood_fraction  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from rasters import polygon_domain_mask  # noqa: E402
 
@@ -79,18 +80,16 @@ def main() -> None:
         area_km2 = pixel_area_km2_grid(transform, width, height)
         polygon_area_km2 += float(area_km2[mask].sum())
 
-        for rp in return_periods:
-            for slr in waterlevel_names:
-                p = flood_fraction(merged_dir, cid, return_period_label(rp), slr)
-                if _is_placeholder(p):
-                    continue
-                ff = _safe(_read_band(p, "float64", -1.0))
-                flooded_km2 = float((ff * area_km2)[mask].sum())
-                exposed_population = float((ff * pop)[mask].sum())
-                key = (int(rp), slr)
-                cur = totals.setdefault(key, {"flooded_km2": 0.0, "exposed_population": 0.0})
-                cur["flooded_km2"] += flooded_km2
-                cur["exposed_population"] += exposed_population
+        events = [((int(rp), slr), flood_fraction(merged_dir, cid, return_period_label(rp), slr))
+                  for rp in return_periods for slr in waterlevel_names]
+        events += [((STATIC_RETURN_PERIOD, slr), static_flood_fraction(merged_dir, cid, slr)) for slr in waterlevel_names]
+        for key, p in events:
+            if _is_placeholder(p):
+                continue
+            ff = _safe(_read_band(p, "float64", -1.0))
+            cur = totals.setdefault(key, {"flooded_km2": 0.0, "exposed_population": 0.0})
+            cur["flooded_km2"] += float((ff * area_km2)[mask].sum())
+            cur["exposed_population"] += float((ff * pop)[mask].sum())
 
         print(f"  {i}/{len(chunk_ids)} chunk(s) processed ({cid}: overlaps case polygon)…")
 
@@ -101,7 +100,8 @@ def main() -> None:
 
     rows = [
         {
-            "return_period": return_period_label(rp), "waterlevel_name": slr,
+            "return_period": STATIC_EVENT if rp == STATIC_RETURN_PERIOD else return_period_label(rp),
+            "waterlevel_name": slr,
             "flooded_km2": _round_val(v["flooded_km2"]),
             "flooded_pct_of_polygon": _round_val(100.0 * v["flooded_km2"] / polygon_area_km2),
             "exposed_population": _round_val(v["exposed_population"]),

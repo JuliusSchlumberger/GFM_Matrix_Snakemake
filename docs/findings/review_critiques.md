@@ -3,7 +3,7 @@
 **Outcome:** the static sea level spreads without attenuation (two-component SLR propagation);
 land-cover friction stays, described as a land-cover-indexed attenuation rate; of the event-volume
 corrections only the storm-volume cap (C) is in the code, off by default; the protection rule is
-configurable. Counting permanent inundation in the EAI is decided but not built (TODO.md).
+configurable. Permanent inundation enters the EAI at p = 1 and is reported on its own.
 
 Scripts: `review_critiques/` (removed; in git at 7d9ba17, `calibration_experiments.py` at 804b11a).
 Results, figures R1-R3 and the summary page: `<data_root>/investigations/review_critiques/`.
@@ -64,7 +64,10 @@ Figure R3.
 
 ## Permanent inundation
 
-Decided: anchor the exceedance curve at p = 1 with the permanently inundated exposure, so that it
-enters the EAI, and report it as a separate metric. `flood_model` counts the static-flood extent of
-the two-component solve (`n_static_wet_cells`, src/flood_model.py:531); the EAI integral
-(src/exposure_analysis.py:35) does not use it.
+The exceedance curve starts at p = 1 with the permanently inundated exposure, so that it enters
+the EAI, and that exposure is a separate metric. Each tile writes its static flood per SLR
+scenario (`TileScenarioRunner.run_static`: the static seeds of the two-component solve, nested
+in every event's flood), merged and turned into a flood fraction like an event
+(`compute_static_flood_fraction_chunk`). The EAI integrates from it at return period 1
+(`exposure_analysis.STATIC_RETURN_PERIOD`, `eai_return_periods`); the separate metric is
+`exposure_<label>_static.csv` (people per country and SLR scenario, under each base strategy).

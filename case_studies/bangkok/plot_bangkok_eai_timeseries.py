@@ -18,7 +18,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from config_utils import load_config, load_data_catalog, merged_waterlevel_names, return_period_years  # noqa: E402
-from exposure_analysis import _trapezoid_eai, resolve_ssp_scenario_eai  # noqa: E402
+from exposure_analysis import STATIC_RETURN_PERIOD, _trapezoid_eai, eai_return_periods, resolve_ssp_scenario_eai  # noqa: E402
+from output_paths import STATIC_EVENT  # noqa: E402
 from population_growth import load_ssp_growth_factors  # noqa: E402
 from analysis_figures import load_slr_trajectories, ssp_rcp_label  # noqa: E402
 
@@ -43,14 +44,19 @@ def main() -> None:
     slr_order = [f"SLR_{mm}" for mm in slr_mm_values]
 
     df = pd.read_csv(args.exposure_csv)
-    df["return_period"] = df["return_period"].map(return_period_years)  # "RP100" -> 100
+    df["return_period"] = [STATIC_RETURN_PERIOD if rp == STATIC_EVENT else return_period_years(rp)  # "RP100" -> 100
+                           for rp in df["return_period"]]
+    rps = eai_return_periods(return_periods)
 
-    # Trapezoidal integration over 1/RP; columns must follow slr_mm_values order.
+    # Trapezoidal integration over 1/RP from the static flood (p = 1); columns follow slr_mm_values.
     eai_by_slr = {}
     for slr in slr_order:
-        sub = df[df["waterlevel_name"] == slr].set_index("return_period").reindex(return_periods)
+        sub = df[df["waterlevel_name"] == slr].set_index("return_period").reindex(rps)
+        if sub["exposed_population"].isna().any():
+            raise ValueError(f"{args.exposure_csv}: {slr} has no row for return period(s) "
+                             f"{list(sub.index[sub['exposed_population'].isna()])} (1 = static flood)")
         exposures = sub["exposed_population"].to_numpy(dtype=float).reshape(1, -1)
-        eai_by_slr[slr] = float(_trapezoid_eai(exposures, return_periods)[0])
+        eai_by_slr[slr] = float(_trapezoid_eai(exposures, rps)[0])
     eai_df = pd.DataFrame([eai_by_slr], index=[_CASE_ISO])[slr_order]
     print("EAI-vs-SLR (discrete, simulated points):")
     print(eai_df.to_string())
