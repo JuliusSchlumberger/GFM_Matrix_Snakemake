@@ -44,17 +44,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
-    parser.add_argument("--tile-ids-file", default=None, help="restrict to these tiles (default: every tile with a result)")
     parser.add_argument("--select-by", choices=SELECT_BY, default=SELECT_BY[0])
-    parser.add_argument("--workers", type=int, default=None, help="processes pooling the depth histograms "
-                        "(default: the cores this job may use)")
     args = parser.parse_args()
 
     base_dir = read_root(Path(args.config)) / args.base_dir_name
     grid = sweep_grid(load_config(Path(args.config)))
     print(f"sweep grid: {grid.describe()}", flush=True)
-    ids = Path(args.tile_ids_file).read_text().split() if args.tile_ids_file else None
-    results = load_results(base_dir, ids)
+    results = load_results(base_dir)
     print(f"{len(results)} tile(s) with a calibration_result.json", flush=True)
     if not results:
         raise SystemExit("nothing to score yet")
@@ -68,7 +64,7 @@ def main() -> None:
         print(f"{r.run_key}: n={r.n_tiles_scored}, CSI={r.CSI:.4f}, bias={r.bias:.4f}, HR={r.HR:.4f}, FAR={r.FAR:.4f}, "
               f"CSI_pop={r.CSI_pop:.4f}, bias_pop={r.bias_pop:.4f}")
 
-    depth = depth_accuracy_table(base_dir, results, grid, args.workers or available_cpus())
+    depth = depth_accuracy_table(base_dir, results, grid, available_cpus())
     if len(depth):
         retry_transient_io(depth.to_csv, analysis / "variant_runs_depth_accuracy.csv", index=False)
         ref = depth[(depth.cells == "reference_wet") & (depth.sfincs_class_m == "all")].sort_values(["variant", "parameter"])

@@ -15,14 +15,12 @@ from calibration_paths import (  # noqa: E402
     FRICTION_SCALE_FACTORS, HYDROGRAPHS_NAME, UNIFORM_RATES_M_PER_KM, SweepGrid, sweep_grid, write_hydrograph_table,
 )
 from calibration_results import blocked_cv, cv_folds, run_tables, select_runs  # noqa: E402
-from run_calibration_models import calibration_runs, parse_run  # noqa: E402
+from run_calibration_models import calibration_runs  # noqa: E402
 
 
-def test_calibration_runs_and_parse_run() -> None:
+def test_calibration_runs_cover_every_variant_at_every_sweep_value() -> None:
     runs = calibration_runs(SweepGrid())
     assert len(runs) == 3 + 4 * len(UNIFORM_RATES_M_PER_KM) + 2 * len(FRICTION_SCALE_FACTORS)
-    assert parse_run("eikonal_landcover_cap:0.25") == ("eikonal_landcover_cap", 0.25)
-    assert parse_run("bathtub") == ("bathtub", None)
 
 
 def _result(tid: int, runs: dict) -> dict:

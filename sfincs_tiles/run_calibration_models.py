@@ -13,7 +13,6 @@ Existing outputs are skipped unless --overwrite; each raster is written to a tem
 
 Usage:
     python run_calibration_models.py --config <resolved_config.yml> --tile-id 1122
-    python run_calibration_models.py --config <resolved_config.yml> --tile-id 1122 --run eikonal_uniform:0.1
 """
 
 from __future__ import annotations
@@ -189,14 +188,6 @@ def calibration_runs(grid: SweepGrid) -> list[tuple[str, float | None]]:
     return runs
 
 
-def parse_run(spec: str) -> tuple[str, float | None]:
-    """Parse VARIANT[:PARAMETER]."""
-    name, _, parameter = spec.partition(":")
-    if name not in VARIANTS:
-        raise SystemExit(f"--run {spec}: unknown variant {name!r} (one of {', '.join(VARIANTS)})")
-    return name, float(parameter) if parameter else None
-
-
 def simulated_hours(sfincs_inp: Path) -> float:
     """Return the hours between tstart and tstop of a SFINCS input file."""
     found = dict(re.findall(r"^(tstart|tstop)\s*=\s*(\d{8} \d{6})\s*$", sfincs_inp.read_text(), flags=re.M))
@@ -228,28 +219,23 @@ def sfincs_volume_cap(sfincs_dir: Path, crs, cap_config: dict) -> VolumeCap:
 
 
 def main() -> None:
-    """Run the calibration runs (or the --run list) for one tile, skipping existing outputs."""
+    """Run the calibration runs for one tile, skipping existing outputs."""
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tile-id", required=True)
     parser.add_argument("--config", required=True, help="config.yml or the base dir's resolved_config.yml")
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
-    parser.add_argument("--run", action="append", default=None, metavar="VARIANT[:PARAMETER]",
-                        help="run these instead (repeatable)")
-    parser.add_argument("--out-dir", type=Path, default=None, help="default: the tile's outputs directory")
     parser.add_argument("--overwrite", action="store_true", help="redo outputs that already exist")
-    parser.add_argument("--workers", type=int, default=None,
-                        help="at most this many parallel solves (default: the job's cores, as memory allows)")
     args = parser.parse_args()
 
     config = load_config(args.config)
     flooding = config["simulation"]["flooding"]
     base_dir = Path(config["paths"]["root"]) / args.base_dir_name
     tile_dir = base_dir / args.tile_id
-    out_dir = args.out_dir or tile_dir / "outputs"
+    out_dir = tile_dir / "outputs"
     sfincs_dir = tile_dir / "sfincs_model"
 
-    runs = [parse_run(spec) for spec in args.run] if args.run else calibration_runs(sweep_grid(config))
+    runs = calibration_runs(sweep_grid(config))
     todo = [r for r in runs if args.overwrite or not run_path(out_dir, run_key(*r)).exists()]
     if not todo:
         print(f"tile {args.tile_id}: {len(runs)} run(s) already done")
@@ -286,8 +272,6 @@ def main() -> None:
     # The solves are independent: one per core of the job, as many as fit in its memory.
     n_workers = workers_for_memory(len(solves), SOLVE_BYTES_PER_CELL * solver_dem.size,
                                    INPUT_BYTES_PER_CELL * solver_dem.size)
-    if args.workers:
-        n_workers = min(n_workers, args.workers)
     print(f"tile {args.tile_id}: {len(solves)} solve(s) on {n_workers} worker(s), {solver_dem.size / 1e6:.1f} Mcells",
           flush=True)
     with process_pool(n_workers, initializer=_set_tile, initargs=(tile,)) as pool:

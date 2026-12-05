@@ -10,13 +10,8 @@ the worst tiles (or all, --forcing-checks-all) into figures/forcing_checks/.
 
 Usage:
     python run_calibration_sweep_analysis.py
-    python run_calibration_sweep_analysis.py --forcing-checks-only
     # forcing figures for every scored tile instead of only the worst ones:
     python run_calibration_sweep_analysis.py --forcing-checks-all
-    # a tile subset instead of every tile with a result:
-    python run_calibration_sweep_analysis.py --tile-ids-file <ids.txt>
-    # the same tile set as another base dir's run, for a fair comparison (worst-tiles panel excepted):
-    python run_calibration_sweep_analysis.py --common-tile-ids-file <common_ids.txt>
 """
 
 from __future__ import annotations
@@ -51,14 +46,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
-    parser.add_argument("--tile-ids-file", default=None,
-                        help="restrict every step to these tiles (default: every tile with a calibration_result.json)")
     parser.add_argument("--n-panel-tiles", type=int, default=6, help="worst-tile panel size, forwarded to plot_worst_tiles_panel.py")
     parser.add_argument("--min-union-km2", type=float, default=10.0, help="forwarded to plot_worst_tiles_panel.py")
-    parser.add_argument("--common-tile-ids-file", default=None,
-                        help="restrict the depth-accuracy, validation and plausibility steps "
-                             "(everything except the worst-tiles panel, which stays on the full tile set) to "
-                             "these tiles, e.g. the same set across two base dirs for a fair comparison")
     parser.add_argument(
         "--select-by", choices=["CSI", "CSI_pop", "bias"], default="CSI",
         help="'CSI': highest pooled area CSI (default). 'CSI_pop': highest pooled population-weighted CSI. "
@@ -67,30 +56,22 @@ def main() -> None:
     parser.add_argument("--forcing-checks-all", action="store_true",
                         help="step 6 for every scored tile (default: only the tiles of the worst-tile panels, "
                              "worst_tiles_selection_<run key>.csv from step 3)")
-    parser.add_argument("--forcing-checks-only", action="store_true",
-                        help="only step 6 (forcing figures), from the existing pooled + per-tile metrics")
     args = parser.parse_args()
 
     python = sys.executable
     root = read_root(Path(args.config))
     common = ["--config", args.config, "--base-dir-name", args.base_dir_name]
-    subset = ["--tile-ids-file", args.tile_ids_file] if args.tile_ids_file else []
-    common_subset = ["--tile-ids-file", args.common_tile_ids_file] if args.common_tile_ids_file else []
-    if args.forcing_checks_only:
-        _forcing_checks(args, root, _best_run(root, args))
-        return
-
-    _run([python, str(_THIS_DIR / "compute_variant_metrics.py"), *common, *subset, "--select-by", args.select_by])
+    _run([python, str(_THIS_DIR / "compute_variant_metrics.py"), *common, "--select-by", args.select_by])
     if (root / args.base_dir_name / ANALYSIS_DIR / "variant_runs_depth_accuracy.csv").exists():
-        _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common, *common_subset])
+        _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common])
     _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
     best = _best_run(root, args)
     _run([python, str(_THIS_DIR / "plot_worst_tiles_panel.py"), *common,
           "--run-key", best, "--n-panel-tiles", str(args.n_panel_tiles),
           "--min-union-km2", str(args.min_union_km2)])
-    _run([python, str(_THIS_DIR / "plot_validation_results.py"), *common, *(subset or common_subset), "--run-key", best])
+    _run([python, str(_THIS_DIR / "plot_validation_results.py"), *common, "--run-key", best])
     _run([python, str(_THIS_DIR / "compute_tile_drivers.py"), *common])
-    _run([python, str(_THIS_DIR / "plot_tile_plausibility.py"), *common, *common_subset])
+    _run([python, str(_THIS_DIR / "plot_tile_plausibility.py"), *common])
     _forcing_checks(args, root, best)
 
 
@@ -131,8 +112,6 @@ def _forcing_checks(args, root: Path, key: str) -> None:
     out_dir = fig_dir / "forcing_checks"
     per_tile = pd.read_csv(base / ANALYSIS_DIR / "variant_runs_per_tile.csv")
     rows = per_tile[per_tile["run_key"] == key].sort_values("tile_id")
-    if args.tile_ids_file:
-        rows = rows[rows["tile_id"].astype(str).isin(Path(args.tile_ids_file).read_text().split())]
     if not args.forcing_checks_all:
         sel_path = fig_dir / f"worst_tiles_selection_{key}.csv"
         if not sel_path.exists():

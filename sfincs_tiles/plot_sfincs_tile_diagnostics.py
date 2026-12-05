@@ -7,9 +7,9 @@ Usage:
     python plot_sfincs_tile_diagnostics.py --tile-id 1693
     python plot_sfincs_tile_diagnostics.py --tile-id 1974 \
         --run-key eikonal_landcover_fsf0.25
-    # one figure only, into another directory under another name:
+    # one figure only, into another directory with a name prefix:
     python plot_sfincs_tile_diagnostics.py --tile-id 1974 \
-        --figures coastrp_forcing --fig-dir <dir> --out-name underprediction_1974_forcing_comparison.png
+        --figures coastrp_forcing --fig-dir <dir> --out-prefix underprediction_1974
 """
 
 from __future__ import annotations
@@ -507,14 +507,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out-prefix", default=None,
                         help="name every figure <prefix>_<figure>.png (coastrp_forcing -> forcing_comparison), "
                              "e.g. --out-prefix underprediction_1974")
-    parser.add_argument("--out-name", default=None,
-                        help="file name for the figure, only with exactly one --figures entry "
-                             "(default: {tile_id}_{figure}.png)")
     args = parser.parse_args(argv)
-    if args.out_name and len(args.figures) != 1:
-        parser.error("--out-name needs exactly one --figures entry")
-    if args.out_name and args.out_prefix:
-        parser.error("--out-name and --out-prefix are mutually exclusive")
 
     apply_style()
     root = read_root(Path(args.config))
@@ -527,8 +520,6 @@ def main(argv: list[str] | None = None) -> None:
     fig_dir.mkdir(parents=True, exist_ok=True)
 
     def out_path(figure: str) -> Path:
-        if args.out_name:
-            return fig_dir / args.out_name
         if args.out_prefix:
             return fig_dir / f"{args.out_prefix}_{PREFIXED_FIGURE_NAMES.get(figure, figure)}.png"
         return fig_dir / f"{args.tile_id}_{figure}.png"

@@ -221,7 +221,6 @@ def main() -> None:
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--tile-id", default=None, help="one tile (default: every tile of tile_ids.txt with a result)")
     parser.add_argument("--shard", default=None, metavar="K/N", help="every N-th tile from the K-th (K = 0..N-1)")
-    parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use")
     args = parser.parse_args()
 
     config = load_config(args.config)
@@ -240,7 +239,7 @@ def main() -> None:
     tiles = [base / t for t in ids if (base / t / "sfincs_model" / "hmax_subgrid.tif").exists()]
     print(f"{len(tiles)} of {len(ids)} tile(s) have a SFINCS result to score", flush=True)
     failed, t0 = [], time.time()
-    with ProcessPoolExecutor(args.workers or available_cpus()) as pool:
+    with ProcessPoolExecutor(available_cpus()) as pool:
         futures = {pool.submit(_score_or_error, t, flooding, pop_path, footprints): t.name for t in tiles}
         for i, fut in enumerate(as_completed(futures), 1):
             if (err := fut.result()) is not None:

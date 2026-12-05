@@ -939,9 +939,6 @@ def main() -> None:
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--min-union-km2", type=float, default=1.0,
                         help="score only tiles where the run or SFINCS floods at least this area")
-    parser.add_argument("--tile-ids-file", default=None,
-                        help="restrict every plot to these tiles, e.g. the same set across base dirs "
-                             "for comparability (default: every tile with a result)")
     args = parser.parse_args()
     apply_style()
 
@@ -952,9 +949,6 @@ def main() -> None:
     selection = json.loads((analysis / SELECTION_NAME).read_text())
     entries = selection["variants"]
     per_tile = pd.read_csv(analysis / "variant_runs_per_tile.csv")
-    if args.tile_ids_file:
-        ids = Path(args.tile_ids_file).read_text().split()
-        per_tile = per_tile[per_tile["tile_id"].astype(str).isin(ids)]
 
     core, sfincs_core_s = core_seconds(pd.read_csv(analysis / SOLVER_NAME))
     out = fig_dir / "metric_distributions.png"

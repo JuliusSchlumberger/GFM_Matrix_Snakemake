@@ -133,7 +133,6 @@ def main() -> None:
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--run-key", required=True, help="the run to plot (variant_runs_per_tile.csv)")
-    parser.add_argument("--tile-ids-file", default=None, help="restrict to these tiles (default: every tile with a result)")
     args = parser.parse_args()
     apply_style()
 
@@ -146,8 +145,7 @@ def main() -> None:
     ref_key = selection["variants"]["bathtub_connected"]["run_key"]
     sfx = f"_{key}"
 
-    ids = Path(args.tile_ids_file).read_text().split() if args.tile_ids_file else None
-    results = load_results(base_dir, ids)
+    results = load_results(base_dir)
     LABEL.update(ref=run_label(ref_key, results), model=run_label(key, results))
     meta = pd.read_csv(analysis / "tile_selection_metadata.csv")
     df = tile_table(results, {"ref": ref_key, "model": key}, meta)

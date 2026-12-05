@@ -3,7 +3,7 @@
 run: a calibration without tile_ids.txt starts by selecting every hop-0 tile
 (select_calibration_tiles.py) and writing resolved_config.yml with its sweep grid. Its unfinished
 tiles are spread over --n-jobs jobs, longest first (`tile_cost`), plus the post jobs (afterany):
---post-shards jobs for the tile drivers, then the analysis (variant_selection.json, figures) and
+POST_SHARDS jobs for the tile drivers, then the analysis (variant_selection.json, figures) and
 the exposure/depth assessment of the best variant's run (_analysis/exposure_depth/).
 A job runs up to --max-lanes tiles at once (default: one per core), each on an equal share of its
 cores and memory, as many as a tile's subgrid fits (calibration_paths.SOLVE_BYTES_PER_CELL; before
@@ -161,10 +161,10 @@ def _submit(submit: str) -> None:
 
 
 def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str],
-                  n_shards: int = POST_SHARDS, rescore: bool = False) -> list[str]:
+                  rescore: bool = False) -> list[str]:
     """Add the post jobs; return their names.
 
-    n_shards jobs each compute their share of the tile drivers. Then, after all shards, one job
+    POST_SHARDS jobs each compute their share of the tile drivers. Then, after all shards, one job
     writes the progress report, the analysis (variant_selection.json, figures; it merges the
     driver parts) and the exposure/depth assessment of the best variant's run on every tile.
     `rescore` first rewrites every tile's calibration result from its rasters (each shard its share).
@@ -176,8 +176,8 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
     common = f'--config "{root}/{base_dir_name}/resolved_config.yml" --base-dir-name "{base_dir_name}"'
     cd = f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1'
     shards = []
-    for k in range(n_shards):
-        spec, name = f"{k}/{n_shards}", f"cal_post_sweep_shard{k}"
+    for k in range(POST_SHARDS):
+        spec, name = f"{k}/{POST_SHARDS}", f"cal_post_sweep_shard{k}"
         steps = [*([f'"$SFINCS_PY" compute_calibration_result.py {common} --shard {spec}'] if rescore else []),
                  f'"$GFM_PY" compute_tile_drivers.py {common} --shard {spec}']
         # No -e: a failed step must not skip the next one; `rc` fails the job at the end instead.
@@ -377,7 +377,7 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
         chain.add(f"cal_final_{j:03d}", "sfincs_tile", body, filename=f"final_{j:03d}.sbatch",
                   resources={"time": _slurm_hours(hours)}, errexit=False, env="sfincs", exports=exports)
     if args.post:
-        _add_post_job(chain, linux_config, args.base_dir_name, chain.names(), n_shards=args.post_shards)
+        _add_post_job(chain, linux_config, args.base_dir_name, chain.names())
     submit = chain.write_submit("submit_all.sh")
     loads.sort()
     print(f"{len(cost)} tile(s) to run ({n_done} already done) over {len(loads)} job(s)")
@@ -397,7 +397,7 @@ def cmd_post(args) -> str:
     base = read_root(Path(args.config)) / args.base_dir_name
     lout = f"{linux_config['paths']['root']}/{args.base_dir_name}/{JOBS_DIR}"
     chain = _chain(linux_config, base / JOBS_DIR, lout)
-    _add_post_job(chain, linux_config, args.base_dir_name, [], n_shards=args.post_shards, rescore=args.rescore)
+    _add_post_job(chain, linux_config, args.base_dir_name, [], rescore=args.rescore)
     submit = chain.write_submit("submit_post_sweep.sh")
     if args.submit:
         _submit(submit)
@@ -560,8 +560,6 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
         return
     parser.add_argument("--submit", action="store_true", help="run the written submit script")
     add_profile_set_argument(parser)
-    parser.add_argument("--post-shards", type=int, default=POST_SHARDS,
-                        help="post jobs splitting the tile drivers (each a sfincs_post job)")
     if command == "post":
         parser.add_argument("--rescore", action="store_true",
                             help="first rewrite every tile's raw calibration result from its rasters (new metrics)")

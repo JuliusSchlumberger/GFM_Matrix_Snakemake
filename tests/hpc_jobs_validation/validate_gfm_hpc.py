@@ -309,7 +309,7 @@ def test_subgrid_estimate_before_the_build_runs_small_tiles_side_by_side(tmp_pat
     area = gpd.GeoSeries([box(0, 50, 0.1, 50.1)], crs="EPSG:4326").to_crs("EPSG:6933").area.iloc[0]
     assert 0 <= cells["1"] - area / 900.0 * sfincs.GRID_OVERHANG < 1  # 30 m cells, rounded up
     args = Namespace(config=str(cfg), base_dir_name=base.name, n_jobs=1, time_margin=1.5, post=False,
-                     submit=False, profile_set=[], post_shards=4, uniform_rates_m_per_km=None,
+                     submit=False, profile_set=[], uniform_rates_m_per_km=None,
                      friction_scale_factors=None)
     sfincs.cmd_run(args)  # --max-lanes: the job's 4 cores
     jobs = base / "_jobs" / "tiles"

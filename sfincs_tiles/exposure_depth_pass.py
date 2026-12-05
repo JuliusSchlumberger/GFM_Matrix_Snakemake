@@ -3,8 +3,8 @@
 For each tile, on SFINCS's 30 m subgrid over SFINCS-active land, each cell weighted by its coverage
 share as in the calibration scoring: area- and population-weighted matched / model-only /
 SFINCS-only counts per population-density class, exact depth-difference histograms per SFINCS depth
-class on both-wet cells, and the depths in each model's own-only cells, of one run (--run-key,
-default the best variant's run of variant_selection.json). Population: WorldPop counts, each subgrid
+class on both-wet cells, and the depths in each model's own-only cells, of the best variant's run
+(variant_selection.json). Population: WorldPop counts, each subgrid
 pixel weighted count x pixel area / cell area (production's equal share, average_pool_to_grid).
 Reads the calibration directory; writes one npz + json per tile to --out-dir/tiles (default
 <base>/_analysis/exposure_depth); a tile already passed for the same run is kept. Exits 1 when
@@ -12,7 +12,7 @@ a tile failed, after passing the others.
 
 Usage (a step of the calibration's post job, generate_calibration_jobs.py):
     python exposure_depth_pass.py select --config <config.yml>
-    python exposure_depth_pass.py pass --config <config.yml> [--run-key KEY] [--workers 4]
+    python exposure_depth_pass.py pass --config <config.yml>
 """
 
 from __future__ import annotations
@@ -162,7 +162,7 @@ def pass_tiles(args) -> None:
     config = load_config(args.config)
     base = Path(config["paths"]["root"]) / args.base_dir_name
     pop_path = catalog_source_path(config, "population")
-    run_key = args.run_key or selected_run_key(base)
+    run_key = selected_run_key(base)
     tiles_out = args.out_dir / "tiles"
     tiles_out.mkdir(parents=True, exist_ok=True)
     ids = (pd.read_csv(args.out_dir / "subset_tiles.csv").tile_id.astype(str).tolist() if not args.all_tiles
@@ -172,7 +172,7 @@ def pass_tiles(args) -> None:
     print(f"run {run_key}: {len(todo)} of {len(ids)} tile(s) to pass", flush=True)
     jobs = [(base / t, tiles_out, run_key, pop_path, footprints) for t in todo]
     failed = []
-    with ProcessPoolExecutor(args.workers) as pool:
+    with ProcessPoolExecutor(available_cpus()) as pool:
         for k, fut in enumerate(as_completed([pool.submit(_pass_task, j) for j in jobs]), 1):
             tid, err = fut.result()
             if err:
@@ -202,10 +202,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stage", choices=["select", "pass"])
     add_common_arguments(parser)
-    parser.add_argument("--run-key", default=None, help="pass: default the best variant's run (variant_selection.json)")
-    parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use (the job's allocation)")
     args = parser.parse_args()
-    args.workers = args.workers or available_cpus()
     args.out_dir = resolve_out_dir(args)
     {"select": select, "pass": pass_tiles}[args.stage](args)
 
