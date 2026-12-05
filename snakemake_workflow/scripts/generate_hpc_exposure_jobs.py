@@ -42,7 +42,7 @@ _DISPATCH_FILES = ("batch_*_chunks.txt", "pass1_batch_*.json", "pass2_batch_*.pk
 def _remove_previous_dispatch(local_dir: Path) -> None:
     for pattern in _DISPATCH_FILES:
         for path in sorted(local_dir.glob(pattern)):
-            retry_transient_io(path.unlink)
+            retry_transient_io(path.unlink, missing_ok=True)
 
 
 def _add(chain: JobChain, p: dict, name: str, body: list[str], after: list[str], stage: bool) -> str:

@@ -475,6 +475,26 @@ def test_snakemake_jobs_keep_the_shared_tile_grid_and_the_profile_triggers(tmp_p
             assert "LOCAL_TILE_GRID" not in text, script.name
 
 
+def test_tile_grid_staging_reads_the_source_size_on_every_attempt(tmp_path) -> None:
+    from hpc_common import stage_tile_grid_lines
+
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    seed, shared = tmp_path / "seed.gpkg", tmp_path / "shared.gpkg"
+    seed.write_bytes(b"x" * 100)
+    # The shared copy turns up while the first attempt waits: a blip that hid it.
+    script = "\n".join(stage_tile_grid_lines()).replace('sleep "$delay"', f'cp "{seed.as_posix()}" "$src"')
+    res = subprocess.run([bash, "-c", f'{script}\nstage_tile_grid_locally "{shared.as_posix()}" && echo staged'],
+                         env={**os.environ, "TMPDIR": (tmp_path / "node").as_posix()}, capture_output=True, text=True)
+    assert res.stdout.strip() == "staged", res.stderr
+
+
+def test_a_wave_tier_without_hops_is_an_error() -> None:
+    with pytest.raises(KeyError, match="hops"):
+        sim._resolve_wave_tier(0, [{"n_nodes": 2, "partition": "24vcpu"}])
+
+
 def test_staged_tile_grid_is_read_in_place_of_the_shared_one(tmp_path, monkeypatch) -> None:
     import geopandas as gpd
     from shapely.geometry import box

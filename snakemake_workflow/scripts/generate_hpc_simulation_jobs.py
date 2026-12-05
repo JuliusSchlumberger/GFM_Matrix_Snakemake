@@ -40,7 +40,7 @@ MERGED_HOP = 2
 def _resolve_wave_tier(hop: int, wave_tiers: list[dict]) -> dict:
     """Return the first hpc.wave_tiers entry whose `hops` contains `hop`; `hops: null` matches all."""
     for tier in wave_tiers:
-        hops = tier.get("hops")
+        hops = tier["hops"]
         if hops is None or hop in hops:
             return tier
     raise ValueError(f"no hpc.wave_tiers entry matches hop_distance={hop} - add a catch-all 'hops: null' tier")
