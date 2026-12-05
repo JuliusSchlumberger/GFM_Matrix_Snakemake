@@ -221,7 +221,7 @@ def water_level_exceedance(
 ) -> dict[tuple[int, str], np.ndarray]:
     """Flag cells whose event water level exceeds the design level, per (RP, SLR) key.
 
-    Levels are total water levels (storm tide + MDT + SLR, m) per COAST-RP station;
+    Levels are total water levels (storm tide + MDT + 2020 offset + SLR, m) per station;
     `station_idx` maps each cell to its nearest station. Design level =
     level(design_rp, design_slr). A defence holds while the event level is <= the
     design level, independently of how far the undefended flood reaches inland.

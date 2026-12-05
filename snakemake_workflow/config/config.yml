@@ -285,11 +285,11 @@ simulation: # Used by: preprocessing rules
       # The mouth's offset to the local MSL decays upstream with this e-folding length (m).
       mouth_efold_m: 2000.0
 
-    # SLR propagation (flood_model.flood_depth_dense). two_component: the static level MDT + SLR
-    # fingerprint (no tide) spreads over coast-connected land, lakes and rivers below it without
+    # SLR propagation (flood_model.flood_depth_dense). two_component: the static level MDT + 2020
+    # offset + SLR fingerprint (no tide) spreads over coast-connected land, lakes and rivers below it without
     # attenuation and acts as sea, whatever its land cover; only the storm tide on top attenuates
     # inland of that new shore. Depths there are still written (exposure keeps the land use).
-    # attenuated: the total level (storm tide + MDT + SLR) attenuates from the coastline.
+    # attenuated: the total level (storm tide + MDT + 2020 offset + SLR) attenuates from the coastline.
     slr_propagation: "two_component"
 
     # Correction C (event_volume.VolumeCap); every model but the unconnected bathtub.

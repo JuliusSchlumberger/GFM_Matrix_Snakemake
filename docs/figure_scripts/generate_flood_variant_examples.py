@@ -76,8 +76,8 @@ LANDCOVER_TIDAL_FLAT_COLS = (6, 16)  # immediately inland of the ocean (ocean_co
 LANDCOVER_SHRUBLAND_ROWS, LANDCOVER_SHRUBLAND_COLS = (30, 55), (45, 65)
 LANDCOVER_FOREST_ROWS, LANDCOVER_FOREST_COLS = (10, 35), (95, 125)
 
-# Friction (m/cell): tidal flat < grassland/cropland (the open background, close to the old
-# uniform rate) < shrubland < forest, so the four classes actually differentiate inland reach.
+# Friction (m/cell): tidal flat < grassland/cropland (the open background, close to
+# RATE_M_PER_CELL, the other panels' uniform rate) < shrubland < forest, so the four classes actually differentiate inland reach.
 LANDCOVER_TIDAL_FLAT_FRICTION_M_PER_CELL = RATE_M_PER_CELL * 0.3
 LANDCOVER_GRASSLAND_FRICTION_M_PER_CELL = RATE_M_PER_CELL * 0.8
 LANDCOVER_SHRUBLAND_FRICTION_M_PER_CELL = RATE_M_PER_CELL * 1.8
@@ -274,7 +274,7 @@ def _friction_class_cmap(n_classes: int) -> ListedColormap:
     """Oranges, sampled at `n_classes` evenly spaced points - lightest = lowest-friction class.
 
     Classes (LANDCOVER_*_FRICTION_M_PER_CELL) are coloured by rank, not by their actual
-    friction value: with only 4 classes spanning an 11x range, sampling Oranges at the
+    friction value: with only 4 classes spanning an 11.7x range, sampling Oranges at the
     classes' own (very unevenly spaced) fractional positions would under-use the light end of
     the ramp and bunch the darker classes together. Evenly spacing the 4 samples instead gives
     an unambiguous, strictly increasing light-to-dark reading, at the cost of not being a

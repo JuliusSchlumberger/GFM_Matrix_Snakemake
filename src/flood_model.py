@@ -42,7 +42,7 @@ BLOCKED_FRICTION = 9999.0
 MIN_FRICTION_M_PER_M = 0.001 / 30.0
 
 # Grid step (cells) of the coarse grid the static level is interpolated on before bilinear
-# upsampling; the level (MDT + SLR fingerprint) varies over tens of km.
+# upsampling; the level (MDT + 2020 offset + SLR fingerprint) varies over tens of km.
 STATIC_LEVEL_COARSEN = 32
 # Rows per block of that upsampling: bounds its temporaries to one block.
 STATIC_LEVEL_BLOCK_ROWS = 512
