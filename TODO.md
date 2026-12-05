@@ -48,6 +48,9 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   (`_gap_fill_thresholds`, src/rasters.py:249). Re-extract the tiles above ~19 deg, or accept the difference
   (tile 2624 at 65 N: 139 of 15.5 M cells go from the 99 m hard fill to 1.2-2.8 m ground; 1 of 12 tiles at
   0-52 deg: 17 cells). Needs the user.
+- [ ] After the full rerun: `src/boundaries.py:291,312` fall back to the legacy MDT-convention and source
+  markers ("as_released", "coast_rp") when a station file has none; every rebuilt file has both, so
+  require them then.
 - [ ] Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
 
 ## Flood model and solver
