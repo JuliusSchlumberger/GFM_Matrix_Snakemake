@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import rasterio
-from rasterio.warp import Resampling, reproject, transform_bounds
+from rasterio.warp import transform_bounds
 from rasterio.windows import from_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,7 +35,7 @@ from calibration_paths import (  # noqa: E402
 from flood_agreement import DEPTH_ERROR_KEYS, WET_THRESHOLD_M, depth_error_sums  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from sfincs_grid import active_on_subgrid, coverage_weight, load_footprints  # noqa: E402
-from subgrid_coast import LAND_CODE  # noqa: E402
+from subgrid_coast import LAND_CODE, native_mask_on_grid  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import catalog_source_path, load_config, retry_transient_io  # noqa: E402
@@ -65,12 +65,9 @@ def tile_pass(tile_dir: Path, run_key: str, pop_path: Path, footprints) -> dict:
     model, _, _, mshape = read_waterdepth(path)
     if mshape != shape:
         raise ValueError(f"{path.name} {mshape} does not match the subgrid {shape}")
-    mog = np.empty(shape, dtype=np.float32)
-    with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
-        reproject(source=rasterio.band(src, 1), destination=mog, src_transform=src.transform, src_crs=src.crs,
-                  dst_transform=transform, dst_crs=crs, resampling=Resampling.nearest)
+    land = native_mask_on_grid(tile_dir / "inputs" / "mask.tif", transform, crs, shape) == LAND_CODE
     share = coverage_weight(shape, transform, crs, tile_dir.name, footprints).astype(np.float64)
-    score = (mog == LAND_CODE) & active_on_subgrid(sfincs_dir, shape, transform) & (share > 0)
+    score = land & active_on_subgrid(sfincs_dir, shape, transform) & (share > 0)
     people, density = population_per_pixel(pop_path, shape, transform, crs)
     people = people * share
     pixel_km2 = abs(transform.a * transform.e - transform.b * transform.d) / 1e6

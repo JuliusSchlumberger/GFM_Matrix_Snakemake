@@ -23,14 +23,13 @@ import geopandas as gpd
 import numpy as np
 import rasterio
 from hydromt_sfincs import SfincsModel
-from rasterio.warp import Resampling, reproject
 from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, RUNS_NAME, read_waterdepth, run_path, shard  # noqa: E402
 from flood_agreement import WET_THRESHOLD_M, confusion_counts, depth_error_sums, metrics_from_counts  # noqa: E402
 from sfincs_grid import coverage_weight, load_footprints  # noqa: E402
-from subgrid_coast import LAND_CODE  # noqa: E402
+from subgrid_coast import LAND_CODE, native_mask_on_grid  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import catalog_source_path, load_config, retry_transient_io  # noqa: E402
@@ -103,11 +102,7 @@ def compute_result(tile_dir: Path, flooding: dict, coverage: np.ndarray | None =
     if nodata is not None and not np.isnan(nodata):
         sfincs_depth[sfincs_depth == nodata] = np.nan
 
-    mog = np.empty(shape, dtype=np.float32)
-    with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
-        reproject(source=rasterio.band(src, 1), destination=mog, src_transform=src.transform, src_crs=src.crs,
-                  dst_transform=transform, dst_crs=crs, resampling=Resampling.nearest)
-    land = mog == LAND_CODE
+    land = native_mask_on_grid(tile_dir / "inputs" / "mask.tif", transform, crs, shape) == LAND_CODE
     active, counts, msk, coarse_tr = _sfincs_active_on_subgrid(sfincs_dir, shape, transform)
     share = np.ones(shape, dtype=np.float64) if coverage is None else coverage.astype(np.float64)
     score = land & active & (share > 0)
