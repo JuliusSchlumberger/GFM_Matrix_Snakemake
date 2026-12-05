@@ -556,7 +556,7 @@ def flood_depth_dense(
         # At the water class's low friction a basin's highest seed would cross the sea, or
         # run along the chain of coastline cells, and raise the lower seeds (they are not frozen)
         # and the land behind them. So the sea beyond the coastline is blocked, and a
-        # coastline cell costs as its roughest land/river neighbour.
+        # coastline cell costs as its roughest land, lake or river neighbour.
         land_max = ndimage.maximum_filter(np.where(sea, friction.dtype.type(0), friction), size=3)
         out = np.where(sea, friction.dtype.type(BLOCKED_FRICTION), friction)
         out[sea_coast] = np.maximum(friction, land_max)[sea_coast]

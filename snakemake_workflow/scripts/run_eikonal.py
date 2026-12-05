@@ -1,10 +1,4 @@
-"""Snakemake wrapper running eikonal_runner.run_tile_scenario for one tile scenario.
-
-A not-yet-computed hop>=1 neighbour fails the job without output. The rule does
-not declare neighbour outputs as inputs, so run multi-hop grids wave by wave
-(as case_studies/global_deltas/run_delta_floodmaps.py and the HPC wave barriers do) or
-rerun until done.
-"""
+"""Snakemake wrapper running eikonal_runner.run_tile_scenario for one tile scenario."""
 
 import os
 import sys

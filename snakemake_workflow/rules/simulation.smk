@@ -20,6 +20,19 @@ def _static_level_input(wildcards):
         return_period=wildcards.return_period, waterlevel_name=n)) for n in names] + [s["mdt_path"]]
 
 
+def _static_flood_input(wildcards):
+    # The SLR fingerprint of run_static_inundation, read at the smallest return period.
+    s = static_level_inputs(config)
+    names = sorted({wildcards.waterlevel_name, "SLR_0"})
+    return [os.path.join(s["waterlevel_nc_dir"], s["nc_filename_template"].format(
+        return_period=RETURN_PERIODS[0], waterlevel_name=n)) for n in names] + [s["mdt_path"]]
+
+
+def _neighbour_static_waterdepths(wildcards):
+    return expand(rules.run_static_inundation.output.static_waterdepth,
+                  tile_id=LOWER_HOP_NEIGHBOURS[int(wildcards.tile_id)], waterlevel_name=wildcards.waterlevel_name)
+
+
 def _neighbour_waterdepths(wildcards):
     return expand(rules.run_eikonal.output.waterdepth, tile_id=LOWER_HOP_NEIGHBOURS[int(wildcards.tile_id)],
                   return_period=wildcards.return_period, waterlevel_name=wildcards.waterlevel_name)
@@ -76,3 +89,35 @@ rule run_eikonal:
         ),
     script:
         "../scripts/run_eikonal.py"
+
+
+rule run_static_inundation:
+    """Write a tile's static flood depth for one SLR scenario: its permanent inundation (p = 1 of the EAI).
+
+    The static seeds of the two-component solve (eikonal_runner.TileScenarioRunner.run_static): cells
+    below MDT + 2020 offset + SLR fingerprint, connected to the coastline (hop 0) or to the lower-hop
+    neighbours' static flood (hop >= 1). Zeros where a hop-0 tile has no stations.
+    """
+    input:
+        dem=rules.extract_dem.output.dem,
+        mask=rules.extract_dem_mask.output.mask,
+        lake_river_surface=rules.compute_lake_river_surface.output.lake_river_surface,
+        boundaries=rules.extract_boundaries.output.boundaries,
+        tile_grid=config["tile_grid"]["path"],
+        neighbour_static_waterdepths=_neighbour_static_waterdepths,
+        static_level=_static_flood_input,
+    output:
+        static_waterdepth=os.path.join(
+            config["simulation"]["model_outputs"], "{tile_id}", "results",
+            "static_waterdepth_{waterlevel_name}.tif",
+        ),
+    params:
+        model_outputs=config["simulation"]["model_outputs"],
+        preprocessing_inputs_dir=config["simulation"]["preprocessing_inputs_dir"] or config["simulation"]["model_outputs"],
+        tile_grid_path=config["tile_grid"]["path"],
+        ocean_code=config["tile_generation"]["ocean_code"],
+        flooding_config=config["simulation"]["flooding"],
+        static_level_inputs=static_level_inputs(config),
+        fingerprint_return_period=RETURN_PERIODS[0],
+    script:
+        "../scripts/run_static_inundation.py"

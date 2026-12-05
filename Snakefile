@@ -112,6 +112,13 @@ def waterdepth_tiles_for_chunk(wildcards):
     ]
 
 
+def static_tiles_for_chunk(wildcards):
+    """Return the static flood depth tile paths for a chunk and SLR scenario, as waterdepth_tiles_for_chunk."""
+    model_outputs = config["simulation"]["model_outputs"]
+    return [f"{model_outputs}/{tid}/results/static_waterdepth_{wildcards.waterlevel_name}.tif"
+            for tid in _chunk_tile_lookup[wildcards.chunk_id]]
+
+
 _PROTECTION_BASELINE_SLR = config["protection"]["baseline_waterlevel_name"]
 
 
@@ -162,7 +169,7 @@ _PREPROCESS_OUTPUTS = (
 _SIMULATION_OUTPUTS = expand(
     rules.run_eikonal.output.waterdepth,
     tile_id=TILE_IDS, return_period=RETURN_PERIODS, waterlevel_name=WATERLEVEL_NAMES,
-)
+) + expand(rules.run_static_inundation.output.static_waterdepth, tile_id=TILE_IDS, waterlevel_name=WATERLEVEL_NAMES)
 
 _plot_cfg = config["postprocessing"]["plots"]
 _plotting_enabled = _plot_cfg["enabled"]
@@ -172,7 +179,8 @@ _plotting_enabled = _plot_cfg["enabled"]
 _POSTPROCESS_OUTPUTS = expand(
     rules.compute_flood_fraction_chunk.output.flood_fraction,
     chunk_id=CHUNK_IDS, return_period=RETURN_PERIODS, waterlevel_name=WATERLEVEL_NAMES,
-)
+) + expand(rules.compute_static_flood_fraction_chunk.output.flood_fraction, chunk_id=CHUNK_IDS,
+           waterlevel_name=WATERLEVEL_NAMES)
 
 if _plotting_enabled:
     _POSTPROCESS_OUTPUTS += expand(

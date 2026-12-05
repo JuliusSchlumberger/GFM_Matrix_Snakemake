@@ -28,9 +28,19 @@ from boundaries import (
 )
 from config_utils import path_ready, retry_transient_io
 from event_volume import VolumeCap, load_coast_hg
-from flood_model import FLOOD_MODELS, WATERLEVEL_EPSILON_M, flood_depth_dense, local_msl_grid, static_level_grid
+from flood_model import (
+    FLOOD_MODELS,
+    WATERLEVEL_EPSILON_M,
+    coastline_mask,
+    effective_dem,
+    flood_depth_dense,
+    local_msl_grid,
+    static_inundation,
+    static_level_grid,
+)
 from hpc_common import _stage_file_locally
 from lake_river_surface import lake_river_surface, water_surface
+from output_paths import tile_static_waterdepth, tile_waterdepth
 from rasters import (
     decode_dem_cm,
     decode_friction_int16,
@@ -76,7 +86,7 @@ class TileInputs:
 
     dem: np.ndarray
     mask: np.ndarray
-    friction: np.ndarray
+    friction: np.ndarray | None
     transform: Any
     crs: Any
     cell_dx_m: float
@@ -87,7 +97,7 @@ class TileInputs:
 def load_tile_inputs(
     dem_path: str | Path,
     mask_path: str | Path,
-    friction_path: str | Path,
+    friction_path: str | Path | None,
     *,
     k: int,
     idw_power: float,
@@ -98,7 +108,10 @@ def load_tile_inputs(
     friction_source: str = "landcover",
     uniform_attenuation_m_per_km: float | None = None,
 ) -> TileInputs:
-    """Read and decode a tile's rasters and build its water surface; see `solve_tile`."""
+    """Read and decode a tile's rasters and build its water surface; see `solve_tile`.
+
+    `friction_path` None leaves the friction out (None), as the static flood needs none.
+    """
     if friction_source not in FRICTION_SOURCES:
         raise ValueError(f"simulation.flooding.friction_source: {friction_source!r} not in {FRICTION_SOURCES}")
     with retry_transient_io(rasterio.open, dem_path) as src:
@@ -110,6 +123,8 @@ def load_tile_inputs(
         mask = src.read(1)
     if friction_source == "uniform":
         friction = np.full(dem.shape, uniform_attenuation_m_per_km / 1000.0, dtype=np.float32)
+    elif friction_path is None:
+        friction = None
     else:
         with retry_transient_io(rasterio.open, friction_path) as src:
             friction = decode_friction_int16(src.read(1)) * np.float32(friction_scale_factor)
@@ -371,7 +386,7 @@ class TileScenarioRunner:
         *,
         dem_path: str,
         mask_path: str,
-        friction_path: str,
+        friction_path: str | None,
         lake_river_surface_path: str,
         boundaries_path: str,
         model_outputs: str,
@@ -428,7 +443,7 @@ class TileScenarioRunner:
             self._staged_boundaries = None
 
     def neighbour_output(self, neighbour_id: int, scenario: str) -> str:
-        return os.path.join(self.model_outputs, str(neighbour_id), "results", f"waterdepth_{scenario}.tif")
+        return str(tile_waterdepth(self.model_outputs, neighbour_id, *scenario.split("_", 1)))
 
     def output_current(self, output_path: str | Path, return_period: str, waterlevel_name: str) -> bool:
         """Return whether `output_path` is readable and no lower-hop neighbour output it was seeded from is newer."""
@@ -456,6 +471,39 @@ class TileScenarioRunner:
             self._boundaries = retry_transient_io(gpd.read_file, path)
         return select_scenario_boundaries(self._boundaries, return_period, waterlevel_name)
 
+    def _load_inputs(self) -> TileInputs:
+        if self._inputs is None:
+            settings = flooding_solve_settings(self.flooding_config)
+            self._inputs = load_tile_inputs(
+                self.dem_path, self.mask_path, self.friction_path, k=settings["k"],
+                idw_power=settings["idw_power"], msl_stations=self._msl_stations(),
+                lake_river_surface_path=self.lake_river_surface_path,
+                lake_river_surface_settings=settings["lake_river_surface_settings"],
+                friction_scale_factor=settings["friction_scale_factor"],
+                friction_source=settings["friction_source"],
+                uniform_attenuation_m_per_km=settings["uniform_attenuation_m_per_km"])
+        return self._inputs
+
+    def _neighbour_files(self, scenario: str, output_of) -> list[tuple[str, str, str, str]]:
+        # (dem, mask, lake_river_surface, output) per lower-hop neighbour. A neighbour that has not
+        # run (or failed) is unknown, not dry: a zero raster here would count as done and never be
+        # rerun, so this raises without writing output and a resume / rerun picks it up again.
+        available, missing = [], []
+        for cand_id in self.neighbour_ids:
+            cand_inputs = os.path.join(self.preprocessing_inputs_dir, str(cand_id), "inputs")
+            cand = (os.path.join(cand_inputs, "dem.tif"), os.path.join(cand_inputs, "mask.tif"),
+                    os.path.join(cand_inputs, "lake_river_surface.tif"), output_of(cand_id))
+            # path_ready: os.path.exists would read a shared-mount blip as "not run yet".
+            cand_missing = [p for p in cand if not path_ready(p)]
+            if cand_missing:
+                missing += cand_missing
+            else:
+                available.append(cand)
+        if missing:
+            raise FileNotFoundError(f"tile {self.tile_id} {scenario}: {len(missing)} lower-hop neighbour file(s) "
+                                    f"missing, nothing written: {missing}")
+        return available
+
     def run(self, return_period: str, waterlevel_name: str, output_path: str) -> dict[str, Any]:
         """Solve or skip one scenario of the tile and write its raster to `output_path`."""
         scenario = make_scenario_name(return_period, waterlevel_name)
@@ -471,26 +519,7 @@ class TileScenarioRunner:
             if boundaries.empty:
                 skip_reason = NO_STATIONS_REASON
         else:
-            available = []
-            missing = []
-            for cand_id in self.neighbour_ids:
-                cand_inputs = os.path.join(self.preprocessing_inputs_dir, str(cand_id), "inputs")
-                cand = (os.path.join(cand_inputs, "dem.tif"), os.path.join(cand_inputs, "mask.tif"),
-                        os.path.join(cand_inputs, "lake_river_surface.tif"), self.neighbour_output(cand_id, scenario))
-                # path_ready: os.path.exists would read a shared-mount blip as "not run yet".
-                cand_missing = [p for p in cand if not path_ready(p)]
-                if cand_missing:
-                    missing += cand_missing
-                else:
-                    available.append(cand)
-            # A neighbour that has not run (or failed) is unknown, not dry: a zero
-            # raster here would count as done and never be rerun. Raise without
-            # writing output so a resume / rerun picks this scenario up again.
-            if missing:
-                raise FileNotFoundError(
-                    f"tile {self.tile_id} {scenario}: {len(missing)} lower-hop neighbour file(s) "
-                    f"missing, nothing written: {missing}"
-                )
+            available = self._neighbour_files(scenario, lambda cand_id: self.neighbour_output(cand_id, scenario))
             seed_rows, seed_cols, seed_values = collect_neighbor_wave_seeds(
                 self.dem_path, available, self._msl_stations(), int(flooding["knn"]),
                 float(flooding["idw_power"]), flooding["lake_river_surface"])
@@ -509,15 +538,7 @@ class TileScenarioRunner:
         settings = flooding_solve_settings(flooding)
         start = time.perf_counter()
         try:
-            if self._inputs is None:
-                self._inputs = load_tile_inputs(
-                    self.dem_path, self.mask_path, self.friction_path, k=settings["k"],
-                    idw_power=settings["idw_power"], msl_stations=self._msl_stations(),
-                    lake_river_surface_path=self.lake_river_surface_path,
-                    lake_river_surface_settings=settings["lake_river_surface_settings"],
-                    friction_scale_factor=settings["friction_scale_factor"],
-                    friction_source=settings["friction_source"],
-                    uniform_attenuation_m_per_km=settings["uniform_attenuation_m_per_km"])
+            self._load_inputs()
             diagnostics = run_eikonal_python(
                 self.dem_path, self.mask_path, self.friction_path, output_path,
                 **settings,
@@ -535,6 +556,48 @@ class TileScenarioRunner:
             mark_tile_oom(self.oom_dir, self.tile_id, reason=f"MemoryError in flood_depth_dense ({scenario})")
             raise TileOutOfMemoryError(f"tile {self.tile_id} {scenario}: out of memory in the solve") from exc
         return {"outcome": "solved", "diagnostics": diagnostics, "solve_elapsed_s": time.perf_counter() - start}
+
+    def run_static(self, waterlevel_name: str, output_path: str, return_period: str) -> dict[str, Any]:
+        """Write the tile's static flood depth (m) for one SLR scenario: its permanent inundation.
+
+        The static seeds of the two-component solve: land, lake and river cells below the static level
+        (`static_inundation`) connected to the coastline (hop 0) or to the lower-hop neighbours' static
+        flood (hop>=1), so every return period's flood holds it. Depth is the static level above the
+        solved surface. The SLR fingerprint is read from `return_period`'s scenario files. A hop-0 tile
+        without stations, or a hop>=1 tile whose neighbours have no static flood, writes zeros.
+        """
+        flooding = self.flooding_config
+        k, idw_power = int(flooding["knn"]), float(flooding["idw_power"])
+        scenario = f"static_{waterlevel_name}"
+        rows = cols = None
+        if self.hop_distance == 0:
+            skip_reason = NO_STATIONS_REASON if self._scenario_boundaries(return_period, waterlevel_name).empty else None
+        else:
+            available = self._neighbour_files(
+                scenario, lambda cand_id: str(tile_static_waterdepth(self.model_outputs, cand_id, waterlevel_name)))
+            rows, cols, _ = collect_neighbor_wave_seeds(self.dem_path, available, self._msl_stations(), k, idw_power,
+                                                        flooding["lake_river_surface"])
+            skip_reason = NO_UPSTREAM_FLOODING_REASON if len(rows) == 0 else None
+        if skip_reason is not None:
+            write_zero_waterdepth(self.dem_path, output_path)
+            return {"outcome": "skip_no_inundation", "skip_reason": skip_reason}
+
+        t = self._load_inputs()
+        static_level = static_level_grid(
+            t.dem.shape, t.transform, *static_station_levels(**self.static_level_inputs, return_period=return_period,
+                                                             waterlevel_name=waterlevel_name),
+            k=k, idw_power=idw_power, crs=t.crs)
+        surface = effective_dem(t.dem, t.mask, t.water_surface_m)
+        if rows is None:
+            sources = coastline_mask(t.mask, self.ocean_code)
+        else:
+            sources = np.zeros(surface.shape, dtype=bool)
+            sources[rows, cols] = True
+        wet = static_inundation(surface, t.mask, static_level, sources)
+        depth = np.zeros(surface.shape, dtype=np.float32)
+        depth[wet] = static_level[wet] - surface[wet]
+        save_waterdepth_raster(self.dem_path, depth, output_path)
+        return {"outcome": "solved", "n_static_wet_cells": int(wet.sum())}
 
 
 def run_tile_scenario(

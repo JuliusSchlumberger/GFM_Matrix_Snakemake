@@ -62,6 +62,43 @@ rule compute_flood_fraction_chunk:
         "../scripts/compute_flood_fraction_chunk.py"
 
 
+rule merge_static_chunk:
+    """Merge per-tile static (permanent) flood depths within one chunk for one SLR scenario."""
+    input:
+        waterdepth_tiles=static_tiles_for_chunk,
+    output:
+        waterdepth=os.path.join(
+            config["postprocessing"]["merged_outputs"], "chunks",
+            "static_waterdepth_{chunk_id}_{waterlevel_name}.tif",
+        ),
+    params:
+        chunk_bounds=lambda wildcards: _chunk_bounds_dict[wildcards.chunk_id],
+        pp_cfg=config["postprocessing"],
+        raster_config=config["raster_format"],
+    script:
+        "../scripts/merge_chunk.py"
+
+
+rule compute_static_flood_fraction_chunk:
+    """Compute the coarse flood fraction of the static flood for one (chunk, SLR): p = 1 of the EAI."""
+    input:
+        waterdepth=rules.merge_static_chunk.output.waterdepth,
+        population=lambda wildcards: expand(
+            rules.prepare_exposure_grid_chunk.output.population,
+            chunk_id=[wildcards.chunk_id],
+        )[0],
+    output:
+        flood_fraction=os.path.join(
+            config["postprocessing"]["merged_outputs"], "chunks", "flood_fraction",
+            "static_flood_fraction_{chunk_id}_{waterlevel_name}.tif",
+        ),
+    params:
+        threshold_m=config["exposure"]["exceedance_threshold_m"],
+        block_size=config["postprocessing"]["block_size"],
+    script:
+        "../scripts/compute_flood_fraction_chunk.py"
+
+
 rule build_mosaic_vrt:
     """Assemble all chunk outputs into a GDAL VRT mosaic for one RP and SLR scenario."""
     input:

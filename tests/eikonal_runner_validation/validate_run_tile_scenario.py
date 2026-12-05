@@ -31,7 +31,7 @@ from eikonal_runner import (  # noqa: E402
     mark_tile_oom,
     run_tile_scenario,
 )
-from rasters import encode_dem_cm, encode_friction_int16, save_lake_river_surface  # noqa: E402
+from rasters import decode_dem_cm, decode_waterdepth_cm, encode_dem_cm, encode_friction_int16, save_lake_river_surface  # noqa: E402
 
 D, M, N = 0.0003, 10, 12
 SCN, SLR = "RP100_SLR_0", "SLR_0"
@@ -326,3 +326,61 @@ def test_a_truncated_output_is_unreadable_and_any_other_error_raises(tmp_path, m
     monkeypatch.setattr(eikonal_runner.rasterio, "open", broken)
     with pytest.raises(TypeError):
         eikonal_runner.output_readable(path)
+
+
+def _static_inputs(root: Path, slr_m: float) -> dict:
+    # Scenario files of one station: total level 2 m at SLR_0, 2 m + slr_m at SLR_1000 (the fingerprint).
+    for name, level in (("SLR_0", 2.0), ("SLR_1000", 2.0 + slr_m)):
+        xr.Dataset({f"wl_{name}": ("stations", [level])},
+                   coords={"station_x_coordinate": ("stations", [0.0]),
+                           "station_y_coordinate": ("stations", [0.0])}).to_netcdf(root / f"RP100_{name}.nc")
+    kw = _runner_kwargs(root, 1)["static_level_inputs"]
+    return {**kw, "waterlevel_nc_dir": str(root), "nc_filename_template": "{return_period}_{waterlevel_name}.nc",
+            "nc_variable_template": "wl_{waterlevel_name}"}
+
+
+def _read(path: Path) -> np.ndarray:
+    with rasterio.open(path) as src:
+        return decode_waterdepth_cm(src.read(1))
+
+
+def test_static_flood_is_the_coast_connected_land_below_the_static_level_and_nests_in_every_event(tmp_path) -> None:
+    root = tmp_path
+    _setup(root)
+    _write_boundaries(root / "inputs" / "1" / "inputs", [(10.0002, 49.9985)], {SCN: [2.5], "RP100_SLR_1000": [3.5]})
+    static_inputs = _static_inputs(root, slr_m=2.2)  # reaches tile 3's overlap
+    flooding = {**FLOODING, "slr_propagation": "two_component"}
+    kw = dict(flooding_config=flooding, static_level_inputs=static_inputs)
+    out = root / "mo" / "1" / "results" / "static_waterdepth_SLR_1000.tif"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with TileScenarioRunner("1", **_runner_kwargs(root, 1, **kw)) as runner:
+        res = runner.run_static("SLR_1000", str(out), "RP100")
+        event = _output(root, 1, "RP100_SLR_1000")
+        runner.run("RP100", "SLR_1000", str(event))
+    with rasterio.open(root / "inputs" / "1" / "inputs" / "dem.tif") as src:
+        dem = decode_dem_cm(src.read(1))
+    static, flood = _read(out), _read(event)
+    land = np.zeros((M, N), bool)
+    land[:, 3:] = True
+    expected = land & (dem < 2.2)  # static level: MSL 0 + offset 0 + fingerprint 2.2 m
+    assert res["outcome"] == "solved" and res["n_static_wet_cells"] == int(expected.sum()) > 0
+    assert np.allclose(static[expected], 2.2 - dem[expected], atol=0.01) and (static[~expected] == 0).all()
+    assert (flood[expected] >= static[expected] - 0.01).all()  # every event holds the static flood
+
+    hop1 = root / "mo" / "3" / "results" / "static_waterdepth_SLR_1000.tif"
+    hop1.parent.mkdir(parents=True, exist_ok=True)
+    with TileScenarioRunner("3", **_runner_kwargs(root, 3, **kw)) as runner:
+        assert runner.run_static("SLR_1000", str(hop1), "RP100")["outcome"] == "solved"
+    assert (_read(hop1) > 0).any()  # seeded from tile 1's static flood across the overlap
+
+
+def test_static_flood_of_a_hop1_tile_needs_its_neighbours_static_output(tmp_path) -> None:
+    _setup(tmp_path)
+    kw = dict(flooding_config={**FLOODING, "slr_propagation": "two_component"},
+              static_level_inputs=_static_inputs(tmp_path, slr_m=1.5))
+    out = tmp_path / "mo" / "3" / "results" / "static_waterdepth_SLR_1000.tif"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with TileScenarioRunner("3", **_runner_kwargs(tmp_path, 3, **kw)) as runner:
+        with pytest.raises(FileNotFoundError, match="static_SLR_1000"):
+            runner.run_static("SLR_1000", str(out), "RP100")
+    assert not out.exists()
