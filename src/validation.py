@@ -33,7 +33,6 @@ class BenchmarkSpec:
     key: str
     data_type: str              # only "GeoDataFrame" (vector) is supported
     country_iso: str
-    hazard_type: str            # coastal | fluvial | mixed - only "coastal" is comparable
     variable: str = "extent"    # binary wet/dry
     # national: the source surveyed the whole coastline, so outside-polygon = surveyed dry.
     coverage: str = "national"
@@ -89,7 +88,6 @@ def load_benchmark_spec(catalog, key: str) -> BenchmarkSpec:
         key=key,
         data_type=source.data_type,
         country_iso=str(meta.get("country_iso", "")),
-        hazard_type=str(meta.get("hazard_type", "")),
         variable=str(meta.get("variable", "extent")),
         coverage=str(meta.get("coverage", "national")),
         attribute_filter=meta.get("attribute_filter"),

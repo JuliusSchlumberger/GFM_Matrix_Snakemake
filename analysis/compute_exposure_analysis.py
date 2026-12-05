@@ -73,7 +73,6 @@ class ChunkData:
     under the water-level protection rule.
     """
 
-    cid: str
     pop: np.ndarray
     geo: np.ndarray
     ff: dict[tuple[int, str], np.ndarray]
@@ -160,7 +159,7 @@ def _load_chunk(
             if p.exists() and p.stat().st_size > 0:
                 ff[(rp, slr)] = _safe(_read_band(p, "float64", -1.0))
 
-    chunk = ChunkData(cid=cid, pop=pop, geo=geo, ff=ff, iso_index=_build_iso_index(geo, iso_lookup))
+    chunk = ChunkData(pop=pop, geo=geo, ff=ff, iso_index=_build_iso_index(geo, iso_lookup))
     if wlp is not None:
         any_wet = np.zeros(pop.shape, dtype=bool)
         for grid in ff.values():

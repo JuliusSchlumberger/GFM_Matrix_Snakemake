@@ -36,7 +36,7 @@ def scorer(monkeypatch) -> _BenchmarkScorer:
     val_cfg = {"iso_lookup_source": "flopros", "primary_threshold_m": THRESHOLD_M, "benchmark_supersample": 2,
                "permanent_water_source": "deltadtm_mask", "permanent_water_codes": [1, 2, 3],
                "geogunit_source": "geogunit_protection_units"}
-    spec = v.BenchmarkSpec(key="band", data_type="GeoDataFrame", country_iso="GBR", hazard_type="coastal")
+    spec = v.BenchmarkSpec(key="band", data_type="GeoDataFrame", country_iso="GBR")
     benchmark = gpd.GeoDataFrame(geometry=[box(-1.9, 51.7, -1.6, 51.95)], crs="EPSG:4326")
     return _BenchmarkScorer(val_cfg, None, "GBR", spec, benchmark)
 

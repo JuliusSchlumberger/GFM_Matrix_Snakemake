@@ -113,8 +113,6 @@ class PathwaySetup:
     ssps: configured SSPs that have p17/p50/p83 columns in `traj`. variants: post-2100
     population variants (a single constant "ssp" variant unless `to_year` > 2100).
     """
-    cfg: dict
-    viz: dict
     tp: dict
     exp_dir: Path
     out_dir: Path
@@ -164,7 +162,7 @@ def load_pathway_setup(args) -> PathwaySetup:
     variants = (viz["extended_pathways"]["variants"] if to_year > LAST_SSP_YEAR else None) \
         or {"ssp": {"mode": "constant", "label": "SSP"}}
     return PathwaySetup(
-        cfg=cfg, viz=viz, tp=tp, exp_dir=exp_dir, out_dir=out_dir, countries=countries,
+        tp=tp, exp_dir=exp_dir, out_dir=out_dir, countries=countries,
         default_thr=default_thr, thr_by_iso=thr_by_iso, to_year=to_year, ssps=ssps, designs=designs,
         traj=traj, years=years, growth_df=growth_df, variants=variants,
     )
