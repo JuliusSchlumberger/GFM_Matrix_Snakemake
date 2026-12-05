@@ -72,7 +72,7 @@ steps:
     after: [deltas_check]
     job: {profile: validation, time: "1-00:00:00"}
     run: |
-      "$PY" case_studies/global_deltas/compute_delta_flood_extent.py --scenarios ssp126 ssp245
+      "$PY" case_studies/global_deltas/compute_delta_flood_extent.py --slr-projections ssp126 ssp245
       "$PY" case_studies/global_deltas/add_slr_year_column.py
       "$PY" case_studies/global_deltas/plot_delta_flood_map.py
       "$PY" case_studies/global_deltas/plot_delta_affected_fraction_timeseries.py

@@ -192,13 +192,13 @@ RP100 flood maps for the global deltas under ssp126 and ssp245, from the delta p
 
 ```
 python preparation/build_delta_tile_subset.py
-python case_studies/global_deltas/run_delta_floodmaps.py [--scenarios ssp126 ssp245] [--stages ...] [--cores 4] [--mem-mb <MB>] [--skip-boundary-conditions]
+python case_studies/global_deltas/run_delta_floodmaps.py [--slr-projections ssp126 ssp245] [--stages ...] [--cores 4] [--mem-mb <MB>] [--skip-boundary-conditions]
 ```
 
 The delta results are flood hazard only: no protection standards are applied. From the simulated tiles, per delta, scenario and SLR level (all RP100):
 
 ```
-python case_studies/global_deltas/compute_delta_flood_extent.py [--scenarios ssp126 ssp245] [--delta-ids <id> ...] [--out <csv>]
+python case_studies/global_deltas/compute_delta_flood_extent.py [--slr-projections ssp126 ssp245] [--delta-ids <id> ...] [--out <csv>]
 python case_studies/global_deltas/add_slr_year_column.py [--csv <csv>]
 python case_studies/global_deltas/plot_delta_affected_fraction_timeseries.py [--csv <csv>] [--out <png>]
 python case_studies/global_deltas/plot_delta_flood_map.py [--csv <csv>] [--out-dir <dir>]

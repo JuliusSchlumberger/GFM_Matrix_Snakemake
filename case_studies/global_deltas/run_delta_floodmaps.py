@@ -7,7 +7,7 @@ fails without output. A failing stage stops its scenario.
 
 Usage:
     python case_studies/global_deltas/run_delta_floodmaps.py                       # both scenarios, all stages
-    python case_studies/global_deltas/run_delta_floodmaps.py --scenarios ssp126    # just one
+    python case_studies/global_deltas/run_delta_floodmaps.py --slr-projections ssp126   # just one
     python case_studies/global_deltas/run_delta_floodmaps.py --cores 4 --mem-mb 24000
     python case_studies/global_deltas/run_delta_floodmaps.py --skip-boundary-conditions --stages preprocess simulate
     python case_studies/global_deltas/run_delta_floodmaps.py --stages postprocess  # re-run just one stage
@@ -21,7 +21,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "snakemake_workflow" / "config"
 
-ALL_SCENARIOS = ["ssp126", "ssp245"]
+ALL_SLR_PROJECTIONS = ["ssp126", "ssp245"]
 ALL_STAGES = ["boundary_conditions", "preprocess", "simulate", "postprocess"]
 
 # Keeps each call under Windows' ~32,767-char CreateProcess limit (~130 chars/path).
@@ -53,11 +53,12 @@ def run_simulate_stage(
     production default even on a local-input/global-input baseline config, docs/findings/local_input_validation.md, D4/D5).
     """
     sys.path.insert(0, str(REPO_ROOT / "src"))
-    import geopandas as gpd
     from config_utils import load_config, merged_waterlevel_names
+    from output_paths import tile_waterdepth
+    from tiles import load_tile_grid
 
     cfg = load_config(materialized)
-    tile_grid = gpd.read_file(cfg["tile_grid"]["path"])
+    tile_grid = load_tile_grid(cfg["tile_grid"]["path"])
     tile_grid["tile_id"] = tile_grid["tile_id"].astype(int)
     model_outputs = cfg["simulation"]["model_outputs"]
     if return_periods is None:
@@ -69,8 +70,9 @@ def run_simulate_stage(
     waves = sorted(tile_grid["hop_distance"].unique().tolist())
     for wave in waves:
         wave_tile_ids = tile_grid.loc[tile_grid["hop_distance"] == wave, "tile_id"].tolist()
+        # Forward slashes: Snakemake matches targets against run_eikonal's forward-slash output pattern.
         targets = [
-            f"{model_outputs}/{tid}/results/waterdepth_{rp}_{wl}.tif"
+            tile_waterdepth(model_outputs, tid, rp, wl).as_posix()
             for tid in wave_tile_ids for rp in return_periods for wl in waterlevel_names
         ]
         print(f"\n  -- simulate wave hop_distance={wave}: {len(wave_tile_ids)} tile(s), "
@@ -124,7 +126,8 @@ def run_scenario(scenario: str, cores: int, mem_mb: int | None, stages: list[str
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--scenarios", nargs="+", choices=ALL_SCENARIOS, default=ALL_SCENARIOS)
+    parser.add_argument("--slr-projections", nargs="+", choices=ALL_SLR_PROJECTIONS, default=ALL_SLR_PROJECTIONS,
+                        help="deltas_<projection> scenario configs to run")
     parser.add_argument("--stages", nargs="+", choices=ALL_STAGES, default=ALL_STAGES)
     parser.add_argument("--cores", type=int, default=4)
     parser.add_argument("--mem-mb", type=int, default=None)
@@ -138,8 +141,8 @@ def main() -> None:
 
     all_results: dict[str, dict[str, bool]] = {}
     t_start = time.time()
-    for scenario in args.scenarios:
-        all_results[scenario] = run_scenario(scenario, args.cores, args.mem_mb, stages)
+    for slr_projection in args.slr_projections:
+        all_results[slr_projection] = run_scenario(slr_projection, args.cores, args.mem_mb, stages)
 
     total = time.time() - t_start
     print(f"\n{'=' * 60}\n  Delta flood-hazard-map run complete ({total / 60:.1f} min)\n{'=' * 60}")

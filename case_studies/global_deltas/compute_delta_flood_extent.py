@@ -9,7 +9,7 @@ read as low flooding (see pct_delta_covered_by_model).
 
 Usage:
     python compute_delta_flood_extent.py
-    python compute_delta_flood_extent.py --scenarios ssp126
+    python compute_delta_flood_extent.py --slr-projections ssp126
 """
 
 from __future__ import annotations
@@ -30,13 +30,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from delta_paths import delta_study_dirs  # noqa: E402
 from config_utils import load_config, path_ready, retry_transient_io  # noqa: E402
 from merge import EIKONAL_NODATA, _make_chunk_transform, _open_overlapping_tiles, _tile_id_from_path  # noqa: E402
+from output_paths import tile_waterdepth  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from rasters import decode_waterdepth_cm, polygon_domain_mask  # noqa: E402
+from tiles import load_tile_grid  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = _REPO_ROOT / "snakemake_workflow" / "config"
 RETURN_PERIOD = "RP100"
-SCENARIOS_DEFAULT = ["ssp126", "ssp245"]
+SLR_PROJECTIONS_DEFAULT = ["ssp126", "ssp245"]
 VOLGA_ID = 44  # zero tile coverage in both scenarios
 
 # Best-effort names matched by hand to centroids; a label, never a join key (delta_id is authoritative).
@@ -91,7 +93,7 @@ def merge_in_memory(model_outputs: Path, slr: str, out_w: int, out_h: int,
     covered = np.zeros((out_h, out_w), dtype=bool)
     any_found = False
     for tile_id, row_off, col_off, n_rows, n_cols, src_r0, src_c0 in geometry:
-        path = model_outputs / str(tile_id) / "results" / f"waterdepth_{RETURN_PERIOD}_{slr}.tif"
+        path = tile_waterdepth(model_outputs, tile_id, RETURN_PERIOD, slr)
         if not path_ready(path):
             raise FileNotFoundError(f"{path} missing: tile {tile_id} has its SLR_0 result but not {slr}")
         any_found = True
@@ -110,7 +112,7 @@ def merge_in_memory(model_outputs: Path, slr: str, out_w: int, out_h: int,
     return np.where(covered, best, np.nan).astype("float32")
 
 
-def score_delta(delta_row, candidate_tiles: list[int], model_outputs: Path, slr_scenarios: list[str]) -> dict:
+def score_delta(delta_row, candidate_tiles: list[int], model_outputs: Path, waterlevel_names: list[str]) -> dict:
     """Score one delta's flooded area per SLR on its bbox merge grid.
 
     Flooded = merged depth > 0 inside the tile-covered delta polygon. n_tiles
@@ -121,15 +123,12 @@ def score_delta(delta_row, candidate_tiles: list[int], model_outputs: Path, slr_
     delta_gdf = gpd.GeoDataFrame({"Id": [delta_id]}, geometry=[delta_row.geometry], crs="EPSG:4326")
     bbox = tuple(delta_row.geometry.bounds)
 
-    slr0_rasters = [
-        model_outputs / str(tid) / "results" / f"waterdepth_{RETURN_PERIOD}_SLR_0.tif"
-        for tid in candidate_tiles
-    ]
+    slr0_rasters = [tile_waterdepth(model_outputs, tid, RETURN_PERIOD, "SLR_0") for tid in candidate_tiles]
     slr0_rasters = [p for p in slr0_rasters if p.exists()]
     if not slr0_rasters:
         return {"n_tiles": 0, "delta_area_km2_modeled": 0.0,
                 "delta_area_km2_shapefile": float(delta_row["Area"]),
-                "pct_delta_covered_by_model": 0.0, "flooded_km2_by_slr": {slr: 0.0 for slr in slr_scenarios}}
+                "pct_delta_covered_by_model": 0.0, "flooded_km2_by_slr": {slr: 0.0 for slr in waterlevel_names}}
 
     out_transform, out_w, out_h, geometry = _tile_geometry(slr0_rasters, bbox)
 
@@ -138,7 +137,7 @@ def score_delta(delta_row, candidate_tiles: list[int], model_outputs: Path, slr_
     modeled_km2 = 0.0
     domain = None
     area_grid = None
-    for slr in slr_scenarios:
+    for slr in waterlevel_names:
         depth = merge_in_memory(model_outputs, slr, out_w, out_h, geometry)
         if depth is None:
             per_slr_flooded_km2[slr] = 0.0
@@ -168,7 +167,8 @@ def score_delta(delta_row, candidate_tiles: list[int], model_outputs: Path, slr_
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--scenarios", nargs="+", default=SCENARIOS_DEFAULT)
+    parser.add_argument("--slr-projections", nargs="+", default=SLR_PROJECTIONS_DEFAULT,
+                        help="deltas_<projection> scenario configs to score")
     parser.add_argument("--out", default=None,
                         help="default: delta_flood_extent.csv one level above the deltas run roots")
     parser.add_argument("--delta-ids", nargs="+", type=int, default=None, help="only these delta Ids (testing)")
@@ -185,8 +185,8 @@ def main() -> None:
     deltas["centroid_lat"] = centroids.y
     print(f"{len(deltas)} delta(s) (Id={VOLGA_ID} Volga excluded - zero tile coverage)")
 
-    first_cfg = load_config(CONFIG_DIR / f"deltas_{args.scenarios[0]}_materialized.yml")
-    tile_grid = retry_transient_io(gpd.read_file, Path(first_cfg["tile_grid"]["path"]))
+    first_cfg = load_config(CONFIG_DIR / f"deltas_{args.slr_projections[0]}_materialized.yml")
+    tile_grid = load_tile_grid(first_cfg["tile_grid"]["path"])
     if tile_grid.crs != deltas.crs:
         tile_grid = tile_grid.to_crs(deltas.crs)
     tiles_by_delta = build_tile_delta_join(tile_grid, deltas)
@@ -199,11 +199,11 @@ def main() -> None:
     rows = []
     t_start = time.time()
     n_deltas = len(deltas)
-    for scenario in args.scenarios:
-        cfg = load_config(CONFIG_DIR / f"deltas_{scenario}_materialized.yml")
+    for slr_projection in args.slr_projections:
+        cfg = load_config(CONFIG_DIR / f"deltas_{slr_projection}_materialized.yml")
         model_outputs = Path(cfg["simulation"]["model_outputs"])
-        slr_scenarios = cfg["boundary_conditions"]["waterlevel_names"]
-        print(f"\n=== {scenario} (model_outputs={model_outputs}) ===", flush=True)
+        waterlevel_names = cfg["boundary_conditions"]["waterlevel_names"]
+        print(f"\n=== {slr_projection} (model_outputs={model_outputs}) ===", flush=True)
 
         for i, (_, delta_row) in enumerate(deltas.iterrows(), start=1):
             delta_id = int(delta_row["Id"])
@@ -212,7 +212,7 @@ def main() -> None:
             print(f"  [{i}/{n_deltas}] delta {delta_id:2d} ({delta_name}): "
                   f"{len(candidate_tiles)} candidate tile(s) - merging...", flush=True)
             t0 = time.time()
-            result = score_delta(delta_row, candidate_tiles, model_outputs, slr_scenarios)
+            result = score_delta(delta_row, candidate_tiles, model_outputs, waterlevel_names)
             elapsed = time.time() - t0
             modeled_km2 = result["delta_area_km2_modeled"]
 
@@ -221,7 +221,7 @@ def main() -> None:
                   f"({result['pct_delta_covered_by_model']:.1f}% covered) - {elapsed:.1f}s "
                   f"[{(time.time() - t_start) / 60:.1f}min elapsed]", flush=True)
 
-            for slr in slr_scenarios:
+            for slr in waterlevel_names:
                 flooded_km2 = result["flooded_km2_by_slr"][slr]
                 # vs the tile-covered outline, not the shapefile Area (see pct_delta_covered_by_model)
                 pct_flooded = 100.0 * flooded_km2 / modeled_km2 if modeled_km2 > 0 else float("nan")
@@ -230,7 +230,7 @@ def main() -> None:
                     "delta_name_inferred": delta_name,
                     "centroid_lon": round(float(delta_row["centroid_lon"]), 4),
                     "centroid_lat": round(float(delta_row["centroid_lat"]), 4),
-                    "ssp_scenario": scenario,
+                    "ssp_scenario": slr_projection,
                     "waterlevel_name": slr,
                     "return_period": RETURN_PERIOD,
                     "n_tiles": result["n_tiles"],
