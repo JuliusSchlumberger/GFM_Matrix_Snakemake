@@ -25,9 +25,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   pixel offsets before clipping it to the raster (373 does not clip), where the other validations use
   `_scoring._bbox_window`. The shared helper can shift a window by a pixel and so change SF Bay's scores
   slightly. Kept; switch only when SF Bay is rescored anyway.
-- [ ] **#5** Mask codes: config.yml `tile_generation.ocean_code` / `river_code` repeat `lake_river_surface`'s
-  OCEAN_CODE / RIVER_CODE with no test pinning them; the mask nodata 255 is a literal in ~10 places in
-  `src/rasters.py` and `src/tiles.py` (sfincs_tiles names it NODATA_CODE).
 
 ## Before and around the HPC rerun
 
@@ -121,12 +118,9 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   use the same seeds. Where the coast bends, that nearest cell can lie on another stretch of coast, so SFINCS
   is forced up to 6 cm below the eikonal there (2 % of 739 stations > 2 cm low; tiles 796/927/1248/1972/2862).
   Decide: close as negligible.
-- [ ] **#29** `constrained_layout not applied because axes sizes collapsed to zero` during `run_calibration_sweep_analysis.py` (raised at the savefig of `src/figure_style.py:148`): identify the figure and fix its layout.
 
 - [ ] **#30** `docs/methods_02_flood_depth.md:78`: "optima are the same with and without the volume cap" comes from
   the six-ring cap's calibration runs; recheck after the sweep with the entry-cell cap.
-- [ ] **#31** `sfincs_tiles/compute_calibration_result.py:108`, `exposure_depth_pass.py:70`: the nearest reprojection of
-  mask.tif repeats `subgrid_coast.native_mask_on_grid`; use it as run_sfincs_tile.py does.
 
 - [ ] **#75** Does the RP100 calibration hold at other RPs? On a stratified, seeded sample of 500 hop-0
   tiles, run SFINCS at RP10, RP100 and RP500 in one batch (paired; each RP's own levels and hydrographs from
@@ -139,6 +133,9 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   ~1,600 core-h (median 26 min on 4 threads). Runs before the full SFINCS sweep, followed by a gate; the
   sweep reuses its RP100 runs. Decide: add RP100 at SLR_1000 on the same tiles (tests the SLR propagation
   and #21).
+
+- [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:97` `_mask_on_subgrid` repeats the nearest reprojection
+  of mask.tif; use `subgrid_coast.native_mask_on_grid` as the calibration scoring does.
 
 ## Boundary forcing
 
@@ -226,6 +223,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   `sfincs_tiles/exposure_depth.py:107,135` (X4/X5) are 14 in wide, X5 has a title and no caption .txt.
   Restyle on request. `docs/figure_scripts/generate_fast_marching_example.py:90` `_map_axes` repeats
   `generate_flood_variant_examples.py:291` `_hide_axes_frame`.
+- [ ] **#81** `sfincs_tiles/plot_depth_accuracy.py` (`depth_accuracy_by_run.png`): at six swept variants the
+  column headers fill the 180 mm width, so the column gaps are uneven (0.3-0.6 in) and one more variant or a
+  longer header collapses the axes again (guarded by
+  `tests/calibration_depth_accuracy_validation/validate_depth_accuracy.py`); the friction-factor tick labels
+  overlap in panels (d) and (f). Restyle on request.
 
 ## Not planned
 
