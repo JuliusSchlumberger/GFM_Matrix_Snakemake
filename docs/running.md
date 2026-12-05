@@ -160,7 +160,7 @@ On the HPC, `hpc/plans/case_studies_rerun.yml` runs the whole case study behind 
 Exposure and adaptation analysis and figures, after `postprocess`; the steps run are the `analysis.*` switches in the config:
 
 ```
-python analysis/run_analysis.py [--config <config.yml>] [--expdir <dir>] [--fig-dir <dir>] \
+python analysis/run_analysis.py [--config <config.yml>] [--exposure-dir <dir>] [--out-dir <dir>] \
     [--only-exposure | --only-plots] [--skip-exposure] [--skip-flood-totals] [--skip-world-maps] [--fail-fast]
 ```
 

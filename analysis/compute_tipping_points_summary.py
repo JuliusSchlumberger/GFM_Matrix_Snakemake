@@ -13,7 +13,7 @@ visualization.output_dir).
 
 Usage:
     python analysis/compute_tipping_points_summary.py --config snakemake_workflow/config/config.yml \\
-        --expdir <merged_results>/exposure [--out-dir <figures>] \\
+        --exposure-dir <merged_results>/exposure [--out-dir <figures>] \\
         [--countries NGA THA EGY] [--continent-eai-threshold 5000000]
 """
 
@@ -63,7 +63,7 @@ def _country_eai_samples(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--expdir", required=True, help="directory with exposure_*_growth_matrix.csv files")
+    parser.add_argument("--exposure-dir", required=True, help="directory with exposure_*_growth_matrix.csv files")
     parser.add_argument("--out-dir", default=None)
     parser.add_argument("--countries", nargs="+", default=None, help="default: visualization.tipping_points.countries")
     parser.add_argument("--continent-eai-threshold", type=float, default=5_000_000.0,

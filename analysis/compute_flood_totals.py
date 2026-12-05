@@ -5,12 +5,12 @@ exposure.exceedance_threshold_m the flood-fraction chunks (~1 km population grid
 built at. Countries are assigned via the WRI geogunit-107 raster + FLOPROS ISO lookup,
 as in compute_exposure_analysis.py.
 
-Writes {outdir}/flood_totals/flood_totals_{ISO}.csv.
+Writes <exposure-dir>/flood_totals/flood_totals_{ISO}.csv.
 
 Usage:
     python compute_flood_totals.py \\
         [--config snakemake_workflow/config/config.yml] \\
-        --out-dir <merged_results>/exposure
+        --exposure-dir <merged_results>/exposure
 """
 
 import argparse
@@ -71,7 +71,7 @@ def main() -> None:
     _default_cfg = str(Path(__file__).resolve().parents[1] / "snakemake_workflow" / "config" / "config.yml")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=_default_cfg)
-    parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--exposure-dir", required=True, help="the flood totals go to its flood_totals/")
     parser.add_argument(
         "--workers", type=int, default=None,
         help="chunks processed concurrently via a thread pool (default: every available core). Each chunk's "
@@ -91,7 +91,7 @@ def main() -> None:
     merged_dir = Path(cfg["postprocessing"]["merged_outputs"])
     flood_frac_dir = merged_dir / "chunks" / "flood_fraction"
     chunks_dir = merged_dir / "chunks"
-    out_dir = Path(args.out_dir) / "flood_totals"
+    out_dir = Path(args.exposure_dir) / "flood_totals"
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
 
     chunk_ids, all_chunk_ids = discover_chunk_ids(flood_frac_dir, chunks_dir)

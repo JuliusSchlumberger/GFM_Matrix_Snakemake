@@ -29,7 +29,7 @@ def test_world_map_names_the_missing_eai_columns(tmp_path) -> None:
     out_dir.mkdir()
     pd.DataFrame({"ISO": ["NLD"]}, index=[1]).to_csv(out_dir / "geo109_iso_lookup.csv")  # skips the build
     pd.DataFrame({"EAI_SSP2_2050": [1.0]}, index=[1]).to_csv(exp_dir / "exposure_baseline_ssp.csv")
-    res = _run("plot_world_map.py", "--config", str(_config(tmp_path)), "--expdir", str(exp_dir),
+    res = _run("plot_world_map.py", "--config", str(_config(tmp_path)), "--exposure-dir", str(exp_dir),
                "--out-dir", str(out_dir), "--ssps", "SSP2", "--years", "2050", "2100")
     assert res.returncode != 0 and "baseline: EAI_SSP2_2100" in res.stderr, res.stderr
 
@@ -37,7 +37,7 @@ def test_world_map_names_the_missing_eai_columns(tmp_path) -> None:
 def test_burning_ember_names_the_missing_overlay_inputs(tmp_path) -> None:
     exp_dir = tmp_path / "exposure"
     exp_dir.mkdir()
-    res = _run("plot_burning_ember.py", "--config", str(_config(tmp_path)), "--expdir", str(exp_dir),
+    res = _run("plot_burning_ember.py", "--config", str(_config(tmp_path)), "--exposure-dir", str(exp_dir),
                "--out-dir", str(tmp_path / "figures"))
     assert res.returncode != 0 and "slr_trajectories_global_median.csv" in res.stderr, res.stderr
     assert "Inputs of enabled burning-ember figures are missing" in res.stderr

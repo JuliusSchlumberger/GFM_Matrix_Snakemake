@@ -4,7 +4,7 @@ Writes waterfall and scatter figures plus one CSV per SSP (visualization.slr_vs_
 
 Usage:
     python analysis/plot_slr_vs_population.py --config snakemake_workflow/config/config.yml \\
-        --expdir <merged_results>/exposure [--out-dir <figures>]
+        --exposure-dir <merged_results>/exposure [--out-dir <figures>]
 """
 
 import argparse
@@ -380,7 +380,7 @@ def main() -> None:
     """Write the decomposition CSVs, waterfalls and scatter figures to --out-dir."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--expdir", required=True, help="directory with exposure_baseline_growth_matrix.csv")
+    parser.add_argument("--exposure-dir", required=True, help="directory with exposure_baseline_growth_matrix.csv")
     parser.add_argument("--out-dir", default=None)
     args = parser.parse_args()
 
@@ -405,7 +405,7 @@ def main() -> None:
     ext = {v: extend_growth_factors(growth_df, spec, to_year=to_year) for v, spec in variants.items()}
     traj = load_slr_trajectories(viz["slr_trajectories_csv"])
     names = {v: k for k, v in _build_name_to_iso().items()}
-    grid, slr_mm, gfr = load_growth_matrix_csv(Path(args.expdir) / "exposure_baseline_growth_matrix.csv")
+    grid, slr_mm, gfr = load_growth_matrix_csv(Path(args.exposure_dir) / "exposure_baseline_growth_matrix.csv")
     mats = {iso: build_growth_matrix_from_grid(grid.loc[[iso]], slr_mm, gfr) for iso in grid.index}
     continent = iso_to_continent(grid.index.tolist())
     cases = [(2100, v0, "2100")] + [(to_year, v, f"{to_year} {v}") for v in variants]

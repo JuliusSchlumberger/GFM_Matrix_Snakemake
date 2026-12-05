@@ -5,7 +5,7 @@ Reads exposure_*_ssp.csv (File 3), already resolved to each SSP's SLR and growth
 Usage:
     python analysis/plot_timeseries.py \\
         --config  snakemake_workflow/config/config.yml \\
-        --expdir  <merged_results>/exposure \\
+        --exposure-dir <merged_results>/exposure \\
         [--out-dir <figures>/timeseries]
 """
 
@@ -178,7 +178,7 @@ def main() -> None:
     """Write the global, per-country, per-continent and overview time-series figures."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--expdir", required=True)
+    parser.add_argument("--exposure-dir", required=True)
     parser.add_argument("--out-dir", default=None)
     args = parser.parse_args()
 
@@ -192,7 +192,7 @@ def main() -> None:
     years = [int(y) for y in pg_cfg["output_years"]]
     slr_intensities = adapt_cfg["slr_intensities"]
 
-    exp_dir = Path(args.expdir)
+    exp_dir = Path(args.exposure_dir)
     out_dir = Path(args.out_dir or str(
         Path(viz["output_dir"]) / "timeseries"
     ))

@@ -7,7 +7,7 @@ raster; the geogunit_109->ISO lookup is cached in the output dir.
 Usage:
     python analysis/plot_world_map.py \\
         --config  snakemake_workflow/config/config.yml \\
-        --expdir  <merged_results>/exposure \\
+        --exposure-dir <merged_results>/exposure \\
         [--out-dir <figures>/world_maps] \\
         [--years 2050 2100] \\
         [--ssps  SSP1 SSP2 SSP5]
@@ -31,7 +31,7 @@ from analysis_figures import (  # noqa: E402
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--expdir", required=True)
+    parser.add_argument("--exposure-dir", required=True)
     parser.add_argument("--out-dir", default=None)
     parser.add_argument("--years", nargs="+", type=int, default=[2050, 2100])
     parser.add_argument("--ssps", nargs="+", default=None, help="default: population_growth.ssps")
@@ -43,7 +43,7 @@ def main() -> None:
 
     viz = cfg["visualization"]
 
-    exp_dir = Path(args.expdir)
+    exp_dir = Path(args.exposure_dir)
     out_dir = Path(args.out_dir or str(
         Path(viz["output_dir"]) / "world_maps"
     ))

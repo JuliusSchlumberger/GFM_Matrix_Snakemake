@@ -16,7 +16,7 @@ Config (visualization.tipping_points):
 
 Usage:
     python analysis/plot_tipping_points.py --config snakemake_workflow/config/config.yml \\
-        --expdir <merged_results>/exposure [--out-dir <figures>]
+        --exposure-dir <merged_results>/exposure [--out-dir <figures>]
 """
 
 import argparse
@@ -56,7 +56,7 @@ def main() -> None:
     """Write tipping_points.png and tipping_points.csv to --out-dir."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--expdir", required=True, help="directory with exposure_*_growth_matrix.csv files")
+    parser.add_argument("--exposure-dir", required=True, help="directory with exposure_*_growth_matrix.csv files")
     parser.add_argument("--out-dir", default=None)
     args = parser.parse_args()
 
@@ -67,7 +67,7 @@ def main() -> None:
     default_thr = float(tp["eai_threshold"])
     thr_by_iso = {k: float(v) for k, v in (tp["per_country_eai_threshold"] or {}).items()}
     design = tp["design_intensity"]
-    exp_dir = Path(args.expdir)
+    exp_dir = Path(args.exposure_dir)
     strategies = [s for s in tp["strategies"]
                   if _growth_matrix_path(exp_dir, s, design).exists()]
     out_dir = Path(args.out_dir or viz["output_dir"])

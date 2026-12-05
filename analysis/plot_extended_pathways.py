@@ -8,7 +8,7 @@ ember_extended_pathways.png only with extended_pathways.ember: true.
 
 Usage:
     python analysis/plot_extended_pathways.py --config snakemake_workflow/config/config.yml \\
-        --expdir <merged_results>/exposure [--out-dir <figures>]
+        --exposure-dir <merged_results>/exposure [--out-dir <figures>]
 """
 
 import argparse
@@ -54,7 +54,7 @@ def main() -> None:
     """Write extended_pathways.csv and the extended-pathway figures to --out-dir."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--expdir", required=True, help="directory with exposure_*_growth_matrix.csv files")
+    parser.add_argument("--exposure-dir", required=True, help="directory with exposure_*_growth_matrix.csv files")
     parser.add_argument("--out-dir", default=None)
     args = parser.parse_args()
 
@@ -65,7 +65,7 @@ def main() -> None:
     ssps = list(ep["ssps"])
     variants: dict[str, dict] = ep.get("variants") or {"stabilise": {"mode": "constant"}}
     labels = [l for l in ep["strategies"]
-              if (Path(args.expdir) / f"exposure_{l}_growth_matrix.csv").exists()]
+              if (Path(args.exposure_dir) / f"exposure_{l}_growth_matrix.csv").exists()]
     out_dir = Path(args.out_dir or viz["output_dir"])
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
     apply_style()
@@ -84,7 +84,7 @@ def main() -> None:
     slr_paths = {s: slr_pathway(traj, f"{s}_p50", years) for s in ssps}
     names = {v: k for k, v in _build_name_to_iso().items()}
 
-    grids = {l: load_growth_matrix_csv(Path(args.expdir) / f"exposure_{l}_growth_matrix.csv") for l in labels}
+    grids = {l: load_growth_matrix_csv(Path(args.exposure_dir) / f"exposure_{l}_growth_matrix.csv") for l in labels}
     isos = grids[labels[0]][0].index.tolist()
     print(f"Strategies: {labels}; matrix SLR 0-{max(grids[labels[0]][1]) / 1000:g} m, "
           f"population {min(grids[labels[0]][2]) * 100:+.0f} to {max(grids[labels[0]][2]) * 100:+.0f} %")

@@ -5,7 +5,7 @@ Writes --out-dir/custom_pathways_{ssp}.csv, one row per (entity, sequence).
 
 Usage:
     python analysis/compute_custom_pathways.py --config snakemake_workflow/config/config.yml \\
-        --expdir <merged_results>/exposure --ssp SSP5 [--out-dir <figures>] \\
+        --exposure-dir <merged_results>/exposure --ssp SSP5 [--out-dir <figures>] \\
         [--countries NGA THA EGY] [--continent-eai-threshold 5000000]
 """
 
@@ -40,7 +40,7 @@ CUSTOM_SEQUENCES: dict[str, list[tuple[str, str]]] = {
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--expdir", required=True)
+    parser.add_argument("--exposure-dir", required=True)
     parser.add_argument("--ssp", required=True)
     parser.add_argument("--out-dir", default=None)
     parser.add_argument("--countries", nargs="+", default=None)

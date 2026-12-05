@@ -91,7 +91,7 @@ def fig_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("pathways")
     config, exp_dir = _write_inputs(root)
     out = root / "figures"
-    io = ["--config", str(config), "--expdir", str(exp_dir), "--out-dir", str(out), "--countries", *COUNTRIES,
+    io = ["--config", str(config), "--exposure-dir", str(exp_dir), "--out-dir", str(out), "--countries", *COUNTRIES,
           "--continent-eai-threshold", "1000000"]
     _main(compute_tipping_points_summary, *io)
     _main(compute_adaptation_pathways, *io)

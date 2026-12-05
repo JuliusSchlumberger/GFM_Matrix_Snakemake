@@ -6,7 +6,7 @@ factors + slr_trajectories_csv (p50 lines, p17-p83 uncertainty subplot).
 Usage:
     python analysis/plot_burning_ember.py \\
         --config  snakemake_workflow/config/config.yml \\
-        --expdir  <merged_results>/exposure \\
+        --exposure-dir <merged_results>/exposure \\
         [--out-dir <figures>]
 """
 
@@ -281,7 +281,7 @@ def main() -> None:
     """Write the figures enabled in visualization.burning_ember_figures."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--expdir", required=True, help="directory with exposure_*_growth_matrix.csv files")
+    parser.add_argument("--exposure-dir", required=True, help="directory with exposure_*_growth_matrix.csv files")
     parser.add_argument("--out-dir", default=None)
     args = parser.parse_args()
 
@@ -295,7 +295,7 @@ def main() -> None:
     ssps = pg_cfg["ssps"]
     highlight_years = viz["highlight_years"]
 
-    exp_dir = Path(args.expdir)
+    exp_dir = Path(args.exposure_dir)
     out_dir = Path(args.out_dir or viz["output_dir"])
 
     traj_path = Path(viz["slr_trajectories_csv"])

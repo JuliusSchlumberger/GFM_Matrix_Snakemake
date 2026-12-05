@@ -5,13 +5,13 @@ Each step runs in its own subprocesses, so a crash does not abort later steps un
 plot_burning_ember, plot_timeseries, plot_tipping_points, plot_extended_pathways,
 plot_slr_vs_population, compute_tipping_points_summary, compute_adaptation_pathways,
 plot_custom_pathways, plot_world_maps (slow globally). All figures and the pathway
-tables go directly into --fig-dir.
+tables go directly into --out-dir.
 
 Usage:
     python analysis/run_analysis.py \\
-        [--config  snakemake_workflow/config/config.yml] \\
-        [--expdir  <merged_results>/exposure] \\
-        [--fig-dir <figures>] \\
+        [--config snakemake_workflow/config/config.yml] \\
+        [--exposure-dir <merged_results>/exposure] \\
+        [--out-dir <figures>] \\
         [--fail-fast] [--only-exposure | --only-plots] [--skip-world-maps]
 """
 
@@ -39,20 +39,19 @@ class Step(NamedTuple):
     runs: tuple[tuple[str, tuple[str, ...]], ...]
 
 
-# "compute" steps write to <expdir>; "plot" steps read <expdir> and write to <fig-dir>.
-# A run is (script, args): every run gets --config first, and "{expdir}" / "{fig_dir}" in
+# "compute" steps write to <exposure-dir>; "plot" steps read it and write to <out-dir>.
+# A run is (script, args): every run gets --config first, and "{exposure_dir}" / "{out_dir}" in
 # its args are filled in. A step's runs go in order and stop at the first failure.
-_COMPUTE = ("--out-dir", "{expdir}")
-_PLOT = ("--expdir", "{expdir}", "--out-dir", "{fig_dir}")
+_PLOT = ("--exposure-dir", "{exposure_dir}", "--out-dir", "{out_dir}")
 
 # In run order.
 _STEPS = [
     Step("exposure", "compute_exposure", "compute",
          "Exposure analysis (baseline / protect / retreat / avoid / protect + avoid)", "Exposure analysis",
-         (("compute_exposure_analysis.py", _COMPUTE),)),
+         (("compute_exposure_analysis.py", ("--out-dir", "{exposure_dir}")),)),
     Step("flood_totals", "compute_flood_totals", "compute",
          "Flood totals (per-country flooded area / exposed population per RP, SLR)", "Flood totals",
-         (("compute_flood_totals.py", _COMPUTE),)),
+         (("compute_flood_totals.py", ("--exposure-dir", "{exposure_dir}")),)),
     Step("burning_ember", "plot_burning_ember", "plot",
          "Burning-ember / impact-matrix figures", "Burning-ember plots",
          (("plot_burning_ember.py", _PLOT),)),
@@ -79,18 +78,18 @@ _STEPS = [
          "Hand-specified adaptation pathways, SSP2 and SSP5 (tables + metro maps)", "Custom pathways",
          (("compute_custom_pathways.py", _PLOT + ("--ssp", "SSP2")),
           ("compute_custom_pathways.py", _PLOT + ("--ssp", "SSP5")),
-          ("plot_custom_pathways.py", ("--csv-ssp2", "{fig_dir}/custom_pathways_SSP2.csv",
-                                       "--csv-ssp5", "{fig_dir}/custom_pathways_SSP5.csv",
-                                       "--out-dir", "{fig_dir}")))),
+          ("plot_custom_pathways.py", ("--csv-ssp2", "{out_dir}/custom_pathways_SSP2.csv",
+                                       "--csv-ssp5", "{out_dir}/custom_pathways_SSP5.csv",
+                                       "--out-dir", "{out_dir}")))),
     Step("world_maps", "plot_world_maps", "plot",
          "World choropleth maps", "World maps",
          (("plot_world_map.py", _PLOT),)),
 ]
 
 
-def step_commands(step: Step, config_path: Path, exp_dir: Path, fig_dir: Path) -> list[list[str]]:
+def step_commands(step: Step, config_path: Path, exposure_dir: Path, out_dir: Path) -> list[list[str]]:
     """Return the subprocess command of each of `step`'s runs, in order."""
-    dirs = {"expdir": str(exp_dir), "fig_dir": str(fig_dir)}
+    dirs = {"exposure_dir": str(exposure_dir), "out_dir": str(out_dir)}
     return [[PYTHON, str(SCRIPTS_DIR / script), "--config", str(config_path), *(a.format(**dirs) for a in args)]
             for script, args in step.runs]
 
@@ -122,9 +121,9 @@ def main() -> None:
     _default_cfg = str(SCRIPTS_DIR.parent / "snakemake_workflow" / "config" / "config.yml")
     parser.add_argument("--config", default=_default_cfg,
                         help=f"path to config.yml (default: {_default_cfg})")
-    parser.add_argument("--expdir", default=None,
+    parser.add_argument("--exposure-dir", default=None,
                         help="exposure CSV directory (default: merged_outputs/exposure)")
-    parser.add_argument("--fig-dir", default=None,
+    parser.add_argument("--out-dir", default=None,
                         help="figures root directory (default: visualization.output_dir)")
     parser.add_argument("--fail-fast", action="store_true",
                         help="abort on first failed step")
@@ -147,8 +146,8 @@ def main() -> None:
     viz        = cfg["visualization"]
     merged_out = cfg["postprocessing"]["merged_outputs"]
 
-    exp_dir = Path(args.expdir or f"{merged_out}/exposure")
-    fig_dir = Path(args.fig_dir or viz["output_dir"])
+    exposure_dir = Path(args.exposure_dir or f"{merged_out}/exposure")
+    out_dir = Path(args.out_dir or viz["output_dir"])
 
     reasons = skip_reasons(cfg["analysis"], args)
 
@@ -159,7 +158,7 @@ def main() -> None:
         if step.key in reasons:
             print(f"\n  [ SKIP ] {step.skip_label} ({reasons[step.key]})")
             continue
-        commands = step_commands(step, config_path, exp_dir, fig_dir)
+        commands = step_commands(step, config_path, exposure_dir, out_dir)
         results[step.key] = all(run_step(cmd, step.title, args.fail_fast) for cmd in commands)
 
     total = time.time() - t_start

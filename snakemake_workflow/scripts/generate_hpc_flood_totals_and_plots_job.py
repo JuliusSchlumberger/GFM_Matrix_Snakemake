@@ -30,7 +30,7 @@ def add_flood_totals_job(chain: JobChain, linux_config: dict, after: list[str]) 
             'OUTDIR=$("$GFM_PY" -c \'import yaml,sys; c=yaml.safe_load(open(sys.argv[1], encoding="utf-8")); '
             'print(c["postprocessing"]["merged_outputs"] + "/exposure")\' "$LOCAL_CONFIGFILE") || exit 1'
         ),
-        '"$GFM_PY" analysis/compute_flood_totals.py --config "$LOCAL_CONFIGFILE" --out-dir "$OUTDIR"',
+        '"$GFM_PY" analysis/compute_flood_totals.py --config "$LOCAL_CONFIGFILE" --exposure-dir "$OUTDIR"',
         "",
         'echo "=== run_analysis.py --only-plots (flood totals already done above) ==="',
         '"$GFM_PY" analysis/run_analysis.py --config "$LOCAL_CONFIGFILE" --only-plots',
