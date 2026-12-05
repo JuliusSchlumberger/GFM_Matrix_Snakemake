@@ -22,6 +22,10 @@ from hpc_common import apply_profile_sets, even_split, lpt_pack, missing_paths, 
 HPC = {"account": "acct", "profiles": {"default": {"partition": "1vcpu", "time": "1-00:00:00", "mem": "7G",
                                                     "cpus_per_task": 1},
                                         "post": {"partition": "4vcpu", "cpus_per_task": 4, "mem": ""}}}
+# The paths every config declares besides root, run and run_root (config.yml).
+_OTHER_PATHS = {"processed_inputs_dir": "{root}/processed_inputs", "figures_root": "{root}/figures",
+                "investigations_root": "{root}/investigations", "production_run": "main_production",
+                "production_run_root": "{root}/{production_run}"}
 
 
 def test_resolve_profile_layers() -> None:
@@ -578,12 +582,6 @@ def test_preprocess_monitor_counts_one_boundaries_file_per_tile(tmp_path) -> Non
     (tmp_path / "1" / "inputs" / "boundaries.gpkg").write_bytes(b"x")
     report = monitor._count_progress(tmp_path, [1, 2, 3])
     assert report["n_tiles"] == 3 and report["counts"]["dem.tif"] == 2 and report["counts"]["boundaries.gpkg"] == 1
-
-
-# The paths every config declares besides root, run and run_root (config.yml).
-_OTHER_PATHS = {"processed_inputs_dir": "{root}/processed_inputs", "figures_root": "{root}/figures",
-                "investigations_root": "{root}/investigations", "production_run": "main_production",
-                "production_run_root": "{root}/{production_run}"}
 
 
 def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
