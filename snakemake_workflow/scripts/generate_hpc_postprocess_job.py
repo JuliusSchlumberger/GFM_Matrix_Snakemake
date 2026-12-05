@@ -277,7 +277,6 @@ def generate(config_path: str | Path, *, resume: bool = False, flood_totals: boo
 
 
 def main() -> None:
-    # allow_abbrev=False: a removed flag that is a prefix of its replacement must be an error.
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False,
     )

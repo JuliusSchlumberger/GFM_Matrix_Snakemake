@@ -640,6 +640,19 @@ def print_status(plan: dict) -> None:
             print(f"      DECISION NEEDED: {s['gate'].strip()}")
 
 
+def build_parser() -> argparse.ArgumentParser:
+    # No prefix matching: `--a` must not stand for `--allow-destructive`.
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
+    parser.add_argument("command", choices=["run", "status", "retry", "mark-done", "cancel"])
+    parser.add_argument("step", nargs="?")
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--only", default=None, help="run: comma-separated step ids (their own order and waits)")
+    parser.add_argument("--allow-destructive", action="store_true", help="run: also run steps marked destructive")
+    parser.add_argument("--poll-s", type=float, default=60.0)
+    return parser
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "enqueue":  # the sbatch stand-in
         argv = sys.argv[3:] if sys.argv[2:3] == ["--"] else sys.argv[2:]
@@ -647,14 +660,7 @@ def main() -> None:
                        json.loads(os.environ.get("GFM_HARNESS_PARTITION_CORES") or "{}"))
         print(fake if "--parsable" in argv else f"Submitted batch job {fake}")
         return
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["run", "status", "retry", "mark-done", "cancel"])
-    parser.add_argument("step", nargs="?")
-    parser.add_argument("--plan", required=True)
-    parser.add_argument("--only", default=None, help="run: comma-separated step ids (their own order and waits)")
-    parser.add_argument("--allow-destructive", action="store_true", help="run: also run steps marked destructive")
-    parser.add_argument("--poll-s", type=float, default=60.0)
-    args = parser.parse_intermixed_args()  # `retry --plan p.yml step` as well as `retry step --plan p.yml`
+    args = build_parser().parse_intermixed_args()  # `retry --plan p.yml step` as well as `retry step --plan p.yml`
     plan = load_plan(Path(args.plan), site_config())
     if args.command == "run":
         check_requires(plan)

@@ -71,6 +71,13 @@ def test_scenario_names_and_stale_warning(tmp_path, capsys) -> None:
         gfm_hpc.scenario_config("t", config_dir=tmp_path)
 
 
+def test_an_option_prefix_is_no_abbreviation() -> None:
+    parse = gfm_hpc.build_parser().parse_known_args
+    assert parse(["sfincs", "rerun", "--part", "models", "--reset"])[1] == ["--reset"]
+    assert parse(["run", "simulate", "--scenario", "s", "--res"])[1] == ["--res"]
+    assert parse(["run", "simulate", "--scenario", "s", "--resume"])[0].resume
+
+
 def test_dispatch_gate_counts_missing_preprocessing_outputs(tmp_path, capsys, monkeypatch) -> None:
     import config_utils
 

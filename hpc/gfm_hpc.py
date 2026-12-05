@@ -348,7 +348,11 @@ def build_parser() -> argparse.ArgumentParser:
                                      allow_abbrev=False)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("run", help="write (and --submit) a pipeline stage's job chain")
+    def add_command(name: str, help_text: str) -> argparse.ArgumentParser:
+        # No prefix matching: `--reset` must not stand for `--reset-runs`.
+        return sub.add_parser(name, allow_abbrev=False, help=help_text)
+
+    p = add_command("run", "write (and --submit) a pipeline stage's job chain")
     p.add_argument("stage", choices=["preprocess", "simulate", "postprocess", "exposure", "flood-totals"])
     _scenario_args(p)
     p.add_argument("--resume", action="store_true", help="simulate/postprocess/exposure: only what is missing")
@@ -358,48 +362,48 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--submit", action="store_true")
     add_profile_set_argument(p)
 
-    p = sub.add_parser("product", help="rebuild the storm-tide product + boundary conditions (production)")
+    p = add_command("product", "rebuild the storm-tide product + boundary conditions (production)")
     p.add_argument("--config", default=None, help="run inline with this config (as the job does)")
     p.add_argument("--build-dir", default=None,
                    help="build the product into this directory only; no boundary conditions, current files untouched")
     p.add_argument("--submit", action="store_true", help="as a job (profile product)")
     add_profile_set_argument(p)
 
-    p = sub.add_parser("sfincs", help="SFINCS calibration chain")
+    p = add_command("sfincs", "SFINCS calibration chain")
     ssub = p.add_subparsers(dest="command", required=True)
     for command in sfincs_gen.COMMANDS:
-        sp = ssub.add_parser(command)
+        sp = ssub.add_parser(command, allow_abbrev=False)
         _scenario_args(sp)
         sfincs_gen.add_arguments(sp, command)
 
-    p = sub.add_parser("validate", help="run the scenario's validation.runs")
+    p = add_command("validate", "run the scenario's validation.runs")
     _scenario_args(p)
     p.add_argument("--only", nargs="+", default=None, help="validation.runs groups")
     p.add_argument("--submit", action="store_true", help="as a job (profile validation)")
     add_profile_set_argument(p)
 
-    p = sub.add_parser("progress", help="the progress monitors hpc/monitor/check_*_progress.py and "
-                                        "sfincs_tiles/check_calibration_progress.py (extra options pass through)")
+    p = add_command("progress", "the progress monitors hpc/monitor/check_*_progress.py and "
+                                "sfincs_tiles/check_calibration_progress.py (extra options pass through)")
     p.add_argument("pipeline", choices=list(PROGRESS))
     _scenario_args(p)
     p.add_argument("--watch", default=None, metavar="SECONDS")
 
-    p = sub.add_parser("failures", help="collect_hpc_failures.py")
+    p = add_command("failures", "collect_hpc_failures.py")
     _scenario_args(p)
     p.add_argument("--out", default=None)
 
-    p = sub.add_parser("config", help="print a scenario's config path, the HPC view (--hpc) or one value")
+    p = add_command("config", "print a scenario's config path, the HPC view (--hpc) or one value")
     p.add_argument("name", nargs="?", default="production")
     p.add_argument("--variant", default=None)
     p.add_argument("--config", default=None)
     p.add_argument("--hpc", action="store_true", help="the compute nodes' view (config_hpc.yml layered)")
     p.add_argument("--key", default=None, help="dotted key, e.g. hpc.jobs_dir")
 
-    p = sub.add_parser("check-run", help=f"exit {RUN_INCOMPLETE} while a scenario's simulate + merge run is incomplete")
+    p = add_command("check-run", f"exit {RUN_INCOMPLETE} while a scenario's simulate + merge run is incomplete")
     _scenario_args(p)
     p.add_argument("--waterdepths", action="store_true", help="only the solves, not the merged outputs")
 
-    p = sub.add_parser("check-targets", help="exit 1 unless every path in the target files exists")
+    p = add_command("check-targets", "exit 1 unless every path in the target files exists")
     p.add_argument("files", nargs="+")
     return parser
 

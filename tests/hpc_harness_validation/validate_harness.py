@@ -372,6 +372,14 @@ def test_a_failed_step_removed_from_the_plan_neither_stops_the_run_nor_is_retrie
         harness.retry(plan, None)
 
 
+def test_an_option_prefix_is_no_abbreviation() -> None:
+    import pytest
+    parse = harness.build_parser().parse_intermixed_args
+    assert parse(["run", "--plan", "p.yml", "--allow-destructive"]).allow_destructive
+    with pytest.raises(SystemExit):
+        parse(["run", "--plan", "p.yml", "--a"])
+
+
 def test_check_proj_accepts_a_proj_that_reads_its_database(capsys) -> None:
     import check_proj
 
