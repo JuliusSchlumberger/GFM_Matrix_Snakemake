@@ -394,6 +394,3 @@ def dem_source_meta(catalog: hydromt.DataCatalog, source: str, key: str, default
         raise KeyError(f"DEM source {source!r} declares no {key!r} in its data-catalog meta; "
                        f"only deltadtm falls back to {default!r}")
     return value.format(root=str(root)) if isinstance(value, str) else value
-
-
-DELTADTM_PIXEL_SIZE_M = 30.0  # DeltaDTM's 1-arcsecond grid step (m), for the DEM gap-fill thresholds

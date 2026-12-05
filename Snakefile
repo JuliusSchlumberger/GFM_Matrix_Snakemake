@@ -43,8 +43,8 @@ sys.path.insert(0, os.path.join(workflow.basedir, "src"))
 from boundaries import BOUNDARIES_FILENAME, static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
 from eikonal_runner import estimate_eikonal_mem_mb  # noqa: E402
 from config_utils import (  # noqa: E402
-    DELTADTM_PIXEL_SIZE_M, _expand_paths, dem_source_by_tile, dem_source_meta, get_data_catalog,
-    merged_waterlevel_names, path_substitutions,
+    _expand_paths, dem_source_by_tile, dem_source_meta, get_data_catalog, merged_waterlevel_names,
+    path_substitutions,
 )
 from tiles import build_chunk_grid, load_tile_grid, lower_hop_neighbours  # noqa: E402
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
@@ -136,7 +136,7 @@ _vc_cfg = config["vertical_datum_correction"]
 
 # DEM source per tile: deltadtm, unless simulation.dem_source_manifest names a CSV (tile_id,dem_source)
 # covering every tile, as preparation/build_*_fine_tiles.py write for the local-input validation
-# (docs/findings/local_input_validation.md). A source's DEM settings (native_datum, pixel_size_m,
+# (docs/findings/local_input_validation.md). A source's DEM settings (native_datum,
 # hybrid_grid_raster_path, flat_fill_value) come from its catalog meta, so they cannot drift apart from
 # it; only deltadtm, whose entry declares none, has defaults (config_utils.dem_source_meta).
 _dem_source_by_tile = dem_source_by_tile(config, TILE_IDS)

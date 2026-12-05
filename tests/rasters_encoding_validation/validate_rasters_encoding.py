@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from rasters import (  # noqa: E402
     _compute_dem_gap_fill,
+    _gap_fill_thresholds,
     average_pool_to_grid,
     decode_friction_int16,
     derive_local_water_mask,
@@ -92,6 +93,36 @@ def test_dem_gap_fill_large_gap_hard_fills() -> None:
     assert np.all(fill[1:5, 1:5] == 99.0), fill[1:5, 1:5]
     print("PASS: large (16-cell) land gap hard-filled to 99.0m, not interpolated")
     print()
+
+
+_ONE_ARCSEC = 1 / 3600
+_GAP_AREA_M2, _SEARCH_M = 13500.0, 3000.0  # config.yml simulation.dem_gap_fill
+
+
+def _arcsec_thresholds(south_lat: float) -> tuple[float, float]:
+    transform = Affine(_ONE_ARCSEC, 0, 10.0, 0, -_ONE_ARCSEC, south_lat + 0.5)
+    return _gap_fill_thresholds(transform, "EPSG:4326", 1800, _GAP_AREA_M2, _SEARCH_M)
+
+
+def test_gap_fill_thresholds_keep_their_size_in_metres() -> None:
+    cells_eq, radius_eq = _arcsec_thresholds(0.0)
+    cells_60, radius_60 = _arcsec_thresholds(60.0)
+    assert 14 < cells_eq < 15 and 97 < radius_eq < 98  # ~950 m2 cells: a 14-cell gap is small, as with 30 m
+    assert 1.9 < cells_60 / cells_eq < 2.1  # cells half as wide at 60 N: twice as many make the same area
+    assert np.isclose(radius_60 / radius_eq, np.sqrt(cells_60 / cells_eq))
+    projected = _gap_fill_thresholds(Affine(2.0, 0, 5e5, 0, -2.0, 6e6), "EPSG:27700", 100, _GAP_AREA_M2, _SEARCH_M)
+    assert projected == (3375.0, 1500.0)
+
+
+def test_a_20_cell_gap_is_hard_filled_at_the_equator_and_interpolated_at_60n() -> None:
+    nodata = -9999.0
+    dem_vals = np.full((8, 9), 10.0, dtype=np.float32)
+    dem_vals[2:6, 2:7] = nodata  # 20 cells: ~19,000 m2 at the equator, ~9,600 m2 at 60 N
+    is_land = np.ones(dem_vals.shape, dtype=bool)
+    for south_lat, hard_filled in ((0.0, True), (60.0, False)):
+        cells, radius = _arcsec_thresholds(south_lat)
+        fill = _compute_dem_gap_fill(dem_vals, nodata, is_land, cells, radius, 0, 99.0)
+        assert np.all(fill[2:6, 2:7] == 99.0) == hard_filled, (south_lat, fill[2:6, 2:7])
 
 
 def test_dem_gap_fill_all_nodata_window_never_leaks_raw_nodata() -> None:

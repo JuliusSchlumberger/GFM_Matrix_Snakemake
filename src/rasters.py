@@ -246,11 +246,21 @@ def compute_model_bbox(
     ]
 
 
+def _gap_fill_thresholds(
+    transform: Affine, crs, height: int, min_hard_fill_component_size_m2: float, interp_max_search_distance_m: float,
+) -> tuple[float, float]:
+    # The cell area makes the gap-size threshold exact in m^2. The geometric-mean cell size makes
+    # fillnodata's pixel radius search the area of a disk of interp_max_search_distance_m, also on
+    # a geographic grid, whose cells narrow east-west with cos(latitude).
+    dx_m, dy_m = grid_spacing_m(transform, crs, height)
+    return min_hard_fill_component_size_m2 / (dx_m * dy_m), interp_max_search_distance_m / math.sqrt(dx_m * dy_m)
+
+
 def _compute_dem_gap_fill(
     dem_vals: np.ndarray,
     nodata: float,
     is_land: np.ndarray,
-    min_hard_fill_component_size: int,
+    min_hard_fill_component_size: float,
     interp_max_search_distance: float,
     interp_smoothing_iterations: int,
     land_fill_value_m: float,
@@ -484,7 +494,6 @@ def extract_dem(
     interp_smoothing_iterations: int = 0,
     land_fill_value_m: float = DEM_NODATA_M,
     gebco_source: str = "gebco",
-    pixel_size_m: float = 30.0,
     native_datum: str = "egm2008",
     hybrid_grid_raster: str | Path | None = None,
     goco06s_absolute_raster: str | Path | None = None,
@@ -504,16 +513,13 @@ def extract_dem(
     Fill values follow the DeltaDTM mask (mask nodata resolved via
     `resolve_offshore_mask_gaps_via_gebco`):
 
-    - missing land, 4-connected gap smaller than `min_hard_fill_component_size_m2`
-      (converted to cells via `pixel_size_m`): interpolated (`fillnodata`, radius
-      `interp_max_search_distance_m` converted to pixels);
+    - missing land, 4-connected gap smaller than `min_hard_fill_component_size_m2`:
+      interpolated (`fillnodata`, radius `interp_max_search_distance_m`);
     - larger missing-land gaps: `land_fill_value_m` (99 m, never floods);
     - missing ocean/lake/river: 0.0, so flooding propagates through water.
 
-    `pixel_size_m` is `dem_source`'s own real pixel size (30.0, deltadtm's,
-    by default) - a local high-res source passes its own declared value
-    (data catalog `pixel_size_m` meta) so these two physical thresholds keep
-    the same real-world meaning regardless of the DEM's native resolution.
+    Both thresholds are converted to cells of the clipped DEM (`grid_spacing_m`), so they
+    keep their size in metres at every latitude and native resolution.
 
     `derive_mask_from_dem=True` (local-input tiles) replaces `mask_source`'s
     role entirely - see `derive_local_water_mask` - rather than reprojecting
@@ -522,9 +528,11 @@ def extract_dem(
     sources (e.g. USGS 3DEP) that fill open water with a flat elevation
     instead of leaving it nodata; ignored unless `derive_mask_from_dem=True`.
     """
-    min_hard_fill_component_size = round(min_hard_fill_component_size_m2 / pixel_size_m**2)
-    interp_max_search_distance = interp_max_search_distance_m / pixel_size_m
     da = data_catalog.get_rasterdataset(dem_source, bbox=bbox)
+    min_hard_fill_component_size, interp_max_search_distance = _gap_fill_thresholds(
+        da.raster.transform, da.raster.crs, da.raster.height,
+        min_hard_fill_component_size_m2, interp_max_search_distance_m,
+    )
 
     # VRT coverage gaps read as NaN, not the nodata sentinel, and would bypass gap
     # filling and become 0 m after the int16 cast (NaN comparisons are False).

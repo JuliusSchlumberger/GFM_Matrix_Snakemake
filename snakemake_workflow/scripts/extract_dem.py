@@ -32,7 +32,6 @@ dem = extract_dem(
     interp_smoothing_iterations=gap_fill_cfg["interp_smoothing_iterations"],
     land_fill_value_m=gap_fill_cfg["land_fill_value_m"],
     gebco_source="gebco",
-    pixel_size_m=snakemake.params.pixel_size_m,  # noqa: F821
     native_datum=snakemake.params.native_datum,  # noqa: F821
     hybrid_grid_raster=snakemake.params.hybrid_grid_raster,  # noqa: F821
     goco06s_absolute_raster=goco06s_inputs[0] if goco06s_inputs else None,

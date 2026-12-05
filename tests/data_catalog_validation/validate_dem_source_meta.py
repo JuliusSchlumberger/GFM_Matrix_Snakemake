@@ -24,7 +24,7 @@ def test_deltadtm_takes_the_default_it_does_not_declare() -> None:
 
 
 def test_a_local_source_without_native_datum_raises() -> None:
-    catalog = _catalog({"local_dem": {"pixel_size_m": 2}})
+    catalog = _catalog({"local_dem": {"category": "topography"}})
     with pytest.raises(KeyError, match="local_dem.*native_datum"):
         dem_source_meta(catalog, "local_dem", "native_datum", "egm2008", "/data")
 
@@ -35,14 +35,13 @@ def test_an_optional_key_left_out_is_none_and_a_declared_one_is_root_expanded() 
     assert dem_source_meta(catalog, "local_dem", "hybrid_grid_raster_path", None, "/data") == "/data/grids/shift.tif"
 
 
-def test_every_local_dem_source_declares_its_datum_and_pixel_size() -> None:
+def test_every_local_dem_source_declares_its_native_datum() -> None:
     entries = yaml.safe_load(LOCAL_CATALOG.read_text(encoding="utf-8"))
     dems = {name: entry["meta"] for name, entry in entries.items() if entry["meta"]["category"] == "topography"}
     assert dems
     catalog = _catalog(dems)
     for name in dems:
         assert dem_source_meta(catalog, name, "native_datum", "egm2008", "/data")
-        assert dem_source_meta(catalog, name, "pixel_size_m", 30.0, "/data") > 0
 
 
 def test_no_manifest_maps_no_tile() -> None:
