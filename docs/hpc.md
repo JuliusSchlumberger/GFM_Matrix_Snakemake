@@ -226,3 +226,9 @@ python hpc/harness.py mark-done --plan ... <step>                   # accept a f
 The plan's state (step states, queued jobs, logs) lets a stopped controller resume where it was; a launcher step whose command was still running when the controller stopped comes back as `interrupted` (retry or mark-done it); one whose command had ended keeps waiting on its jobs. `status` counts each step's jobs since the step last started, with earlier attempts as `(previous runs: ...)`.
 A step with a failed job has failed: the log lists its failed jobs, its dependants do not start, independent steps go on, and `run` ends with exit 1. `retry` and `mark-done` work while `run` is going.
 A job asking for more cores than the budget is refused (`TOO_BIG`), and one with an `afterok` on a failed job is never submitted (`DEP_NEVER`).
+
+### Timeouts and retries
+
+A step may add a `resume:` command that does what its `run` left undone: a pipeline chain run again skips what exists (Snakemake targets, current waterdepths), `run_missing` resubmits only an incomplete run, and `sfincs_resume` (full_rerun) writes the unfinished tiles' jobs, or the post jobs alone once every tile is done.
+When a job of the step ends in `TIMEOUT`, the controller runs `resume` once, after every job of the step has ended (`status` marks the step `[resume]`); a timeout of that attempt, a timeout of a step without `resume`, or any other failure fails the step and holds its dependants.
+`retry` reruns a failed or interrupted step with its `resume` command when it has one, else with `run`; its dependants start once it is done.

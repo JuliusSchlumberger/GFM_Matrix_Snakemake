@@ -6,6 +6,8 @@
 # <data_root>; they run only with --allow-destructive. A gate step stops the run until
 # `python hpc/harness.py mark-done --plan hpc/plans/full_rerun.yml <gate>`. Run the harness with
 # the gfm env's python.
+# A step's `resume` runs when one of its jobs hits its time limit (once) and on `retry`: a pipeline
+# chain run again skips what exists (Snakemake, current waterdepths).
 #   python hpc/harness.py run --plan hpc/plans/full_rerun.yml --allow-destructive
 name: full_rerun
 max_cores: 200
@@ -21,6 +23,14 @@ preamble: |
   # SFINCS post jobs: 12 shards of the tile characteristics (and rescoring) and the
   # analysis, on the profile's default cores; 1-day limit.
   SFINCS_POST="--profile-set sfincs_post.time=1-00:00:00"
+  # The unfinished tiles' jobs with the post jobs; once every tile is done, `sfincs run` writes
+  # nothing and the post jobs run alone.
+  sfincs_resume() {
+    local out
+    out=$(gfm_hpc sfincs run "$@")
+    printf '%s\n' "$out"
+    case "$out" in *"Nothing to do"*) gfm_hpc sfincs post "$@" ;; esac
+  }
 
 steps:
   # A job's environment reads the PROJ database: GDAL and pyproj apply the OSGB36 datum shift.
@@ -45,6 +55,7 @@ steps:
   - id: production_preprocess
     after: [materialize]
     run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
+    resume: gfm_hpc run preprocess --scenario production --preprocess-only --submit
 
   # Fails unless every tile has its inputs, lake_river_surface.tif and boundaries.gpkg among them:
   # the chain's target lists, checked as a full chain's dispatch job does (production is never
@@ -73,6 +84,7 @@ steps:
   - id: sfincs_sweep
     after: [check_production_inputs, reset_sfincs]
     run: gfm_hpc sfincs run $SFINCS_POST --submit
+    resume: sfincs_resume $SFINCS_POST --submit
 
   # ── decision: flood model, from the SFINCS calibration ──
   - id: choose_parameters
@@ -100,3 +112,4 @@ steps:
   - id: production_run
     after: [approve_production]
     run: gfm_hpc run preprocess --scenario production --submit
+    resume: gfm_hpc run preprocess --scenario production --submit

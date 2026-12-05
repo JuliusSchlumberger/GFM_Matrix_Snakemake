@@ -10,6 +10,9 @@
 # config_hpc.yml (config_hpc.example.yml). Pause full_rerun: the two controllers do not share
 # a budget. The global-input runs fill production's model_outputs, which reset_production clears
 # first; the production run (full_rerun) keeps those tiles.
+# A step's `resume` runs when one of its jobs hits its time limit (once) and on `retry`: a pipeline
+# chain run again skips what exists (Snakemake, current waterdepths); `run_missing` resumes only an
+# incomplete run.
 #   python hpc/harness.py run --plan hpc/plans/local_validation.yml --allow-destructive
 name: local_validation
 max_cores: 200
@@ -26,6 +29,17 @@ preamble: |
   VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
   # Simulate (+ merge) every variant of one scenario; their tile inputs are the base run's.
   run_variants() { for v in $VARIANTS; do gfm_hpc run simulate --scenario "$1" --variant "$v" --submit; done; }
+  # Only what is missing. check-run exits 3 for an incomplete run; any other failure of it stops the step.
+  run_missing() {
+    local rc=0
+    gfm_hpc check-run "$@" || rc=$?
+    case $rc in
+      0) ;;
+      3) gfm_hpc run simulate --resume "$@" --submit ;;
+      *) return "$rc" ;;
+    esac
+  }
+  resume_variants() { for v in $VARIANTS; do run_missing --scenario "$1" --variant "$v"; done; }
   # check-run each scenario, then submit the validation job of the first one (extra args: --only ...).
   validate_after_check() {
     local v="$1" own="$2"; shift 2
@@ -113,53 +127,65 @@ steps:
   - id: run_england_local
     after: [local_station_caches, reset_local]
     run: gfm_hpc run preprocess --scenario england_local_input --submit
+    resume: gfm_hpc run preprocess --scenario england_local_input --submit
 
   - id: run_wales_local
     after: [local_station_caches, reset_local, wales_tiles]
     run: gfm_hpc run preprocess --scenario wales_local_input --submit
+    resume: gfm_hpc run preprocess --scenario wales_local_input --submit
 
   - id: run_sf_bay_local
     after: [reset_local]
     run: gfm_hpc run preprocess --scenario sf_bay_local_input --submit
+    resume: gfm_hpc run preprocess --scenario sf_bay_local_input --submit
 
   # England and Wales share production tiles around the Severn: Wales runs after England and
   # skips the tiles England solved.
   - id: run_england_global
     after: [global_tiles, reset_production, reset_local]
     run: gfm_hpc run preprocess --scenario england_global_input --submit
+    resume: gfm_hpc run preprocess --scenario england_global_input --submit
 
   - id: run_wales_global
     after: [run_england_global]
     run: gfm_hpc run preprocess --scenario wales_global_input --submit
+    resume: gfm_hpc run preprocess --scenario wales_global_input --submit
 
   - id: run_sf_bay_global
     after: [global_tiles, reset_production, reset_local]
     run: gfm_hpc run preprocess --scenario sf_bay_global_input --submit
+    resume: gfm_hpc run preprocess --scenario sf_bay_global_input --submit
 
   # ── variant runs: simulate + merge on the base run's tile inputs ──
   - id: variants_england_local
     after: [run_england_local]
     run: run_variants england_local_input
+    resume: resume_variants england_local_input
 
   - id: variants_wales_local
     after: [run_wales_local]
     run: run_variants wales_local_input
+    resume: resume_variants wales_local_input
 
   - id: variants_sf_bay_local
     after: [run_sf_bay_local]
     run: run_variants sf_bay_local_input
+    resume: resume_variants sf_bay_local_input
 
   - id: variants_england_global
     after: [run_england_global]
     run: run_variants england_global_input
+    resume: resume_variants england_global_input
 
   - id: variants_wales_global
     after: [run_wales_global, variants_england_global]
     run: run_variants wales_global_input
+    resume: resume_variants wales_global_input
 
   - id: variants_sf_bay_global
     after: [run_sf_bay_global]
     run: run_variants sf_bay_global_input
+    resume: resume_variants sf_bay_global_input
 
   # ── scores against the regulatory maps (each scenario's validation.runs), base run ──
   - id: validate_england_local

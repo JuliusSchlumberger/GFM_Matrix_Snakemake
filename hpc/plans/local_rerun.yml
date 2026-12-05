@@ -2,6 +2,8 @@
 # variants of local_validation.yml, then every score that compares them with the maps or with the
 # global runs. The global runs and all tile inputs stay. Stop local_validation first: the two
 # controllers do not share a budget, and both write these outputs.
+# A step's `resume` runs when one of its jobs hits its time limit (once) and on `retry`; here it is
+# the step's own `run_missing`, which resumes only an incomplete run.
 #   python hpc/harness.py run --plan hpc/plans/local_rerun.yml --allow-destructive
 name: local_rerun
 max_cores: 200
@@ -70,18 +72,22 @@ steps:
   - id: run_england
     after: [reset_local]
     run: run_missing --scenario england_local_input
+    resume: run_missing --scenario england_local_input
 
   - id: run_wales
     after: [reset_local]
     run: run_missing --scenario wales_local_input
+    resume: run_missing --scenario wales_local_input
 
   - id: variants_wales
     after: [reset_local]
     run: run_variants wales_local_input
+    resume: run_variants wales_local_input
 
   - id: variants_england
     after: [reset_local]
     run: run_variants england_local_input
+    resume: run_variants england_local_input
 
   - id: validate_england
     after: [run_england]

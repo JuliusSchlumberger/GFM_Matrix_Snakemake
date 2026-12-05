@@ -427,6 +427,19 @@ def test_run_starts_a_calibration_on_every_hop0_tile(tmp_path, submitted) -> Non
     assert (base / "tile_ids.txt").read_text().split() == ["1", "2", "3"]
 
 
+def test_sfincs_run_says_nothing_to_do_once_every_tile_is_done(tmp_path, submitted, capsys) -> None:
+    # full_rerun.yml's sfincs_resume submits the post jobs alone on this message.
+    cfg = fx.make_fixture(tmp_path)
+    base = fx.add_sfincs_calibration(tmp_path)
+    for t in ("1", "2", "3"):
+        (base / t / "outputs").mkdir(parents=True, exist_ok=True)
+        (base / t / "outputs" / sfincs.DONE_MARKER).write_text("x")
+    args = gfm_hpc.build_parser().parse_args(["sfincs", "run", "--config", str(cfg), "--base-dir-name", base.name,
+                                              "--submit"])
+    assert sfincs.run("run", args) is None and submitted == []
+    assert "Nothing to do" in capsys.readouterr().out
+
+
 def test_rerun_dry_run_and_guards(tmp_path, submitted, capsys) -> None:
     cfg, base = _rerun_site(tmp_path)
     assert sfincs.run("rerun", _rerun_args(cfg, base, part="models", reset_runs=True, dry_run=True)) is None
@@ -484,6 +497,7 @@ def test_full_rerun_plan_keeps_its_step_ids() -> None:
         "sfincs_sweep", "choose_parameters", "rematerialize", "approve_production", "production_run"]
     assert steps["product"]["after"] == ["check_proj"]
     assert {s for s in steps if steps[s].get("destructive")} == {"product", "reset_sfincs"}
+    assert {s for s in steps if "resume" in steps[s]} == {"production_preprocess", "sfincs_sweep", "production_run"}
     assert "check_production_inputs" in steps["sfincs_sweep"]["after"]
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
 

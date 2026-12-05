@@ -12,6 +12,11 @@ did not, it has failed, its dependants do not start, and the rest of the plan go
 dependants with its message until `mark-done`. `run` exits non-zero while a step is failed,
 interrupted or awaiting a decision.
 
+A step's optional `resume` command does what its `run` command left undone. When a job of the step
+ends in TIMEOUT, the controller runs `resume` once, after every job of the step has ended; a timeout
+of that attempt, a timeout without `resume`, or any other failure fails the step. `retry` reruns a
+step with `resume` when it has one, else with `run`.
+
 The site values come from config.yml as the compute nodes see it (config_local.yml and
 config_hpc.yml layered): a plan's state lives in <hpc.state_root>/<plan name> ($GFM_HARNESS_STATE_DIR
 in its steps), and its steps run in paths.code_root, unless the plan sets `state_dir` or `cwd`.
@@ -19,7 +24,7 @@ in its steps), and its steps run in paths.code_root, unless the plan sets `state
 Usage (on the cluster login node, in tmux; GFM_REAL_SBATCH if sbatch is not /usr/bin/sbatch):
     python hpc/harness.py run --plan hpc/plans/full_rerun.yml [--allow-destructive] [--only STEP ...]
     python hpc/harness.py status --plan hpc/plans/full_rerun.yml
-    python hpc/harness.py retry --plan ... [<step>]     # this step, or every failed/interrupted one -> pending
+    python hpc/harness.py retry --plan ... [<step>]     # this step, or every failed/interrupted one, again
     python hpc/harness.py mark-done --plan ... <step>   # accept a step without rerunning it
 `retry` and `mark-done` also work while `run` is going: it picks them up at its next poll.
     python hpc/harness.py cancel --plan ...             # scancel every live job of the plan
@@ -296,8 +301,9 @@ def load_plan(path: Path, site: dict | None = None) -> dict:
         missing = [a for a in s.get("after", []) if a not in ids]
         if missing:
             raise SystemExit(f"{path}: step {s['id']} waits for unknown step(s) {missing}")
-        if ("gate" in s) == ("run" in s) or "gate" in s and "job" in s:
-            raise SystemExit(f"{path}: step {s['id']} needs either `run` (optionally with `job`) or `gate`")
+        if ("gate" in s) == ("run" in s) or "gate" in s and ("job" in s or "resume" in s):
+            raise SystemExit(f"{path}: step {s['id']} needs either `run` (optionally with `job` and `resume`) "
+                             f"or `gate`")
         if "job" in s:
             s["resources"] = job_resources(path, s, site)
     return plan
@@ -373,13 +379,13 @@ def step_env(plan: dict, step_id: str) -> dict[str, str]:
     return env
 
 
-def job_script(plan: dict, step: dict) -> Path:
-    """Write the sbatch wrapper of a `job:` step, with its profile's resources."""
+def job_script(plan: dict, step: dict, command: str = "run") -> Path:
+    """Write the sbatch wrapper running a `job:` step's `command` ("run" or "resume") on its profile."""
     from hpc_common import THREAD_ENV, sbatch_header
 
     logs = plan["state_dir"] / "logs"
     lines = sbatch_header(f"h_{step['id']}", step["resources"], f"{logs}/{step['id']}")
-    lines += [STEP_SHELL, THREAD_ENV, plan.get("preamble", ""), step["run"]]
+    lines += [STEP_SHELL, THREAD_ENV, plan.get("preamble", ""), step[command]]
     path = plan["state_dir"] / "steps" / f"{step['id']}.sbatch"
     path.write_text("\n".join(lines) + "\n")
     return path
@@ -402,35 +408,45 @@ class Controller:
                 st["status"] = "interrupted"  # retry or mark-done
 
     def apply_requests(self) -> None:
-        """Apply the retry / mark-done requests; one for a running step waits until it has ended."""
-        for step, status in pending_requests(self.plan).items():
+        """Apply the retry / mark-done requests; one for a running step waits until it has ended.
+
+        A request is the step's next status: "pending", "done", or "resume" (pending, to start
+        with its `resume` command).
+        """
+        for step, request in pending_requests(self.plan).items():
             if self.states.get(step, {}).get("status") == "running":
                 continue
-            self.states[step] = {"status": status}
+            resume = request == "resume"
+            self.states[step] = {"status": "pending", "command": "resume"} if resume else {"status": request}
             save_step_states(self.plan, self.states)
             (_requests_dir(self.plan) / step).unlink()
-            log(f"step {step} set to {status} on request")
+            log(f"step {step} set to {request} on request")
 
     def start_step(self, step: dict) -> None:
+        """Start a step: its `run` command, or `resume` when its pending state asks for it."""
         sid, started = step["id"], time.time()
         if "gate" in step:
             self.states[sid] = {"status": "awaiting_decision", "started": started}
             log(f"DECISION NEEDED at step {sid}: {step['gate'].strip()}\n"
                 f"    then: python hpc/harness.py mark-done --plan <plan> {sid}")
             return
+        pending = self.states.get(sid, {})
+        command = "resume" if pending.get("command") == "resume" and "resume" in step else "run"
+        state = {"status": "running", "started": started, "command": command,
+                 **({"timeout_resumed": True} if pending.get("timeout_resumed") else {})}
         env = step_env(self.plan, sid)
         cwd = os.path.expandvars(self.plan.get("cwd", "."))
         if step.get("job"):
-            script = job_script(self.plan, step)
+            script = job_script(self.plan, step, command)
             fake = enqueue([str(script)], self.queue_dir, sid, self.plan.get("partition_cores") or {}, env, cwd)
-            self.states[sid] = {"status": "running", "job_task": fake, "started": started}
+            self.states[sid] = {**state, "job_task": fake}
         else:
             log_file = open(self.plan["state_dir"] / "logs" / f"{sid}.log", "a")
-            script = "\n".join([STEP_SHELL, self.plan.get("preamble", ""), step["run"]])
+            script = "\n".join([STEP_SHELL, self.plan.get("preamble", ""), step[command]])
             self.procs[sid] = subprocess.Popen(["bash", "-c", script], env=env, cwd=cwd,
                                                stdout=log_file, stderr=subprocess.STDOUT)
-            self.states[sid] = {"status": "running", "started": started}
-        log(f"step {sid} started")
+            self.states[sid] = state
+        log(f"step {sid} started" + (" with its resume command" if command == "resume" else ""))
 
     def poll_tasks(self) -> list[Task]:
         tasks = load_tasks(self.queue_dir)
@@ -502,12 +518,22 @@ class Controller:
             if any(t.state == "QUEUED" or t.state in LIVE for t in everything):
                 continue
             failed = [t for t in mine if t.state != "COMPLETED"]
+            timed_out = [t for t in failed if t.state == "TIMEOUT"]
+            # A job step's command_rc is its job's; a launcher's own failure is no timeout.
+            launcher_failed = st["command_rc"] and "job_task" not in st
+            if timed_out and not launcher_failed and "resume" in s and not st.get("timeout_resumed"):
+                log("\n".join([f"step {sid}: {len(timed_out)} job(s) hit their time limit; resuming it once",
+                               *(f"    {describe_job(t)}" for t in timed_out[:10])]))
+                self.states[sid] = {"status": "pending", "command": "resume", "timeout_resumed": True}
+                self.start_step(s)
+                continue
             st.update(status="failed" if st["command_rc"] or failed else "done",
                       ended=time.time(), n_jobs=len(mine), n_failed_jobs=len(failed))
             log(f"step {sid} {st['status']} ({len(mine)} job(s), {len(failed)} not COMPLETED)")
             if st["status"] == "failed":
+                again = " (its resume command)" if "resume" in s else ""
                 log("\n".join([f"FAILED step {sid}: its dependants do not start. "
-                               f"Rerun with: python hpc/harness.py retry --plan <plan> {sid}",
+                               f"Rerun with: python hpc/harness.py retry --plan <plan> {sid}{again}",
                                *(f"    {describe_job(t)}" for t in failed[:10]),
                                *([f"    ... and {len(failed) - 10} more"] if len(failed) > 10 else [])]))
             log_path = self.plan["state_dir"] / "logs" / f"{sid}.log"
@@ -595,16 +621,18 @@ def dependants(plan: dict, step: str) -> list[str]:
 
 
 def retry(plan: dict, step: str | None) -> None:
-    """Request a rerun of `step`, or of every failed or interrupted step."""
+    """Request a rerun of `step`, or of every failed or interrupted step: `resume` if it has one, else `run`."""
     states = plan_states(plan, load_step_states(plan))
     if step is not None and step not in states:
         raise SystemExit(f"unknown or never-started step {step!r}")
     steps = [step] if step else [sid for sid, st in states.items() if st["status"] in ("failed", "interrupted")]
     if not steps:
         raise SystemExit("no failed or interrupted step")
+    by_id = {s["id"]: s for s in plan["steps"]}
     for sid in steps:
-        request_status(plan, sid, "pending")
-        print(f"step {sid}: pending (picked up by the running controller, or by the next `run`)")
+        command = "resume" if "resume" in by_id[sid] else "run"
+        request_status(plan, sid, "resume" if command == "resume" else "pending")
+        print(f"step {sid}: pending, to {command} (picked up by the running controller, or by the next `run`)")
         stale = [d for d in dependants(plan, sid) if states.get(d, {}).get("status") == "done"]
         if stale:
             print(f"    WARNING: built on its earlier result and not rerun by this: {', '.join(stale)}")
@@ -649,6 +677,8 @@ def print_status(plan: dict) -> None:
         if previous:
             jobs += f"{'  ' if jobs else ''}(previous runs: {_state_counts(previous)})"
         flag = " [destructive]" if s.get("destructive") else ""
+        if st.get("command") == "resume":
+            flag += " [resume]"
         if s["id"] in requests:
             flag += f" [requested: {requests[s['id']]}]"
         print(f"  {s['id']:<28} {st['status']:<22} {jobs}{flag}")

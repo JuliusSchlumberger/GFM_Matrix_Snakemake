@@ -1,6 +1,9 @@
 # SF Bay local input (DEM in NAVD88, CoSMoS shoreline levels): 54 tiles at 10 m, base flood model
 # (eikonal, land cover) and the variants of local_validation.yml; scored, with the existing global
 # runs, against the 9-county CoSMoS mosaic.
+# A step's `resume` runs when one of its jobs hits its time limit (once) and on `retry`: a pipeline
+# chain run again skips what exists (Snakemake, current waterdepths); `run_missing` resumes only an
+# incomplete run.
 #   python hpc/harness.py run --plan hpc/plans/sf_bay_local.yml
 name: sf_bay_local
 max_cores: 40
@@ -55,10 +58,12 @@ steps:
   - id: run_local
     after: [stations]
     run: gfm_hpc run preprocess --scenario sf_bay_local_cosmos --submit
+    resume: gfm_hpc run preprocess --scenario sf_bay_local_cosmos --submit
 
   - id: variants_local
     after: [run_local]
     run: run_variants sf_bay_local_cosmos
+    resume: run_variants sf_bay_local_cosmos
 
   - id: validate_local
     after: [variants_local]

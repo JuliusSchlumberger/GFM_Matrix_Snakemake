@@ -147,6 +147,112 @@ def test_a_failed_job_fails_its_step_and_stops_the_dependants(tmp_path, monkeypa
     assert harness.waiting_on(ctl.plan, ctl.states, {"a"}) == ["b"]
 
 
+class _Ended:
+    """A launcher command that has ended with `rc`."""
+
+    def __init__(self, rc: int):
+        self.rc = rc
+
+    def poll(self) -> int:
+        return self.rc
+
+
+def _resume_plan(tmp_path: Path) -> dict:
+    return {"name": "t", "max_cores": 4, "state_dir": tmp_path / "state",
+            "steps": [{"id": "a", "run": "submit_all", "resume": "submit_missing"},
+                      {"id": "b", "after": ["a"], "run": "true"}]}
+
+
+def _launches(monkeypatch, rc: int = 0) -> list[str]:
+    # Launcher commands end at once with `rc`; returns the scripts they started.
+    scripts = []
+    monkeypatch.setattr(harness.subprocess, "Popen", lambda argv, **kw: scripts.append(argv[-1]) or _Ended(rc))
+    return scripts
+
+
+def _attempt_ended(ctl: Controller, step: str, *states: str) -> None:
+    # Jobs queued by the step's current attempt, ended in `states`.
+    started = ctl.states[step]["started"]
+    for k, state in enumerate(states):
+        harness.save_task(harness.Task(id=f"{step}{int(started)}{k}", step=step, argv=["wave.sbatch"], cwd=".", env={},
+                                       cores=1, queued_at=started + 1 + k, state=state, real_id=f"9{k}"), ctl.queue_dir)
+
+
+def test_a_step_whose_job_timed_out_runs_its_resume_command_once(tmp_path, monkeypatch, capsys) -> None:
+    ctl = Controller(_resume_plan(tmp_path), None, False, 0)
+    scripts = _launches(monkeypatch)
+    ctl.start_step(ctl.plan["steps"][0])
+    ctl.states["a"]["started"] = 1000.0  # its jobs come after it, the resume after them
+    _attempt_ended(ctl, "a", "COMPLETED", "TIMEOUT", "FAILED")  # a wave out of time, the check after it failed
+    ctl.update_steps(load_tasks(ctl.queue_dir))
+    st = ctl.states["a"]
+    assert (st["status"], st["command"]) == ("running", "resume") and scripts[-1].endswith("submit_missing")
+    assert "1 job(s) hit their time limit; resuming it once" in capsys.readouterr().out
+    _attempt_ended(ctl, "a", "TIMEOUT")
+    ctl.update_steps(load_tasks(ctl.queue_dir))
+    assert ctl.states["a"]["status"] == "failed" and len(scripts) == 2  # a second timeout: no third attempt
+    assert "retry --plan <plan> a (its resume command)" in capsys.readouterr().out
+    ctl.start_ready_steps()
+    assert ctl.states["b"]["status"] == "pending" and len(scripts) == 2
+
+
+def test_a_timeout_without_resume_or_after_a_failed_launcher_fails_the_step(tmp_path, monkeypatch) -> None:
+    for resume, rc in ((False, 0), (True, 1)):
+        plan = _resume_plan(tmp_path / f"{resume}{rc}")
+        if not resume:
+            del plan["steps"][0]["resume"]
+        ctl = Controller(plan, None, False, 0)
+        scripts = _launches(monkeypatch, rc)
+        ctl.start_step(plan["steps"][0])
+        ctl.states["a"]["started"] = 1000.0
+        _attempt_ended(ctl, "a", "TIMEOUT")
+        ctl.update_steps(load_tasks(ctl.queue_dir))
+        assert ctl.states["a"]["status"] == "failed" and len(scripts) == 1, (resume, rc)
+
+
+def test_a_timed_out_job_step_resumes_in_a_new_job(tmp_path) -> None:
+    resources = {"account": "", "partition": "1vcpu", "time": "0-01:00:00", "mem": "1G", "cpus_per_task": 1}
+    plan = {"name": "t", "max_cores": 4, "state_dir": tmp_path / "state",
+            "steps": [{"id": "j", "job": {"profile": "default"}, "resources": resources,
+                       "run": "build_all", "resume": "build_missing"}]}
+    ctl = Controller(plan, None, False, 0)
+    ctl.start_step(plan["steps"][0])
+    first = ctl.states["j"]["job_task"]
+    assert (plan["state_dir"] / "steps" / "j.sbatch").read_text().rstrip().endswith("build_all")
+    job = next(t for t in load_tasks(ctl.queue_dir) if t.id == first)
+    ctl.states["j"]["started"], job.queued_at, job.state = 1000.0, 1001.0, "TIMEOUT"
+    harness.save_task(job, ctl.queue_dir)
+    ctl.update_steps(load_tasks(ctl.queue_dir))
+    st = ctl.states["j"]
+    assert (st["status"], st["command"]) == ("running", "resume") and st["job_task"] != first
+    assert (plan["state_dir"] / "steps" / "j.sbatch").read_text().rstrip().endswith("build_missing")
+
+
+def test_retry_reruns_a_step_with_its_resume_command_then_its_dependants(tmp_path, monkeypatch, capsys) -> None:
+    plan = _resume_plan(tmp_path)
+    ctl = Controller(plan, None, False, 0)
+    ctl.states["a"] = {"status": "failed"}
+    harness.save_step_states(plan, ctl.states)
+    harness.retry(plan, "a")
+    assert "step a: pending, to resume" in capsys.readouterr().out
+    assert harness.pending_requests(plan) == {"a": "resume"}
+    scripts = _launches(monkeypatch)
+    ctl.apply_requests()
+    assert ctl.start_ready_steps() == 1 and scripts[-1].endswith("submit_missing")
+    ctl.update_steps(load_tasks(ctl.queue_dir))  # the command ended and queued no job
+    assert ctl.states["a"]["status"] == "done"
+    ctl.start_ready_steps()
+    assert ctl.states["b"]["status"] == "running" and scripts[-1].endswith("true")
+
+
+def test_resume_goes_with_run(tmp_path) -> None:
+    import pytest
+    plan = tmp_path / "p.yml"
+    plan.write_text(f"name: t\nmax_cores: 1\nstate_dir: {tmp_path.as_posix()}\nsteps: [{{id: g, gate: x, resume: 'true'}}]\n")
+    with pytest.raises(SystemExit, match="either"):
+        harness.load_plan(plan)
+
+
 def test_old_state_with_failed_jobs_counts_as_failed(tmp_path) -> None:
     plan = _two_step_plan(tmp_path)
     plan["state_dir"].mkdir()
@@ -345,9 +451,9 @@ def test_every_plan_step_parses_as_bash() -> None:
         pytest.skip("no bash on PATH")
     for path in PLANS:
         plan = harness.load_plan(path)
-        # Each run step as a function: the preamble and the step, as the controller runs them.
-        script = "\n".join(f"step_{i}() {{\n{plan.get('preamble', '')}\n{s['run']}\n}}"
-                           for i, s in enumerate(plan["steps"]) if "run" in s)
+        # Each run and resume command as a function: the preamble and the command, as the controller runs them.
+        script = "\n".join(f"step_{i}_{c}() {{\n{plan.get('preamble', '')}\n{s[c]}\n}}"
+                           for i, s in enumerate(plan["steps"]) for c in ("run", "resume") if c in s)
         res = subprocess.run([bash, "-n"], input=f"{harness.STEP_SHELL}\n{script}", capture_output=True, text=True)
         assert res.returncode == 0, f"{path.name}: {res.stderr}"
 
@@ -405,6 +511,29 @@ def test_run_missing_resumes_only_an_incomplete_run() -> None:
                                  capture_output=True, text=True)
             assert ((res.returncode == 0) == ok and ("run simulate --resume" in res.stdout) == resumed
                     and ("finished" in res.stdout) == ok), (name, rc, res.stdout, res.stderr)
+
+
+def test_sfincs_resume_runs_the_post_jobs_alone_once_every_tile_is_done(tmp_path) -> None:
+    import os
+    import shutil
+    import subprocess
+
+    import pytest
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    plan = harness.load_plan(Path(harness.__file__).parent / "plans" / "full_rerun.yml")
+    calls = tmp_path / "calls"
+    # The interpreter stands in for gfm_hpc.py: it logs each call; `sfincs run` says $RUN_SAYS.
+    stub = 'stub_python() { shift; echo "$*" >> "$CALLS"; [ "$1 $2" != "sfincs run" ] || echo "$RUN_SAYS"; }'
+    for says, expected in (("Nothing to do: 3 tile(s) already done.", ["sfincs run --submit", "sfincs post --submit"]),
+                           ("submitted cal_final_000 -> job 1", ["sfincs run --submit"])):
+        calls.unlink(missing_ok=True)
+        script = "\n".join([harness.STEP_SHELL, stub, plan["preamble"], "sfincs_resume --submit"])
+        env = {**os.environ, "GFM_HARNESS_PYTHON": "stub_python", "CALLS": calls.as_posix(), "RUN_SAYS": says}
+        res = subprocess.run([bash, "-c", script], env=env, capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+        assert calls.read_text().splitlines()[1:] == expected  # after the preamble's own `config` call
 
 
 def test_a_failed_step_removed_from_the_plan_neither_stops_the_run_nor_is_retried(tmp_path, monkeypatch) -> None:

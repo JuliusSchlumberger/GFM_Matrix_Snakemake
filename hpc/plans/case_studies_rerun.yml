@@ -5,6 +5,8 @@
 # postprocess (one gfm_hpc chain) -> check-run -> its analysis scripts. The runs write into their
 # own run roots (paths.run_root); deltas_boundary_conditions, the one destructive step, deletes and
 # rebuilds each SSP's water-level and station files under its run root.
+# A step's `resume` runs when one of its jobs hits its time limit (once) and on `retry`: a pipeline
+# chain run again skips what exists (Snakemake, current waterdepths).
 #   python hpc/harness.py run --plan hpc/plans/case_studies_rerun.yml --allow-destructive
 #   python hpc/harness.py mark-done --plan hpc/plans/case_studies_rerun.yml deltas   # start a case study
 name: case_studies_rerun
@@ -56,6 +58,8 @@ steps:
     after: [deltas_subset, deltas_boundary_conditions]
     run: |
       for s in $DELTAS; do gfm_hpc run preprocess --scenario "$s" --submit; done
+    resume: |
+      for s in $DELTAS; do gfm_hpc run preprocess --scenario "$s" --submit; done
 
   - id: deltas_check
     after: [deltas_run]
@@ -97,6 +101,7 @@ steps:
   - id: bangkok_run
     after: [bangkok_subset]
     run: gfm_hpc run preprocess --scenario bangkok_chao_phraya --submit
+    resume: gfm_hpc run preprocess --scenario bangkok_chao_phraya --submit
 
   - id: bangkok_check
     after: [bangkok_run]
