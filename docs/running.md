@@ -23,8 +23,9 @@ Steps, in order (also the names of the `preparation.*` switches in `config.yml`)
 | `storm_tide_product` | build the storm-tide levels and hydrographs from GESLA, GTSM, FES and COAST-RP (~6 h); from the switches only with `boundary_conditions.storm_tide_source: gfm_product` |
 | `boundary_conditions` | write the scenario water-level NetCDFs: storm-tide levels of `boundary_conditions.storm_tide_source` + SLR |
 
-Without a STEP it runs the steps enabled under `preparation.*` (default: all); naming steps runs exactly those.
-Five more steps run only when named (or switched on under `preparation.*`): `sync_gtsm` (download the raw hourly GTSM water levels), `ea_coastal_dtm` and `scotland_lidar_dem` (download lidar DTM tiles), `sf_bay_usgs10m_dem` (reproject the USGS 10 m DEM for SF Bay) and `wales_resample_2m_dem` (resample the Wales 1 m lidar composite to 2 m).
+Without a STEP it runs the steps switched on under `preparation.*`, one switch per step (a missing or
+unknown switch is refused); naming steps runs exactly those.
+Five more steps are switched off in `config.yml` and run only when named or switched on: `sync_gtsm` (download the raw hourly GTSM water levels), `ea_coastal_dtm` and `scotland_lidar_dem` (download lidar DTM tiles), `sf_bay_usgs10m_dem` (reproject the USGS 10 m DEM for SF Bay) and `wales_resample_2m_dem` (resample the Wales 1 m lidar composite to 2 m).
 A failed step is reported and the rest continue unless `--fail-fast`.
 
 Two builders run by hand, outside `run_preparation.py`:

@@ -36,8 +36,9 @@ grid replaces them.
   rounded to 10.0 m; SF Bay 5.0 m (COAST-RP RP250 maximum in the Bay Area 1.725 m). The 5 km core,
   not a larger one, keeps the filter meaningful: it keys on a cell's minimum.
 - Per-tile DEM source: `tile_grid.dem_source_manifest` (CSV tile_id, dem_source); the Snakefile reads
-  `native_datum`, `pixel_size_m`, `hybrid_grid_raster_path` and `flat_fill_value` from the source's
-  catalog entry, so they cannot drift apart. A local tile derives its own water mask
+  `native_datum`, `hybrid_grid_raster_path` and `flat_fill_value` from the source's catalog entry, so
+  they cannot drift apart; a source other than deltadtm must declare `native_datum`, and the
+  manifest must list every tile. A local tile derives its own water mask
   (`rasters.derive_local_water_mask`, src/rasters.py:373): every valid DEM cell is land at its own
   elevation; a nodata (or `flat_fill_value`) component touching the tile edge is ocean, lake or river
   by majority vote of the global mask. Checked on the 36 hop-0 Alameda tiles of the 1 m DEM: their
@@ -59,7 +60,8 @@ grid replaces them.
 - England and Wales: the lidar and the EA design levels are both in ODN, so both stay native
   (`native_datum: native`, a zero offset in `vertical_datum.DATUM_BRIDGES`). Bridging both legs to
   GOCO06s applies the same `odn_osgm15` term (DEM difference raster mean -1.027 m, range
-  -1.781..-0.373 m; boundary points mean -1.046 m) and cancels in freeboard: on the 6 Scilly tiles
+  -1.781..-0.373 m, from convert_england_dtm_to_goco06s.py, last in 55c2b1c; boundary points mean
+  -1.046 m) and cancels in freeboard: on the 6 Scilly tiles
   with robust overlap, freeboard (level minus ground) local minus global is -0.36..+0.08 m against
   ~-1 m in each leg alone. Bridged to GOCO06s, the EA design levels lie below COAST-RP everywhere
   in England (1,250 points matched within ~11 km: -3.01..-0.30 m, median -1.13 m; smallest on the Solway coast,

@@ -66,7 +66,7 @@ and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inpu
 
 ## Placeholders
 
-`{root}`, `{code_root}`, `{run}`, `{production_run}`, `{processed_inputs_dir}`, `{figures_root}`,
+`{root}`, `{run}`, `{production_run}`, `{processed_inputs_dir}`, `{figures_root}`,
 `{investigations_root}`, `{run_root}`, `{production_run_root}` and `{variant}` (empty in a base config,
 `__<variant>` in a variant's) expand in every config value (`config_utils.path_substitutions`, used by
 `load_config` and the Snakefile). In `validation.runs`, `hpc/gfm_hpc.py validate` also expands

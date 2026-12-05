@@ -228,11 +228,11 @@ simulation: # Used by: preprocessing rules
   # Solver: src/flood_model.py flood_depth_dense (fast marching, src/eikonal.py).
   model_bbox_buffer_arcsec: 3 # buffer around the tile bbox to ensure a thin strip of ocean
   dem_gap_fill: # missing-land DEM cells: large 4-connected gaps are hard-filled, the rest IDW-interpolated
-    # Both stored as physical quantities (m / m^2), not cell counts: extract_dem.py converts to
-    # the tile's own DEM pixel size at read time (gap_fill_cfg["pixel_size_m"], resolved per
-    # dem_source - deltadtm's 30.0 m gives 15 cells / 100 px).
-    min_hard_fill_component_size_m2: 13500 # 15 cells x 30.0^2 m^2 at the deltadtm reference resolution
-    interp_max_search_distance_m: 3000 # 100 px x 30.0 m at the deltadtm reference resolution
+    # Both physical quantities (m^2 / m), not cell counts: extract_dem converts them with the clipped
+    # DEM's geodesic cell size (rasters.grid_spacing_m); on DeltaDTM's 1-arcsecond grid that is
+    # ~14 cells / 97 px at the equator and ~34 cells / 150 px at 65 N.
+    min_hard_fill_component_size_m2: 13500 # 15 cells of 30 m x 30 m
+    interp_max_search_distance_m: 3000 # 100 px of 30 m
     interp_smoothing_iterations: 0
     # Elevation (m) for hard-filled gaps: above DeltaDTM's <=30 m envelope (never floods) yet
     # within the int16-centimetre DEM encoding (src/rasters.py DEM_SCALE); 9999 m would overflow.
