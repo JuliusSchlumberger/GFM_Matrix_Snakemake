@@ -94,7 +94,8 @@ def test_scenario_names_and_stale_materialized_configs(tmp_path) -> None:
 
 def test_config_key_refuses_a_null_value(tmp_path, capsys) -> None:
     cfg = tmp_path / "c.yml"
-    cfg.write_text(yaml.safe_dump({"paths": {"root": "/r"}, "hpc": {"jobs_dir": None}}))
+    cfg.write_text(yaml.safe_dump({"paths": {**_OTHER_PATHS, "root": "/r", "run": "production",
+                                             "run_root": "{root}/{run}"}, "hpc": {"jobs_dir": None}}))
     gfm_hpc.main(["config", "--config", str(cfg), "--key", "paths.root"])
     assert capsys.readouterr().out.strip() == "/r"
     with pytest.raises(SystemExit, match="hpc.jobs_dir is null"):

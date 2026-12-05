@@ -42,7 +42,11 @@ def test_a_footprint_subset_is_written_to_out(tmp_path, monkeypatch) -> None:
     _grid().to_file(grid)
     gpd.GeoDataFrame(geometry=[box(2.2, 0.2, 2.4, 0.4)], crs="EPSG:4326").to_file(fine)
     config = tmp_path / "config.yml"
-    config.write_text(yaml.safe_dump({"paths": {"root": tmp_path.as_posix()}, "tile_grid": {"path": grid.as_posix()},
+    paths = {"root": tmp_path.as_posix(), "processed_inputs_dir": "{root}/processed_inputs",
+             "figures_root": "{root}/figures", "investigations_root": "{root}/investigations",
+             "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production",
+             "production_run_root": "{root}/{production_run}"}
+    config.write_text(yaml.safe_dump({"paths": paths, "tile_grid": {"path": grid.as_posix()},
                                       "validation": {}}))
     argv = ["select_country_tiles.py", "--config", str(config), "--footprint", str(fine)]
     monkeypatch.setattr(sys, "argv", argv)
