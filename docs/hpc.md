@@ -141,7 +141,7 @@ Or rerun one item by hand:
 ```
 "$GFM_PY" <code_root>/snakemake_workflow/scripts/run_eikonal_cli.py \
     --config <jobs_dir>/resolved_config.yml \
-    --tile-id <id> --scenarios <RP>_<SLR>[,<RP>_<SLR>...]
+    --tile-id <id> --events <RP>_<SLR> [<RP>_<SLR> ...]
 ```
 
 Monitor with `squeue` / `sacct` and `gfm_hpc.py progress` (the monitors of [running.md](running.md#progress-monitors)).

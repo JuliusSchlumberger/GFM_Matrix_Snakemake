@@ -100,6 +100,16 @@ def test_a_hop_starts_only_after_the_lower_hops_have_finished(tmp_path, monkeypa
     assert {"6", "7"} <= seen_at_start["8"] and "8" in seen_at_start["9"]
 
 
+def test_a_tile_process_gets_its_events_as_separate_words(monkeypatch) -> None:
+    import subprocess
+
+    calls = []
+    monkeypatch.setattr(batch.subprocess, "run",
+                        lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    batch._run_tile("py", "c.yml", "7", ["RP100_SLR_0", "RP10_SLR_500"], 60.0)
+    assert calls[0][-5:] == ["--tile-id", "7", "--events", "RP100_SLR_0", "RP10_SLR_500"]
+
+
 def test_failed_scenarios_are_the_reported_ones_and_those_without_output(tmp_path) -> None:
     (tmp_path / "RP10_SLR_0.tif").write_bytes(b"x")
     (tmp_path / "RP100_SLR_0.tif").write_bytes(b"x")

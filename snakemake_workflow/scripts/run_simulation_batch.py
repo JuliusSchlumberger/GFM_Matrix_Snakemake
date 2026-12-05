@@ -65,7 +65,7 @@ def read_triples(path: str | Path) -> list[tuple[int, str, list[str]]]:
 
 
 def _run_tile(python_exe: str, config_path: str, tile_id: str, scenarios: list[str], timeout_s: float):
-    cmd = [python_exe, str(RUNNER), "--config", config_path, "--tile-id", tile_id, "--scenarios", ",".join(scenarios)]
+    cmd = [python_exe, str(RUNNER), "--config", config_path, "--tile-id", tile_id, "--events", *scenarios]
     t0 = time.time()
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)

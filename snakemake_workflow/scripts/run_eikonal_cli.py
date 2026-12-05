@@ -7,7 +7,7 @@ failed scenario does not stop the others; the exit code is 1 if any failed, and 
 printed to stderr as "FAILED <scenario>: <error>".
 
 Usage:
-    python run_eikonal_cli.py --config <resolved_config.yml> --tile-id <id> --scenarios RP100_SLR_0,RP10_SLR_500
+    python run_eikonal_cli.py --config <resolved_config.yml> --tile-id <id> --events RP100_SLR_0 RP10_SLR_500
 """
 
 import argparse
@@ -32,7 +32,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True, help="Path to a fully-resolved config.yml (e.g. resolved_config.yml)")
     parser.add_argument("--tile-id", required=True)
-    parser.add_argument("--scenarios", required=True, help="comma-separated <return period>_<SLR> names, e.g. RP100_SLR_0")
+    parser.add_argument("--events", nargs="+", required=True, metavar="RP_SLR",
+                        help="<return period>_<SLR> of each run, e.g. RP100_SLR_0")
     args = parser.parse_args()
 
     with open(args.config, encoding="utf-8") as f:
@@ -45,7 +46,7 @@ def main() -> None:
     inputs_dir = os.path.join(preprocessing_inputs_dir, tile_id, "inputs")
     dem_path = os.path.join(inputs_dir, "dem.tif")
     timings_dir = os.path.join(model_outputs, "run_timings")
-    scenarios = [s.split("_", 1) for s in args.scenarios.split(",") if s]
+    scenarios = [event.split("_", 1) for event in args.events]
 
     check_vertical_datum(dem_path, config["vertical_datum"])
     failed = []
