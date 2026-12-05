@@ -33,6 +33,38 @@ def test_closure_adds_the_seeding_tile() -> None:
     assert _hop_distance_closure(_grid(), {3}) == {2, 3}
 
 
+def test_a_footprint_subset_is_written_to_out(tmp_path, monkeypatch) -> None:
+    import pytest
+    import select_country_tiles
+    import yaml
+
+    grid, fine, out = tmp_path / "tile_grid.gpkg", tmp_path / "fine.gpkg", tmp_path / "subsets" / "case.gpkg"
+    _grid().to_file(grid)
+    gpd.GeoDataFrame(geometry=[box(2.2, 0.2, 2.4, 0.4)], crs="EPSG:4326").to_file(fine)
+    config = tmp_path / "config.yml"
+    config.write_text(yaml.safe_dump({"paths": {"root": tmp_path.as_posix()}, "tile_grid": {"path": grid.as_posix()},
+                                      "validation": {}}))
+    argv = ["select_country_tiles.py", "--config", str(config), "--footprint", str(fine)]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit):  # --out is required
+        select_country_tiles.main()
+    monkeypatch.setattr(sys, "argv", [*argv, "--out", str(out)])
+    select_country_tiles.main()
+    assert sorted(gpd.read_file(out)["tile_id"]) == [2, 3]
+
+
+def test_a_benchmark_without_regions_is_an_error(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import pytest
+    import select_country_tiles
+
+    monkeypatch.setattr(select_country_tiles, "find_benchmark_keys", lambda catalog, isos: ["bench"])
+    catalog = SimpleNamespace(get_source=lambda key: SimpleNamespace(meta={}))
+    with pytest.raises(ValueError, match="bench has no meta.regions"):
+        select_country_tiles._core_tile_ids(_grid(), catalog, ["GBR"])
+
+
 def _scenario(name: str) -> dict:
     # A scenario's config (production: config.yml) on a stand-in data root, expanded.
     from config_utils import _expand_paths, materialize_config, path_substitutions

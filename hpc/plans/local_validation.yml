@@ -106,8 +106,7 @@ steps:
       for c in england wales sf_bay; do
         FINE=$(gfm_hpc config ${c}_local_input --hpc --key tile_grid.path)
         SUBSET=$(gfm_hpc config ${c}_global_input --hpc --key tile_grid.path)
-        "$PY" preparation/select_country_tiles.py --config "$PRODUCTION" \
-          --footprint "$FINE" --name "$(basename "$SUBSET" .gpkg)" --out-dir "$(dirname "$SUBSET")"
+        "$PY" preparation/select_country_tiles.py --config "$PRODUCTION" --footprint "$FINE" --out "$SUBSET"
       done
 
   # ── base runs: preprocess -> check-targets -> simulate waves -> merge, one chain each ──

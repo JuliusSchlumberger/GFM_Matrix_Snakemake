@@ -92,8 +92,7 @@ steps:
       SUBSET=$(key bangkok_chao_phraya tile_grid.path)
       PRODUCTION=$(gfm_hpc config production --hpc)
       CASE="$(key bangkok_chao_phraya paths.run_root)/bangkok_chao_phraya_domain.gpkg"
-      "$PY" preparation/select_country_tiles.py --config "$PRODUCTION" --footprint "$CASE" \
-        --name "$(basename "$SUBSET" .gpkg)" --out-dir "$(dirname "$SUBSET")"
+      "$PY" preparation/select_country_tiles.py --config "$PRODUCTION" --footprint "$CASE" --out "$SUBSET"
 
   - id: bangkok_run
     after: [bangkok_subset]

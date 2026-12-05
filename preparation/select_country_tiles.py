@@ -6,16 +6,15 @@ countries span the globe, so a bbox union is wrong), or the tiles under a footpr
 over lower-hop neighbours with the same intersects query as run_eikonal at runtime;
 missing neighbours would silently underflood hop>=1 tiles. hop_distance and
 tile_id are copied from the production grid, never recomputed on the subset.
-Writes <name>.gpkg to the grid's subsets/ folder (benchmark regions: subsets/calibration/).
+A footprint's subset goes to --out; a benchmark region's to --out or the grid's
+subsets/calibration/<key>_<region>.gpkg; each group's to <--out-dir or subsets/calibration/>/<group>.gpkg.
 Review the printed core-vs-closure report before using the output.
 
 Usage:
-    python select_country_tiles.py --config <config.yml> [--out-dir <dir>]
+    python select_country_tiles.py --config <config.yml> [--groups <group> ...] [--out-dir <dir>]
     python select_country_tiles.py --config <config.yml> \\
-        --benchmark-key scotland_sepa_coastal_m --region firth_of_forth
-    python select_country_tiles.py --config <config.yml> --footprint <fine_tiles.gpkg> --name england_global_input
-    python select_country_tiles.py --config <config.yml> \\
-        --footprint <run_root>/bangkok_chao_phraya_domain.gpkg --name bangkok_chao_phraya
+        --benchmark-key scotland_sepa_coastal_m --region firth_of_forth [--out <subset.gpkg>]
+    python select_country_tiles.py --config <config.yml> --footprint <fine_tiles.gpkg> --out <subset.gpkg>
 """
 
 import argparse
@@ -47,8 +46,8 @@ def _core_tile_ids(tile_grid: gpd.GeoDataFrame, catalog, country_isos: list[str]
         meta = catalog.get_source(key).meta or {}
         regions = meta.get("regions") or {}
         if not regions:
-            print(f"  WARNING: {key} has no meta.regions - skipping (cannot safely bbox it)")
-            continue
+            raise ValueError(f"{key} has no meta.regions: its area cannot be selected (one bbox over a "
+                             f"multi-region benchmark is wrong)")
         for region_name, bbox in regions.items():
             region_geom = shapely_box(*bbox)
             hits = tile_grid[tile_grid.geometry.intersects(region_geom)]
@@ -102,7 +101,7 @@ def _hop_distance_closure(tile_grid: gpd.GeoDataFrame, core_ids: set[int]) -> se
     return closure
 
 
-def _build_and_write(group_name: str, core_ids: set[int], tile_grid: gpd.GeoDataFrame, out_dir: Path) -> None:
+def _build_and_write(core_ids: set[int], tile_grid: gpd.GeoDataFrame, out_path: Path) -> None:
     closure_ids = _hop_distance_closure(tile_grid, core_ids)
 
     pulled_in = closure_ids - core_ids
@@ -120,7 +119,7 @@ def _build_and_write(group_name: str, core_ids: set[int], tile_grid: gpd.GeoData
     subset = tile_grid.loc[
         tile_grid["tile_id"].isin(closure_ids), ["tile_id", "hop_distance", "geometry"]
     ].copy()
-    out_path = out_dir / f"{group_name}.gpkg"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     subset.to_file(out_path, driver="GPKG")
     print(f"  wrote {out_path} ({len(subset)} tiles)\n")
 
@@ -130,9 +129,13 @@ def main() -> None:
     default_config = _REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"
     parser.add_argument("--config", default=str(default_config))
     parser.add_argument(
+        "--out", default=None,
+        help="the subset GeoPackage of --footprint (required) or --benchmark-key (default: the grid's "
+             "subsets/calibration/<key>_<region>.gpkg)",
+    )
+    parser.add_argument(
         "--out-dir", default=None,
-        help="output directory for the subset GeoPackages (default: the grid's subsets/ folder "
-             "with --footprint, else subsets/calibration/)",
+        help="--groups: directory of the <group>.gpkg subsets (default: the grid's subsets/calibration/)",
     )
     parser.add_argument(
         "--groups", nargs="+", default=None, choices=list(GROUPS),
@@ -153,14 +156,18 @@ def main() -> None:
     parser.add_argument(
         "--footprint", default=None,
         help="GeoPackage whose first layer's area is the core (a local-input scenario's fine tiles, "
-             "a case polygon); requires --name, ignores --groups and --benchmark-key",
+             "a case polygon); requires --out, ignores --groups and --benchmark-key",
     )
-    parser.add_argument("--name", default=None, help="output <name>.gpkg (with --footprint)")
     args = parser.parse_args()
+    single = args.footprint is not None or args.benchmark_key is not None
     if args.benchmark_key is not None and args.region is None:
         parser.error("--benchmark-key requires --region")
-    if (args.footprint is None) != (args.name is None):
-        parser.error("--footprint and --name go together")
+    if args.footprint is not None and args.out is None:
+        parser.error("--footprint requires --out")
+    if args.out is not None and not single:
+        parser.error("--out names the subset of --footprint or --benchmark-key; the groups take --out-dir")
+    if args.out_dir is not None and single:
+        parser.error("--out-dir is the groups' directory; one subset takes --out")
     groups = {k: GROUPS[k] for k in args.groups} if args.groups else GROUPS
 
     cfg = load_config(args.config)
@@ -170,14 +177,12 @@ def main() -> None:
     tile_grid["tile_id"] = tile_grid["tile_id"].astype(int)
     print(f"Production tile grid: {len(tile_grid)} tiles\n")
 
-    subsets = tiling_subsets_dir(cfg["tile_grid"]["path"])
-    out_dir = Path(args.out_dir) if args.out_dir else subsets if args.footprint else subsets / "calibration"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    calibration_subsets = tiling_subsets_dir(cfg["tile_grid"]["path"]) / "calibration"
 
     if args.footprint is not None:
-        print(f"=== {args.name} (footprint {args.footprint}) ===")
+        print(f"=== {Path(args.out).stem} (footprint {args.footprint}) ===")
         core_ids = core_tile_ids_under_footprint(tile_grid, gpd.read_file(args.footprint))
-        _build_and_write(args.name, core_ids, tile_grid, out_dir)
+        _build_and_write(core_ids, tile_grid, Path(args.out))
         return
 
     bench_catalog = load_benchmark_catalog(val_cfg)
@@ -186,13 +191,14 @@ def main() -> None:
         group_name = f"{args.benchmark_key}_{args.region}"
         print(f"=== {group_name} ===")
         core_ids = _core_tile_ids_single_region(tile_grid, bench_catalog, args.benchmark_key, args.region)
-        _build_and_write(group_name, core_ids, tile_grid, out_dir)
+        _build_and_write(core_ids, tile_grid, Path(args.out) if args.out else calibration_subsets / f"{group_name}.gpkg")
         return
 
+    out_dir = Path(args.out_dir) if args.out_dir else calibration_subsets
     for group_name, country_isos in groups.items():
         print(f"=== {group_name} ({'+'.join(country_isos)}) ===")
         core_ids = _core_tile_ids(tile_grid, bench_catalog, country_isos)
-        _build_and_write(group_name, core_ids, tile_grid, out_dir)
+        _build_and_write(core_ids, tile_grid, out_dir / f"{group_name}.gpkg")
 
 
 if __name__ == "__main__":
