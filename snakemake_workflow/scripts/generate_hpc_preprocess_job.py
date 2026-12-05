@@ -17,7 +17,6 @@ preprocess_only: no dispatch job; writes submit_preprocess_batches.sh.
 import sys
 from pathlib import Path
 
-import geopandas as gpd
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -31,6 +30,8 @@ from hpc_common import (  # noqa: E402
     SNAKEMAKE, JobChain, apply_profile_sets, env_lines, even_split, read_targets_lines,
     stage_configfile_lines,
 )
+from output_paths import tile_waterdepth  # noqa: E402
+from tiles import load_tile_grid  # noqa: E402
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
 
 SUBMIT_NAMES = {"fuse": "submit_fused_batches.sh", "preprocess_only": "submit_preprocess_batches.sh",
@@ -52,10 +53,6 @@ def _needs_goco06s_absolute_raster(config: dict) -> bool:
         dem_source_meta(catalog, source, "native_datum", "egm2008", config["paths"]["root"]) in HYBRID_GRID_BRIDGES
         for source in sources
     )
-
-
-def _simulate_target_paths(tile_dir: str, return_periods: list[str], waterlevel_names: list[str]) -> list[str]:
-    return [f"{tile_dir}/results/waterdepth_{rp}_{slr}.tif" for rp in return_periods for slr in waterlevel_names]
 
 
 def _write_lines(path: Path, lines: list[str]) -> None:
@@ -90,7 +87,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
     linux_resolved_config = f"{linux_jobs_dir}/resolved_config.yml"
 
     # Local view: linux_config's absolute Linux path only works embedded in job scripts.
-    tile_gdf = retry_transient_io(gpd.read_file, local_config["tile_grid"]["path"])
+    tile_gdf = load_tile_grid(local_config["tile_grid"]["path"])
     return_periods = [f"RP{rp}" for rp in linux_config["boundary_conditions"]["return_periods"]]
     waterlevel_names = merged_waterlevel_names(linux_config["boundary_conditions"], linux_config["adaptation"])
 
@@ -170,10 +167,8 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         ]
         body = snakemake_body(name, f"Preprocessing batch {batch_id}: {len(batch_tiles)} tiles", targets)
         if fuse:
-            simulate_targets = [
-                p for tile_id in batch_tiles
-                for p in _simulate_target_paths(f"{linux_model_outputs}/{tile_id}", return_periods, waterlevel_names)
-            ]
+            simulate_targets = [tile_waterdepth(linux_model_outputs, tile_id, rp, slr).as_posix()
+                                for tile_id in batch_tiles for rp in return_periods for slr in waterlevel_names]
             _write_lines(local_jobs_dir / f"{name}_simulate_targets.txt", simulate_targets)
             body += [
                 "",

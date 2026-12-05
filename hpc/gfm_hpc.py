@@ -326,14 +326,14 @@ def run_gaps(config: dict, *, merged: bool = True) -> list[str]:
     Every (tile, RP, SLR) waterdepth, no out-of-memory marker on any of the tiles, and, unless
     `merged` is False, the merged outputs: the local-native VRT per event, or every EPSG:4326 merge chunk.
     """
-    import geopandas as gpd
-    from config_utils import merged_waterlevel_names, retry_transient_io
+    from config_utils import merged_waterlevel_names
     from hpc_common import missing_paths
-    from tiles import build_chunk_grid
+    from output_paths import merged_waterdepth, tile_waterdepth
+    from tiles import build_chunk_grid, load_tile_grid
 
-    tiles = retry_transient_io(gpd.read_file, config["tile_grid"]["path"])
+    tiles = load_tile_grid(config["tile_grid"]["path"])
     tile_ids = [str(int(t)) for t in tiles["tile_id"]]
-    events = [f"RP{rp}_{wl}" for rp in config["boundary_conditions"]["return_periods"]
+    events = [(f"RP{rp}", wl) for rp in config["boundary_conditions"]["return_periods"]
               for wl in merged_waterlevel_names(config["boundary_conditions"], config["adaptation"])]
     model_outputs = Path(config["simulation"]["model_outputs"])
     merged_dir = Path(config["postprocessing"]["merged_outputs"])
@@ -341,14 +341,14 @@ def run_gaps(config: dict, *, merged: bool = True) -> list[str]:
     oom = [t for t in tile_ids if (model_outputs / "oom_tiles" / f"{t}.txt").exists()]
     if oom:
         gaps.append(f"{len(oom)} tile(s) out of memory ({model_outputs / 'oom_tiles'}), e.g. {oom[:5]}")
-    groups = {"waterdepth": [model_outputs / t / "results" / f"waterdepth_{e}.tif" for t in tile_ids for e in events]}
+    groups = {"waterdepth": [tile_waterdepth(model_outputs, t, rp, wl) for t in tile_ids for rp, wl in events]}
     if not merged:
         pass
     elif config["simulation"]["dem_source_manifest"]:
-        groups["local-native VRT"] = [merged_dir / "local_native" / f"waterdepth_{e}.vrt" for e in events]
+        groups["local-native VRT"] = [merged_dir / "local_native" / f"waterdepth_{rp}_{wl}.vrt" for rp, wl in events]
     else:
         chunk_ids = build_chunk_grid(tiles, config["postprocessing"]["chunk_size_deg"])["chunk_id"]
-        groups["merged chunk"] = [merged_dir / "chunks" / f"waterdepth_{c}_{e}.tif" for c in chunk_ids for e in events]
+        groups["merged chunk"] = [merged_waterdepth(merged_dir, c, rp, wl) for c in chunk_ids for rp, wl in events]
     for what, paths in groups.items():
         n, first = missing_paths([str(p) for p in paths])
         if n:

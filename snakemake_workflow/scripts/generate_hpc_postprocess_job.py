@@ -20,7 +20,6 @@ import re
 import sys
 from pathlib import Path
 
-import geopandas as gpd
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -37,7 +36,8 @@ from hpc_common import (  # noqa: E402
 )
 from generate_hpc_exposure_jobs import add_exposure_jobs, add_exposure_resume_jobs  # noqa: E402
 from generate_hpc_flood_totals_and_plots_job import add_flood_totals_job  # noqa: E402
-from tiles import build_chunk_grid  # noqa: E402
+from output_paths import exposure_population_grid, flood_fraction, merged_waterdepth  # noqa: E402
+from tiles import build_chunk_grid, load_tile_grid  # noqa: E402
 
 
 def _split_by_chunk(
@@ -140,7 +140,7 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
     # read is redirected: linux_config's tile_grid.path stays the real path downstream scripts embed.
     _local_tile_grid_path = _stage_file_locally(local_config["tile_grid"]["path"])
     try:
-        tile_gdf = retry_transient_io(gpd.read_file, _local_tile_grid_path)
+        tile_gdf = load_tile_grid(_local_tile_grid_path)
     finally:
         try:
             os.remove(_local_tile_grid_path)
@@ -168,18 +168,15 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
 
     # (chunk_id, linux_target, local_target): resume filters on local existence.
     phase1_pairs = [
-        (cid, f"{linux_merged}/chunks/waterdepth_{cid}_{rp}_{slr}.tif",
-         f"{local_merged}/chunks/waterdepth_{cid}_{rp}_{slr}.tif")
+        (cid, merged_waterdepth(linux_merged, cid, rp, slr).as_posix(), merged_waterdepth(local_merged, cid, rp, slr))
         for cid in chunk_ids for rp in return_periods for slr in waterlevel_names
     ]
     phase2_pairs = [
-        (cid, f"{linux_merged}/chunks/exposure_population_grid_{cid}.tif",
-         f"{local_merged}/chunks/exposure_population_grid_{cid}.tif")
+        (cid, exposure_population_grid(linux_merged, cid).as_posix(), exposure_population_grid(local_merged, cid))
         for cid in chunk_ids
     ]
     phase3_pairs = [
-        (cid, f"{linux_merged}/chunks/flood_fraction/flood_fraction_{cid}_{rp}_{slr}.tif",
-         f"{local_merged}/chunks/flood_fraction/flood_fraction_{cid}_{rp}_{slr}.tif")
+        (cid, flood_fraction(linux_merged, cid, rp, slr).as_posix(), flood_fraction(local_merged, cid, rp, slr))
         for cid in chunk_ids for rp in return_periods for slr in waterlevel_names
     ]
 
@@ -201,9 +198,9 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         existing_grid = {p.name for p in chunks_dir_local.glob("exposure_population_grid_*.tif")} if chunks_dir_local.is_dir() else set()
         existing_ff = {p.name for p in flood_frac_dir_local.glob("flood_fraction_*.tif")} if flood_frac_dir_local.is_dir() else set()
 
-        phase1_sel = [p for p in phase1_pairs if Path(p[2]).name not in existing_merge]
-        phase2_sel = [p for p in phase2_pairs if Path(p[2]).name not in existing_grid]
-        phase3_sel = [p for p in phase3_pairs if Path(p[2]).name not in existing_ff]
+        phase1_sel = [p for p in phase1_pairs if p[2].name not in existing_merge]
+        phase2_sel = [p for p in phase2_pairs if p[2].name not in existing_grid]
+        phase3_sel = [p for p in phase3_pairs if p[2].name not in existing_ff]
         print(f"Resume: phase 1 {len(phase1_sel)}/{len(phase1_pairs)} remaining, "
               f"phase 2 {len(phase2_sel)}/{len(phase2_pairs)} remaining, "
               f"phase 3 {len(phase3_sel)}/{len(phase3_pairs)} remaining")

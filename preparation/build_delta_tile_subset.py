@@ -17,7 +17,7 @@ from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import load_config, retry_transient_io  # noqa: E402
-from tiles import tiling_subsets_dir  # noqa: E402
+from tiles import load_tile_grid, tiling_subsets_dir  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_BUFFER_DEG = 0.5
@@ -33,7 +33,7 @@ def build_delta_tile_subset(
     deltas_path = Path(cfg["paths"]["deltas_shapefile"])
 
     deltas = retry_transient_io(gpd.read_file, deltas_path)
-    tile_grid = retry_transient_io(gpd.read_file, tile_grid_path)
+    tile_grid = load_tile_grid(tile_grid_path)
     if tile_grid.crs != deltas.crs:
         tile_grid = tile_grid.to_crs(deltas.crs)
 

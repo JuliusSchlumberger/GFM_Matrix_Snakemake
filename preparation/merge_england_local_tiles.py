@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config, retry_transient_io  # noqa: E402
 from hpc_common import lpt_pack  # noqa: E402
 from merge import merge_native_chunk, native_chunk_plan, native_tile_bounds  # noqa: E402
+from output_paths import tile_waterdepth  # noqa: E402
 
 
 def chunk_path(native_dir: Path, kind: str, event: str, chunk_id: str) -> Path:
@@ -32,12 +33,13 @@ def vrt_path(native_dir: Path, event: str) -> Path:
     return native_dir / f"waterdepth_{event}.vrt"
 
 
-def _tile_rasters(model_outputs: Path, event: str) -> list[Path]:
+def _tile_rasters(model_outputs: Path, return_period: str, waterlevel_name: str) -> list[Path]:
     tile_ids = sorted(int(p.name) for p in model_outputs.iterdir() if p.name.isdigit())
-    rasters = [model_outputs / str(tid) / "results" / f"waterdepth_{event}.tif" for tid in tile_ids]
+    rasters = [tile_waterdepth(model_outputs, tid, return_period, waterlevel_name) for tid in tile_ids]
     missing = [p for p in rasters if not p.exists()]
     if missing:
-        raise FileNotFoundError(f"{event}: {len(missing)} missing waterdepth output(s), e.g. {missing[:5]}")
+        raise FileNotFoundError(f"{return_period}_{waterlevel_name}: {len(missing)} missing waterdepth output(s), "
+                                f"e.g. {missing[:5]}")
     return rasters
 
 
@@ -70,7 +72,7 @@ def run(config: dict, return_periods: list[str], waterlevel_name: str, batch: in
     written = []
     for rp in return_periods:
         event = f"{rp}_{waterlevel_name}"
-        plan = native_chunk_plan(native_tile_bounds(_tile_rasters(model_outputs, event)),
+        plan = native_chunk_plan(native_tile_bounds(_tile_rasters(model_outputs, rp, waterlevel_name)),
                                  float(post["native_chunk_m"]))
         if vrt:
             chunks = [chunk_path(native_dir, "waterdepth", event, cid) for cid in plan]

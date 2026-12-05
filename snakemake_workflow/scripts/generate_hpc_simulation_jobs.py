@@ -23,7 +23,6 @@ import os
 import sys
 from pathlib import Path
 
-import geopandas as gpd
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -32,7 +31,7 @@ from config_utils import atomic_write, load_config, load_hpc_config, merged_wate
 from hpc_common import (  # noqa: E402
     JobChain, apply_profile_sets, lpt_pack, resolve_profile,
 )
-from tiles import lower_hop_neighbours  # noqa: E402
+from tiles import load_tile_grid, lower_hop_neighbours  # noqa: E402
 
 # Every tile of this hop and above runs in one job, hop by hop.
 MERGED_HOP = 2
@@ -163,7 +162,7 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
                  encoding="utf-8", newline="")
 
     # Local view: linux_config's path is only for embedding in job scripts.
-    tile_gdf = retry_transient_io(gpd.read_file, local_config["tile_grid"]["path"])
+    tile_gdf = load_tile_grid(local_config["tile_grid"]["path"])
     hop_of = {str(int(tid)): int(hop) for tid, hop in zip(tile_gdf["tile_id"], tile_gdf["hop_distance"])}
     sizes = tile_gdf["approx_cells_M"] if "approx_cells_M" in tile_gdf.columns else [1.0] * len(tile_gdf)
     cost = {str(int(tid)): float(size) for tid, size in zip(tile_gdf["tile_id"], sizes)}

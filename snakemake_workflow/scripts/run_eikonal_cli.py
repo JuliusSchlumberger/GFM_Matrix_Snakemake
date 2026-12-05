@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from boundaries import BOUNDARIES_FILENAME, static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
 from eikonal_runner import TileScenarioRunner, log_run_timing  # noqa: E402
+from output_paths import tile_waterdepth  # noqa: E402
 from rasters import check_vertical_datum  # noqa: E402
 
 
@@ -41,7 +42,6 @@ def main() -> None:
     # Group-shared preprocessing inputs for calibration sweeps; see preprocessing.smk.
     preprocessing_inputs_dir = config["simulation"]["preprocessing_inputs_dir"] or model_outputs
     tile_id = args.tile_id
-    tile_dir = os.path.join(model_outputs, tile_id)
     inputs_dir = os.path.join(preprocessing_inputs_dir, tile_id, "inputs")
     dem_path = os.path.join(inputs_dir, "dem.tif")
     timings_dir = os.path.join(model_outputs, "run_timings")
@@ -66,7 +66,7 @@ def main() -> None:
     ) as runner:
         for return_period, waterlevel_name in scenarios:
             scenario = f"{return_period}_{waterlevel_name}"
-            output_path = os.path.join(tile_dir, "results", f"waterdepth_{scenario}.tif")
+            output_path = str(tile_waterdepth(model_outputs, tile_id, return_period, waterlevel_name))
             start = time.perf_counter()
             try:
                 # No timing record for a current output: the earlier solve wrote the real one.
