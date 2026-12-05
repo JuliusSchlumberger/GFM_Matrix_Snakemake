@@ -80,8 +80,8 @@ tile ids and hop distances; `hpc/plans/case_studies_rerun.yml` rebuilds them per
 | Subset | Command | Needs |
 |---|---|---|
 | deltas | `preparation/build_delta_tile_subset.py` | `paths.deltas_shapefile` |
-| Bangkok | `preparation/select_country_tiles.py --footprint <run_root>/bangkok_chao_phraya_domain.gpkg --name bangkok_chao_phraya` | the case polygon in the Bangkok run root ([data.md](data.md#inputs-outside-the-catalogs)) |
-| England, Wales, SF Bay global input | `preparation/select_country_tiles.py --footprint <fine tile_grid.gpkg> --name <case>_global_input` | the fine tiling (`build_{england,wales,sf_bay}_fine_tiles.py`) |
+| Bangkok | `preparation/select_country_tiles.py --footprint <run_root>/bangkok_chao_phraya_domain.gpkg --out <data_root>/processed_inputs/tiling/subsets/bangkok_chao_phraya.gpkg` | the case polygon in the Bangkok run root ([data.md](data.md#inputs-outside-the-catalogs)) |
+| England, Wales, SF Bay global input | `preparation/select_country_tiles.py --footprint <fine tile_grid.gpkg> --out <data_root>/processed_inputs/tiling/subsets/<case>_global_input.gpkg` | the fine tiling (`build_{england,wales,sf_bay}_fine_tiles.py`) |
 | Scotland | `preparation/select_country_tiles.py --benchmark-key scotland_sepa_coastal_m --region firth_of_forth` | the SEPA benchmark (`data_catalog_validation.yml`) |
 
 A fine tiling has its own tile ids and does not depend on the global grid.
