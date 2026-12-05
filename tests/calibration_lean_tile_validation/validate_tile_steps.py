@@ -26,6 +26,9 @@ UTM = Affine(30.0, 0, 500000.0, 0, -30.0, 6000000.0)
 
 def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
     cfg = {"paths": {"root": str(tmp_path / "root"), "processed_inputs_dir": "{root}/processed_inputs",
+                     "figures_root": "{root}/figures", "investigations_root": "{root}/investigations",
+                     "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production",
+                     "production_run_root": "{root}/{production_run}",
                      "hydromt_data_catalog": "snakemake_workflow/config/data_catalog_gfm.yml"},
            "simulation": {"model_outputs": "{root}/model_outputs", "preprocessing_inputs_dir": None,
                           "flooding": {"knn": 15, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,

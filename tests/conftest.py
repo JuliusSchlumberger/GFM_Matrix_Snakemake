@@ -32,7 +32,6 @@ _SLOW = (
 # Shared-mount retry pauses, zeroed in every test: a missing test file must not cost seconds.
 _RETRY_PAUSES = {
     "config_utils": {"RETRY_DELAY_S": 0.0, "UNREACHABLE_BACKOFF_S": ()},
-    "retry_io": {"RETRY_DELAY_S": 0.0},
 }
 
 
