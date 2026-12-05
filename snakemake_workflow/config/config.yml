@@ -193,8 +193,6 @@ boundary_conditions:
   # native pixels for it to count as water in that filter
   nc_filename_template: "COAST-RP_EWL_{return_period}_{waterlevel_name}.nc"
   nc_variable_template: "COAST-RP_EWL_{return_period}_{waterlevel_name}"
-  station_x_var: "station_x_coordinate"
-  station_y_var: "station_y_coordinate"
 
   # hop>=1 tiles take no stations: boundaries.collect_neighbor_wave_seeds seeds them from their
   # lower-hop neighbours' wet cells in the overlap, once those neighbours have run.

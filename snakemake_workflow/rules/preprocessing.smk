@@ -196,7 +196,7 @@ if not _bc["stations_cache_prebuilt"]:
         stations_cache=_stations_cache,
     params:
         bc_cfg={k: _bc[k] for k in ("waterlevel_nc_dir", "nc_filename_template", "nc_variable_template",
-                                    "station_x_var", "station_y_var", "storm_tide_source")},
+                                    "storm_tide_source")},
     script:
         "../scripts/cache_waterlevel_stations.py"
 

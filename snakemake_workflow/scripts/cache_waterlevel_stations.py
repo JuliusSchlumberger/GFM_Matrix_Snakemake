@@ -30,8 +30,8 @@ check_scenario_mdt(bc_cfg["waterlevel_nc_dir"], mdt_converted(snakemake.config))
 stations = load_waterlevel_stations(
     nc_path,
     variable=variable,
-    x_var=bc_cfg["station_x_var"],
-    y_var=bc_cfg["station_y_var"],
+    x_var="station_x_coordinate",
+    y_var="station_y_coordinate",
     column_name=waterlevel_name,
 )
 
