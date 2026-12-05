@@ -20,9 +20,11 @@ Steps, in order (also the names of the `preparation.*` switches in `config.yml`)
 | `fix_ocean_mask` | reclassify ocean cells inside OSM land polygons, in place |
 | `build_deltadtm_vrt` | build the DEM and mask VRT mosaics |
 | `tile_generation` | build the connectivity-first tile grid (`tile_grid.path`), scenario-independent |
-| `boundary_conditions` | write the COAST-RP + SLR scenario water-level NetCDFs |
+| `storm_tide_product` | build the storm-tide levels and hydrographs from GESLA, GTSM, FES and COAST-RP (~6 h); from the switches only with `boundary_conditions.storm_tide_source: gfm_product` |
+| `boundary_conditions` | write the scenario water-level NetCDFs: storm-tide levels of `boundary_conditions.storm_tide_source` + SLR |
 
 Without a STEP it runs the steps enabled under `preparation.*` (default: all); naming steps runs exactly those.
+Five more steps run only when named (or switched on under `preparation.*`): `sync_gtsm` (download the raw hourly GTSM water levels), `ea_coastal_dtm` and `scotland_lidar_dem` (download lidar DTM tiles), `sf_bay_usgs10m_dem` (reproject the USGS 10 m DEM for SF Bay) and `wales_resample_2m_dem` (resample the Wales 1 m lidar composite to 2 m).
 A failed step is reported and the rest continue unless `--fail-fast`.
 
 Two builders run by hand, outside `run_preparation.py`:
@@ -177,7 +179,7 @@ Standalone scripts, all taking `--config <config.yml>`:
 |---|---|
 | `validation/fetch_england_flood_zones.py` | download the EA Flood Zones 2/3 benchmark (modelled coastal sources) |
 | `validation/build_sf_bay_benchmark_mosaic.py` | mosaic the CoSMoS county depth rasters for SF Bay ([data.md](data.md#inputs-outside-the-catalogs)) |
-| `validation/validate_sf_bay.py` | score SF Bay depth against CoSMoS (RP100, no SLR) |
+| `validation/validate_sf_bay.py` | score SF Bay depth against CoSMoS (RP100, no SLR); only with `--out-dir <validation.output_dir>/USA` does it write the rasters and metrics CSV that `plot_sf_bay.py` and `build_overview_table.py` read, otherwise it prints the metrics |
 | `validation/plot_sf_bay.py` | plot the SF Bay agreement and depth-difference maps |
 | `validation/rescore_england_fz3.py` | score England Flood Zone 3 in bounded memory |
 | `validation/validate_england_fz2_band.py` | score England Flood Zone 2 against the model's RP100-RP1000 band |
