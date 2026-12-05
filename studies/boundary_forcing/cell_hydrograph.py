@@ -186,13 +186,6 @@ def duration_mean_shape(windows: np.ndarray, search_hr: int = 12) -> np.ndarray:
     return surge_shape(np.mean(before, axis=0), np.mean(after, axis=0), c)
 
 
-def time_above(hydrograph: np.ndarray, z_m: np.ndarray, dt_hr: float = 1.0 / STEPS_PER_HR) -> np.ndarray:
-    """Return hours the hydrograph stays above each level in z_m (T(z) lookup)."""
-    h = np.sort(np.asarray(hydrograph, dtype=np.float64))
-    n_above = len(h) - np.searchsorted(h, np.asarray(z_m, dtype=np.float64), side="right")
-    return n_above * dt_hr
-
-
 def cell_hydrograph(tide_window: np.ndarray, events: dict, target_level_m: float, mhws_m: float,
                     half_window_hr: float, shape_mode: str, min_events: int = 10,
                     match_window_m: float = 0.05, tc_half_width_hr: float = 8.0,

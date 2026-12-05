@@ -17,7 +17,6 @@ from cell_hydrograph import (  # noqa: E402
     median_surge_shape,
     spring_tide_window,
     storm_events,
-    time_above,
 )
 from storm_tide_hydrograph import (  # noqa: E402
     STEPS_PER_HR,
@@ -57,12 +56,11 @@ def test_spring_window_is_centred_on_a_spring_high_water() -> None:
     assert abs(window[half] - stats["mhws_m"]) < 0.05
 
 
-def test_scale_to_peak_hits_target_and_time_above_counts_hours() -> None:
+def test_scale_to_peak_hits_target() -> None:
     tide = _tide(days=7)[: 2 * 72 * STEPS_PER_HR + 1]
     shape = gaussian_shape(8.0, 72.0)
     level, a = scale_to_peak(tide, shape, 3.0)
     assert abs(level.max() - 3.0) < 1e-6 and a > 0
-    assert time_above(np.ones(60), np.array([0.5, 1.5])).tolist() == [10.0, 0.0]
 
 
 def test_gaussian_dur50_is_twice_half_width() -> None:
