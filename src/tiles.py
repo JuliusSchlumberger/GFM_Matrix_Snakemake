@@ -12,7 +12,7 @@ from rasterio.windows import from_bounds
 from shapely.geometry import box as shapely_box
 
 from config_utils import retry_transient_io
-from earth import M_PER_DEG
+from rasters import grid_spacing_m
 
 
 def _open_mask_tile(path: Path, **open_kwargs):
@@ -217,28 +217,30 @@ def mosaic_water_fraction_downsampled(
 
     For long-range station connectivity checks. Each coarse cell holds the
     fraction [0, 1] of native pixels equal to ``ocean_code``; nodata, land,
-    lake and river all count against it (conservative). Metres->degrees uses
-    111,320 m/deg. Materializes the native mosaic first, so only tractable at
-    single-tile scale. Returns None if no mask file overlaps.
+    lake and river all count against it (conservative). A coarse cell spans about
+    ``target_resolution_m`` along each axis at the bbox's centre latitude
+    (geodesic, `rasters.grid_spacing_m`), so away from the equator it spans more
+    degrees of longitude than of latitude. Materializes the native mosaic first,
+    so only tractable at single-tile scale. Returns None if no mask file overlaps.
     """
     mosaic = _mosaic_mask_for_trim(bbox, mask_index)
     if mosaic is None:
         return None
     band, transform = mosaic
 
-    px_deg = abs(transform.a)
-    px_m = px_deg * M_PER_DEG
-    factor = max(1, round(target_resolution_m / px_m))
+    dx_m, dy_m = grid_spacing_m(transform, "EPSG:4326", band.shape[0])  # mask tiles are lon/lat
+    factor_x = max(1, round(target_resolution_m / dx_m))
+    factor_y = max(1, round(target_resolution_m / dy_m))
 
     is_ocean = band == ocean_code
     h, w = is_ocean.shape
     # Padded cells count as non-ocean, diluting far-edge cells instead of dropping them.
-    pad_h = (-h) % factor
-    pad_w = (-w) % factor
+    pad_h = (-h) % factor_y
+    pad_w = (-w) % factor_x
     if pad_h or pad_w:
         is_ocean = np.pad(is_ocean, ((0, pad_h), (0, pad_w)), constant_values=False)
 
-    out_h, out_w = is_ocean.shape[0] // factor, is_ocean.shape[1] // factor
-    water_fraction = is_ocean.reshape(out_h, factor, out_w, factor).mean(axis=(1, 3), dtype=np.float32)
-    coarse_transform = transform * Affine.scale(factor, factor)
+    out_h, out_w = is_ocean.shape[0] // factor_y, is_ocean.shape[1] // factor_x
+    water_fraction = is_ocean.reshape(out_h, factor_y, out_w, factor_x).mean(axis=(1, 3), dtype=np.float32)
+    coarse_transform = transform * Affine.scale(factor_x, factor_y)
     return water_fraction, coarse_transform
