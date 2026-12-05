@@ -134,7 +134,7 @@ floods and the eikonal leaves dry counts as eikonal depth 0 (reference-wet), and
 eikonal floods can be counted against reference depth 0 (either-wet). One-sided cells are known
 from the stage-1 pass in 0.1 m depth bins against the other side's sub-threshold depth (0-0.10 m),
 so their shares are bounds; SF Bay comes from the full difference raster and is exact.
-Figure X1c (`exposure_depth.py cdf`): cumulative curves, area solid, population dashed.
+Figure X1c (`exposure_depth.py cdf`, last in 11be0f7): cumulative curves, area solid, population dashed.
 
 | within | SFINCS, both-wet | SFINCS, SFINCS-wet | SFINCS, either-wet | CoSMoS, both-wet | CoSMoS, CoSMoS-wet | CoSMoS, either-wet |
 |---|---|---|---|---|---|---|
@@ -174,7 +174,7 @@ Depth, exact, both-wet (area / population): within 10 cm 0.31 / 0.27, 20 cm 0.51
 0.65 / 0.61, 50 cm 0.81 / 0.80; bias +0.34 / +0.28 m at 0.1-0.3 m SFINCS depth, -0.05 to -0.12 m
 (area) and -0.16 to -0.19 m (population) from 1 m up. Of all SFINCS-wet cells (X1c): 10 cm
 0.27-0.31 / 0.22-0.27, 20 cm 0.48-0.50 / 0.42-0.46, 30 cm 0.62-0.64 / 0.58-0.61, 50 cm
-0.80-0.81 / 0.78-0.79. Same reading as the subset: about 0.5 m depth classes are supported,
+0.80-0.81 / 0.78-0.79 (depth-class tables and X1c last in 11be0f7). Same reading as the subset: about 0.5 m depth classes are supported,
 10-20 cm are not.
 
 ## Stage 3: national flood maps (exposure) and SF Bay (depth)

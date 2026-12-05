@@ -176,6 +176,9 @@ python hpc/gfm_hpc.py sfincs rerun --part sfincs [--dry-run] [--submit]
 python hpc/gfm_hpc.py sfincs rerun --part eikonal --archive previous --n-jobs 4 [--dry-run] [--submit]
 ```
 
+`rerun` rewrites the tile lists that queued calibration jobs read: cancel those first with the command it
+prints (`generate_calibration_jobs.CANCEL_JOBS`).
+
 `run` starts a calibration without `tile_ids.txt` by selecting every hop-0 tile (`select_calibration_tiles.py`; `--uniform-rates-m-per-km` / `--friction-scale-factors` set its sweep grid, default the full grids), then spreads the unfinished tiles over `--n-jobs` jobs (default 50; longest first by `tile_cost`, a job's `--time` its tiles' estimate x `--time-margin`) and adds the post jobs (tile characteristics, variant selection, analyses, exposure/depth of the best variant). Run again, it writes the jobs of the tiles not yet done.
 A tile job fails after its tile loop when one of its tiles is not done (`outputs/calibration_run.failed` says why); a post job runs all its steps and fails at the end when one did; the exposure/depth steps read the analysis's `variant_selection.json` and run when this job's analysis wrote it, also when a later analysis step failed. The post jobs wait for the tile jobs to end, failed or not.
 Results land in `<data_root>/sfincs_comparison/` (`--base-dir-name`): a folder per tile (its inputs hardlinked, the kept SFINCS files, outputs/), `_jobs/tiles/` (job scripts, tile lists, logs), `_analysis/` and `_archive/`.
