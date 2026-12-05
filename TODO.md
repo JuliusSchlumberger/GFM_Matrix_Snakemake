@@ -14,10 +14,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 (`--allow-destructive`; deltas, Bangkok; the global-input twins are local_validation.yml's).
 - [ ] **#1** After the product rebuild: delete the extracted GTSM copies (74 GB; the 94 zips stay). After the
   cleanup ran: delete `hpc/plans/data_root_cleanup.yml`.
-- [ ] **#2** Files no code writes any more, for a cleanup plan step (tested on a mock tree):
-  `sfincs_comparison/*/outputs/calibration_depth_{accuracy,given_model}.npz`,
-  `<figures_root>/sfincs_runs/<base>/{depth_tolerance*,depth_alignment*,depth_given_model*,small_tiles_summary*}`,
-  `sfincs_comparison/_analysis/exposure_depth/full/{X1c_*,X2b_*,sfincs_depth_cdf.csv}`.
 
 ## Review leftovers
 
@@ -35,7 +31,13 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 ## Before and around the HPC rerun
 
-- [ ] **#6** Storm-tide product build: station failures now stop a stage unless they are ValueError, IndexError, ArithmeticError or a SciPy fit error (`_STATION_ERRORS`, src/storm_tide_product.py:~108); a KeyError or a corrupt record .npz stops the ~6 h build. Untried on a full build: watch `full_rerun.yml`'s `product` step.
+- [ ] **#6** Storm-tide product build: station failures stop a stage unless they are ValueError, IndexError,
+  ArithmeticError or a SciPy fit error (`_STATION_ERRORS`, src/storm_tide_product.py:~108); a KeyError or a
+  corrupt record .npz stops the build. A failed build resumes with `gfm_hpc product --skip-existing` (the
+  plan's `resume`): the 45 GB cache and the early stages stay, but the coastline-node stage, 2 h 12 min of the
+  ~3 h warm-cache build (file times of the Dec 2 build), writes only at its end and always reruns; checkpoint
+  it per batch of nodes if a build fails there. Untried on a full build: watch `full_rerun.yml`'s product
+  step.
 - [ ] **#7** choose_parameters (`hpc/plans/full_rerun.yml:78`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
 - [ ] **#8** After the production run, score it separately (validation stays outside the plans): Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
 - [ ] **#9** `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
