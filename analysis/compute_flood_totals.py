@@ -34,7 +34,7 @@ from validation import load_iso_lookup  # noqa: E402
 
 
 def _process_chunk(
-    cid: str, return_periods: list[int], slr_scenarios: list[str],
+    cid: str, return_periods: list[int], waterlevel_names: list[str],
     flood_frac_dir: Path, chunks_dir: Path, iso_lookup: dict[int, str],
 ) -> dict[str, dict[tuple[int, str], dict[str, float]]]:
     chunk_totals: dict[str, dict[tuple[int, str], dict[str, float]]] = defaultdict(dict)
@@ -51,7 +51,7 @@ def _process_chunk(
     area_km2 = pixel_area_km2_grid(transform, pop.shape[1], pop.shape[0])
 
     for rp in return_periods:
-        for slr in slr_scenarios:
+        for slr in waterlevel_names:
             p = flood_frac_dir / f"flood_fraction_{cid}_RP{rp}_{slr}.tif"
             if not (p.exists() and p.stat().st_size > 0):
                 continue
@@ -86,7 +86,7 @@ def main() -> None:
     cfg = load_config(args.config)
     bc = cfg["boundary_conditions"]
     return_periods = bc["return_periods"]
-    slr_scenarios = bc["waterlevel_names"]
+    waterlevel_names = bc["waterlevel_names"]
 
     merged_dir = Path(cfg["postprocessing"]["merged_outputs"])
     flood_frac_dir = merged_dir / "chunks" / "flood_fraction"
@@ -101,7 +101,7 @@ def main() -> None:
     if not chunk_ids:
         print("ERROR: no population chunk files found — run the Snakemake postprocess target first.")
         sys.exit(1)
-    print(f"Using {len(chunk_ids)} populated chunks, {len(return_periods)} RPs, {len(slr_scenarios)} SLR scenarios.")
+    print(f"Using {len(chunk_ids)} populated chunks, {len(return_periods)} RPs, {len(waterlevel_names)} SLR scenarios.")
 
     print("Loading FLOPROS ISO lookup…")
     catalog = load_data_catalog(cfg)
@@ -114,7 +114,7 @@ def main() -> None:
     failed_chunks: list[str] = []
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = {
-            pool.submit(_process_chunk, cid, return_periods, slr_scenarios, flood_frac_dir, chunks_dir, iso_lookup): cid
+            pool.submit(_process_chunk, cid, return_periods, waterlevel_names, flood_frac_dir, chunks_dir, iso_lookup): cid
             for cid in chunk_ids
         }
         for i, fut in enumerate(as_completed(futures), 1):

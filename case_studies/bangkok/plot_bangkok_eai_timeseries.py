@@ -38,8 +38,8 @@ def main() -> None:
     viz = cfg["visualization"]
     bc = cfg["boundary_conditions"]
     return_periods = bc["return_periods"]
-    slr_scenarios = merged_waterlevel_names(bc, cfg["adaptation"])
-    slr_mm_values = sorted(int(s.split("_")[1]) for s in slr_scenarios)
+    waterlevel_names = merged_waterlevel_names(bc, cfg["adaptation"])
+    slr_mm_values = sorted(int(s.split("_")[1]) for s in waterlevel_names)
     slr_order = [f"SLR_{mm}" for mm in slr_mm_values]
 
     df = pd.read_csv(args.exposure_csv)

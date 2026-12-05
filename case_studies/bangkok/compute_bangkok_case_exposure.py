@@ -42,7 +42,7 @@ def main() -> None:
     cfg = load_config(args.config)
     bc = cfg["boundary_conditions"]
     return_periods = bc["return_periods"]
-    slr_scenarios = merged_waterlevel_names(bc, cfg["adaptation"])
+    waterlevel_names = merged_waterlevel_names(bc, cfg["adaptation"])
 
     merged_dir = Path(cfg["postprocessing"]["merged_outputs"])
     flood_frac_dir = merged_dir / "chunks" / "flood_fraction"
@@ -59,7 +59,7 @@ def main() -> None:
     if not chunk_ids:
         print("ERROR: no population chunk files found - run the Snakemake postprocess target first.")
         sys.exit(1)
-    print(f"Using {len(chunk_ids)} chunk(s), {len(return_periods)} RPs, {len(slr_scenarios)} SLR scenarios.")
+    print(f"Using {len(chunk_ids)} chunk(s), {len(return_periods)} RPs, {len(waterlevel_names)} SLR scenarios.")
 
     totals: dict[tuple[int, str], dict[str, float]] = {}
     polygon_area_km2 = 0.0
@@ -80,7 +80,7 @@ def main() -> None:
         polygon_area_km2 += float(area_km2[mask].sum())
 
         for rp in return_periods:
-            for slr in slr_scenarios:
+            for slr in waterlevel_names:
                 p = flood_frac_dir / f"flood_fraction_{cid}_RP{rp}_{slr}.tif"
                 if not (p.exists() and p.stat().st_size > 0):
                     continue
