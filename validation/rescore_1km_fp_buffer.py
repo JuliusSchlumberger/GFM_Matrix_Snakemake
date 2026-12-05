@@ -39,7 +39,7 @@ from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _chunks import _chunks_overlapping_bbox  # noqa: E402
+from _chunks import _chunks_overlapping_bbox, models_event  # noqa: E402
 from _scoring import (  # noqa: E402
     _UK_ISO, _BenchmarkScorer, _bbox_window, _confusion_buffered, _iter_blocks, _read_band_window,
 )
@@ -70,8 +70,6 @@ class _Acc:
 
 def _score_england_fz3(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
     benchmark_key = "england_ea_floodzone3_sea"
-    pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
-    merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
     full_gdf = v.load_benchmark_4326(bench_catalog, spec)
@@ -84,7 +82,7 @@ def _score_england_fz3(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[di
     rows = []
     for rp in ("RP100", "RP250"):
         acc = _Acc()
-        chunk_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp, slr)
+        chunk_paths = _chunks_overlapping_bbox(cfg, region_bbox, rp, slr)
         n_processed = 0
         for chunk_path in chunk_paths:
             with open_depth(chunk_path) as src:
@@ -111,8 +109,10 @@ def _score_england_fz3(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[di
 
 def _score_england_fz2_band(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
     benchmark_key = "england_ea_floodzone2_sea"
-    pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
-    merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
+    rp_inner, rp_outer = "RP100", "RP1000"
+    if not models_event(cfg, rp_outer, slr):
+        print(f"{benchmark_key}: {rp_outer} is not modelled by this run - FZ2 band skipped.")
+        return []
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
     full_gdf = v.load_benchmark_4326(bench_catalog, spec)
@@ -122,15 +122,13 @@ def _score_england_fz2_band(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> li
     scorer = _BenchmarkScorer(val_cfg, gfm_catalog, _UK_ISO, spec, full_gdf)
     region, region_bbox = next(iter(spec.regions.items()))
 
-    rp_inner, rp_outer = "RP100", "RP1000"
-    outer_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp_outer, slr)
+    # Same chunks in the same order: a missing one raises.
+    outer_paths = _chunks_overlapping_bbox(cfg, region_bbox, rp_outer, slr)
+    inner_paths = _chunks_overlapping_bbox(cfg, region_bbox, rp_inner, slr)
     acc = _Acc()
     n_processed = 0
-    for outer_path in outer_paths:
+    for outer_path, inner_path in zip(outer_paths, inner_paths):
         chunk_id = outer_path.name.split("_")[1]
-        inner_path = merged_chunks_dir / f"waterdepth_{chunk_id}_{rp_inner}_{slr}.tif"
-        if not inner_path.exists():
-            continue
         band = _read_band_window(outer_path, inner_path, region_bbox)
         if band is None:
             continue
@@ -151,8 +149,6 @@ def _score_england_fz2_band(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> li
 
 def _score_wales(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
     benchmark_key = "wales_nrw_floodzone_seas"
-    pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
-    merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
     full_gdf = v.load_benchmark_4326(bench_catalog, spec)
@@ -165,7 +161,7 @@ def _score_wales(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
     for rp in ("RP100", "RP250"):
         for region, region_bbox in spec.regions.items():
             acc = _Acc()
-            chunk_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp, slr)
+            chunk_paths = _chunks_overlapping_bbox(cfg, region_bbox, rp, slr)
             n_processed = 0
             for chunk_path in chunk_paths:
                 with open_depth(chunk_path) as src:

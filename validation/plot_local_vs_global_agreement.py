@@ -141,14 +141,12 @@ def _category_and_metrics_global(
     val_cfg = cfg["validation"]
     slr = val_cfg["waterlevel_name"]
     wet_fraction = float(val_cfg["benchmark_wet_fraction"])
-    pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
-    merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
 
     spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
     scorer = _BenchmarkScorer(val_cfg, gfm_catalog, country_iso, spec, v.load_benchmark_4326(bench_catalog, spec))
     region = region_name if region_name is not None else next(iter(spec.regions))
     region_bbox = spec.regions[region] if bbox is None else bbox
-    chunk_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp, slr)
+    chunk_paths = _chunks_overlapping_bbox(cfg, region_bbox, rp, slr)
 
     pieces = []  # (category_block, transform) - mosaicked below
     tp = fp = fn = tn = 0.0

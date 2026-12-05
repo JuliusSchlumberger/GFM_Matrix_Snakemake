@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import geopandas as gpd
+import pytest
 from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -56,6 +57,33 @@ def test_point_lookup_matches_grid_ids():
         if len(cell) == 1:  # points near a cell edge span 2 cells
             assert _postprocess_chunk_id(lon, lat, 5) == cell["chunk_id"].iloc[0], (lon, lat)
     print("PASS: point-to-chunk lookup (validation/_chunks) agrees with build_chunk_grid IDs")
+
+
+def _run(tmp_path: Path, merged: list[str]) -> dict:
+    # Tiles in N50E000 and N50E005; the scored bbox also covers N50W005, which has none.
+    _tiles((1, 51, 2, 52), (6, 51, 7, 52)).to_file(tmp_path / "tiles.gpkg")
+    chunks = tmp_path / "merged" / "chunks"
+    chunks.mkdir(parents=True)
+    for chunk_id in merged:
+        (chunks / f"waterdepth_{chunk_id}_RP100_SLR_0.tif").touch()
+    return {"tile_grid": {"path": str(tmp_path / "tiles.gpkg")},
+            "postprocessing": {"chunk_size_deg": 5, "merged_outputs": str(tmp_path / "merged")},
+            "boundary_conditions": {"return_periods": [100], "waterlevel_names": ["SLR_0"]},
+            "adaptation": {"slr_intensities": []}}
+
+
+def test_scored_chunks_are_the_tile_grid_chunks_and_a_missing_merge_raises(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "validation"))
+    from _chunks import _chunks_overlapping_bbox
+    bbox = [-4.0, 50.5, 9.0, 54.0]
+    cfg = _run(tmp_path, ["N50E000", "N50E005"])
+    assert [p.name for p in _chunks_overlapping_bbox(cfg, bbox, "RP100", "SLR_0")] == [
+        "waterdepth_N50E000_RP100_SLR_0.tif", "waterdepth_N50E005_RP100_SLR_0.tif"]
+    (tmp_path / "merged" / "chunks" / "waterdepth_N50E005_RP100_SLR_0.tif").unlink()
+    with pytest.raises(FileNotFoundError, match="1 merged chunk.*waterdepth_N50E005_RP100_SLR_0.tif"):
+        _chunks_overlapping_bbox(cfg, bbox, "RP100", "SLR_0")
+    with pytest.raises(ValueError, match="RP1000 SLR_0 is not modelled"):
+        _chunks_overlapping_bbox(cfg, bbox, "RP1000", "SLR_0")
 
 
 def main():

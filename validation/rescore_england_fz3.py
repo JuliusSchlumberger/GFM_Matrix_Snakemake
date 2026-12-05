@@ -37,11 +37,9 @@ _RPS = ["RP100", "RP250"]
 def _score_one_rp(rp, slr, cfg, scorer) -> dict | None:
     exposure_threshold_m = float(cfg["exposure"]["exceedance_threshold_m"])
     population_path = scorer.gfm_catalog.get_source("population").path
-    pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
-    merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
 
     region, region_bbox = next(iter(scorer.spec.regions.items()))
-    chunk_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp, slr)
+    chunk_paths = _chunks_overlapping_bbox(cfg, region_bbox, rp, slr)
 
     tp = fp = fn = tn = 0.0
     model_wet_km2 = benchmark_wet_km2 = 0.0

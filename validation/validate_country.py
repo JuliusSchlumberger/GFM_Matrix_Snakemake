@@ -182,8 +182,6 @@ def validate_country_national_coverage(
     # these rasters are geographic (EPSG:4326) and would need the same cos(lat)-aware
     # degrees->metres conversion pixel_area_km2_grid already does, not a flat ratio.
     tolerance_cells = round(float(val_cfg["coastline_tolerance_m"]) / 30.0)
-    pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
-    merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
 
     def _is_national_extent(key: str) -> bool:
         s = v.load_benchmark_spec(bench_catalog, key)
@@ -226,7 +224,7 @@ def validate_country_national_coverage(
 
         for region, region_bbox in spec.regions.items():
             pieces: list[tuple[np.ndarray, Affine]] = []
-            chunk_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, rp, slr)
+            chunk_paths = _chunks_overlapping_bbox(cfg, region_bbox, rp, slr)
             n_chunks_total += len(chunk_paths)
             for chunk_path in chunk_paths:
                 with open_depth(chunk_path) as src:

@@ -3,8 +3,8 @@
 Writes multi_rp_summary.csv (the blended "ALL" row per country/benchmark/RP, else
 the single region row), metrics_{ISO}_{RP}_{SLR}.csv per RP, and one
 plot_country() pass per country. Benchmarks without comparison_return_periods
-are skipped. Listed RPs must be native (merged chunks on disk); a non-native RP
-finds no chunks and yields no row.
+are skipped. Listed RPs must be modelled by the run (boundary_conditions.return_periods);
+another, or a merged chunk missing on disk, raises.
 
 Usage:
     python validation/run_multi_rp_summary.py \\

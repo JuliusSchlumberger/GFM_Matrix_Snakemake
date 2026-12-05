@@ -40,8 +40,6 @@ def main() -> None:
     cfg = load_config(args.config)
     val_cfg = cfg["validation"]
     slr = val_cfg["waterlevel_name"]
-    pp_chunk_deg = float(cfg["postprocessing"]["chunk_size_deg"])
-    merged_chunks_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "chunks"
 
     gfm_catalog = load_data_catalog(cfg)
     bench_catalog = v.load_benchmark_catalog(val_cfg)
@@ -55,19 +53,15 @@ def main() -> None:
     region, region_bbox = next(iter(spec.regions.items()))
     print(f"{_BENCHMARK_KEY} / {region}: band = model({_RP_OUTER}) minus model({_RP_INNER})")
 
-    outer_paths = _chunks_overlapping_bbox(region_bbox, pp_chunk_deg, merged_chunks_dir, _RP_OUTER, slr)
+    # Same chunks in the same order: a missing one raises.
+    outer_paths = _chunks_overlapping_bbox(cfg, region_bbox, _RP_OUTER, slr)
+    inner_paths = _chunks_overlapping_bbox(cfg, region_bbox, _RP_INNER, slr)
 
     tp = fp = fn = tn = 0.0
     model_band_km2 = benchmark_wet_km2 = 0.0
     n_processed = 0
 
-    for outer_path in outer_paths:
-        chunk_id = outer_path.name.split("_")[1]
-        inner_path = merged_chunks_dir / f"waterdepth_{chunk_id}_{_RP_INNER}_{slr}.tif"
-        if not inner_path.exists():
-            print(f"  {chunk_id}: missing {_RP_INNER} chunk - skipped.")
-            continue
-
+    for outer_path, inner_path in zip(outer_paths, inner_paths):
         band = _read_band_window(outer_path, inner_path, region_bbox)
         if band is None:
             continue

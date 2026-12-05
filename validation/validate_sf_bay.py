@@ -490,10 +490,7 @@ def validate_sf_bay(
             },
         }
 
-    model_chunk_paths = _chunks_overlapping_bbox(
-        list(bbox), cfg["postprocessing"]["chunk_size_deg"],
-        Path(cfg["postprocessing"]["merged_outputs"]) / "chunks", "RP100", "SLR_0",
-    )
+    model_chunk_paths = _chunks_overlapping_bbox(cfg, list(bbox), "RP100", "SLR_0")
     model_depth_native, model_transform_native, model_crs, model_nodata = _read_model_bay(model_chunk_paths, bbox)
 
     bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark(benchmark_path, benchmark_scale_m, bbox)
