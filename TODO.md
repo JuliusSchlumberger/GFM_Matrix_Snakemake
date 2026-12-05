@@ -94,6 +94,17 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#31** `sfincs_tiles/compute_calibration_result.py:108`, `exposure_depth_pass.py:70`: the nearest reprojection of
   mask.tif repeats `subgrid_coast.native_mask_on_grid`; use it as run_sfincs_tile.py does.
 
+- [ ] **#75** Does the RP100 calibration hold at other RPs? On a stratified, seeded sample of 500 hop-0
+  tiles, run SFINCS at RP10, RP100 and RP500 in one batch (paired; each RP's own levels and hydrographs from
+  the product), each scored against every flood-model variant as in the sweep. Criterion fixed beforehand:
+  per RP, the factor where the pooled area bias crosses 1 (500-tile resamples of the RP100 runs: land cover
+  0.30-0.35, uniform 0.096-0.113 m/km, 5-95 %), and the CSI lost at RP10 and RP500 with the RP100 factor;
+  the argmax of CSI is too flat to compare (0.784 / 0.789 / 0.781 at 0.25 / 0.30 / 0.35). The RP is a
+  constant now (`sfincs_tiles/calibration_paths.py:25`, `build_coast_forcing.py:137,167`,
+  `run_calibration_models.py:246`): make it a setting with an output root per RP. ~1,000 new SFINCS runs,
+  ~1,600 core-h (median 26 min on 4 threads). Decide: run it before choose_parameters (#7), alongside the
+  sweep; add RP100 at SLR_1000 on the same tiles (tests the two-component SLR propagation).
+
 ## Boundary forcing
 
 - [ ] **#32** Open from the study's implementation plan: TC Gaussian width (fixed 8 h HWHM or scaled by the TC/ETC RP100 ratio); CHS chart datum -> CGVD2013 at Saint John and the source of N_CGG2013; QA of FES MHWS at basin heads (see the FES2022 heads item); not yet on disk: the Daigle 2020 PDF, the CAN-EWLAT bundle, UK CFB 2018.
@@ -175,8 +186,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   `generate_flood_variant_examples.py:291` `_hide_axes_frame`.
 
 ## Not planned
-
-- [ ] **#75** SFINCS at +1 / +2 m SLR (benchmark for the two-component SLR propagation) and at RP10 / RP1000 on ~100 tiles (transferability; RP100 COAST-HG shape shifted to each RP peak).
 
 - [ ] **#76** Flood fraction in the merge pass and one merge process per chunk: would save ~35 core-hours of process
   start-up and one read per chunk (~10 minutes on the 200-core budget), but needs the exposure grid before
