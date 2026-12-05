@@ -674,8 +674,7 @@ def coastline_nodes(check: GaugeCheck, dest: Path, workers: int) -> None:
         if not node_file.exists():
             catalog = load_data_catalog(check.cfg)
             cn.coastline_nodes(Path(catalog.get_source("deltadtm_mask").path).parent,
-                               check.cfg["tile_generation"]["ocean_code"], check.cfg["tile_generation"]["river_code"],
-                               workers).to_parquet(node_file)
+                               check.cfg["tile_generation"]["ocean_code"], workers).to_parquet(node_file)
     nodes = pd.read_parquet(node_file)
     n_lonlat = nodes[["lon", "lat"]].to_numpy(dtype=float)
     catalog = load_data_catalog(check.cfg)

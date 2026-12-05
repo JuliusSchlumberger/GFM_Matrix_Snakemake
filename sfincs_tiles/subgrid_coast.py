@@ -37,10 +37,10 @@ def native_mask_on_grid(native_mask_path: Path, transform, crs, shape: tuple[int
     return np.where(valid_code, mask_f, np.float32(NODATA_CODE)).astype(np.int8)
 
 
-def subgrid_coastline_mask(mask: np.ndarray, ocean_code: int, river_code: int | None) -> np.ndarray:
+def subgrid_coastline_mask(mask: np.ndarray, ocean_code: int) -> np.ndarray:
     """Mark coastline cells on the rotated subgrid, as flood_model.coastline_mask does.
 
-    Ocean within 1 px of land (or river) in an ocean body reaching the domain edge:
+    Ocean within 1 px of land, lake or river in an ocean body reaching the domain edge:
     the array edge or the NODATA_CODE corners (the tile edge on this grid).
     """
     ocean = mask == ocean_code
@@ -50,7 +50,5 @@ def subgrid_coastline_mask(mask: np.ndarray, ocean_code: int, river_code: int | 
     edge |= ndimage.binary_dilation(mask == NODATA_CODE, structure=_STRUCTURE_8)
     edge_labels = np.unique(components[edge & ocean])
     edge_connected_ocean = np.isin(components, edge_labels[edge_labels != 0])
-    landlike = mask == LAND_CODE
-    if river_code is not None:
-        landlike |= mask == river_code
-    return ndimage.binary_dilation(landlike, structure=_STRUCTURE_8) & edge_connected_ocean
+    shore = np.isin(mask, [LAND_CODE, LAKE_CODE, RIVER_CODE])
+    return ndimage.binary_dilation(shore, structure=_STRUCTURE_8) & edge_connected_ocean

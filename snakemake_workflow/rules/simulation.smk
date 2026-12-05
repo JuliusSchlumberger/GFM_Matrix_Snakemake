@@ -64,7 +64,6 @@ rule run_eikonal:
         tile_grid_path=config["tile_grid"]["path"],
         # Same values as at tile-generation time (wet/dry classification).
         ocean_code=config["tile_generation"]["ocean_code"],
-        river_code=config["tile_generation"]["river_code"],
         n_scenarios_per_tile=len(RETURN_PERIODS) * len(WATERLEVEL_NAMES),
         flooding_config=config["simulation"]["flooding"],
         static_level_inputs=static_level_inputs(config),

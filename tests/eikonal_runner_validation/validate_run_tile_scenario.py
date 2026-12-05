@@ -106,7 +106,7 @@ def _runner_kwargs(root: Path, tid: int, model_outputs: str = "mo", **kw) -> dic
         dem_path=str(d / "dem.tif"), mask_path=str(d / "mask.tif"), friction_path=str(d / "friction.tif"),
         lake_river_surface_path=str(d / "lake_river_surface.tif"), boundaries_path=str(d / BOUNDARIES_FILENAME),
         model_outputs=str(root / model_outputs), preprocessing_inputs_dir=str(root / "inputs"),
-        tile_grid_path=str(root / "tile_grid.gpkg"), ocean_code=1, river_code=3, **kw,
+        tile_grid_path=str(root / "tile_grid.gpkg"), ocean_code=1, **kw,
     )
 
 

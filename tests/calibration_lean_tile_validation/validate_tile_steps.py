@@ -29,7 +29,7 @@ def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
            "simulation": {"model_outputs": "{root}/model_outputs", "preprocessing_inputs_dir": None,
                           "flooding": {"knn": 15, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,
                                        "lake_river_surface": {"method": "msl"}, **flooding}},
-           "tile_generation": {"river_code": 3}, "sfincs": {"coast_offset_cells": coast_offset_cells},
+           "sfincs": {"coast_offset_cells": coast_offset_cells},
            "boundary_conditions": {"storm_tide_source": "gfm_product",
                                    "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
                                    "station_inputs_dir": "{processed_inputs_dir}",

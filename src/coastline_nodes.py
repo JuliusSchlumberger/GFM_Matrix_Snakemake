@@ -25,9 +25,9 @@ def _read(path: Path) -> tuple[np.ndarray, rasterio.Affine]:
 
 
 def _tile_nodes(args) -> np.ndarray:
-    path, ocean_code, river_code = args
+    path, ocean_code = args
     mask, tr = retry_transient_io(_read, path)
-    rows, cols = np.nonzero(coastline_mask(mask, ocean_code, river_code))
+    rows, cols = np.nonzero(coastline_mask(mask, ocean_code))
     if not len(rows):
         return np.empty((0, 2))
     x, y = tr.c + (cols + 0.5) * tr.a, tr.f + (rows + 0.5) * tr.e
@@ -37,13 +37,13 @@ def _tile_nodes(args) -> np.ndarray:
     return np.column_stack([np.bincount(inv, x) / n, np.bincount(inv, y) / n])
 
 
-def coastline_nodes(mask_dir: Path, ocean_code: int, river_code: int, workers: int) -> pd.DataFrame:
+def coastline_nodes(mask_dir: Path, ocean_code: int, workers: int) -> pd.DataFrame:
     """One node (lon, lat) per NODE_BIN_DEG cell holding coastline cells: their mean position.
 
     Bins align with the 1-degree tile edges, so no node is split between tiles.
     """
     paths = sorted(_scan_mask_dir(mask_dir).values())
     with process_pool(workers) as pool:
-        parts = list(pool.map(_tile_nodes, [(p, ocean_code, river_code) for p in paths], chunksize=8))
+        parts = list(pool.map(_tile_nodes, [(p, ocean_code) for p in paths], chunksize=8))
     lonlat = np.vstack(parts)
     return pd.DataFrame({"lon": lonlat[:, 0], "lat": lonlat[:, 1]})

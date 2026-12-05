@@ -136,7 +136,6 @@ def solve_tile(
     seed_cols: np.ndarray | None = None,
     seed_values: np.ndarray | None = None,
     ocean_code: int,
-    river_code: int | None = None,
     waterlevel_epsilon_m: float = WATERLEVEL_EPSILON_M,
     friction_scale_factor: float,
     static_stations: tuple[np.ndarray, np.ndarray] | None = None,
@@ -210,7 +209,7 @@ def solve_tile(
         boundaries=boundaries,
         seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
         cell_dx_m=t.cell_dx_m, cell_dy_m=t.cell_dy_m, k=k, idw_power=idw_power, variable=variable,
-        ocean_code=ocean_code, river_code=river_code,
+        ocean_code=ocean_code,
         waterlevel_epsilon_m=waterlevel_epsilon_m,
         static_level=static_level,
         volume_cap=volume_cap,
@@ -278,8 +277,7 @@ def build_volume_cap(
     `return_period` (years) selects the hydrograph when the file holds one per RP.
     """
     lonlat, series, dt_s, grid_crs = _tile_hydrographs(hydrograph_path, shape, transform, crs, return_period)
-    return VolumeCap(lonlat, series, dt_s, velocity_m_s=float(volume_cap_config["velocity_m_s"]),
-                     n_rings=int(volume_cap_config["n_rings"]), crs=grid_crs)
+    return VolumeCap(lonlat, series, dt_s, velocity_m_s=float(volume_cap_config["velocity_m_s"]), crs=grid_crs)
 
 
 SLR_PROPAGATION_MODES = ("attenuated", "two_component")
@@ -381,7 +379,6 @@ class TileScenarioRunner:
         tile_grid_path: str,
         flooding_config: dict[str, Any],
         ocean_code: int,
-        river_code: int,
         stage_boundaries: bool = False,
         static_level_inputs: dict[str, Any] | None = None,
         hydrograph_path: str | None = None,
@@ -400,7 +397,7 @@ class TileScenarioRunner:
         self.model_outputs = model_outputs
         self.preprocessing_inputs_dir = preprocessing_inputs_dir
         self.flooding_config = flooding_config
-        self.ocean_code, self.river_code = ocean_code, river_code
+        self.ocean_code = ocean_code
         self.stage_boundaries = stage_boundaries
         self.static_level_inputs = static_level_inputs
         self.hydrograph_path = hydrograph_path
@@ -528,7 +525,7 @@ class TileScenarioRunner:
                 variable=waterlevel_name,
                 boundaries=boundaries,
                 seed_rows=seed_rows, seed_cols=seed_cols, seed_values=seed_values,
-                ocean_code=self.ocean_code, river_code=self.river_code,
+                ocean_code=self.ocean_code,
                 static_stations=static_stations, msl_stations=self._msl_stations(),
                 return_period=int(return_period.removeprefix("RP")),
                 hydrograph_path=self.hydrograph_path,
@@ -556,7 +553,6 @@ def run_tile_scenario(
     tile_grid_path: str,
     flooding_config: dict[str, Any],
     ocean_code: int,
-    river_code: int,
     stage_boundaries: bool = False,
     static_level_inputs: dict[str, Any] | None = None,
     hydrograph_path: str | None = None,
@@ -580,7 +576,7 @@ def run_tile_scenario(
         lake_river_surface_path=lake_river_surface_path, boundaries_path=boundaries_path,
         model_outputs=model_outputs, preprocessing_inputs_dir=preprocessing_inputs_dir,
         tile_grid_path=tile_grid_path, flooding_config=flooding_config, ocean_code=ocean_code,
-        river_code=river_code, stage_boundaries=stage_boundaries, static_level_inputs=static_level_inputs,
+        stage_boundaries=stage_boundaries, static_level_inputs=static_level_inputs,
         hydrograph_path=hydrograph_path,
     ) as runner:
         return runner.run(return_period, waterlevel_name, output_path)

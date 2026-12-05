@@ -206,8 +206,7 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
         catalog = load_data_catalog(config)
         mask_dir = Path(catalog.get_source("deltadtm_mask").path).parent
         logger.info("Coastline nodes from the DeltaDTM masks in %s", mask_dir)
-        coastline_nodes(mask_dir, config["tile_generation"]["ocean_code"], config["tile_generation"]["river_code"],
-                        workers).to_parquet(paths.coastline_nodes)
+        coastline_nodes(mask_dir, config["tile_generation"]["ocean_code"], workers).to_parquet(paths.coastline_nodes)
     nodes = pd.read_parquet(paths.coastline_nodes)
     lonlat = nodes[["lon", "lat"]].to_numpy(dtype=float)
     if not paths.node_constants.exists():

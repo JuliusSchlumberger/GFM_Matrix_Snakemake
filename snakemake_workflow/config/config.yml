@@ -66,7 +66,7 @@ tile_generation:
   # envelope); land without a valid DEM reading is not floodable
   ocean_code: 1 # mask value treated as ocean (non-connector in Phase 1, ocean-touch check in
   # Phase 5); lake(2)/river(3) deliberately stay land-equivalent, as in flood_model._idw_seed_values
-  river_code: 3 # mask value treated as river; read by run_eikonal.py / run_eikonal_cli.py
+  river_code: 3 # mask value of rivers; fix_ocean_mask gives it to ocean cells inside OSM land
 
   # Whole-degree latitude limits of the 1 deg base tiles (Phase 0). The Phase 6 pad may extend
   # domains up to coastal_buffer_km beyond them.
@@ -295,14 +295,13 @@ simulation: # Used by: preprocessing rules
     # Correction C (event_volume.VolumeCap); every model but the unconnected bathtub.
     # Each coast-connected flood patch holds at most the largest volume it stores at any time of
     # the storm-tide hydrograph (of storm_tide_source, peak at the nearest seed level): water enters
-    # where the sea is above the water inside and leaves where it is below, at a constant
-    # velocity over the real ground of land, lake and river cells. Taken as the smallest over
-    # rings 1..n_rings cells inland of the seeds. A patch holding more keeps only the cells that
-    # volume reaches first.
+    # through the patch cells next to the seeds where the sea is above the water inside and leaves
+    # where it is below, at a constant velocity. Storage and flow depths count above the solved
+    # surface: land at its DEM, lakes and rivers at their lake_river_surface. A patch holding more
+    # keeps only the cells that volume reaches first.
     volume_cap:
       enabled: false
       velocity_m_s: 1.0
-      n_rings: 6
 
   # Peak-memory estimate for run_eikonal's `resources: mem_mb` (eikonal_runner.estimate_eikonal_mem_mb).
   # 105: a 59 M cell, 84 % wet 1 m tile with the volume cap peaks at 7.0 GB; retune from production telemetry.

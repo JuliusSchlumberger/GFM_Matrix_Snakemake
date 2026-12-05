@@ -40,7 +40,7 @@ result = run_tile_scenario(
     preprocessing_inputs_dir=snakemake.params.preprocessing_inputs_dir,
     tile_grid_path=snakemake.params.tile_grid_path,
     flooding_config=snakemake.params.flooding_config,
-    ocean_code=snakemake.params.ocean_code, river_code=snakemake.params.river_code,
+    ocean_code=snakemake.params.ocean_code,
     static_level_inputs=snakemake.params.static_level_inputs,
     hydrograph_path=snakemake.params.hydrograph_path,
 )

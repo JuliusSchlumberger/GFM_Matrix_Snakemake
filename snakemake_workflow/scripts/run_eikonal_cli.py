@@ -57,7 +57,7 @@ def main() -> None:
         boundaries_path=os.path.join(inputs_dir, BOUNDARIES_FILENAME),
         model_outputs=model_outputs, preprocessing_inputs_dir=preprocessing_inputs_dir,
         tile_grid_path=config["tile_grid"]["path"], flooding_config=config["simulation"]["flooding"],
-        ocean_code=config["tile_generation"]["ocean_code"], river_code=config["tile_generation"]["river_code"],
+        ocean_code=config["tile_generation"]["ocean_code"],
         # Staged to node-local scratch: GDAL/OGR's SQLite lock on a gpkg can
         # hang indefinitely on the shared data root from a cluster compute node.
         stage_boundaries=True,

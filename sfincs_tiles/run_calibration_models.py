@@ -145,14 +145,13 @@ def production_water_surface(
                          on_grid)
 
 
-def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: int, river_code: int,
-                     idw_power: float):
+def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: int, idw_power: float):
     """Return (rows, cols, level_m) eikonal seeds on the subgrid coastline, or None if none.
 
     Each cell gets the inverse-distance average (weights distance^-idw_power) of its `knn` nearest
     connected stations (flood_model.idw_seed_values_at, as production), computed in lon/lat.
     """
-    coast = subgrid_coastline_mask(mask, OCEAN_CODE, river_code)
+    coast = subgrid_coastline_mask(mask, OCEAN_CODE)
     rows, cols = np.nonzero(coast)
     if len(rows) == 0:
         return None
@@ -226,8 +225,7 @@ def sfincs_hydrographs(sfincs_dir: Path) -> tuple[np.ndarray, np.ndarray, float]
 
 def sfincs_volume_cap(sfincs_dir: Path, crs, cap_config: dict) -> VolumeCap:
     """Build correction C from the SFINCS run's own boundary hydrographs (matched points)."""
-    return VolumeCap(*sfincs_hydrographs(sfincs_dir), velocity_m_s=float(cap_config["velocity_m_s"]),
-                     n_rings=int(cap_config["n_rings"]), crs=crs)
+    return VolumeCap(*sfincs_hydrographs(sfincs_dir), velocity_m_s=float(cap_config["velocity_m_s"]), crs=crs)
 
 
 def main() -> None:
@@ -249,7 +247,6 @@ def main() -> None:
         config = yaml.safe_load(f)
     root = read_root(Path(args.config))
     flooding = config["simulation"]["flooding"]
-    river_code = int(config["tile_generation"]["river_code"])
     base_dir = root / args.base_dir_name
     tile_dir = base_dir / args.tile_id
     out_dir = args.out_dir or tile_dir / "outputs"
@@ -268,8 +265,7 @@ def main() -> None:
         sfincs_dir, tile_dir / "inputs" / "mask.tif", friction_scale_factor=1.0,
         default_friction=float(flooding["default_friction"]))
     cell_dx_m, cell_dy_m = grid_spacing_m(transform, crs, dem.shape[0])
-    seeds = production_seeds(mask, transform, crs, boundaries, int(flooding["knn"]), river_code,
-                             float(flooding["idw_power"]))
+    seeds = production_seeds(mask, transform, crs, boundaries, int(flooding["knn"]), float(flooding["idw_power"]))
     if seeds is None:
         raise SystemExit(f"tile {args.tile_id}: no coastline cell on the subgrid - nothing to seed")
     seed_rows, seed_cols, seed_values = seeds
@@ -288,7 +284,7 @@ def main() -> None:
         solves.setdefault((base_variant(name), parameter), []).append(name)
     tile = {"dem": solver_dem, "mask": solver_mask, "base_friction": base_friction, "transform": transform,
             "crs": crs, "seed_rows": seed_rows, "seed_cols": seed_cols, "seed_values": seed_values,
-            "cell_dx_m": cell_dx_m, "cell_dy_m": cell_dy_m, "flooding": flooding, "river_code": river_code,
+            "cell_dx_m": cell_dx_m, "cell_dy_m": cell_dy_m, "flooding": flooding,
             "sfincs_dir": sfincs_dir, "out_dir": out_dir, "water_surface_m": water_surface_m}
     # The solves are independent: one per core of the job, as many as fit in its memory.
     n_workers = workers_for_memory(len(solves), SOLVE_BYTES_PER_CELL * solver_dem.size,
@@ -330,7 +326,7 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
         t["dem"], t["mask"], friction, t["transform"],
         seed_rows=t["seed_rows"], seed_cols=t["seed_cols"], seed_values=t["seed_values"],
         cell_dx_m=t["cell_dx_m"], cell_dy_m=t["cell_dy_m"], k=int(flooding["knn"]),
-        idw_power=float(flooding["idw_power"]), ocean_code=OCEAN_CODE, river_code=t["river_code"],
+        idw_power=float(flooding["idw_power"]), ocean_code=OCEAN_CODE,
         waterlevel_epsilon_m=float(flooding["waterlevel_epsilon_m"]),
         model=spec["model"], attenuation_m_per_m=rate_m_per_m,
         water_surface_m=t["water_surface_m"],

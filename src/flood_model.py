@@ -259,18 +259,14 @@ def _with_static_seeds(
             np.concatenate([initial, values]))
 
 
-def coastline_mask(mask: np.ndarray, ocean_code: int, river_code: int | None = None) -> np.ndarray:
-    """Mark ocean cells of the tile's edge-connected ocean adjacent to land/river.
+def coastline_mask(mask: np.ndarray, ocean_code: int) -> np.ndarray:
+    """Mark ocean cells of the tile's edge-connected ocean adjacent to land, lake or river.
 
     Keeps only 8-connected ocean components touching the array edge, so DeltaDTM
     inland "ocean" speckle (ponds, aquaculture, thermokarst) is never seeded.
-    `river_code=None` restricts adjacency to land only.
     """
-    landlike = mask == LAND_CODE
-    if river_code is not None:
-        landlike = landlike | (mask == river_code)
-    dilated_landlike = ndimage.binary_dilation(landlike, structure=_STRUCTURE_8)
-    return dilated_landlike & open_sea_mask(mask, ocean_code)
+    shore = (mask == LAND_CODE) | lake_river_cells(mask)
+    return ndimage.binary_dilation(shore, structure=_STRUCTURE_8) & open_sea_mask(mask, ocean_code)
 
 
 def open_sea_mask(mask: np.ndarray, ocean_code: int, seeds: np.ndarray | None = None) -> np.ndarray:
@@ -384,9 +380,10 @@ def apply_volume_cap(
 ) -> tuple[np.ndarray, dict]:
     """Apply correction C to a finished `model` depth (m), as `flood_depth_dense` does last.
 
-    `dem` is the real ground (m) the depth was solved on, before `effective_dem`, and
-    `water_surface_m` the water surface it was solved with; the sources are the seed cells and
-    their levels (m). Returns the capped depth and its diagnostics.
+    The depth was solved on `dem` (m, before `effective_dem`) with lakes and rivers at
+    `water_surface_m`; storage counts above that surface, so the water standing in a channel
+    is no room for the surge. The sources are the seed cells and their levels (m). Returns the
+    capped depth and its diagnostics.
     """
     if model == "bathtub":
         raise ValueError("apply_volume_cap: the volume cap needs coast-connected patches, not 'bathtub'")
@@ -394,9 +391,9 @@ def apply_volume_cap(
     sources[source_rows, source_cols] = True
     seed_level = np.full(dem.shape, -np.inf)
     np.maximum.at(seed_level, (source_rows, source_cols), np.asarray(source_levels, dtype=np.float64))
-    level = effective_dem(dem, mask.astype(np.int8), water_surface_m) + depth
-    depth, patches = volume_cap.apply(depth, level, dem, sources, seed_level, transform, cell_dx_m, cell_dy_m,
-                                      fill_order="distance" if model == "bathtub_connected" else "level")
+    surface = effective_dem(dem, mask.astype(np.int8), water_surface_m)
+    depth, patches = volume_cap.apply(depth, surface + depth, surface, sources, seed_level, transform, cell_dx_m,
+                                      cell_dy_m, fill_order="distance" if model == "bathtub_connected" else "level")
     capped = [p for p in patches if p["capped"]]
     return depth, {"n_volume_capped_patches": len(capped),
                    "volume_cap_removed_m3": float(sum(p["model_m3"] - p["kept_m3"] for p in capped))}
@@ -418,7 +415,6 @@ def flood_depth_dense(
     idw_power: float | None = None,
     variable: str = "waterlevel",
     ocean_code: int = OCEAN_CODE,
-    river_code: int | None = None,
     waterlevel_epsilon_m: float = WATERLEVEL_EPSILON_M,
     static_level: np.ndarray | None = None,
     volume_cap: VolumeCap | None = None,
@@ -457,7 +453,7 @@ def flood_depth_dense(
     roughest neighbour inland. Their depth is still reported, over the original land use.
 
     `volume_cap` (event_volume.VolumeCap) then keeps, in each coast-connected patch holding more
-    water above the real ground (`dem` before `effective_dem`) than it can store at any time of the
+    water above the solved surface (`effective_dem`) than it can store at any time of the
     storm-tide hydrograph, only the cells that volume reaches first: highest level first, or for
     "bathtub_connected" (flat level) fewest steps from the coast.
 
@@ -496,7 +492,7 @@ def flood_depth_dense(
         station_values = seed_values
         initial = np.asarray(seed_values, dtype=np.float64)
     else:
-        coastline = coastline_mask(mask, ocean_code=ocean_code, river_code=river_code)
+        coastline = coastline_mask(mask, ocean_code=ocean_code)
         coastline_rows, coastline_cols = np.nonzero(coastline)
         if not coastline.any():
             return np.zeros_like(dem), {"n_wet_cells": 0}

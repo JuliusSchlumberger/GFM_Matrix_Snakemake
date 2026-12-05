@@ -201,29 +201,25 @@ class VolumeCap:
     series: np.ndarray
     dt_s: float
     velocity_m_s: float
-    n_rings: int
     crs: object = None
 
     def budgets(self, level: np.ndarray, labels: np.ndarray, n: int, ground: np.ndarray, sources: np.ndarray,
                 seed_level: np.ndarray, transform, cell_dx_m: float, cell_dy_m: float,
                 ) -> tuple[np.ndarray, np.ndarray]:
-        """Return each patch's storage budget (m³) and the ring that sets it (0: no entry cell).
+        """Return each patch's storage budget (m³) and whether it has entry cells.
 
         Water balance per patch, from dry at the hydrograph's start. The water inside is at rest:
         its surface is each cell's nearest source level (at least the model's `level`), lowered by
         one common amount, which for a given volume keeps it lowest at the coast and so lets
-        most water in. Through each cell of a ring water
-        enters where the sea is above that surface and leaves where it is below, at the constant
-        velocity over the higher one's depth on the cell's own `ground` (land, lake or river) and a
-        width of sqrt(dx dy) (flow direction unknown); the two levels never cross within a step.
-        The budget is the largest storage reached. Ring k holds the patch
-        cells k cells (chessboard) from a source; ring 1 are the entry cells. The sea at a ring
-        cell has the hydrograph of its nearest station, peaking at its nearest source's level.
-        Water has to cross every ring, so the budget is the smallest ring's.
+        most water in. Through each entry cell (a patch cell 8-adjacent to a source) water enters
+        where the sea is above that surface and leaves where it is below, at the constant velocity
+        over the higher one's depth on the cell's `ground` and a width of sqrt(dx dy) (flow
+        direction unknown); the two levels never cross within a step. The sea at an entry cell has
+        the hydrograph of its nearest station, peaking at its nearest source's level. The budget is
+        the largest storage reached.
         """
         area = cell_dx_m * cell_dy_m
         rate = self.velocity_m_s * float(np.sqrt(area)) * self.dt_s / area
-        ring = ndimage.distance_transform_cdt(~sources, metric="chessboard")
         ir, ic = ndimage.distance_transform_edt(~sources, return_distances=False, return_indices=True)
         coarse = nearest_station_grid(self.station_lonlat, labels.shape, transform, self.crs)
         k = HYDROGRAPH_LOOKUP_COARSEN
@@ -233,33 +229,26 @@ class VolumeCap:
         cells = cells[np.argsort(labels.ravel()[cells], kind="stable")]
         cell_start = np.searchsorted(labels.ravel()[cells], np.arange(n + 2))
         rest_bed = (ground - np.maximum(level, seed_level[ir, ic])).ravel().astype(np.float64)
-        rings = []
-        for j in range(1, self.n_rings + 1):
-            r, c = np.nonzero((labels > 0) & (ring == j))
-            group = coarse[np.minimum(r // k, coarse.shape[0] - 1), np.minimum(c // k, coarse.shape[1] - 1)]
-            bed = (ground[r, c] - seed_level[ir[r, c], ic[r, c]]).astype(np.float64)
-            order = np.lexsort((bed, group, labels[r, c]))
-            rings.append((group[order], bed[order], np.searchsorted(labels[r, c][order], np.arange(n + 2))))
+        r, c = np.nonzero((labels > 0) & ndimage.binary_dilation(sources, structure=_STRUCTURE_8))
+        group = coarse[np.minimum(r // k, coarse.shape[0] - 1), np.minimum(c // k, coarse.shape[1] - 1)]
+        bed = (ground[r, c] - seed_level[ir[r, c], ic[r, c]]).astype(np.float64)
+        order = np.lexsort((bed, group, labels[r, c]))
+        group, bed = group[order], bed[order]
+        entry_start = np.searchsorted(labels[r, c][order], np.arange(n + 2))
 
         budget = np.zeros(n + 1)
-        limiting = np.zeros(n + 1, dtype=np.int64)
+        has_entry = np.zeros(n + 1, dtype=bool)
         for lab in range(1, n + 1):
-            if rings[0][2][lab] == rings[0][2][lab + 1]:
+            lo, hi = entry_start[lab], entry_start[lab + 1]
+            if lo == hi:
                 continue
+            has_entry[lab] = True
             x = np.sort(rest_bed[cells[cell_start[lab]:cell_start[lab + 1]]])
-            csum = np.cumsum(x)
-            budget[lab] = np.inf
-            for j, (group, bed, start) in enumerate(rings, start=1):
-                lo, hi = start[lab], start[lab + 1]
-                if lo == hi:
-                    continue
-                stations, first = np.unique(group[lo:hi], return_index=True)
-                bed_csum = np.concatenate([np.cumsum(part) for part in np.split(bed[lo:hi], first[1:])])
-                stored = _peak_storage(shapes[stations], bed[lo:hi], bed_csum, np.append(first, hi - lo), x, csum,
-                                       rate) * area
-                if stored < budget[lab]:
-                    budget[lab], limiting[lab] = stored, j
-        return budget, limiting
+            stations, first = np.unique(group[lo:hi], return_index=True)
+            bed_csum = np.concatenate([np.cumsum(part) for part in np.split(bed[lo:hi], first[1:])])
+            budget[lab] = _peak_storage(shapes[stations], bed[lo:hi], bed_csum, np.append(first, hi - lo), x,
+                                        np.cumsum(x), rate) * area
+        return budget, has_entry
 
     def apply(self, depth: np.ndarray, level: np.ndarray, ground: np.ndarray, sources: np.ndarray,
               seed_level: np.ndarray, transform, cell_dx_m: float, cell_dy_m: float,
@@ -267,7 +256,7 @@ class VolumeCap:
         """Return the capped `depth` and one record per patch with entry cells.
 
         A patch is an 8-connected set of wet non-source cells; `level` is the model's water
-        level and `ground` the real ground (m) of land, lake and river cells. A patch's storm
+        level and `ground` the surface (m) storage is counted above. A patch's storm
         volume is sum(max(0, level - ground)) * cell area. Where it exceeds the budget
         (`budgets`), cells are kept in fill order until the budget is spent: "level" (highest
         model level first, i.e. least attenuated) or "distance" (fewest 8-connected steps from an
@@ -282,19 +271,19 @@ class VolumeCap:
         labels, n = ndimage.label(patch, structure=_STRUCTURE_8)
         if n == 0:
             return out, []
-        budget, limiting = self.budgets(level, labels, n, ground, sources, seed_level, transform, cell_dx_m,
-                                        cell_dy_m)
+        budget, has_entry = self.budgets(level, labels, n, ground, sources, seed_level, transform, cell_dx_m,
+                                         cell_dy_m)
         storm = np.where(patch, np.clip(level - ground, 0.0, None), 0.0) * cell_area
         entry = patch & ndimage.binary_dilation(sources, structure=_STRUCTURE_8)
         steps = _steps_from(patch, entry) if fill_order == "distance" else None
         records = []
         for lab, slc in enumerate(ndimage.find_objects(labels), start=1):
-            if slc is None or limiting[lab] == 0:
+            if slc is None or not has_entry[lab]:
                 continue
             comp = labels[slc] == lab
             v_model = float(storm[slc][comp].sum())
             rec = {"patch": lab, "n_cells": int(comp.sum()), "budget_m3": float(budget[lab]), "model_m3": v_model,
-                   "limiting_ring": int(limiting[lab]), "capped": False, "kept_m3": v_model}
+                   "capped": False, "kept_m3": v_model}
             if budget[lab] < v_model * (1.0 - 1e-6):  # the two volume sums round differently
                 idx = np.flatnonzero(comp)
                 lv = level[slc].ravel()[idx]

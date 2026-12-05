@@ -14,7 +14,7 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 from build_coast_forcing import level_at_nearest_seed, production_seed_levels  # noqa: E402
 from calibration_paths import BOUNDARIES_FILENAME, WATERLEVEL_NODATA_INT16  # noqa: E402
 
-RULE = {"knn": 2, "idw_power": 3.0, "river_code": 3}
+RULE = {"knn": 2, "idw_power": 3.0}
 
 
 def _tile(root: Path) -> Path:

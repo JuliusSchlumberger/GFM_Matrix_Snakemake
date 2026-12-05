@@ -77,8 +77,7 @@ def _domain_edge(mask: np.ndarray) -> np.ndarray:
     return edge | ndimage.binary_dilation(mask == NODATA_CODE, structure=_STRUCTURE_8)
 
 
-def coast_msk(mask: np.ndarray, river_code: int, offset_cells: int = 0,
-              ocean_code: int = OCEAN_CODE) -> np.ndarray:
+def coast_msk(mask: np.ndarray, offset_cells: int = 0, ocean_code: int = OCEAN_CODE) -> np.ndarray:
     """Return SFINCS msk: boundary 2, open sea beyond it and no-data 0, else 1.
 
     The boundary is the coastline (`offset_cells` 0) or the open-sea cells at chessboard distance
@@ -86,7 +85,7 @@ def coast_msk(mask: np.ndarray, river_code: int, offset_cells: int = 0,
     the domain edge or no-data (else a wall). Ocean bodies that do not reach the domain edge
     (unresolved lagoons) stay active and unforced, as in the eikonal.
     """
-    coast = subgrid_coastline_mask(mask, ocean_code, river_code)
+    coast = subgrid_coastline_mask(mask, ocean_code)
     sea = open_sea(mask, ocean_code)
     msk = np.full(mask.shape, MSK_ACTIVE, dtype=np.int8)
     msk[sea | (mask == NODATA_CODE)] = MSK_INACTIVE
@@ -174,7 +173,7 @@ def production_seed_levels(tile_dir: Path, seed_rule: dict) -> tuple[np.ndarray,
     """
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
         mask, transform = src.read(1), src.transform
-    rows, cols = np.nonzero(coastline_mask(mask, ocean_code=OCEAN_CODE, river_code=int(seed_rule["river_code"])))
+    rows, cols = np.nonzero(coastline_mask(mask, ocean_code=OCEAN_CODE))
     if not len(rows):
         raise ValueError(f"{tile_dir}: no coastline cell in inputs/mask.tif - nothing to take the forcing from")
     stations_gpkg = tile_dir / "inputs" / BOUNDARIES_FILENAME

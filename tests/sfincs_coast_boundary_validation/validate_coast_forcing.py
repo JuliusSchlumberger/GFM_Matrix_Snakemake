@@ -21,7 +21,7 @@ from build_coast_forcing import (  # noqa: E402
 from calibration_paths import BOUNDARIES_FILENAME  # noqa: E402
 from subgrid_coast import native_mask_on_grid  # noqa: E402
 
-RULE = {"knn": 5, "idw_power": 3.0, "river_code": 3}  # production's seeding (simulation.flooding)
+RULE = {"knn": 5, "idw_power": 3.0}  # production's seeding (simulation.flooding)
 OFFSET_CELLS = 3  # sfincs.coast_offset_cells
 MAIN_RES_M, SUBGRID = 1000.0, 4  # coarser than production's 120 m / 4, to stay small
 HOURS = np.arange(-12, 13)
@@ -77,7 +77,7 @@ def _coast_case(root: Path, tile: tuple, land: tuple, seeds: list, hydrographs: 
     fine = native_mask_on_grid(inputs / "mask.tif", main @ Affine.scale(1 / SUBGRID), crs,
                                (shape[0] * SUBGRID, shape[1] * SUBGRID))
     coarse = coarsen_mask(fine, SUBGRID)
-    msk = coast_msk(coarse, RULE["river_code"], OFFSET_CELLS)
+    msk = coast_msk(coarse, OFFSET_CELLS)
     points, hydro, start, stats = coast_forcing(msk, main, crs, inputs.parent, RULE, nc,
                                                 start_cells=open_sea(coarse) & (msk == MSK_ACTIVE))
     return {"msk": msk, "points": points, "series": hydro.drop(columns="elapsed_hr").to_numpy().T,

@@ -26,21 +26,21 @@ def _mask() -> np.ndarray:
 
 
 def test_coastline_cells_are_forced_and_open_sea_beyond_them_is_inactive() -> None:
-    msk = coast_msk(_mask(), river_code=RIVER)
+    msk = coast_msk(_mask())
     assert (msk[:, 9] == MSK_BOUNDARY).all()
     assert (msk[:, :8] == MSK_INACTIVE).all()
     assert (msk[_mask() == LAND] != MSK_BOUNDARY).all()
 
 
 def test_one_cell_channel_is_forced_along_its_length_and_closed_lagoon_stays_active_unforced() -> None:
-    msk = coast_msk(_mask(), river_code=RIVER)
+    msk = coast_msk(_mask())
     assert (msk[4, 10:18] == MSK_BOUNDARY).all()
     assert (msk[8:11, 20:23] == MSK_ACTIVE).all()
     assert (msk[15, 10:20] == MSK_ACTIVE).all()  # the river is carried by SFINCS, not forced
 
 
 def test_seaward_offset_moves_the_boundary_offshore_and_closes_the_sea_band() -> None:
-    msk = coast_msk(_mask(), river_code=RIVER, offset_cells=2)
+    msk = coast_msk(_mask(), offset_cells=2)
     assert (msk[1:-1, 7] == MSK_BOUNDARY).all()
     assert (msk[1:-1, 8:10] == MSK_ACTIVE).all()
     assert (msk[:, :7] == MSK_INACTIVE).all()

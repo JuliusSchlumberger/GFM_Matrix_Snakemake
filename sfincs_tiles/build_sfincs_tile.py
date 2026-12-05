@@ -91,7 +91,7 @@ def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, 
     from subgrid_coast import native_mask_on_grid
     fine = native_mask_on_grid(tile_dir / "mask.tif", fine_transform, sf.crs, fine_shape)
     coarse = coarsen_mask(fine, factor)
-    msk = coast_msk(coarse, int(seed_rule["river_code"]), offset_cells)
+    msk = coast_msk(coarse, offset_cells)
     _set_mask(sf, tile_gdf, msk)
     points, hydro, start, stats = coast_forcing(msk, sf.grid.data["mask"].raster.transform, sf.crs, tile_dir.parent,
                                                 seed_rule, hydrograph_nc,
@@ -120,7 +120,7 @@ def build_sfincs_tile(
     Forced at the eikonal's coastline cells, or `coast_offset_cells` cells seaward of them
     (build_coast_forcing.py), which also writes the forcing points and hydrographs to `model_dir`;
     zsini is the start level of the boundary cells and the sea inside them. `seed_rule`: production's
-    seeding parameters, knn and idw_power (config simulation.flooding) and river_code (tile_generation);
+    seeding parameters, knn and idw_power (config simulation.flooding);
     `hydrograph_nc`: the storm-tide hydrographs (gfm_config.storm_tide_hydrograph_path).
     The run covers the whole forcing series from TREF.
     Inputs are the tile's inputs/ and, in `model_dir`, the prep rasters.
@@ -298,8 +298,7 @@ def main() -> None:
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
     seed_rule = {"knn": config["simulation"]["flooding"]["knn"],
-                 "idw_power": config["simulation"]["flooding"]["idw_power"],
-                 "river_code": config["tile_generation"]["river_code"]}
+                 "idw_power": config["simulation"]["flooding"]["idw_power"]}
     build_sfincs_tile(
         args.tile_id, root, seed_rule, storm_tide_hydrograph_path(Path(args.config)),
         base_dir_name=args.base_dir_name, model_dir=args.model_dir,

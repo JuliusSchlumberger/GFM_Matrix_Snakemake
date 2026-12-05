@@ -1,4 +1,4 @@
-"""Test flood_model.coastline_mask: edge-connected ocean adjacent to land or river.
+"""Test flood_model.coastline_mask: edge-connected ocean adjacent to land, lake or river.
 
 Isolated inland "ocean" speckle (DeltaDTM miscodes ponds/aquaculture/thermokarst)
 must not become coastline, or it gets IDW-seeded with no path to the sea.
@@ -14,7 +14,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 import flood_model as fm  # noqa: E402
 
-LAND, OCEAN, RIVER, OTHER = 0, 1, 3, 9
+LAND, OCEAN, LAKE, RIVER, OTHER = 0, 1, 2, 3, 9
 
 
 def test_edge_connected_ocean_flagged() -> None:
@@ -56,30 +56,23 @@ def test_isolated_interior_speckle_excluded() -> None:
     print()
 
 
-def test_river_adjacency_only_with_river_code() -> None:
-    print("=== edge-connected ocean adjacent only to river (no land at all) -> included iff river_code given ===")
-    mask = np.array([
-        [OTHER, OTHER, OTHER, OTHER, OTHER],
-        [OCEAN, OCEAN, OCEAN, OCEAN, OCEAN],
-        [RIVER, RIVER, RIVER, RIVER, RIVER],
-        [OTHER, OTHER, OTHER, OTHER, OTHER],
-        [OTHER, OTHER, OTHER, OTHER, OTHER],
-    ])
-    without_river = fm.coastline_mask(mask, ocean_code=OCEAN, river_code=None)
-    assert not without_river.any(), without_river.astype(int)
-    print("PASS: without river_code, ocean-adjacent-only-to-river is correctly excluded (no land anywhere)")
-
-    with_river = fm.coastline_mask(mask, ocean_code=OCEAN, river_code=RIVER)
-    expected = mask == OCEAN
-    assert np.array_equal(with_river, expected), with_river.astype(int)
-    print("PASS: with river_code given, the same ocean row is correctly included as coastline")
-    print()
+def test_sea_next_to_a_lake_or_river_alone_is_coastline() -> None:
+    for water in (LAKE, RIVER):
+        mask = np.array([
+            [OTHER, OTHER, OTHER, OTHER, OTHER],
+            [OCEAN, OCEAN, OCEAN, OCEAN, OCEAN],
+            [water, water, water, water, water],
+            [OTHER, OTHER, OTHER, OTHER, OTHER],
+            [OTHER, OTHER, OTHER, OTHER, OTHER],
+        ])
+        result = fm.coastline_mask(mask, ocean_code=OCEAN)
+        assert np.array_equal(result, mask == OCEAN), (water, result.astype(int))
 
 
 def main() -> None:
     test_edge_connected_ocean_flagged()
     test_isolated_interior_speckle_excluded()
-    test_river_adjacency_only_with_river_code()
+    test_sea_next_to_a_lake_or_river_alone_is_coastline()
     print("All coastline_mask validation checks passed.")
 
 

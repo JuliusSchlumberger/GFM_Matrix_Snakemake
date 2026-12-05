@@ -283,7 +283,7 @@ def _order_along_coast(lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np
     return np.array(order), np.concatenate([[0.0], np.cumsum(steps)])
 
 
-def _coastrp_context(tile_dir: Path, knn: int, river_code: int, idw_power: float) -> dict:
+def _coastrp_context(tile_dir: Path, knn: int, idw_power: float) -> dict:
     from flood_model import _idw_seed_values, coastline_mask  # src/, heavy imports only needed here
 
     with rasterio.open(tile_dir / "inputs" / "mask.tif") as src:
@@ -292,7 +292,7 @@ def _coastrp_context(tile_dir: Path, knn: int, river_code: int, idw_power: float
     stations = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME).to_crs("EPSG:4326")
     level_m = decode_waterlevel_cm(stations[WATERLEVEL_NAME].to_numpy())
     st_lon, st_lat = stations.geometry.x.to_numpy(), stations.geometry.y.to_numpy()
-    coast = coastline_mask(mask_native, ocean_code=OCEAN_CODE, river_code=river_code)
+    coast = coastline_mask(mask_native, ocean_code=OCEAN_CODE)
     c_rows, c_cols = np.nonzero(coast)
     seed = _idw_seed_values(c_rows, c_cols, native_transform, np.column_stack([st_lon, st_lat]), level_m,
                             min(knn, len(level_m)), mask_native, OCEAN_CODE, idw_power)
@@ -423,18 +423,17 @@ def _legend_corner_map(ctx: dict, extra_lon=(), extra_lat=(), box_w: float = 0.5
 
 
 def plot_coastrp_forcing(tile_dir: Path, sfincs_dir: Path, mask2d: np.ndarray, transform: rasterio.Affine,
-                         crs: str, out_path: Path, knn: int, river_code: int, idw_power: float) -> None:
+                         crs: str, out_path: Path, knn: int, idw_power: float) -> None:
     """Plot COAST-RP RP100 levels vs. the eikonal IDW seed and SFINCS forcing/zsmax.
 
     `knn` is the eikonal seed's number of nearest stations.
     """
     with plt.rc_context({"font.size": 14, "axes.labelsize": 15, "xtick.labelsize": 13, "ytick.labelsize": 13}):
-        _plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path, knn, river_code, idw_power)
+        _plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path, knn, idw_power)
 
 
-def _plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path, knn, river_code,
-                          idw_power: float) -> None:
-    ctx = _coastrp_context(tile_dir, knn, river_code, idw_power)
+def _plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path, knn, idw_power: float) -> None:
+    ctx = _coastrp_context(tile_dir, knn, idw_power)
     level_m = ctx["level_m"]
     vmax = float(np.ceil(level_m.max() * 2) / 2)
     cmap = plt.get_cmap("YlOrRd")
@@ -549,8 +548,7 @@ def main(argv: list[str] | None = None) -> None:
     if "coastrp_forcing" in args.figures:
         plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path("coastrp_forcing"),
                              knn=int(cfg["simulation"]["flooding"]["knn"]),
-                             idw_power=float(cfg["simulation"]["flooding"]["idw_power"]),
-                             river_code=int(cfg["tile_generation"]["river_code"]))
+                             idw_power=float(cfg["simulation"]["flooding"]["idw_power"]))
 
 
 if __name__ == "__main__":

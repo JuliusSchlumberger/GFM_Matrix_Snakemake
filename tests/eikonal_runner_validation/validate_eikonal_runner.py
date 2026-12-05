@@ -73,7 +73,7 @@ def test_run_eikonal_python_end_to_end_on_synthetic_tile(tmp_path: Path) -> None
         dem_path, mask_path, friction_path, output_path,
         k=5, variable="SLR_0", idw_power=2.0,
         friction_scale_factor=1.0, boundaries=boundaries_gdf,
-        ocean_code=1, river_code=None, msl_stations=ZERO_MSL, **_surface_kwargs(dem_path, mask_path),
+        ocean_code=1, msl_stations=ZERO_MSL, **_surface_kwargs(dem_path, mask_path),
     )
 
     assert output_path.exists(), "run_eikonal_python did not write an output raster"

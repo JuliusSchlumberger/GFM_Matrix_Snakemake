@@ -29,7 +29,7 @@ def _tile(out_dir: Path) -> dict:
     return {"dem": dem, "mask": mask, "base_friction": np.full(dem.shape, 0.0005, dtype=np.float32),
             "transform": from_origin(500000.0, 4000000.0, 30.0, 30.0), "crs": "EPSG:32631",
             "seed_rows": rows, "seed_cols": np.ones(20, dtype=np.int64), "seed_values": np.full(20, 3.0, np.float32),
-            "cell_dx_m": 30.0, "cell_dy_m": 30.0, "flooding": flooding, "river_code": 3,
+            "cell_dx_m": 30.0, "cell_dy_m": 30.0, "flooding": flooding,
             "sfincs_dir": out_dir, "out_dir": out_dir, "water_surface_m": np.full(dem.shape, 0.2, np.float32)}
 
 

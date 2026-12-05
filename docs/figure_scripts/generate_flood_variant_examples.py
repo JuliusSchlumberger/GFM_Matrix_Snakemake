@@ -92,14 +92,12 @@ LANDCOVER_FOREST_FRICTION_M_PER_CELL = RATE_M_PER_CELL * 3.5
 # vs attenuation order) and are free to use unrelated colours.
 LANDCOVER_COLORS = ("#D9C9A3", "#CDCB6E", "#C8963E", "#2E7D32")
 
-# event_volume.VolumeCap parameters. VOLUME_CAP_N_RINGS matches config.yml's
-# simulation.flooding.volume_cap default; VOLUME_CAP_VELOCITY_M_S does NOT (that default,
-# 1.0 m/s, swamps this tiny 1 m/cell domain's whole storage in a single entry cell's inflow -
-# tried and found to cap nothing at all, at any n_rings). Tuned down here, for this domain only,
+# event_volume.VolumeCap velocity. Not config.yml's simulation.flooding.volume_cap default (1.0 m/s
+# swamps this tiny 1 m/cell domain's whole storage in a single entry cell's inflow and caps
+# nothing). Tuned down here, for this domain only,
 # for a visible cap: 60 % of the patch's volume is kept and its most attenuated, shallow
 # inland cells dry (from 0.0015 m/s nothing is capped) - see build_volume_cap.
 VOLUME_CAP_VELOCITY_M_S = 0.0007
-VOLUME_CAP_N_RINGS = 6
 
 SAMPLE_POINTS = {
     "pit": ((PIT_ROWS[0] + PIT_ROWS[1]) // 2, (PIT_COLS[0] + PIT_COLS[1]) // 2),
@@ -221,7 +219,7 @@ def build_volume_cap() -> VolumeCap:
     """
     return VolumeCap(
         station_lonlat=np.array([[0.0, 0.0]]), series=build_hydrograph()[np.newaxis, :],
-        dt_s=HYDROGRAPH_DT_S, velocity_m_s=VOLUME_CAP_VELOCITY_M_S, n_rings=VOLUME_CAP_N_RINGS, crs=None,
+        dt_s=HYDROGRAPH_DT_S, velocity_m_s=VOLUME_CAP_VELOCITY_M_S, crs=None,
     )
 
 
