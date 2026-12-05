@@ -80,7 +80,18 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   1 anchor and the static exposure) and what reaches inland without attenuation. Option: S at mean higher high
   water instead of mean sea level, the usual high-tide line of permanent-inundation estimates, from the
   FES2022 tide the product build already predicts (high waters in src/skew_surge.py). Decide.
-- [ ] **#24** SLR fingerprints scale vertical land motion with global SLR: `compute_slr_fingerprints` (preparation/prepare_boundary_conditions.py:219) takes the nearest AR6 point within 1 deg (tide gauges included), whose 2100 relative SLR contains VLM, and scales it by T / GMSL (upper Gulf of Thailand 5.16 m at T = 1.5 m; global 0.1-99.9 % -3.9 / +4.3 m). Left as is so far.
+- [ ] **#24** SLR fingerprints and vertical land motion (VLM): `compute_slr_fingerprints`
+  (preparation/prepare_boundary_conditions.py:218) scales the nearest AR6 point's 2100 relative SLR, VLM
+  included, by T / GMSL. AR6 ships VLM separately
+  (`inputs/SLR/ar6-regional-confidence/.../verticallandmotion_<ssp>_medium_confidence_values.nc`), linear in
+  time. Without VLM the 2100 ratio holds across horizons and SSPs below 50 N (change at T = 1 m: median 0.01
+  m, 5-95 % within about +-0.1 to 0.25 m) and drifts only near melting ice in the Arctic. Scaling VLM by T /
+  GMSL overstates it by 10-20 % along the SSP2-4.5 median (37-76 % along SSP5-8.5; understates it 14-21 %
+  along SSP1-2.6). The tide-gauge points matter more: 13 % of stations take a gauge, whose VLM is a straight
+  line from the site's record extended 150-290 years, giving ~3 m steps between neighbouring stations (Chao
+  Phraya gauge 4.60 m at T = 1.5 m, the 202 other upper-Gulf stations 1.48-1.51 m). Proposal: fingerprint(T) =
+  (total - VLM)_2100 / GMSL x T + VLM(t_T) - VLM(2020), t_T from the SSP2-4.5 median trajectory, VLM rate kept
+  per station; separately, keep the gauge points or replace their subsidence with a spatial product. Decide.
 - [ ] **#25** `src/connectivity_tiling.py` turns km into degrees at 111.32 km/deg on both axes, so east-west
   lengths shrink with cos(lat). It matters for the forced-split overlap (`overlap_target_km` 20, :437): each
   side of a forced cut is solved 0.18 deg past it, 20 km north-south but 10 km east-west at 60 N and 7 km at
@@ -90,7 +101,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   `min_split_gap_coarse_cells`) have the same slip without consequence. After the full rerun: check whether
   floods reach the outer edge of the overlap at forced cuts above ~55 deg; if they do, convert per axis with
   the next tile-grid rebuild (the rerun reuses the grid; changing the builder alone desyncs code and grid).
-- [ ] **#26** SLR fingerprint ratio: does station SLR / global-mean SLR change with time horizon or SSP? The fingerprints (2100 median) assume not.
 - [ ] **#78** Tiles as a partition with edge exchange instead of overlaps: no overlap beyond a small sea
   margin; each tile is seeded by its own coast and by its neighbours' levels along the shared edges, and
   neighbours are updated until no edge level changes (the result of one solve over all tiles; the order
@@ -147,6 +157,8 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#46** `studies/boundary_forcing/sill_experiment.py:183` and `surge_tail_check.py:65` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); fig31 needs the rebuilt product's durations.
 - [ ] **#47** `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
 - [ ] **#48** `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
+- [ ] **#79** `preparation/prepare_boundary_conditions.py:279` names the base variable `SLR_ssp245_2100`
+  whatever the SSP (no reader uses the name); name it after the SSP.
 
 ## Local-input validation
 
