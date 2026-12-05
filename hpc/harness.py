@@ -368,13 +368,10 @@ def step_env(plan: dict, step_id: str) -> dict[str, str]:
 
 def job_script(plan: dict, step: dict) -> Path:
     """Write the sbatch wrapper of a `job:` step, with its profile's resources."""
-    from hpc_common import THREAD_ENV
+    from hpc_common import THREAD_ENV, sbatch_header
 
     logs = plan["state_dir"] / "logs"
-    lines = ["#!/bin/bash", f"#SBATCH --job-name=h_{step['id']}", f"#SBATCH --output={logs}/{step['id']}_%j.out",
-             f"#SBATCH --error={logs}/{step['id']}_%j.err"]
-    # An empty partition or account leaves the cluster's default, as in hpc_common.job_lines.
-    lines += [f"#SBATCH --{k.replace('_', '-')}={v}" for k, v in step["resources"].items() if v not in (None, "")]
+    lines = sbatch_header(f"h_{step['id']}", step["resources"], f"{logs}/{step['id']}")
     lines += [STEP_SHELL, THREAD_ENV, plan.get("preamble", ""), step["run"]]
     path = plan["state_dir"] / "steps" / f"{step['id']}.sbatch"
     path.write_text("\n".join(lines) + "\n")

@@ -73,6 +73,22 @@ def env_lines(hpc_cfg: dict, env: str = "gfm") -> list[str]:
     return lines + [THREAD_ENV, *(hpc_cfg["job_env"] or [])]
 
 
+def sbatch_header(name: str, res: dict, log_prefix: str) -> list[str]:
+    """Return a job script's shebang and #SBATCH lines for resources `res` (resolve_profile).
+
+    Logs go to `<log_prefix>_%j.out` and `.err`; an empty partition or account omits its line.
+    """
+    lines = ["#!/bin/bash", f"#SBATCH --job-name={name}"]
+    lines += [f"#SBATCH --{key}={res[key]}" for key in ("partition", "account") if res.get(key)]
+    return lines + [
+        f"#SBATCH --time={res['time']}",
+        f"#SBATCH --mem={res['mem']}",
+        f"#SBATCH --cpus-per-task={res['cpus_per_task']}",
+        f"#SBATCH --output={log_prefix}_%j.out",
+        f"#SBATCH --error={log_prefix}_%j.err",
+    ]
+
+
 def job_lines(
     hpc_cfg: dict,
     profile: str,
@@ -93,14 +109,8 @@ def job_lines(
     earlier one failed. `helpers` names bash functions to define: "stage_config", "stage_tile_grid".
     """
     res = resolve_profile(hpc_cfg, profile, resources)
-    lines = ["#!/bin/bash", f"#SBATCH --job-name={name}"]
-    lines += [f"#SBATCH --{key}={res[key]}" for key in ("partition", "account") if res.get(key)]
+    lines = sbatch_header(name, res, f"{log_dir}/{name}")
     lines += [
-        f"#SBATCH --time={res['time']}",
-        f"#SBATCH --mem={res['mem']}",
-        f"#SBATCH --cpus-per-task={res['cpus_per_task']}",
-        f"#SBATCH --output={log_dir}/{name}_%j.out",
-        f"#SBATCH --error={log_dir}/{name}_%j.err",
         "",
         "set -euo pipefail" if errexit else "set -uo pipefail",
         *env_lines(hpc_cfg, env),
