@@ -1,22 +1,22 @@
 """Aggregate the per-tile calibration_result.json files into run tables and the selection.
 
-Counts are on the 30 m subgrid over SFINCS-active land only; every metric is
-pooled by summing counts across tiles first (flood_agreement.metrics_from_counts).
+Counts are on the 30 m subgrid over SFINCS-active land only; every metric is pooled by summing
+across tiles first: the extent counts (flood_agreement.metrics_from_counts) and the per-cell depth
+error sums (flood_agreement.depth_errors).
 """
 
 from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from calibration_paths import DEPTH_ACCURACY_NAME, SweepGrid, threaded_map
-from flood_agreement import SFINCS_CLASS_LABELS, depth_error_metrics_from_pooled, diff_stats, metrics_from_counts
+from calibration_paths import SweepGrid, threaded_map
+from flood_agreement import depth_errors, metrics_from_counts
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import retry_transient_io  # noqa: E402
@@ -35,6 +35,7 @@ DISPLAY_LABEL = {
 }
 COUNTS = ("matched_km2", "model_only_km2", "sfincs_only_km2")
 COUNTS_POP = ("matched_pop", "model_only_pop", "sfincs_only_pop")  # people; absent in results without population
+DEPTH_WEIGHTS = {"area": "", "pop": "_pop"}  # depth_error weight -> suffix of its MAE_m / RMSE_m columns
 CV_BLOCK_DEG = 15.0  # side of the lon/lat blocks the blocked cross-validation keeps in one fold
 CV_FOLDS = 5  # blocks are dealt into this many folds, so a fold holds out about 1 / CV_FOLDS of the tiles
 CV_SEED = 0
@@ -48,14 +49,6 @@ def _read_result(path: Path) -> tuple[Path, dict | None]:
         return path, json.loads(retry_transient_io(path.read_text))
     except (OSError, ValueError):
         return path, None
-
-
-def read_hists(path: Path, keep: Callable[[str], bool] = lambda name: True) -> dict[str, np.ndarray] | None:
-    """Read the arrays of the .npz at `path` whose name passes `keep`, in file order; None if missing."""
-    if not path.exists():
-        return None
-    with np.load(path) as hists:
-        return {n: hists[n] for n in hists.files if keep(n)}
 
 
 def load_results(base_dir: Path, tile_ids: list[str] | None = None) -> dict[int, dict]:
@@ -103,7 +96,7 @@ def _check_one_wet_threshold(results: dict[int, dict]) -> None:
 
 
 def run_tables(results: dict[int, dict], grid: SweepGrid) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return (per_tile, pooled) run-vs-SFINCS extent tables.
+    """Return (per_tile, pooled) run-vs-SFINCS extent tables; per_tile also has each tile's depth errors.
 
     Areas in km2. Pooled rows sum counts across all tiles per run_key. Runs off `grid` (the
     calibration's sweep grid; others may be on disk from an earlier or larger grid) are left out.
@@ -119,7 +112,8 @@ def run_tables(results: dict[int, dict], grid: SweepGrid) -> tuple[pd.DataFrame,
             rows.append({"tile_id": tid, "run_key": key, "variant": e["variant"],
                          "parameter": e["parameter"], **{c: v[c] for c in COUNTS},
                          **{c: v.get(c, np.nan) for c in COUNTS_POP},
-                         **metrics_from_counts(*(v[c] for c in COUNTS))})
+                         **metrics_from_counts(*(v[c] for c in COUNTS)),
+                         **depth_error_columns(v.get("depth_error") or {})})
     per_tile = pd.DataFrame(rows)
     if per_tile.empty:
         return per_tile, per_tile
@@ -140,62 +134,50 @@ def _pooled_counts(g: pd.DataFrame) -> dict:
             **{f"{m}_pop": val for m, val in metrics_from_counts(*p.to_numpy()).items()}}
 
 
-def _sum_depth_hists(job: tuple[Path, list[tuple[int, dict]]]) -> tuple[dict, dict, dict]:
-    # Reading a histogram file is CPU-bound (one header parse per array), so blocks of tiles go to
-    # separate processes; each sums its block in tile order.
-    base_dir, tiles = job
-    acc, n_tiles, meta = {}, {}, {}
-    for tid, runs in tiles:
-        hists = read_hists(base_dir / str(tid) / "outputs" / DEPTH_ACCURACY_NAME,
-                           lambda name: name.rsplit("__", 1)[0] in runs)
-        if hists is None:
-            continue
-        for name, h in hists.items():
-            key, weight = name.rsplit("__", 1)
-            meta[key] = runs[key]
-            acc[key, weight] = acc.get((key, weight), 0) + h
-            if weight == "area":
-                n_tiles[key] = n_tiles.get(key, 0) + 1
-    return acc, n_tiles, meta
+def depth_error_columns(sums: dict[str, dict]) -> dict[str, float]:
+    """Return MAE_m, RMSE_m (area) and MAE_m_pop, RMSE_m_pop from per-weight depth_error_sums.
 
-
-def depth_accuracy_table(base_dir: Path, results: dict[int, dict], grid: SweepGrid,
-                         workers: int = 1) -> pd.DataFrame:
-    """Pool every run's depth-difference histograms over the tiles; one row per denominator and class.
-
-    Denominators: both_wet (cells both flood), reference_wet (every SFINCS-wet cell, a model-dry
-    cell at its own sub-threshold depth), either_wet (every cell either floods; class "all"
-    only). Weights: area (km2) and pop (people). Tiles without the histogram file and runs off
-    `grid` are skipped.
-    `workers` > 1 sums contiguous blocks of tiles in parallel and adds the blocks in order.
+    NaN for a weight without sums.
     """
-    tiles = [(tid, {k: (e["variant"], e["parameter"]) for k, e in r["runs"].items() if grid.contains(e["variant"], e["parameter"])})
-             for tid, r in results.items()]
-    n_blocks = max(1, min(workers, len(tiles)))
-    jobs = [(base_dir, [tiles[i] for i in idx]) for idx in np.array_split(np.arange(len(tiles)), n_blocks)]
-    if n_blocks == 1:
-        parts = [_sum_depth_hists(jobs[0])]
-    else:
-        with ProcessPoolExecutor(n_blocks) as ex:
-            parts = list(ex.map(_sum_depth_hists, jobs))
-    acc, n_tiles, meta = {}, {}, {}
-    for part_acc, part_n, part_meta in parts:
-        meta.update(part_meta)
-        for k, h in part_acc.items():
-            acc[k] = acc.get(k, 0) + h
-        for k, n in part_n.items():
-            n_tiles[k] = n_tiles.get(k, 0) + n
+    out = {}
+    for weight, suffix in DEPTH_WEIGHTS.items():
+        metrics = depth_errors(sums[weight]) if weight in sums else {"MAE_m": np.nan, "RMSE_m": np.nan}
+        out.update({f"{name}{suffix}": value for name, value in metrics.items()})
+    return out
+
+
+def pooled_depth_errors(results: dict[int, dict], pairs: Iterable[tuple[int, str]]) -> dict[str, float]:
+    """Pool the depth errors of (tile id, run key) pairs exactly: sum their per-cell sums, then MAE / RMSE.
+
+    A pair whose result has no depth errors is left out (`tiles_without_depth_errors`).
+    """
+    total: dict[str, dict[str, float]] = {}
+    for tid, key in pairs:
+        for weight, sums in (results[tid]["runs"][key]["vs_sfincs"].get("depth_error") or {}).items():
+            acc = total.setdefault(weight, dict.fromkeys(sums, 0.0))
+            for name, value in sums.items():
+                acc[name] += value
+    return depth_error_columns(total)
+
+
+def tiles_without_depth_errors(results: dict[int, dict]) -> list[int]:
+    """Return the tiles with a run scored without depth errors; rescoring adds them."""
+    return sorted(tid for tid, r in results.items()
+                  if any("depth_error" not in e["vs_sfincs"] for e in (r.get("runs") or {}).values()))
+
+
+def depth_accuracy_table(results: dict[int, dict], per_tile: pd.DataFrame) -> pd.DataFrame:
+    """Pool each run's depth errors, model - SFINCS, over its tiles in `per_tile` (run_tables').
+
+    MAE and RMSE (m) on the cells both flood, exact from the summed per-cell errors, area- and
+    population-weighted (_pop). n_tiles counts the tiles with depth errors.
+    """
     rows = []
-    for (key, weight), h in sorted(acc.items()):
-        both, sfincs_only, model_only = h
-        variant, parameter = meta[key]
-        head = {"run_key": key, "variant": variant, "parameter": parameter,
-                "n_tiles": n_tiles.get(key, 0), "weight": weight}
-        for cells, by_class in (("both_wet", both), ("reference_wet", both + sfincs_only)):
-            for label, hc in zip(SFINCS_CLASS_LABELS, by_class):
-                rows.append({**head, "cells": cells, "sfincs_class_m": label, **diff_stats(hc)})
-            rows.append({**head, "cells": cells, "sfincs_class_m": "all", **diff_stats(by_class.sum(axis=0))})
-        rows.append({**head, "cells": "either_wet", "sfincs_class_m": "all", **diff_stats(h.sum(axis=(0, 1)))})
+    for key, g in per_tile.groupby("run_key"):
+        pairs = [(t, key) for t in g["tile_id"] if "depth_error" in results[t]["runs"][key]["vs_sfincs"]]
+        first = g.iloc[0]
+        rows.append({"run_key": key, "variant": first.variant, "parameter": first.parameter,
+                     "n_tiles": len(pairs), **pooled_depth_errors(results, pairs)})
     return pd.DataFrame(rows)
 
 
@@ -239,7 +221,7 @@ def select_runs(pooled: pd.DataFrame, select_by: str = "CSI") -> dict:
 BEST_PER_TILE_KEY = "best_per_tile"  # run_key suffix of a variant pooled at its best run per tile
 CHOICE_COLUMNS = ("run_key", "variant", "parameter", "n_tiles_scored", *COUNTS, "HR", "FAR", "CSI", "bias",
                   "n_tiles_pop", *COUNTS_POP, "HR_pop", "FAR_pop", "CSI_pop", "bias_pop", "volume_cap_effect_CSI",
-                  "MAE_m", "RMSE_m")
+                  "MAE_m", "RMSE_m", "MAE_m_pop", "RMSE_m_pop")
 
 
 def best_runs(per_tile: pd.DataFrame, variant: str, global_key: str) -> pd.Series:
@@ -261,20 +243,15 @@ def best_runs(per_tile: pd.DataFrame, variant: str, global_key: str) -> pd.Serie
     return filled.idxmax(axis=1).where(~keep, global_key).rename("run_key")
 
 
-def _class_mean(stats: list[dict], key: str) -> float:
-    vals = [s[key] for s in stats if key in s]
-    return float(np.mean(vals)) if vals else np.nan
-
-
-def choice_tables(base_dir: Path, per_tile: pd.DataFrame, selection: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+def choice_tables(results: dict[int, dict], per_tile: pd.DataFrame,
+                  selection: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return each variant pooled over all tiles at its selected run and at its best run per tile.
 
     One row per variant without volume cap, in DISPLAY_LABEL order (best_runs picks the run per tile),
     columns CHOICE_COLUMNS:
     the counts and scores of variant_runs_pooled.csv; volume_cap_effect_CSI, the pooled CSI of the
-    variant's "_cap" twin, chosen the same way, minus its own; MAE_m and RMSE_m of model minus SFINCS
-    depth on every SFINCS-wet cell, area-weighted, per SFINCS depth class from the chosen runs'
-    histograms (DEPTH_ACCURACY_NAME), then averaged over the classes with equal weight.
+    variant's "_cap" twin, chosen the same way, minus its own; MAE and RMSE of model minus SFINCS
+    depth on the cells both flood, area- and population-weighted (pooled_depth_errors).
     """
     rank = {v: i for i, v in enumerate(DISPLAY_LABEL)}
     entries = dict(sorted(selection["variants"].items(), key=lambda item: rank.get(item[0], len(rank))))
@@ -284,31 +261,16 @@ def choice_tables(base_dir: Path, per_tile: pd.DataFrame, selection: dict) -> tu
         choices["global"][v] = pd.Series(e["run_key"], index=tiles, name="run_key")
         choices[BEST_PER_TILE_KEY][v] = (choices["global"][v] if e["parameter"] is None else
                                          best_runs(per_tile, v, e["run_key"]).reindex(tiles, fill_value=e["run_key"]))
-
-    def read(tid: int) -> dict[str, np.ndarray]:
-        wanted = {f"{c[v][tid]}__area" for c in choices.values() for v in entries}
-        return read_hists(base_dir / str(tid) / "outputs" / DEPTH_ACCURACY_NAME, lambda name: name in wanted) or {}
-
-    sums = {}
-    for tid, hists in zip(tiles, threaded_map(read, tiles)):
-        for case, c in choices.items():
-            for v in entries:
-                h = hists.get(f"{c[v][tid]}__area")
-                if h is not None:
-                    sums[case, v] = sums.get((case, v), 0) + h
     scored = per_tile.set_index(["tile_id", "run_key"])
     tables = {}
     for case, c in choices.items():
         pooled = {}
         for v, chosen in c.items():
             g = scored.reindex(pd.MultiIndex.from_arrays([chosen.index, chosen.to_numpy()])).dropna(subset=[COUNTS[0]])
-            hist = sums.get((case, v))
-            per_class = [diff_stats(h) for h in hist[0] + hist[1]] if hist is not None else []  # reference_wet
             best = case == BEST_PER_TILE_KEY and entries[v]["parameter"] is not None
             pooled[v] = {"run_key": f"{v}_{BEST_PER_TILE_KEY}" if best else entries[v]["run_key"], "variant": v,
                          "parameter": np.nan if case == BEST_PER_TILE_KEY else entries[v]["parameter"],
-                         **_pooled_counts(g), "MAE_m": _class_mean(per_class, "mae_m"),
-                         "RMSE_m": _class_mean(per_class, "rmse_m")}
+                         **_pooled_counts(g), **pooled_depth_errors(results, g.index)}
         tables[case] = pd.DataFrame(
             [{**row, "volume_cap_effect_CSI": pooled[f"{v}_cap"]["CSI"] - row["CSI"] if f"{v}_cap" in pooled else np.nan}
              for v, row in pooled.items() if not v.endswith("_cap")], columns=list(CHOICE_COLUMNS))
@@ -410,29 +372,8 @@ def tile_table(results: dict[int, dict], runs: dict[str, str], meta: pd.DataFram
     return df
 
 
-def pooled_depth_joint(results: dict[int, dict], key: str) -> dict:
-    """Sum all tiles' depth-joint statistics and histograms for run `key` vs SFINCS.
-
-    Histograms are None if no tile had a depth_joint.
-    """
-    keys = ("n", "sum_x", "sum_y", "sum_x2", "sum_y2", "sum_xy")
-    out = {k: 0.0 for k in keys}
-    out["hist_fine"] = out["hist_category"] = None
-    for r in results.values():
-        e = (r.get("runs") or {}).get(key)
-        joint = ((e or {}).get("vs_sfincs") or {}).get("depth_joint")
-        if not joint:
-            continue
-        for k in keys:
-            out[k] += joint[k]
-        for h in ("hist_fine", "hist_category"):
-            a = np.asarray(joint[h])
-            out[h] = a if out[h] is None else out[h] + a
-    return out
-
-
 def metrics_overview(results: dict[int, dict], keys: list[str]) -> pd.DataFrame:
-    """Build the pooled agreement table vs SFINCS for the runs `keys`."""
+    """Build the pooled agreement table vs SFINCS for the runs `keys`: extent, and depth MAE / RMSE."""
     df = tile_table(results, {f"r{i}": k for i, k in enumerate(keys)})
     rows = []
     for i, key in enumerate(keys):
@@ -444,5 +385,5 @@ def metrics_overview(results: dict[int, dict], keys: list[str]) -> pd.DataFrame:
                      "sfincs_km2": float(sub["sfincs_km2"].sum()),
                      "matched_km2": float(m), "model_only_km2": float(o), "sfincs_only_km2": float(s),
                      **metrics_from_counts(m, o, s),
-                     **depth_error_metrics_from_pooled(pooled_depth_joint(results, key))})
+                     **pooled_depth_errors(results, [(t, key) for t in sub["tile_id"]])})
     return pd.DataFrame(rows)

@@ -2,13 +2,12 @@
 
 For each tile, on SFINCS's 30 m subgrid over SFINCS-active land, each cell weighted by its coverage
 share as in the calibration scoring: area- and population-weighted matched / model-only /
-SFINCS-only counts per population-density class, exact depth-difference histograms per SFINCS depth
-class on both-wet cells, and the depths in each model's own-only cells, of the best variant's run
-(variant_selection.json). Population: WorldPop counts, each subgrid
-pixel weighted count x pixel area / cell area (production's equal share, average_pool_to_grid).
-Reads the calibration directory; writes one npz + json per tile to --out-dir/tiles (default
-<base>/_analysis/exposure_depth); a tile already passed for the same run is kept. Exits 1 when
-a tile failed, after passing the others.
+SFINCS-only counts per population-density class and the depth error sums (model - SFINCS) on the
+cells both flood, of the best variant's run (variant_selection.json). Population: WorldPop counts,
+each subgrid pixel weighted count x pixel area / cell area (production's equal share,
+average_pool_to_grid). Reads the calibration directory; writes one npz + json per tile to
+--out-dir/tiles (default <base>/_analysis/exposure_depth); a tile already passed for the same run,
+with every array of PASS_ARRAYS, is kept. Exits 1 when a tile failed, after passing the others.
 
 Usage (a step of the calibration's post job, generate_calibration_jobs.py):
     python exposure_depth_pass.py select --config <config.yml>
@@ -33,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
     ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME, read_waterdepth, run_path,
 )
-from flood_agreement import DIFF_EDGES, SFINCS_CLASS_EDGES, WET_THRESHOLD_M  # noqa: E402
+from flood_agreement import DEPTH_ERROR_KEYS, WET_THRESHOLD_M, depth_error_sums  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from sfincs_grid import active_on_subgrid, coverage_weight, load_footprints  # noqa: E402
 from subgrid_coast import LAND_CODE  # noqa: E402
@@ -45,15 +44,13 @@ from process_pool import available_cpus  # noqa: E402
 
 DENSITY_EDGES = (10.0, 100.0, 1000.0)  # people per km2: classes < 10, 10-100, 100-1000, > 1000
 DENSITY_LABELS = ("<10", "10-100", "100-1000", ">1000")
-DEPTH_EDGES = np.round(np.arange(0.0, 3.001, 0.1), 1)  # m, own-only cell depths (+ > 3 m)
+WEIGHTS = ("area", "pop")
+# Arrays of a tile's npz: counts_<weight> (density class, matched / model-only / SFINCS-only) and
+# depth_error_<weight> (flood_agreement.DEPTH_ERROR_KEYS).
+PASS_ARRAYS = tuple(f"{kind}_{w}" for kind in ("counts", "depth_error") for w in WEIGHTS)
 N_PER_DENSITY_CLASS = 25
 # Tiles kept in the subset if they exist: SF Bay, Severn estuary, Bay of Fundy (lon, lat).
 NAMED_SITES = {"SF Bay": (-122.3, 37.8), "Severn": (-3.0, 51.4), "Fundy": (-64.5, 45.3)}
-
-
-def _weighted_hist(values: np.ndarray, weights: np.ndarray, edges: np.ndarray) -> np.ndarray:
-    full = np.concatenate(([-np.inf], edges, [np.inf]))
-    return np.histogram(values, bins=full, weights=weights)[0]
 
 
 def tile_pass(tile_dir: Path, run_key: str, pop_path: Path, footprints) -> dict:
@@ -84,16 +81,12 @@ def tile_pass(tile_dir: Path, run_key: str, pop_path: Path, footprints) -> dict:
     both, m_only, s_only = m_wet & sf_wet, m_wet & ~sf_wet, ~m_wet & sf_wet
     out = {"tile_id": tile_dir.name, "run_key": run_key, "pixel_km2": pixel_km2,
            "pop_total": float(people[score].sum()), "area_km2": float((pixel_km2 * share)[score].sum())}
-    weights = {"area": pixel_km2 * share, "pop": people}
+    weights = dict(zip(WEIGHTS, (pixel_km2 * share, people)))
     for wname, w in weights.items():
         out[f"counts_{wname}"] = np.array([[w[sel & (dclass == c)].sum() for sel in (both, m_only, s_only)]
                                            for c in range(len(DENSITY_LABELS))])  # (density class, 3)
-        d = (model - sf)[both]
-        sclass = np.digitize(sf[both], SFINCS_CLASS_EDGES)
-        out[f"diff_{wname}"] = np.stack([_weighted_hist(d[sclass == c], w[both][sclass == c], DIFF_EDGES)
-                                         for c in range(len(SFINCS_CLASS_EDGES) + 1)])
-        out[f"model_only_depth_{wname}"] = _weighted_hist(model[m_only], w[m_only], DEPTH_EDGES)
-        out[f"sfincs_only_depth_{wname}"] = _weighted_hist(sf[s_only], w[s_only], DEPTH_EDGES)
+        sums = depth_error_sums(model, sf, both, w)
+        out[f"depth_error_{wname}"] = np.array([sums[k] for k in DEPTH_ERROR_KEYS])
     return out
 
 
@@ -153,9 +146,11 @@ def selected_run_key(base: Path) -> str:
 
 
 def _passed(tiles_out: Path, tile_id: str, run_key: str) -> bool:
-    info = tiles_out / f"{tile_id}.json"
-    return ((tiles_out / f"{tile_id}.npz").exists() and info.exists()
-            and json.loads(info.read_text()).get("run_key") == run_key)
+    info, arrays = tiles_out / f"{tile_id}.json", tiles_out / f"{tile_id}.npz"
+    if not (arrays.exists() and info.exists() and json.loads(info.read_text()).get("run_key") == run_key):
+        return False
+    with np.load(arrays) as npz:
+        return set(PASS_ARRAYS) <= set(npz.files)
 
 
 def pass_tiles(args) -> None:

@@ -348,8 +348,7 @@ def test_sfincs_run_lpt_and_post(tmp_path) -> None:
     assert jobs["cal_post_sweep"]["mem"] == "120G"
     analysis = (out / "post_models_sweep.sbatch").read_text()
     steps = ["run_calibration_sweep_analysis.py", "exposure_depth_pass.py select --config",
-             "exposure_depth_pass.py pass --all-tiles", "exposure_depth.py report --all-tiles",
-             "exposure_depth.py cdf --all-tiles"]
+             "exposure_depth_pass.py pass --all-tiles", "exposure_depth.py report --all-tiles"]
     assert [analysis.index(s) for s in steps] == sorted(analysis.index(s) for s in steps)
     assert "--fsf" not in analysis
     assert f'--config "{fx.LINUX_ROOT}/{base.name}/resolved_config.yml" --base-dir-name "{base.name}"' in analysis
@@ -424,8 +423,7 @@ def test_sfincs_post_jobs_run_every_step_and_fail_at_the_end_when_one_failed(tmp
     base, _ = _sfincs_run(tmp_path)
     post = base / "_jobs" / "tiles" / "post_models_sweep.sbatch"
     every = ["check_calibration_progress.py --config", "run_calibration_sweep_analysis.py --config",
-             "exposure_depth_pass.py select", "exposure_depth_pass.py pass", "exposure_depth.py report",
-             "exposure_depth.py cdf"]
+             "exposure_depth_pass.py select", "exposure_depth_pass.py pass", "exposure_depth.py report"]
     selection = base / "_analysis" / "variant_selection.json"
     assert _run_job(post, tmp_path, selection=selection)[:2] == (0, every)
     for fail in ("check_calibration_progress.py*", "exposure_depth_pass.py select", "exposure_depth.py report"):

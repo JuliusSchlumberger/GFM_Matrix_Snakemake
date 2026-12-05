@@ -74,32 +74,35 @@ def test_blocked_cv_holds_out_whole_blocks_and_finds_a_regional_optimum() -> Non
     assert len(cv_rows) == folds.nunique()
 
 
-def test_depth_accuracy_pools_exact_differences(tmp_path) -> None:
-    from calibration_paths import DEPTH_ACCURACY_NAME
-    from calibration_results import depth_accuracy_table
-    from flood_agreement import WET_THRESHOLD_M, depth_diff_hists
+def test_depth_errors_pool_exactly_over_tiles_on_the_cells_both_flood() -> None:
+    from calibration_results import depth_accuracy_table, tiles_without_depth_errors
+    from flood_agreement import WET_THRESHOLD_M, depth_error_sums
 
     rng = np.random.default_rng(1)
-    results, truth = {}, []
+    results, errors, areas, people = {}, [], [], []
     for tid in (1, 2):
         sfincs = np.where(rng.random(4000) < 0.7, rng.uniform(0, 3.5, 4000), np.nan)
         model = np.clip(np.nan_to_num(sfincs) + rng.normal(0, 0.3, 4000), 0, None)
-        s_wet, m_wet = np.nan_to_num(sfincs) > WET_THRESHOLD_M, model > WET_THRESHOLD_M
-        h = depth_diff_hists(model, sfincs, m_wet, s_wet, np.ones(4000))
-        out = tmp_path / str(tid) / "outputs"
-        out.mkdir(parents=True)
-        np.savez_compressed(out / DEPTH_ACCURACY_NAME, **{"r__area": h})
-        results[tid] = {"runs": {"r": {"variant": "eikonal_landcover", "parameter": 0.3}}}
-        truth.append(np.abs(model - np.nan_to_num(sfincs))[s_wet])
-    table = depth_accuracy_table(tmp_path, results, SweepGrid())
-    row = table[(table.cells == "reference_wet") & (table.sfincs_class_m == "all")].iloc[0]
-    err = np.concatenate(truth)
-    assert row.n == len(err) and row.n_tiles == 2
-    for tau in (0.1, 0.2, 0.5):
-        # 1 cm bins: a cell within tau of a bin edge may land either side
-        assert abs(row[f"within_{tau:g}m"] - (err <= tau).mean()) < 0.01
-    either = table[table.cells == "either_wet"].iloc[0]
-    assert either.n >= row.n
+        both = (np.nan_to_num(sfincs) > WET_THRESHOLD_M) & (model > WET_THRESHOLD_M)
+        area, pop = rng.uniform(0.5, 1.0, 4000), rng.uniform(0.0, 50.0, 4000)
+        results[tid] = _result(tid, {"r": ("eikonal_landcover", 0.3, 8, 1, 1)})
+        results[tid]["runs"]["r"]["vs_sfincs"]["depth_error"] = {
+            "area": depth_error_sums(model, sfincs, both, area), "pop": depth_error_sums(model, sfincs, both, pop)}
+        errors.append((model - sfincs)[both])
+        areas.append(area[both])
+        people.append(pop[both])
+    results[3] = _result(3, {"r": ("eikonal_landcover", 0.3, 8, 1, 1)})  # scored without depth errors
+    per_tile, _ = run_tables(results, SweepGrid())
+    tiles = per_tile.set_index("tile_id")
+    assert np.isclose(tiles.at[1, "MAE_m"], np.average(np.abs(errors[0]), weights=areas[0]))
+    assert tiles.loc[3, ["MAE_m", "RMSE_m", "MAE_m_pop", "RMSE_m_pop"]].isna().all()
+    assert tiles_without_depth_errors(results) == [3]
+    row = depth_accuracy_table(results, per_tile).iloc[0]
+    err = np.concatenate(errors)
+    for suffix, w in (("", np.concatenate(areas)), ("_pop", np.concatenate(people))):
+        assert np.isclose(row[f"MAE_m{suffix}"], np.average(np.abs(err), weights=w), rtol=1e-12)
+        assert np.isclose(row[f"RMSE_m{suffix}"], np.sqrt(np.average(err ** 2, weights=w)), rtol=1e-12)
+    assert row.n_tiles == 2 and row.RMSE_m >= row.MAE_m
 
 
 def test_corrections_need_hydrographs_spanning_the_simulated_time(tmp_path) -> None:
@@ -146,10 +149,8 @@ def test_sweep_grid_of_the_config_limits_the_runs_made_and_scored() -> None:
         sweep_grid({"calibration_sweep": {"friction_scale_factors": []}})
 
 
-def test_choice_tables_pool_each_variant_at_its_global_and_its_best_run_per_tile(tmp_path) -> None:
-    from calibration_paths import DEPTH_ACCURACY_NAME
+def test_choice_tables_pool_each_variant_at_its_global_and_its_best_run_per_tile() -> None:
     from calibration_results import best_runs, choice_tables
-    from flood_agreement import DIFF_EDGES
 
     # Tiles 1-2 prefer rate 0.2, tile 3 (large) 0.1, tile 4 ties; the cap removes tile 1's false alarms at 0.2.
     counts = {1: ((6, 3, 1), (8, 1, 1)), 2: ((6, 3, 1), (8, 1, 1)), 3: ((80, 1, 1), (60, 1, 21)), 4: ((5, 1, 1), (5, 1, 1))}
@@ -161,18 +162,15 @@ def test_choice_tables_pool_each_variant_at_its_global_and_its_best_run_per_tile
                                      "eikonal_uniform_rate0.2": ("eikonal_uniform", 0.2, *c2),
                                      "eikonal_uniform_cap_rate0.1": ("eikonal_uniform_cap", 0.1, *c1),
                                      "eikonal_uniform_cap_rate0.2": ("eikonal_uniform_cap", 0.2, *cap2)})
-        hists = {}
-        for key, diff in (("bathtub", 0.505), ("eikonal_uniform_rate0.1", 0.105), ("eikonal_uniform_rate0.2", 0.305),
-                          ("eikonal_uniform_cap_rate0.1", 0.105), ("eikonal_uniform_cap_rate0.2", 0.305)):
-            h = np.zeros((3, 8, len(DIFF_EDGES) + 1))
-            h[0, 0, np.digitize(diff, DIFF_EDGES)] = 100.0  # every cell both wet, shallowest class
-            hists[f"{key}__area"] = h
-        (tmp_path / str(tid) / "outputs").mkdir(parents=True)
-        np.savez_compressed(tmp_path / str(tid) / "outputs" / DEPTH_ACCURACY_NAME, **hists)
+        for key, e in results[tid]["runs"].items():  # every run this much too deep on its 100 km2 both flood
+            error_m = {"bathtub": 0.505, "eikonal_uniform_rate0.1": 0.105, "eikonal_uniform_rate0.2": 0.305,
+                       "eikonal_uniform_cap_rate0.1": 0.105, "eikonal_uniform_cap_rate0.2": 0.305}[key]
+            e["vs_sfincs"]["depth_error"] = {"area": {"weight": 100.0, "abs_error": 100.0 * error_m,
+                                                      "squared_error": 100.0 * error_m ** 2}}
     per_tile, pooled = run_tables(results, SweepGrid())
     selection = select_runs(pooled)
     assert selection["variants"]["eikonal_uniform"]["run_key"] == "eikonal_uniform_rate0.1"
-    one, best = (t.set_index("variant") for t in choice_tables(tmp_path, per_tile, selection))
+    one, best = (t.set_index("variant") for t in choice_tables(results, per_tile, selection))
     assert list(one.index) == list(best.index) == ["bathtub", "eikonal_uniform"]  # no "_cap" rows
     assert np.isclose(one.at["eikonal_uniform", "CSI"], 97 / 109) and np.isclose(best.at["eikonal_uniform", "CSI"], 101 / 109)
     assert best.at["eikonal_uniform", "run_key"] == "eikonal_uniform_best_per_tile"
@@ -180,7 +178,8 @@ def test_choice_tables_pool_each_variant_at_its_global_and_its_best_run_per_tile
     assert np.isclose(best.at["eikonal_uniform", "volume_cap_effect_CSI"], 101 / 108 - 101 / 109)
     assert np.isnan(best.at["bathtub", "volume_cap_effect_CSI"])
     assert np.isclose(one.at["eikonal_uniform", "MAE_m"], 0.105) and np.isclose(best.at["eikonal_uniform", "MAE_m"], 0.205)
-    assert np.isclose(best.at["bathtub", "MAE_m"], 0.505)
+    assert np.isclose(best.at["eikonal_uniform", "RMSE_m"], np.sqrt((2 * 0.305 ** 2 + 2 * 0.105 ** 2) / 4))
+    assert np.isclose(best.at["bathtub", "MAE_m"], 0.505) and np.isnan(best.at["bathtub", "MAE_m_pop"])
     assert best_runs(per_tile, "eikonal_uniform", "eikonal_uniform_rate0.1").loc[4] == "eikonal_uniform_rate0.1"  # tie
     dry = pd.DataFrame({"tile_id": 9, "variant": "v", "parameter": [0.1, 0.2], "run_key": ["a", "b"], "matched_km2": 0.0,
                         "model_only_km2": [2.0, 0.0], "sfincs_only_km2": 0.0, "CSI": [0.0, np.nan]})

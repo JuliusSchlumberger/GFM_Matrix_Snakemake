@@ -44,15 +44,12 @@ PER_TILE_NAME = "variant_runs_per_tile.csv"  # per base dir: every run's scores 
 # per base dir: each variant pooled at its selected run, and at its best run per tile
 POOLED_GLOBAL_NAME = "variant_pooled_global_value.csv"
 POOLED_BEST_NAME = "variant_pooled_best_per_tile.csv"
-# per tile, beside calibration_result.json: "<run key>__<area|pop>" -> flood_agreement.depth_diff_hists
+DEPTH_ACCURACY_NAME = "variant_runs_depth_accuracy.csv"  # per base dir: every run's pooled depth MAE / RMSE
 # Peak bytes per subgrid cell of one eikonal solve + volume cap in a worker (inputs included), and
 # of the parent's inputs: one-pass solves measured 71-80 and ~15 B/cell (tiles of 20 and 66 Mcells);
 # scoring a tile (compute_calibration_result) peaks at ~55 B/cell.
 SOLVE_BYTES_PER_CELL = 100
 INPUT_BYTES_PER_CELL = 20
-DEPTH_ACCURACY_NAME = "calibration_depth_accuracy.npz"
-# per tile: "<run key>__<area|pop>" -> flood_agreement.depth_given_model_hists
-DEPTH_GIVEN_MODEL_NAME = "calibration_depth_given_model.npz"
 _RUN_SUFFIX = f"_waterdepth_{RETURN_PERIOD}_{WATERLEVEL_NAME}.tif"
 
 

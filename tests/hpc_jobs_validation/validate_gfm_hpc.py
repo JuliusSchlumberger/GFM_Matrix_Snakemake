@@ -221,8 +221,7 @@ def _sweep_results(cfg: Path, base: Path) -> Path:
 
     for t in ("1", "2", "3"):
         out = base / t / "outputs"
-        for f in ("eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif", "calibration_depth_accuracy.npz"):
-            (out / f).write_text("x")
+        (out / "eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif").write_text("x")
         (out / "model_runs.json").write_text(json.dumps({
             "bathtub": {"variant": "bathtub"}, "eikonal_landcover_fsf0.25": {"variant": "eikonal_landcover"}}))
     (base / "_analysis").mkdir(exist_ok=True)
@@ -247,7 +246,7 @@ def test_rerun_eikonal_archives_the_results_then_resets_only_the_eikonal_runs(tm
     out = base / "1" / "outputs"
     assert (out / "bathtub_waterdepth_RP100_SLR_0.tif").exists()
     assert not (out / "eikonal_landcover_fsf0.25_waterdepth_RP100_SLR_0.tif").exists()
-    assert not (out / "calibration_result.json").exists() and not (out / "calibration_depth_accuracy.npz").exists()
+    assert not (out / "calibration_result.json").exists()
     assert json.loads((out / "model_runs.json").read_text()) == {"bathtub": {"variant": "bathtub"}}
     with pytest.raises(SystemExit, match="archive target"):
         sfincs.run("rerun", _rerun_args(cfg, base, part="eikonal", archive="previous", no_post=True))

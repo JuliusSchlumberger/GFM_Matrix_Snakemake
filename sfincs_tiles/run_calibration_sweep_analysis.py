@@ -1,7 +1,7 @@
 """Run the SFINCS calibration analysis on whatever tiles have a calibration_result.json.
 
 Steps (subprocesses): 1 compute_variant_metrics.py (run tables, variant_selection.json),
-plot_depth_accuracy.py (depth accuracy per run), for the raw results
+plot_depth_accuracy.py (depth MAE and RMSE per run, SLR confidence), for the raw results
 collect_solver_diagnostics.py (wet cells and solve time per run); 2 the best variant's run by pooled
 area CSI (--select-by); 3 plot_worst_tiles_panel.py; 4 plot_validation_results.py; 5
 compute_tile_drivers.py and plot_tile_plausibility.py (metric and core-second distributions, sweeps,
@@ -31,7 +31,9 @@ _THIS_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _THIS_DIR.parent
 
 sys.path.insert(0, str(_THIS_DIR))
-from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, SELECTION_NAME  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    ANALYSIS_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, FIGURES_DIR, PER_TILE_NAME, SELECTION_NAME,
+)
 from gfm_config import read_figures_root, read_root  # noqa: E402
 
 FORCING_CHECK_WORKERS = 4  # step 6: tiles drawn at once (worker processes)
@@ -62,7 +64,7 @@ def main() -> None:
     root = read_root(Path(args.config))
     common = ["--config", args.config, "--base-dir-name", args.base_dir_name]
     _run([python, str(_THIS_DIR / "compute_variant_metrics.py"), *common, "--select-by", args.select_by])
-    if (root / args.base_dir_name / ANALYSIS_DIR / "variant_runs_depth_accuracy.csv").exists():
+    if (root / args.base_dir_name / ANALYSIS_DIR / DEPTH_ACCURACY_NAME).exists():
         _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common])
     _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
     best = _best_run(root, args)
@@ -110,7 +112,7 @@ def _forcing_checks(args, root: Path, key: str) -> None:
     base = root / args.base_dir_name
     fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     out_dir = fig_dir / "forcing_checks"
-    per_tile = pd.read_csv(base / ANALYSIS_DIR / "variant_runs_per_tile.csv")
+    per_tile = pd.read_csv(base / ANALYSIS_DIR / PER_TILE_NAME)
     rows = per_tile[per_tile["run_key"] == key].sort_values("tile_id")
     if not args.forcing_checks_all:
         sel_path = fig_dir / f"worst_tiles_selection_{key}.csv"

@@ -47,9 +47,9 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "src"))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, ARCHIVE_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, FIGURES_DIR,
-    INPUT_BYTES_PER_CELL, JOBS_DIR, MAIN_RES_M, RETURN_PERIOD, RUNS_NAME, SOLVE_BYTES_PER_CELL, SUBGRID_NR_PIXELS,
-    SWEEP_CONFIG_KEY, WATERLEVEL_NAME, SweepGrid, selection_path, sweep_grid,
+    ANALYSIS_DIR, ARCHIVE_DIR, BASE_DIR_NAME, FIGURES_DIR, INPUT_BYTES_PER_CELL, JOBS_DIR, MAIN_RES_M, RETURN_PERIOD,
+    RUNS_NAME, SOLVE_BYTES_PER_CELL, SUBGRID_NR_PIXELS, SWEEP_CONFIG_KEY, WATERLEVEL_NAME, SweepGrid, selection_path,
+    sweep_grid,
 )
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from tile_steps import STAMPS_DIR  # noqa: E402
@@ -60,7 +60,7 @@ TILE_MARKERS = (DONE_MARKER, FAILED_MARKER, "calibration_run.step")
 SFINCS_STEPS = ("build", "sfincs_run", "downscale", "result")
 POST_SHARDS = 12  # post jobs sharing the tile drivers (and the rescore), one node each: ~1.5 min per tile and job
 DEFAULT_CONFIG = _HERE.parent / "snakemake_workflow" / "config" / "config.yml"
-TILE_RESULTS = ("calibration_result.json", DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME)
+TILE_RESULTS = ("calibration_result.json",)
 ARCHIVED_SUFFIXES = (".csv", ".json", ".yml", ".txt")  # result tables and settings of a base dir
 MEMORY_FILL = 0.85  # share of a job's memory its tile loops may plan with
 # Subgrid cells per (tile area / subgrid cell area): the rotated SFINCS grid's rectangle around the
@@ -186,7 +186,7 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
         shards.append(name)
     raw = "cal_post_sweep"
     exposure_steps = ("exposure_depth_pass.py select", "exposure_depth_pass.py pass --all-tiles",
-                      "exposure_depth.py report --all-tiles", "exposure_depth.py cdf --all-tiles")
+                      "exposure_depth.py report --all-tiles")
     selection = selection_path(root, base_dir_name).as_posix()
     started = f"{root}/{base_dir_name}/{JOBS_DIR}/post_analysis.started"
     # No -e, as the shards.

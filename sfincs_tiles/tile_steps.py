@@ -27,8 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BOUNDARIES_FILENAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, HYDROGRAPHS_NAME, RETURN_PERIOD,
-    RUNS_NAME, WATERLEVEL_NAME,
+    ANALYSIS_DIR, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, RETURN_PERIOD, RUNS_NAME, WATERLEVEL_NAME,
 )
 
 MODEL_DIR = "sfincs_model"
@@ -236,8 +235,7 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
         return ([model / HMAX_NAME, *grid, model / "matched_boundary_points.gpkg", inputs / "mask.tif",
                  outputs / RUNS_NAME, *runs, tile_dir.parent / ANALYSIS_DIR / "tile_selection.gpkg",
                  catalog_source_path(config, "population")],
-                RESULT_KEYS, [outputs / n for n in ("calibration_result.json", DEPTH_ACCURACY_NAME,
-                                                    DEPTH_GIVEN_MODEL_NAME)])
+                RESULT_KEYS, [outputs / "calibration_result.json"])
     raise ValueError(f"unknown step {step!r} (one of {', '.join(STEPS)})")
 
 
