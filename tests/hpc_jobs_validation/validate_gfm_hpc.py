@@ -580,13 +580,19 @@ def test_preprocess_monitor_counts_one_boundaries_file_per_tile(tmp_path) -> Non
     assert report["n_tiles"] == 3 and report["counts"]["dem.tif"] == 2 and report["counts"]["boundaries.gpkg"] == 1
 
 
+# The paths every config declares besides root, run and run_root (config.yml).
+_OTHER_PATHS = {"processed_inputs_dir": "{root}/processed_inputs", "figures_root": "{root}/figures",
+                "investigations_root": "{root}/investigations", "production_run": "main_production",
+                "production_run_root": "{root}/{production_run}"}
+
+
 def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
     from config_utils import load_config
     from flood_variants import variant_config
 
     runs = {"scores": [["validation/x.py", "--global-config", "{config:other{variant}}",
                         "--out", "{run_root}/validation/map.png", "--twin", "{root}/twin{variant}/validation"]]}
-    base = {"paths": {"root": "/r", "run": "case/local_input", "run_root": "{root}/{run}"},
+    base = {"paths": {**_OTHER_PATHS, "root": "/r", "run": "case/local_input", "run_root": "{root}/{run}"},
             "simulation": {"model_outputs": "{run_root}/model_outputs", "preprocessing_inputs_dir": None, "flooding": {
                 "model": "eikonal", "friction_source": "landcover", "friction_scale_factor": 0.35,
                 "volume_cap": {"enabled": False}}},
@@ -610,7 +616,8 @@ def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
 
 def test_run_root_token_is_the_named_scenarios_run_root(tmp_path, monkeypatch) -> None:
     twin = tmp_path / "twin.yml"
-    twin.write_text(yaml.safe_dump({"paths": {"root": "/r", "run": "case/global_input", "run_root": "{root}/{run}"},
+    twin.write_text(yaml.safe_dump({"paths": {**_OTHER_PATHS, "root": "/r", "run": "case/global_input",
+                                              "run_root": "{root}/{run}"},
                                     "hpc": {"python": {"gfm": "/env/bin/python"}}}))
     monkeypatch.setattr(gfm_hpc, "scenario_config", lambda name, variant=None: tmp_path / f"{name}.yml")
     cmd = ["validation/x.py", "--global-dir", "{run_root:twin}__eikonal_uniform/validation", "{run_root:twin}"]

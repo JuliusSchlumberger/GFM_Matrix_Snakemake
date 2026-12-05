@@ -118,7 +118,9 @@ def test_variant_flooding_sets_model_parameter_and_cap() -> None:
 
 def _run_config(model_outputs: str, preprocessing_inputs_dir: str | None) -> dict:
     return {"paths": {"root": "/r", "figures_root": "{root}/figures", "run": "case/local_input",
-                      "run_root": "{root}/{run}"},
+                      "run_root": "{root}/{run}", "processed_inputs_dir": "{root}/processed_inputs",
+                      "investigations_root": "{root}/investigations", "production_run": "main_production",
+                      "production_run_root": "{root}/{production_run}"},
             "simulation": {"model_outputs": model_outputs, "preprocessing_inputs_dir": preprocessing_inputs_dir,
                            "flooding": {"model": "eikonal", "friction_source": "landcover",
                                         "friction_scale_factor": 0.25, "uniform_attenuation_m_per_km": 0.2,

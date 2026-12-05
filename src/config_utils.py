@@ -167,19 +167,15 @@ def _expand_paths(obj: Any, substitutions: dict[str, str]) -> Any:
 def path_substitutions(paths: dict) -> dict[str, str]:
     """Return the expanded value of every placeholder the config's paths use.
 
-    {root}, {code_root} and {production_run} are plain values, {run} may name {production_run};
+    {root} and {production_run} are plain values, {run} may name {production_run};
     {processed_inputs_dir}, {figures_root}, {investigations_root}, {run_root} and
     {production_run_root} are built from them. {variant} is empty: a flood-model variant's config
     has it replaced already (flood_variants.variant_config).
     """
-    subs = {"root": paths["root"], "code_root": paths.get("code_root", paths["root"]), "variant": ""}
-    if "production_run" in paths:
-        subs["production_run"] = paths["production_run"]
-    if "run" in paths:
-        subs["run"] = _expand_paths(paths["run"], subs)
+    subs = {"root": paths["root"], "variant": "", "production_run": paths["production_run"]}
+    subs["run"] = _expand_paths(paths["run"], subs)
     for key in ("processed_inputs_dir", "figures_root", "investigations_root", "run_root", "production_run_root"):
-        if key in paths:
-            subs[key] = _expand_paths(paths[key], subs)
+        subs[key] = _expand_paths(paths[key], subs)
     return subs
 
 
