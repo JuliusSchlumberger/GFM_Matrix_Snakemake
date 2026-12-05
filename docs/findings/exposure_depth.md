@@ -182,7 +182,7 @@ Depth, exact, both-wet (area / population): within 10 cm 0.31 / 0.27, 20 cm 0.51
 `validate_country.py` gained soft counts at the exposure threshold (0.10 m) and population-weighted
 (WorldPop people per model pixel, `exposure_grid.population_per_pixel`); it was rerun on the
 production merged chunks the saved scores used (`merged_results`), output local
-(`<data_root>/investigations/exposure_depth/stage3/`). `exposure_validation_report.py`: table T3, X8, X9.
+(`<data_root>/investigations/exposure_depth/stage3/`). `exposure_validation_report.py`: table T3, X8, X9 (a mode last in 9d6e7a2).
 Replication of the saved area counts: exact for New Brunswick, Scotland and Wales (Severn hits
 +1.7 %); England does NOT reproduce (FZ3 hits +130 %, misses +270 %): the England flood-zone
 files were rewritten some hours after the saved scores, so the saved run likely used an earlier

@@ -60,7 +60,7 @@ grid replaces them.
 - England and Wales: the lidar and the EA design levels are both in ODN, so both stay native
   (`native_datum: native`, a zero offset in `vertical_datum.DATUM_BRIDGES`). Bridging both legs to
   GOCO06s applies the same `odn_osgm15` term (DEM difference raster mean -1.027 m, range
-  -1.781..-0.373 m, from convert_england_dtm_to_goco06s.py, last in 55c2b1c; boundary points mean
+  -1.781..-0.373 m, from convert_england_dtm_to_goco06s.py, last in 2d0e7d8; boundary points mean
   -1.046 m) and cancels in freeboard: on the 6 Scilly tiles
   with robust overlap, freeboard (level minus ground) local minus global is -0.36..+0.08 m against
   ~-1 m in each leg alone. Bridged to GOCO06s, the EA design levels lie below COAST-RP everywhere
