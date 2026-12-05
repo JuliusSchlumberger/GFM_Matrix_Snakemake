@@ -285,6 +285,38 @@ def test_job_step_names_a_profile_and_no_site_values(tmp_path) -> None:
             harness.load_plan(path, SITE)
 
 
+def test_a_task_file_that_does_not_parse_stops_the_controller(tmp_path) -> None:
+    import pytest
+    q = tmp_path / "queue"
+    enqueue([str(_script(tmp_path, "j.sbatch", "1vcpu"))], q, "s", {})
+    (q / "123.json").write_text('{"id": "123", "step": ')
+    with pytest.raises(ValueError, match="123.json: not a harness task"):
+        load_tasks(q)
+    (q / "123.json").write_text('{"id": "123", "unknown_field": 1}')
+    with pytest.raises(ValueError, match="123.json"):
+        load_tasks(q)
+
+
+def test_cancel_fails_when_scancel_does(tmp_path, monkeypatch, capsys) -> None:
+    import subprocess
+
+    import pytest
+    ctl = _controller(tmp_path, 4)
+    harness.save_task(harness.Task(id="1", step="s", argv=["j.sbatch"], cwd=".", env={}, cores=1, queued_at=1.0,
+                                   state="RUNNING", real_id="901"), ctl.queue_dir)
+    calls = []
+    for rc in (0, 1):
+        monkeypatch.setattr(harness.subprocess, "run", lambda cmd, rc=rc, **kw: calls.append(cmd)
+                            or subprocess.CompletedProcess(cmd, rc))
+        if rc:
+            with pytest.raises(SystemExit, match="scancel exited 1"):
+                harness.cancel(ctl.plan)
+        else:
+            harness.cancel(ctl.plan)
+            assert capsys.readouterr().out.strip() == "cancelled 1 job(s)"
+    assert calls == [["scancel", "901"]] * 2
+
+
 def test_a_failed_sacct_is_logged(monkeypatch, capsys) -> None:
     import subprocess
     monkeypatch.setattr(harness.subprocess, "run",

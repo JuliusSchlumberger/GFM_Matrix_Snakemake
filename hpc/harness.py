@@ -37,7 +37,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -130,7 +130,6 @@ class Task:
     real_id: str | None = None
     submitted_at: float | None = None
     error: str | None = None
-    extra: dict = field(default_factory=dict)
 
     def path(self, queue_dir: Path) -> Path:
         return queue_dir / f"{self.id}.json"
@@ -147,12 +146,20 @@ def save_task(task: Task, queue_dir: Path) -> None:
 
 
 def load_tasks(queue_dir: Path) -> list[Task]:
+    """Return every queued task; a file that does not read (after transient retries) or parse raises.
+
+    A task file is replaced whole (_write_json), so a skipped one would be a job missing from its
+    step's outcome.
+    """
+    from config_utils import retry_transient_io
+
     tasks = []
     for p in sorted(queue_dir.glob("*.json")):
+        text = retry_transient_io(p.read_text)
         try:
-            tasks.append(Task(**json.loads(p.read_text())))
-        except (OSError, ValueError):
-            continue  # a stand-in still writing it: picked up next poll
+            tasks.append(Task(**json.loads(text)))
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"{p}: not a harness task: {exc}") from exc
     return tasks
 
 
@@ -603,6 +610,16 @@ def retry(plan: dict, step: str | None) -> None:
             print(f"    WARNING: built on its earlier result and not rerun by this: {', '.join(stale)}")
 
 
+def cancel(plan: dict) -> None:
+    """scancel every live job of the plan; exit non-zero when scancel does."""
+    ids = [t.real_id for t in load_tasks(plan["state_dir"] / "queue") if t.real_id and t.state in LIVE]
+    if ids:
+        res = subprocess.run(["scancel", *ids])
+        if res.returncode:
+            raise SystemExit(f"scancel exited {res.returncode} for {len(ids)} job(s) (its message above)")
+    print(f"cancelled {len(ids)} job(s)")
+
+
 def split_attempt(state: dict, tasks: list[Task]) -> tuple[list[Task], list[Task]]:
     """Split a step's jobs into those of its current attempt and those of earlier ones."""
     started = state.get("started")
@@ -675,10 +692,7 @@ def main() -> None:
         request_status(plan, args.step, "done")
         print(f"step {args.step}: done (picked up by the running controller, or by the next `run`)")
     else:
-        ids = [t.real_id for t in load_tasks(plan["state_dir"] / "queue") if t.real_id and t.state in LIVE]
-        if ids:
-            subprocess.run(["scancel", *ids], check=False)
-        print(f"cancelled {len(ids)} job(s)")
+        cancel(plan)
 
 
 if __name__ == "__main__":
