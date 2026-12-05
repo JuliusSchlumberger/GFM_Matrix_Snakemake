@@ -23,6 +23,17 @@ granularity only: tile rasters are read with their own transforms. The tile grid
 that introduced the lookup (7e535e8, 2026-11-30 01:27). Test:
 `tests/connectivity_tiling_validation/validate_native_cells.py`.
 
+## Fast marching against fast sweeping
+
+On the 24 SFINCS calibration tiles at the selected parameters, the fast-marching solver's pooled
+CSI lies within ±0.008 of a Fast Sweeping solve (Zhao, 2005) with an outer loop that blocks cells
+whose level falls below their ground and re-solves (paired bootstrap 90 % intervals include zero),
+with 0-3 % less flooded area: the dry-cell stop reproduces that loop's blocking in a single pass.
+The Fast Sweeping solver is last in the code at be72d51 (`src/eikonal.py`).
+
+Zhao, H. (2005). A fast sweeping method for eikonal equations. Mathematics of Computation, 74(250),
+603-627. https://doi.org/10.1090/S0025-5718-04-01678-3
+
 ## Seeds stay on their own shore
 
 `flood_model.flood_depth_dense` blocks the open sea between seeds, so a seed level does not cross
