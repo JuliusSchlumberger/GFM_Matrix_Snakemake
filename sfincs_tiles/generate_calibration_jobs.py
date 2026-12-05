@@ -60,6 +60,8 @@ TILE_MARKERS = (DONE_MARKER, FAILED_MARKER, "calibration_run.step")
 SFINCS_STEPS = ("build", "sfincs_run", "downscale", "result")
 POST_SHARDS = 12  # post jobs sharing the tile drivers (and the rescore), one node each: ~1.5 min per tile and job
 DEFAULT_CONFIG = _HERE.parent / "snakemake_workflow" / "config" / "config.yml"
+# Cancels every queued or running calibration tile and post job (job names cal_final_*, cal_post_*).
+CANCEL_JOBS = """squeue -u $USER -h -o "%i %j" | awk '$2 ~ /^cal_(final|post)_/ {print $1}' | xargs -r scancel"""
 TILE_RESULTS = ("calibration_result.json",)
 ARCHIVED_SUFFIXES = (".csv", ".json", ".yml", ".txt")  # result tables and settings of a base dir
 MEMORY_FILL = 0.85  # share of a job's memory its tile loops may plan with
@@ -264,6 +266,17 @@ def _tile_loop(tiles_file: str, run: str, share: str = "") -> list[str]:
             f'done < "{tiles_file}"']
 
 
+def _tile_lists_check(tile_lists: list[str]) -> list[str]:
+    """Return bash lines that exit 1 unless every file of `tile_lists` exists and is not empty.
+
+    Under `set -uo pipefail` a missing list would run no tile and pass the unfinished check.
+    """
+    files = " ".join(f'"{path}"' for path in tile_lists)
+    return [f"for LIST in {files}; do",
+            '  [ -s "$LIST" ] || { echo "tile list $LIST is missing or empty" >&2; exit 1; }',
+            "done"]
+
+
 def _unfinished_tiles_check(tile_lists: list[str], base: str) -> list[str]:
     """Return bash lines that exit 1 when a tile of `tile_lists` has no DONE_MARKER.
 
@@ -271,7 +284,8 @@ def _unfinished_tiles_check(tile_lists: list[str], base: str) -> list[str]:
     a tile that died before recording its failure has no done marker either.
     """
     files = " ".join(f'"{path}"' for path in tile_lists)
-    return ['unfinished=""',
+    return [*_tile_lists_check(tile_lists),
+            'unfinished=""',
             f"for TILE in $(cat {files}); do",
             f'  [ -f "{base}/$TILE/outputs/{DONE_MARKER}" ] || unfinished="$unfinished $TILE"',
             "done",
@@ -347,8 +361,7 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
         job_min = sum(cost[t] for t in tids)
         loads.append(job_min)
         hours = max(1, math.ceil(job_min * args.time_margin / 60.0))
-        body = [f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1',
-                f"# {len(tids)} tile(s), estimated {job_min / 60:.1f} h (generate_calibration_jobs.py run)"]
+        body = []
         tile_lists = []
         lane_counts = sorted({lanes[t] for t in tids}, reverse=True)
         if lane_counts == [1]:
@@ -372,7 +385,9 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
                          f') > "{lout}/logs/final_{j:03d}_x{n}_{k}_${{SLURM_JOB_ID}}.out" 2>&1 &']
             if n > 1:
                 body.append("wait")
-        body += _unfinished_tiles_check(tile_lists, lb)
+        body = [f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1',
+                f"# {len(tids)} tile(s), estimated {job_min / 60:.1f} h (generate_calibration_jobs.py run)",
+                *_tile_lists_check(tile_lists), *body, *_unfinished_tiles_check(tile_lists, lb)]
         # No -e: a failed tile must not end the loop; the check after it fails the job instead.
         chain.add(f"cal_final_{j:03d}", "sfincs_tile", body, filename=f"final_{j:03d}.sbatch",
                   resources={"time": _slurm_hours(hours)}, errexit=False, env="sfincs", exports=exports)
@@ -484,6 +499,8 @@ def cmd_rerun(args) -> str | None:
     base = root / args.base_dir_name
     if not (base / "tile_ids.txt").exists():
         raise SystemExit(f"no {base / 'tile_ids.txt'}")
+    print("The rerun rewrites the tile lists (tiles_*.txt) that queued jobs of an earlier run read: "
+          f"cancel those jobs first:\n  {CANCEL_JOBS}")
 
     if args.archive:
         for line in archive_results(Path(args.config), [args.base_dir_name], args.archive, args.dry_run):
@@ -591,10 +608,11 @@ def run(command: str, args: argparse.Namespace) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
     for command in COMMANDS:
-        p = sub.add_parser(command)
+        p = sub.add_parser(command, allow_abbrev=False)
         p.add_argument("--config", default=str(DEFAULT_CONFIG))
         add_arguments(p, command)
     args = parser.parse_args(argv)

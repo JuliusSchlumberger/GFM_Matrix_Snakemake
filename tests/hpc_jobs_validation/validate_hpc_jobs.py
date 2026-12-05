@@ -419,6 +419,17 @@ def test_sfincs_tile_job_fails_after_its_loop_when_a_tile_is_not_done(tmp_path) 
     assert rc == 1 and "tile(s) not done: 2 " in err
 
 
+def test_sfincs_tile_job_fails_without_running_a_tile_when_its_tile_list_is_missing(tmp_path) -> None:
+    base, _ = _sfincs_run(tmp_path)
+    jobs = base / "_jobs" / "tiles"
+    for t in ("1", "2"):
+        shutil.rmtree(base / t, ignore_errors=True)
+    (jobs / "tiles_001.txt").unlink()  # tiles 1 and 2
+    rc, _, err = _run_job(jobs / "final_001.sbatch", tmp_path)
+    assert rc == 1 and "tiles_001.txt is missing or empty" in err
+    assert not (base / "1").exists() and not (base / "2").exists()
+
+
 def test_sfincs_post_jobs_run_every_step_and_fail_at_the_end_when_one_failed(tmp_path) -> None:
     base, _ = _sfincs_run(tmp_path)
     post = base / "_jobs" / "tiles" / "post_models_sweep.sbatch"
