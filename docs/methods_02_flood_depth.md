@@ -4,9 +4,9 @@
 
 Coastal flood hazard (extent and depth) is estimated for each raster tile and
 scenario (a return period of extreme still water level, optionally combined
-with a sea-level-rise increment) from three static raster inputs — a digital
-elevation model (DEM), a land/ocean/lake mask, and a land-cover-indexed
-attenuation rate — together with a set of discrete
+with a sea-level-rise increment) from four static raster inputs — a digital
+elevation model (DEM), a land/ocean/lake/river mask, a land-cover-indexed
+attenuation rate and the lake/river water surface (§4.1) — together with a set of discrete
 boundary water-level points describing the offshore forcing for that
 scenario. Rather than solving the full time-dependent shallow-water equations
 at every grid cell, the model treats inland flood propagation as a
@@ -25,7 +25,7 @@ methods_04a).
 
 ### 2.1 The eikonal-propagation analogy
 
-Instead, the model reframes inland flood propagation as an anisotropic
+The model reframes inland flood propagation as an anisotropic
 **cost-distance / geodesic-distance problem**, formally identical to the
 eikonal equation used to describe wavefront propagation in geometric optics
 and seismic first-arrival travel-time computation:
@@ -89,7 +89,8 @@ reported for comparable land cover by Vafeidis et al. (2019).
 ### 2.3 Two-component sea-level propagation
 
 `simulation.flooding.slr_propagation: two_component` (default). A static sea level
-$S$ = MDT + SLR fingerprint (no tide) is not attenuated: every land, lake and
+$S$ = MDT + 2020 offset + SLR fingerprint (the 2020 local mean sea level plus the scenario's
+regional rise; no tide) is not attenuated: every land, lake and
 river cell below $S$ that connects to the coastline (or the hop>=1 seeds) through
 such cells is permanently inundated and becomes part of the sea. Lakes and rivers
 are compared on their surface (§4.1), which rises upstream from the local mean
@@ -102,7 +103,7 @@ new sea. For the eikonal solve the new sea is sea whatever its land cover: like
 the open sea it passes no water between seeds, and its shoreline cells cost as
 their roughest neighbour inland. Flood depth is still reported there, so the
 exposure analysis counts it over the original land use. `attenuated` attenuates the total level
-(storm tide + MDT + SLR) from the present coastline, as Aqueduct.
+(storm tide + MDT + 2020 offset + SLR fingerprint) from the present coastline, as Aqueduct.
 Implementation: `flood_model.static_inundation`, `flood_depth_dense(static_level=)`,
 station values from `boundaries.static_station_levels`.
 
@@ -110,20 +111,26 @@ station values from `boundaries.static_station_levels`.
 
 `simulation.flooding.volume_cap` (default off) limits each coast-connected flood patch to the
 largest volume it can store at any time of the storm-tide hydrograph. The patch's water
-balance starts dry. The water inside is at rest: its surface is the seed level of each cell's
-nearest coastline cell, lowered by one common amount $\delta \ge 0$; with $d_i$ the depth of cell
-$i$ below the undisturbed seed level and $A$ the cell area, it stores
-$V(\delta) = A \sum_i \max(0, d_i - \delta)$. A resting surface has the lowest coastal level for a
-given volume, hence lets the most water in and keeps the budget an upper limit. At every step water enters through a ring of cells
-where the sea stands above that surface and leaves where it stands below:
-$q_i = \pm u\, w \max(0, z^{*} - z_i)$, with $u$ = 1 m/s, $w$ the cell width, $z_i$ the ground and
-$z^{*}$ the higher of the two levels; a step ends early where in- and outflow balance. Tidal
-water thus leaves again at ebb, also from land the sea never falls below, and $V$ stays between
-0 and the patch's resting volume at the peak. The budget is the smallest of the rings 1 to 6 cells inland. A
+balance starts dry. Water depths are counted above the effective elevation the solver uses
+(§4.1): the DEM on land, and on lakes and rivers their filled surface, which never lies below the
+local mean sea level; the water already standing in a channel is thus no room for the surge. The
+water inside is at rest: its surface is, at each cell, the higher of the modelled level and the
+level of the nearest source cell (a coastline seed, a cell of §2.3's new sea or a hop seed),
+lowered by one common amount $\delta \ge 0$; with $d_i$ the depth of cell $i$ below the
+undisturbed surface and $A$ the cell area, it stores $V(\delta) = A \sum_i \max(0, d_i - \delta)$.
+A resting surface has the lowest coastal level for a given volume, hence lets the most water in
+and keeps the budget an upper limit. Water passes only through the patch's entry cells, the
+patch cells adjacent to a source: at every step it enters where the sea stands above that
+surface and leaves where it stands below, $q_i = \pm u\, w \max(0, z^{*} - z_i)$, with
+$u$ = 1 m/s, $w = \sqrt{\Delta x\, \Delta y}$ (the flow direction is unknown), $z_i$ the entry
+cell's effective elevation and $z^{*}$ the higher of the two levels; a step ends early where in- and outflow
+balance. Tidal water thus leaves again at ebb, also from land the sea never falls below, and $V$
+stays between 0 and the patch's resting volume at the peak. A
 patch holding more keeps the cells its water reaches first (highest modelled level first; for the
 connected bathtub, fewest steps from the coast), at their full depth: the surface is not lowered.
 One surface per patch assumes the
-whole patch exchanges water at once.
+whole patch exchanges water at once. The SFINCS calibration (methods_04a) applies the cap in the
+same way.
 Implementation: `event_volume.VolumeCap`.
 
 ### 2.5 Illustrative comparison of the flood-model variants
@@ -150,7 +157,7 @@ same four classes on the Oranges ramp instead, but by rank (`_friction_class_cma
 not by (b)'s land-use colours: evenly spaced light-to-dark samples, so the lightest
 class (tidal flat) to the darkest (forest) reads as a strictly increasing attenuation
 order even though the underlying friction values themselves are unevenly spaced (an
-11x range across 4 classes - mapping them to their own raw fractional position on the
+11.7x range across 4 classes - mapping them to their own raw fractional position on the
 ramp would instead bunch the two higher classes together at the dark end). Land/water
 context colours (not part of any scale) reuse `figure_style.LAND_COLOR`/`WATER_COLOR`,
 the same convention as the flood-extent agreement maps. `SHOW_COLORBARS` is an explicit,
@@ -162,7 +169,7 @@ default. Point labels are black text on a white box, close to their marker; "nea
 sit far enough apart, and their labels offset in opposite directions (above/below),
 that they never collide despite sharing a row.
 
-A filled light-grey panel (no label, no edge) separates the two groups: panels (a)-(c),
+A filled light-grey box (no label, no edge) lies behind each of the two groups: panels (a)-(c),
 the scenario's static inputs, on the left; panels (d)-(i), every flood-depth result on
 that scenario, on the right - with deliberately more horizontal gap between the two
 groups than between panels within a group. Three input panels against six results
@@ -179,9 +186,8 @@ coastline anywhere in the domain, not merely none nearby - and a sill, at the sa
 blocking every direct route to the far side of the domain except around a gap at one
 end, so the real connected path to a point there is longer than the straight-line
 distance to it. (A sill closer to the surge peak itself, e.g. ~1.2-1.7 m above the
-sloping background rather than safely above it, was tried first and dropped - see
-`build_variant_scenario`'s docstring for why it didn't reliably force the detour this
-figure needs.)
+sloping background rather than safely above it, does not reliably force the detour this
+figure needs - see `build_variant_scenario`'s docstring.)
 
 Panels (b)/(c) are the figure's other static inputs: a synthetic four-class land cover
 (`build_landcover`, not real land-cover data, loosely following a real coastal-to-inland
@@ -210,7 +216,7 @@ attenuate by differs:
   attenuation than the straight-line shortcut gives it credit for.
 
 Panel (h) reruns `eikonal` with (c)'s land-cover-derived rate instead of the uniform
-one, everything else unchanged. Because grassland (the background, 81% of land cells)
+one, everything else unchanged. Because grassland (the background, 80% of land cells)
 attenuates less than the uniform rate, (h) wets *more* cells overall than (g) (5,006 vs
 4,405) and comes out wetter at the "near" sample point too (0.43 m, up from (g)'s
 0.14 m) - the shrubland and forest patches raise the cost locally, but don't cover
@@ -219,13 +225,12 @@ enough of the domain to outweigh the lower-friction background and tidal fringe.
 Panel (i) applies the storm-volume cap on top of (h): the one coast-connected wet patch
 (h) produces holds more water than it can store at any time of the synthetic 24 h storm
 (`build_hydrograph`) at `VOLUME_CAP_VELOCITY_M_S`, so the cap keeps only the
-highest-level cells, at their full depth, until that budget (set by ring 6) is spent and
-dries the rest - 1,821 of (h)'s 5,006 wet cells survive (3,584 of 5,959 m³, a 40% volume
-and 64% area reduction: the dried inland cells are the shallow ones), visibly pulling the flooded area back toward the coast; (i)'s
-depth is never more than (h)'s anywhere. `VOLUME_CAP_VELOCITY_M_S` is tuned for this
-~1 m/cell synthetic domain, not production's default (config.yml's 1.0 m/s, tried first
-and found to swamp this tiny domain's entire storage from a single entry cell, capping
-nothing at any ring count) - see that constant's own comment.
+highest-level cells, at their full depth, until the budget its entry cells admit is spent and
+dries the rest - 1,862 of (h)'s 5,006 wet cells survive (3,644 of 5,959 m³, a 39% volume
+and 63% area reduction: the dried inland cells are the shallow ones), visibly pulling the flooded area back toward the coast; (i)'s
+depth is never more than (h)'s anywhere. `VOLUME_CAP_VELOCITY_M_S` (0.0007 m/s) is set for this
+1 m/cell synthetic domain, not production's default: at config.yml's 1.0 m/s the entry cells
+fill the patch's whole storage and nothing is capped - see that constant's own comment.
 
 ![Nine flood-model panels on one scenario: static inputs, the four FLOOD_MODELS variants at a uniform rate, and eikonal with land-cover-derived friction and the storm-volume cap](flood_variant_comparison.png)
 
@@ -257,12 +262,16 @@ nothing at any ring count) - see that constant's own comment.
   storm tide thus runs up a channel only as far as the channel surface stays
   below it. Lakes and rivers connected to the sea neither within the tile nor
   through a lower-hop neighbour keep the interpolated surface.
-- **Coastline seed set** $\Gamma$: ocean cells directly adjacent (3×3
-  dilation of the land mask) to land — i.e. the immediate offshore fringe
-  from which inland propagation is seeded; each seed's level is the inverse-distance weighted
-  (distance$^{-3}$) mean of the 5 nearest stations (`simulation.flooding.knn`, `idw_power`).
-- **Friction floor**: $v(x)$ is floored at a small positive value to avoid
-  degenerate (zero-cost, infinite-speed) propagation at any cell.
+- **Coastline seed set** $\Gamma$: the open-sea cells (8-connected ocean that
+  touches the tile edge) adjacent (8-neighbour) to any land, lake or river cell
+  — i.e. the immediate offshore fringe from which inland propagation is seeded. Lakes
+  count like rivers: where a lake or river meets the open sea, the sea cells there are
+  seeds. Each seed's level is the inverse-distance weighted
+  (distance$^{-3}$) mean of the 5 nearest stations within its own ocean component (all
+  stations where that component has none; `simulation.flooding.knn`, `idw_power`).
+- **Friction floor**: cells without a positive rate (the water classes) get 1 mm per
+  30 m (`MIN_FRICTION_M_PER_M`), negligible next to any land rate, to avoid
+  degenerate (zero-cost, infinite-speed) propagation.
 
 ### 4.2 Governing equation
 
@@ -387,7 +396,7 @@ not pass water through a one-cell-wide diagonal barrier.
 or hold a seed) is given a prohibitive friction, so water does not travel
 along the sea: at the water class's low friction a basin's highest seed would
 otherwise cross the sea and raise the lower coast and the land behind it (Bay
-of Fundy: 19 m seeds reached the 4.5 m shore 60-80 km away at 12 m).
+of Fundy: without the block, 19 m seeds reach the 4.5 m shore 60-80 km away at 12 m).
 Coastline (seed) cells stay passable at the friction of their roughest
 land/river neighbour, so a seed enters land, and travels along the coast, at
 land cost.
