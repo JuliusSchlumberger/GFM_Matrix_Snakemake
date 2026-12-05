@@ -27,7 +27,7 @@ from matplotlib.patches import Patch  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import _people  # noqa: E402
+from _common import LAST_SSP_YEAR, _people, _strategy_name  # noqa: E402
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from pathways import eai_along_pathway, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
@@ -40,22 +40,14 @@ from figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, MM_PER_INCH, apply_style, panel_letters, save_figure, write_caption,
 )
 
-LAST_SSP_YEAR = 2100
 VARIANT_STYLES = ["--", ":", "-."]
 PROJECTION_LINESTYLE = "--"
-STRATEGY_NAMES = {"baseline": "No adaptation", "protect": "Protect", "avoid": "Avoid", "retreat": "Retreat",
-                  "protect_avoid": "Protect + Avoid"}
 
 
 def _nice_vmax(top: float, n: int) -> float:
     raw = max(top, 1.0) / n
     mag = 10.0 ** np.floor(np.log10(raw))
     return n * min(k * mag for k in (1, 2, 2.5, 5, 10) if k * mag >= raw)
-
-
-def _strategy_name(label: str) -> str:
-    measure, _, level = label.partition("_SLR_")
-    return STRATEGY_NAMES.get(measure, measure) + (f" ({int(level) / 1000:g} m)" if level else "")
 
 
 def main() -> None:

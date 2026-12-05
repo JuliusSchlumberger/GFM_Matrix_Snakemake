@@ -17,6 +17,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import _strategy_name  # noqa: E402
 from config_utils import load_config, retry_transient_io  # noqa: E402
 from analysis_figures import CONTINENTS, iso_to_continent, ssp_rcp_label  # noqa: E402
 
@@ -165,15 +167,8 @@ def _continent_overview_figure(
 
     handles, labels = axes[0, 0].get_legend_handles_labels()
     if handles:
-        names = {"baseline": "No adaptation", "protect": "Protect", "avoid": "Avoid", "retreat": "Retreat",
-                 "protect_avoid": "Protect + Avoid"}
-
-        def _pretty(label: str) -> str:
-            measure, _, level = label.partition("_SLR_")
-            return names.get(measure, measure) + (f" ({int(level) / 1000:g} m)" if level else "")
-
         order = sorted(range(len(labels)), key=lambda i: (labels[i] != "baseline", labels[i]))
-        fig.legend([handles[i] for i in order], [_pretty(labels[i]) for i in order], loc="center left",
+        fig.legend([handles[i] for i in order], [_strategy_name(labels[i]) for i in order], loc="center left",
                    fontsize=10, bbox_to_anchor=(1.0, 0.5), frameon=False,
                    title="Strategy (design SLR)", title_fontsize=10)
     return fig

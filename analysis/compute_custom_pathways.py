@@ -18,9 +18,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    _country_interpolator, _eai_from_interp, _growth_matrix_path, _growth_path, load_pathway_setup,
+    _country_interpolator, _eai_from_interp, _first_crossing, _growth_matrix_path, _growth_path, load_pathway_setup,
 )
-from compute_adaptation_pathways import _chain_label, _evaluate_chain, _first_crossing_after  # noqa: E402
+from compute_adaptation_pathways import _chain_label, _evaluate_chain  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from pathways import slr_pathway  # noqa: E402
@@ -79,7 +79,7 @@ def main() -> None:
 
     def rows_for_entity(entity: str, entity_type: str, thr: float, eai_by_block: dict[tuple, np.ndarray]):
         out = []
-        baseline_tip = _first_crossing_after(eai_by_block[("baseline", None)], thr, years, years[0])
+        baseline_tip = _first_crossing(eai_by_block[("baseline", None)], thr, years)
         if baseline_tip is None:
             for seq_id in CUSTOM_SEQUENCES:
                 out.append({"entity": entity, "entity_type": entity_type, "ssp": ssp, "threshold": thr,

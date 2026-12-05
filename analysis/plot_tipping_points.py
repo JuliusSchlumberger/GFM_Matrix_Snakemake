@@ -32,7 +32,7 @@ import pandas as pd  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import _first_crossing, _growth_matrix_path  # noqa: E402
+from _common import LAST_SSP_YEAR, _first_crossing, _growth_matrix_path  # noqa: E402
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
 from pathways import eai_along_pathway, matrix_interpolator, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
@@ -50,7 +50,6 @@ STRATEGY_STYLES = {"baseline": "-", "protect": "--", "avoid": ":", "retreat": "-
                    "protect_avoid": (0, (8, 2, 1, 2, 1, 2))}
 STRATEGY_MARKERS = {"baseline": "o", "protect": "s", "avoid": "^", "retreat": "D",
                     "protect_avoid": "P", "avoid_retreat": "X"}
-LAST_SSP_YEAR = 2100  # end of IIASA SSP population projections
 
 
 def main() -> None:

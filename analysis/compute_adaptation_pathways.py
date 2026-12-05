@@ -29,7 +29,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    _country_interpolator, _eai_from_interp, _growth_matrix_path, _growth_path, load_pathway_setup,
+    _country_interpolator, _eai_from_interp, _first_crossing, _growth_matrix_path, _growth_path, load_pathway_setup,
 )
 from pathways import slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
@@ -37,20 +37,6 @@ from analysis_figures import CONTINENTS, iso_to_continent, load_growth_matrix_cs
 
 MEASURES = ["avoid", "protect", "retreat", "protect_avoid"]
 DESIGN_LABEL = {"SLR_500": "small", "SLR_1000": "large"}
-
-
-def _first_crossing_after(eai: np.ndarray, threshold: float, years: np.ndarray, start_year: float) -> float | None:
-    start_idx = int(np.searchsorted(years, start_year, side="left"))
-    if start_idx >= len(years):
-        return None
-    above = np.nonzero(eai[start_idx:] >= threshold)[0]
-    if len(above) == 0:
-        return None
-    k = start_idx + int(above[0])
-    if k == start_idx:
-        return float(years[k])
-    e0, e1 = eai[k - 1], eai[k]
-    return float(years[k - 1] + (threshold - e0) / (e1 - e0))
 
 
 def _all_chains(blocks: list[tuple[str, str]], max_stages: int) -> list[tuple[tuple[str, str], ...]]:
@@ -82,7 +68,7 @@ def _evaluate_chain(
     stage_years = []
     for i, block in enumerate(chain, start=1):
         eai = eai_by_block[block]
-        nxt = _first_crossing_after(eai, threshold, years, t)
+        nxt = _first_crossing(eai, threshold, years, t)
         if nxt is None:
             return f"success_by_stage_{i}", stage_years, None
         stage_years.append(nxt)
@@ -129,7 +115,7 @@ def main() -> None:
         out = []
         for ssp in ssps:
             eai_by_block = eai_by_ssp[ssp]
-            baseline_tip = _first_crossing_after(eai_by_block[("baseline", None)], thr, years, years[0])
+            baseline_tip = _first_crossing(eai_by_block[("baseline", None)], thr, years)
             if baseline_tip is None:
                 out.append({"entity": entity, "entity_type": entity_type, "ssp": ssp, "threshold": thr,
                            "baseline_tip_year": None, "chain": "(none needed)", "stage_years": "",

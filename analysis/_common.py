@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import retry_transient_io  # noqa: E402
 
 LAST_SSP_YEAR = 2100  # end of the IIASA SSP population projections
+STRATEGY_NAMES = {"baseline": "No adaptation", "protect": "Protect", "avoid": "Avoid", "retreat": "Retreat",
+                  "protect_avoid": "Protect + Avoid"}
 
 
 def _round_val(val: float) -> float | int:
@@ -87,16 +89,28 @@ def _read_band(path: Path, dtype: str, fill) -> np.ndarray:
     return _read_band_and_transform(path, dtype, fill)[0]
 
 
-def _first_crossing(eai: np.ndarray, threshold: float, years: np.ndarray) -> float | None:
-    """First year (linearly interpolated) where `eai` reaches `threshold`, or None."""
-    above = np.nonzero(eai >= threshold)[0]
+def _first_crossing(eai: np.ndarray, threshold: float, years: np.ndarray,
+                    start_year: float | None = None) -> float | None:
+    """First year (linearly interpolated) where `eai` reaches `threshold`, or None.
+
+    With `start_year`, the search starts at the first of `years` at or after it; reaching the
+    threshold there returns that year.
+    """
+    start = 0 if start_year is None else int(np.searchsorted(years, start_year, side="left"))
+    above = np.nonzero(eai[start:] >= threshold)[0]
     if len(above) == 0:
         return None
-    k = int(above[0])
-    if k == 0:
-        return float(years[0])
+    k = start + int(above[0])
+    if k == start:
+        return float(years[k])
     e0, e1 = eai[k - 1], eai[k]
     return float(years[k - 1] + (threshold - e0) / (e1 - e0))
+
+
+def _strategy_name(label: str) -> str:
+    """Legend name of a scenario label: "protect_avoid_SLR_500" -> "Protect + Avoid (0.5 m)"."""
+    measure, _, level = label.partition("_SLR_")
+    return STRATEGY_NAMES.get(measure, measure) + (f" ({int(level) / 1000:g} m)" if level else "")
 
 
 def _people(v: float, _=None) -> str:
