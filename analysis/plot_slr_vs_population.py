@@ -107,7 +107,7 @@ def _waterfall(ref, central, band, top, names, ssp, rcp, year, to_year, variants
         message = f"{ssp_rcp_label(ssp, rcp)}: change in EAI 2020-2100"
     else:
         handles += [Line2D([], [], ls="none", marker="D", ms=6, color="k",
-                           label=f"EAI {to_year}, population {variants[v0].get('label', v0)} after 2100"),
+                           label=f"EAI {to_year}, population {variants[v0]['label']} after 2100"),
                     Patch(facecolor="0.15", alpha=0.25, edgecolor="0.15",
                           label=f"EAI {to_year}, range across population variants")]
         message = f"{ssp_rcp_label(ssp, rcp)} continued: change in EAI 2020-{to_year} (median SLR)"
@@ -393,7 +393,7 @@ def main() -> None:
     min_change = float(sv["scatter_min_change"])
     n_labels = int(sv["scatter_labels"])
     to_year = int(ep["to_year"])
-    variants: dict[str, dict] = ep.get("variants") or {"stabilise": {"mode": "constant"}}
+    variants: dict[str, dict] = ep["variants"]
     v0 = next(iter(variants))
     rcp = viz["ssp_rcp_codes"]
     out_dir = Path(args.out_dir or viz["output_dir"])

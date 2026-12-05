@@ -126,7 +126,7 @@ def load_growth_matrix_csv(
 
     Returns ``(df, slr_mm_values, growth_fracs)``; df columns are (slr_mm,
     growth_frac), growth as a fraction (-0.5 = -50%), applied uniformly to every ISO.
-    `window` (slr_max_mm / growth_min / growth_max, each optional) crops the matrix.
+    `window` (slr_max_mm, growth_min, growth_max) crops the matrix.
     """
     import re
 
@@ -145,9 +145,9 @@ def load_growth_matrix_csv(
     growth_fracs = sorted({k[1] for k in parsed})
     if window:
         eps = 1e-9
-        slr_mm_values = [s for s in slr_mm_values if s <= window.get("slr_max_mm", np.inf) + eps]
+        slr_mm_values = [s for s in slr_mm_values if s <= window["slr_max_mm"] + eps]
         growth_fracs = [g for g in growth_fracs
-                        if window.get("growth_min", -np.inf) - eps <= g <= window.get("growth_max", np.inf) + eps]
+                        if window["growth_min"] - eps <= g <= window["growth_max"] + eps]
     df = pd.DataFrame(
         {(slr, g): raw[parsed[(slr, g)]] for slr in slr_mm_values for g in growth_fracs},
         index=raw.index,

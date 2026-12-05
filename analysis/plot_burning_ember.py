@@ -202,7 +202,7 @@ def plot_country_set_ember(
         ax.set_ylabel("Population change\nrelative to 2020 (%)", fontsize=fs)
     handles = [Line2D([], [], color=colors.get(s, "k"), lw=2.3, label=f"{ssp_rcp_label(s, ssp_rcp_codes or {})} to 2100")
                for s in slr_paths]
-    handles += [Line2D([], [], color="0.3", lw=1.9, ls=styles[v], label=f"after 2100: {spec.get('label', v)}")
+    handles += [Line2D([], [], color="0.3", lw=1.9, ls=styles[v], label=f"after 2100: {spec['label']}")
                 for v, spec in variants.items()]
     fig.legend(handles=handles, loc="upper center", ncol=3, fontsize=fs, frameon=False,
                bbox_to_anchor=(0.48, 0.055))

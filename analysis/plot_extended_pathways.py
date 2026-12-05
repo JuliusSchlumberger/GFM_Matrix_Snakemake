@@ -63,7 +63,7 @@ def main() -> None:
     ep = viz["extended_pathways"]
     to_year = int(ep["to_year"])
     ssps = list(ep["ssps"])
-    variants: dict[str, dict] = ep.get("variants") or {"stabilise": {"mode": "constant"}}
+    variants: dict[str, dict] = ep["variants"]
     labels = [l for l in ep["strategies"]
               if (Path(args.exposure_dir) / f"exposure_{l}_growth_matrix.csv").exists()]
     out_dir = Path(args.out_dir or viz["output_dir"])
@@ -147,7 +147,7 @@ def main() -> None:
         handles = [Line2D([], [], color=s_colors.get(s, "k"), lw=2.4, label=f"{ssp_rcp_label(s, rcp)} to {LAST_SSP_YEAR}")
                    for s in ssps]
         handles += [Line2D([], [], color="0.3", lw=2.0, ls=var_style[v],
-                           label=f"after {LAST_SSP_YEAR}: population {spec.get('label', v)}")
+                           label=f"after {LAST_SSP_YEAR}: population {spec['label']}")
                     for v, spec in variants.items()]
         handles += [Line2D([], [], ls="none", marker="o", mfc="w", mec="0.3", mew=1.8, label=str(LAST_SSP_YEAR)),
                     Line2D([], [], ls="none", marker="s", color="0.3", label=str(to_year))]
