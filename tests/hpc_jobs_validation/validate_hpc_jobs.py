@@ -103,8 +103,11 @@ def test_simulation_waves_keep_whole_tiles_together(tmp_path) -> None:
     jobs = _chain(tmp_path, sim.generate(fx.make_fixture(tmp_path)))
     d = tmp_path / "root" / JOBS_DIR
     tiles = {n: [r[0] for r in _triples(d / f"{n}_triples.csv")] for n in jobs if n.startswith("wave")}
-    assert tiles == {"wave0_batch_000": ["1", "1", "3", "3"], "wave0_batch_001": ["2", "2"],
-                     "wave1_batch_000": ["4"] * 2, "wave1_batch_001": ["5"] * 2}
+    assert tiles == {"wave0_batch_000": ["1"] * 4 + ["3"] * 4, "wave0_batch_001": ["2"] * 4,
+                     "wave1_batch_000": ["4"] * 4, "wave1_batch_001": ["5"] * 4}
+    assert _triples(d / "wave1_batch_000_triples.csv") == [  # each RP event, then the static flood
+        ("4", "RP100", "SLR_0", "1"), ("4", "RP100", "SLR_500", "1"),
+        ("4", "static", "SLR_0", "1"), ("4", "static", "SLR_500", "1")]
     assert {r[3] for r in _triples(d / "wave1_batch_000_triples.csv")} == {"1"}  # the hop column
     assert jobs["wave0_batch_000"]["after"] == []
     assert jobs["wave1_batch_000"]["after"] == ["wave0_batch_000", "wave0_batch_001"]
@@ -141,6 +144,7 @@ def test_resume_with_nothing_missing_still_checks_and_merges(tmp_path) -> None:
         (mo / str(t) / "results").mkdir(parents=True, exist_ok=True)
         for n in ("SLR_0", "SLR_500"):
             (mo / str(t) / "results" / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
+            (mo / str(t) / "results" / f"static_waterdepth_{n}.tif").write_bytes(b"x")
     assert list(_chain(tmp_path, sim.generate(cfg, resume=True))) == ["gfm_generate_postprocess_and_dispatch"]
 
 
@@ -151,10 +155,13 @@ def test_simulation_resume_and_tiers(tmp_path) -> None:
     d = tmp_path / "root" / JOBS_DIR
     items = {n: _triples(d / f"{n}_triples.csv") for n in jobs if n.startswith("resume_wave")}
     assert sorted(i for v in items.values() for i in v) == [
-        ("2", "RP100", "SLR_500", "0"), ("3", "RP100", "SLR_0", "0"), ("3", "RP100", "SLR_500", "0"),
-        ("5", "RP100", "SLR_0", "1"), ("5", "RP100", "SLR_500", "1")]
+        ("2", "RP100", "SLR_500", "0"), ("2", "static", "SLR_500", "0"),
+        ("3", "RP100", "SLR_0", "0"), ("3", "RP100", "SLR_500", "0"), ("3", "static", "SLR_0", "0"),
+        ("3", "static", "SLR_500", "0"), ("5", "RP100", "SLR_0", "1"), ("5", "RP100", "SLR_500", "1"),
+        ("5", "static", "SLR_0", "1"), ("5", "static", "SLR_500", "1")]
     assert jobs["resume_wave0_batch_000"]["partition"] == "24vcpu"
-    assert items["resume_wave1_batch_000"] == [("5", "RP100", "SLR_0", "1"), ("5", "RP100", "SLR_500", "1")]
+    assert items["resume_wave1_batch_000"] == [("5", "RP100", "SLR_0", "1"), ("5", "RP100", "SLR_500", "1"),
+                                               ("5", "static", "SLR_0", "1"), ("5", "static", "SLR_500", "1")]
     assert jobs["resume_wave1_batch_000"]["after"] == ["resume_wave0_batch_000", "resume_wave0_batch_001"]
 
 
@@ -166,8 +173,8 @@ def test_hops_from_two_up_share_one_job_and_large_tiles_start_first(tmp_path) ->
     jobs = _chain(tmp_path, sim.generate(cfg))
     d = tmp_path / "root" / JOBS_DIR
     assert [n for n in jobs if n.startswith("wave")] == ["wave0_batch_000", "wave1_batch_000", "wave2_batch_000"]
-    assert [r[0] for r in _triples(d / "wave0_batch_000_triples.csv")][::2] == ["2", "1"]
-    assert [(r[0], r[3]) for r in _triples(d / "wave2_batch_000_triples.csv")][::2] == [("5", "2"), ("6", "3")]
+    assert [r[0] for r in _triples(d / "wave0_batch_000_triples.csv")][::4] == ["2", "1"]
+    assert [(r[0], r[3]) for r in _triples(d / "wave2_batch_000_triples.csv")][::4] == [("5", "2"), ("6", "3")]
     assert jobs["wave2_batch_000"]["after"] == ["wave1_batch_000"]
 
 
@@ -180,15 +187,17 @@ def test_resume_redoes_a_hop1_output_older_than_its_neighbours(tmp_path) -> None
     for tid, mtime in ((1, 1_000_000.0), (4, 1_000_005.0)):  # tile 4 solved after tile 1
         (mo / str(tid) / "results").mkdir(parents=True, exist_ok=True)
         for n in ("SLR_0", "SLR_500"):
-            path = mo / str(tid) / "results" / f"waterdepth_RP100_{n}.tif"
-            path.write_bytes(b"x")
-            os.utime(path, (mtime, mtime))
-    # Tile 1's SLR_0 solved again afterwards: tile 4's SLR_0 was seeded from the old one.
+            for name in (f"waterdepth_RP100_{n}.tif", f"static_waterdepth_{n}.tif"):
+                path = mo / str(tid) / "results" / name
+                path.write_bytes(b"x")
+                os.utime(path, (mtime, mtime))
+    # Tile 1's RP100 SLR_0 and static SLR_500 written again afterwards: tile 4's were seeded from the old ones.
     os.utime(mo / "1" / "results" / "waterdepth_RP100_SLR_0.tif", (1_000_010.0, 1_000_010.0))
+    os.utime(mo / "1" / "results" / "static_waterdepth_SLR_500.tif", (1_000_010.0, 1_000_010.0))
     jobs = _chain(tmp_path, sim.generate(cfg, resume=True))
     items = [i for n in jobs if n.startswith("resume_wave")
              for i in _triples(tmp_path / "root" / JOBS_DIR / f"{n}_triples.csv")]
-    assert items == [("4", "RP100", "SLR_0", "1")]
+    assert items == [("4", "RP100", "SLR_0", "1"), ("4", "static", "SLR_500", "1")]
 
 
 def test_a_packed_profile_without_cores_takes_the_default_profiles() -> None:

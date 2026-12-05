@@ -94,6 +94,7 @@ def add_sim_results(base: Path) -> None:
         d.mkdir(parents=True, exist_ok=True)
         for n in names:
             (d / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
+            (d / f"static_waterdepth_{n}.tif").write_bytes(b"x")
 
 
 def add_sfincs_calibration(base: Path, base_dir_name: str = "sfincs_comparison") -> Path:

@@ -40,7 +40,7 @@ from flood_model import (
 )
 from hpc_common import _stage_file_locally
 from lake_river_surface import lake_river_surface, water_surface
-from output_paths import tile_static_waterdepth, tile_waterdepth
+from output_paths import STATIC_EVENT, tile_event_output
 from rasters import (
     decode_dem_cm,
     decode_friction_int16,
@@ -443,7 +443,7 @@ class TileScenarioRunner:
             self._staged_boundaries = None
 
     def neighbour_output(self, neighbour_id: int, scenario: str) -> str:
-        return str(tile_waterdepth(self.model_outputs, neighbour_id, *scenario.split("_", 1)))
+        return str(tile_event_output(self.model_outputs, neighbour_id, *scenario.split("_", 1)))
 
     def output_current(self, output_path: str | Path, return_period: str, waterlevel_name: str) -> bool:
         """Return whether `output_path` is readable and no lower-hop neighbour output it was seeded from is newer."""
@@ -568,13 +568,12 @@ class TileScenarioRunner:
         """
         flooding = self.flooding_config
         k, idw_power = int(flooding["knn"]), float(flooding["idw_power"])
-        scenario = f"static_{waterlevel_name}"
+        scenario = make_scenario_name(STATIC_EVENT, waterlevel_name)
         rows = cols = None
         if self.hop_distance == 0:
             skip_reason = NO_STATIONS_REASON if self._scenario_boundaries(return_period, waterlevel_name).empty else None
         else:
-            available = self._neighbour_files(
-                scenario, lambda cand_id: str(tile_static_waterdepth(self.model_outputs, cand_id, waterlevel_name)))
+            available = self._neighbour_files(scenario, lambda cand_id: self.neighbour_output(cand_id, scenario))
             rows, cols, _ = collect_neighbor_wave_seeds(self.dem_path, available, self._msl_stations(), k, idw_power,
                                                         flooding["lake_river_surface"])
             skip_reason = NO_UPSTREAM_FLOODING_REASON if len(rows) == 0 else None

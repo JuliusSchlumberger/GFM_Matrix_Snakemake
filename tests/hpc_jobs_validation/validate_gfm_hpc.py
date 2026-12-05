@@ -625,12 +625,15 @@ def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
     assert incomplete.value.code == gfm_hpc.RUN_INCOMPLETE  # plans resume on this code only
     err = capsys.readouterr().err
     assert "5 of 10 waterdepth output(s) missing" in err and "merged chunk" in err
+    assert "5 of 10 static flood output(s) missing" in err
     run_root = tmp_path / "root" / fx.RUN_ROOT
     mo, merged = run_root / "model_outputs", run_root / "merged_results" / "chunks"
-    for tid in (2, 3, 5):
+    for tid in (1, 2, 3, 4, 5):
         for n in ("SLR_0", "SLR_500"):
             (mo / str(tid) / "results").mkdir(parents=True, exist_ok=True)
-            (mo / str(tid) / "results" / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
+            (mo / str(tid) / "results" / f"static_waterdepth_{n}.tif").write_bytes(b"x")
+            if tid in (2, 3, 5):
+                (mo / str(tid) / "results" / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
     merged.mkdir(parents=True)
     for c in ("N00E000", "N00E005", "N00E010", "N05E000"):
         for n in ("SLR_0", "SLR_500"):

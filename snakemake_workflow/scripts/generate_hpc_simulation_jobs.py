@@ -31,6 +31,7 @@ from config_utils import atomic_write, load_config, load_hpc_config, merged_wate
 from hpc_common import (  # noqa: E402
     JobChain, apply_profile_sets, lpt_pack, resolve_profile,
 )
+from output_paths import STATIC_EVENT, tile_event_output  # noqa: E402
 from tiles import load_tile_grid, lower_hop_neighbours  # noqa: E402
 
 # Every tile of this hop and above runs in one job, hop by hop.
@@ -90,18 +91,18 @@ def _fresh_batches(hpc_waves: dict[int, list[str]], hpc_cfg: dict, return_period
         n = _batch_count(wave, len(tiles) * len(return_periods) * len(waterlevel_names), len(tiles), hpc_cfg)
         for i, batch_tiles in enumerate(_pack_tiles({t: cost[t] for t in tiles}, n)):
             # Tile by tile: run_simulation_batch.py solves each tile's scenarios in one process.
-            items = [(t, rp, slr, hop_of[t]) for t in batch_tiles for rp in return_periods for slr in waterlevel_names]
+            items = [(t, event, slr, hop_of[t]) for t in batch_tiles for event in (*return_periods, STATIC_EVENT)
+                     for slr in waterlevel_names]
             batches.append((wave, f"{i:03d}", items))
     return batches
 
 
-def _result_mtimes(results_dir: Path) -> dict[str, float]:
-    # Scenario name -> mtime of each waterdepth_<scenario>.tif, from one directory listing.
+def _result_mtimes(results_dir: Path, events_by_name: dict[str, str]) -> dict[str, float]:
+    # Event ("RP100_SLR_0", "static_SLR_0") -> mtime of its output, from one directory listing.
     if not results_dir.is_dir():
         return {}
     with os.scandir(results_dir) as entries:
-        return {e.name[len("waterdepth_"):-len(".tif")]: e.stat().st_mtime for e in entries
-                if e.name.startswith("waterdepth_") and e.name.endswith(".tif")}
+        return {events_by_name[e.name]: e.stat().st_mtime for e in entries if e.name in events_by_name}
 
 
 def _resume_batches(hpc_waves: dict[int, list[str]], hpc_cfg: dict, model_outputs: Path,
@@ -112,12 +113,14 @@ def _resume_batches(hpc_waves: dict[int, list[str]], hpc_cfg: dict, model_output
     A hop>=1 output older than one of its lower-hop neighbours' outputs of the same scenario
     was seeded from an outdated result: it is solved again (run_eikonal_cli.py does not skip it).
     """
-    scenarios = [f"{rp}_{slr}" for rp in return_periods for slr in waterlevel_names]
+    events = [(event, slr) for event in (*return_periods, STATIC_EVENT) for slr in waterlevel_names]
+    scenarios = [f"{event}_{slr}" for event, slr in events]
+    events_by_name = {tile_event_output("", "0", event, slr).name: f"{event}_{slr}" for event, slr in events}
     mtimes: dict[str, dict[str, float]] = {}
 
     def result_mtimes(tid: str) -> dict[str, float]:
         if tid not in mtimes:
-            mtimes[tid] = _result_mtimes(model_outputs / tid / "results")
+            mtimes[tid] = _result_mtimes(model_outputs / tid / "results", events_by_name)
         return mtimes[tid]
 
     batches = []

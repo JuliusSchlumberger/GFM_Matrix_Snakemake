@@ -36,7 +36,13 @@ from hpc_common import (  # noqa: E402
 )
 from generate_hpc_exposure_jobs import add_exposure_jobs, add_exposure_resume_jobs  # noqa: E402
 from generate_hpc_flood_totals_and_plots_job import add_flood_totals_job  # noqa: E402
-from output_paths import exposure_population_grid, flood_fraction, merged_waterdepth  # noqa: E402
+from output_paths import (  # noqa: E402
+    exposure_population_grid,
+    flood_fraction,
+    merged_static_waterdepth,
+    merged_waterdepth,
+    static_flood_fraction,
+)
 from tiles import build_chunk_grid, load_tile_grid  # noqa: E402
 
 
@@ -179,6 +185,14 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         (cid, flood_fraction(linux_merged, cid, rp, slr).as_posix(), flood_fraction(local_merged, cid, rp, slr))
         for cid in chunk_ids for rp in return_periods for slr in waterlevel_names
     ]
+    if not merge_only:
+        # The static flood (p = 1 of the EAI) is only an exposure input.
+        phase1_pairs += [(cid, merged_static_waterdepth(linux_merged, cid, slr).as_posix(),
+                          merged_static_waterdepth(local_merged, cid, slr))
+                         for cid in chunk_ids for slr in waterlevel_names]
+        phase3_pairs += [(cid, static_flood_fraction(linux_merged, cid, slr).as_posix(),
+                          static_flood_fraction(local_merged, cid, slr))
+                         for cid in chunk_ids for slr in waterlevel_names]
 
     # Per-chunk mode avoids all-of-phase barriers (~2.5 h queueing of 4.3 h wall
     # clock on ssp245 deltas) but parallelism is capped at the chunk count.
@@ -194,9 +208,11 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         # network round-trip each (77,000+ targets).
         chunks_dir_local = Path(local_merged) / "chunks"
         flood_frac_dir_local = chunks_dir_local / "flood_fraction"
-        existing_merge = {p.name for p in chunks_dir_local.glob("waterdepth_*.tif")} if chunks_dir_local.is_dir() else set()
+        existing_merge = ({p.name for pattern in ("waterdepth_*.tif", "static_waterdepth_*.tif")
+                           for p in chunks_dir_local.glob(pattern)} if chunks_dir_local.is_dir() else set())
         existing_grid = {p.name for p in chunks_dir_local.glob("exposure_population_grid_*.tif")} if chunks_dir_local.is_dir() else set()
-        existing_ff = {p.name for p in flood_frac_dir_local.glob("flood_fraction_*.tif")} if flood_frac_dir_local.is_dir() else set()
+        existing_ff = ({p.name for pattern in ("flood_fraction_*.tif", "static_flood_fraction_*.tif")
+                        for p in flood_frac_dir_local.glob(pattern)} if flood_frac_dir_local.is_dir() else set())
 
         phase1_sel = [p for p in phase1_pairs if p[2].name not in existing_merge]
         phase2_sel = [p for p in phase2_pairs if p[2].name not in existing_grid]

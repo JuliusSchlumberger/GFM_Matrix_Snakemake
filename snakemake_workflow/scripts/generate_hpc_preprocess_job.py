@@ -30,7 +30,7 @@ from hpc_common import (  # noqa: E402
     SNAKEMAKE, JobChain, apply_profile_sets, env_lines, even_split, read_targets_lines,
     stage_configfile_lines,
 )
-from output_paths import tile_waterdepth  # noqa: E402
+from output_paths import tile_static_waterdepth, tile_waterdepth  # noqa: E402
 from tiles import load_tile_grid  # noqa: E402
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
 
@@ -169,6 +169,8 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         if fuse:
             simulate_targets = [tile_waterdepth(linux_model_outputs, tile_id, rp, slr).as_posix()
                                 for tile_id in batch_tiles for rp in return_periods for slr in waterlevel_names]
+            simulate_targets += [tile_static_waterdepth(linux_model_outputs, tile_id, slr).as_posix()
+                                 for tile_id in batch_tiles for slr in waterlevel_names]
             _write_lines(local_jobs_dir / f"{name}_simulate_targets.txt", simulate_targets)
             body += [
                 "",

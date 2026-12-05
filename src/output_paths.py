@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+# Event name of a tile's static flood in the HPC event lists ("static_<SLR>").
+STATIC_EVENT = "static"
+
 
 def tile_waterdepth(model_outputs: str | Path, tile_id: int | str, return_period: str, waterlevel_name: str) -> Path:
     """Return one tile's solved water depth for one (RP, SLR) event."""
@@ -18,6 +21,13 @@ def tile_waterdepth(model_outputs: str | Path, tile_id: int | str, return_period
 def tile_static_waterdepth(model_outputs: str | Path, tile_id: int | str, waterlevel_name: str) -> Path:
     """Return one tile's static (permanent) flood depth for one SLR scenario."""
     return Path(model_outputs) / str(tile_id) / "results" / f"static_waterdepth_{waterlevel_name}.tif"
+
+
+def tile_event_output(model_outputs: str | Path, tile_id: int | str, event: str, waterlevel_name: str) -> Path:
+    """Return a tile's output for one event: a return period ("RP100") or STATIC_EVENT."""
+    if event == STATIC_EVENT:
+        return tile_static_waterdepth(model_outputs, tile_id, waterlevel_name)
+    return tile_waterdepth(model_outputs, tile_id, event, waterlevel_name)
 
 
 def merged_waterdepth(merged_outputs: str | Path, chunk_id: str, return_period: str, waterlevel_name: str) -> Path:

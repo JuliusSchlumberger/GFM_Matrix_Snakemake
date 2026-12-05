@@ -323,12 +323,13 @@ def cmd_check_targets(args) -> None:
 def run_gaps(config: dict, *, merged: bool = True) -> list[str]:
     """Return what a finished simulate + merge-only run of `config` still lacks (empty: complete).
 
-    Every (tile, RP, SLR) waterdepth, no out-of-memory marker on any of the tiles, and, unless
+    Every (tile, RP, SLR) waterdepth and (tile, SLR) static flood, no out-of-memory marker on any of
+    the tiles, and, unless
     `merged` is False, the merged outputs: the local-native VRT per event, or every EPSG:4326 merge chunk.
     """
     from config_utils import merged_waterlevel_names
     from hpc_common import missing_paths
-    from output_paths import merged_waterdepth, tile_waterdepth
+    from output_paths import merged_waterdepth, tile_static_waterdepth, tile_waterdepth
     from tiles import build_chunk_grid, load_tile_grid
 
     tiles = load_tile_grid(config["tile_grid"]["path"])
@@ -341,7 +342,9 @@ def run_gaps(config: dict, *, merged: bool = True) -> list[str]:
     oom = [t for t in tile_ids if (model_outputs / "oom_tiles" / f"{t}.txt").exists()]
     if oom:
         gaps.append(f"{len(oom)} tile(s) out of memory ({model_outputs / 'oom_tiles'}), e.g. {oom[:5]}")
-    groups = {"waterdepth": [tile_waterdepth(model_outputs, t, rp, wl) for t in tile_ids for rp, wl in events]}
+    waterlevel_names = merged_waterlevel_names(config["boundary_conditions"], config["adaptation"])
+    groups = {"waterdepth": [tile_waterdepth(model_outputs, t, rp, wl) for t in tile_ids for rp, wl in events],
+              "static flood": [tile_static_waterdepth(model_outputs, t, wl) for t in tile_ids for wl in waterlevel_names]}
     if not merged:
         pass
     elif config["simulation"]["dem_source_manifest"]:
