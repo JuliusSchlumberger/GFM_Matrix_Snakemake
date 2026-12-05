@@ -23,21 +23,20 @@ sys.path.insert(0, str(SFINCS_TILES_DIR))
 from calibration_paths import BASE_DIR_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from run_sfincs_tile import compute_max_inundation  # noqa: E402
-from sfincs_run import run_sfincs_subprocess  # noqa: E402
 from tile_steps import INPUT_NAMES  # noqa: E402
 
 FIXTURE_BASE_DIR_NAME = BASE_DIR_NAME  # read-only
 COAST_OFFSET_CELLS = 3  # config.yml sfincs.coast_offset_cells
 CONFIG_DIR = REPO_ROOT / "snakemake_workflow" / "config"
 CONFIG_PATH = CONFIG_DIR / "config.yml"
+SFINCS_TIMEOUT_S = 300.0
 
 
-class _SilentLog:
-    def info(self, msg):
-        pass
-
-    def warning(self, msg):
-        pass
+def _run_sfincs(sfincs_exe: Path, model_dir: Path) -> None:
+    # Relative file names in sfincs.inp resolve against the working directory.
+    proc = subprocess.run([str(sfincs_exe.resolve())], cwd=model_dir, capture_output=True, text=True,
+                          timeout=SFINCS_TIMEOUT_S)
+    assert proc.returncode == 0, f"SFINCS exited {proc.returncode}:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}"
 
 
 def _fixture_tile(root: Path) -> str | None:
@@ -100,7 +99,7 @@ def test_build_run_postprocess_produces_plausible_output(tmp_dir: Path) -> None:
     assert (sfincs_dir / "sfincs.inp").exists(), "build_sfincs_tile did not produce sfincs.inp"
     print(f"  build: OK, tile {tile_id} from {FIXTURE_BASE_DIR_NAME}, built in {sfincs_dir}")
 
-    run_sfincs_subprocess(sfincs_exe, sfincs_dir, timeout_s=300.0, log=_SilentLog(), label=f"smoke test tile {tile_id}")
+    _run_sfincs(sfincs_exe, sfincs_dir)
     map_path = sfincs_dir / "sfincs_map.nc"
     assert map_path.exists(), "SFINCS ran but produced no sfincs_map.nc"
     print("  run: OK, produced sfincs_map.nc")
