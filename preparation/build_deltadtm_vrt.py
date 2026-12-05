@@ -19,6 +19,7 @@ from osgeo import gdal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import atomic_write, load_data_catalog, path_ready, retry_transient_io  # noqa: E402
+from lake_river_surface import MASK_NODATA_CODE  # noqa: E402
 
 _NATIVE_RESOLUTION_DEG = 1.0 / 3600.0  # finest native DeltaDTM resolution (1 arcsec)
 
@@ -259,7 +260,7 @@ def run(config: dict) -> None:
     _build_vrt(dem_vrt_path.parent, dem_vrt_path, resample_alg="bilinear")
 
     # Categorical mask (0=land, 1=ocean, 2=lake, 3=river, 255=nodata): nearest.
-    _build_vrt(mask_vrt_path.parent, mask_vrt_path, resample_alg="nearest", vrt_nodata=255)
+    _build_vrt(mask_vrt_path.parent, mask_vrt_path, resample_alg="nearest", vrt_nodata=MASK_NODATA_CODE)
 
     print("\nDone.")
     print(f"DEM VRT:  {dem_vrt_path.resolve()}")

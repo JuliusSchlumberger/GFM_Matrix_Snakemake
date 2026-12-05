@@ -27,7 +27,7 @@ from rasterio.windows import bounds as window_bounds
 from shapely.geometry import box
 
 from config_utils import retry_transient_io
-from lake_river_surface import LAND_CODE
+from lake_river_surface import LAND_CODE, MASK_NODATA_CODE
 from tiles import _clamp_window, _coord_str, _degree_tiles_for_bbox, _open_mask_tile
 from earth import KM_PER_DEG, M_PER_DEG
 
@@ -139,7 +139,7 @@ def _mosaic_nearest_coarse(
     out_height = max(1, round((maxy - miny) / px_deg))
     transform = Affine.translation(minx, maxy) * Affine.scale(px_deg, -px_deg)
 
-    mask_out = np.full((out_height, out_width), 255, dtype=np.uint8)
+    mask_out = np.full((out_height, out_width), MASK_NODATA_CODE, dtype=np.uint8)
     dem_out = np.full((out_height, out_width), -9999.0, dtype=np.float32)
     any_coverage = False
 
@@ -166,7 +166,7 @@ def _mosaic_nearest_coarse(
         try:
             src_window = from_bounds(ix0, iy0, ix1, iy1, src.transform)
             mask_out[r0:r0 + h, c0:c0 + w] = retry_transient_io(
-                src.read, 1, window=src_window, boundless=True, fill_value=255,
+                src.read, 1, window=src_window, boundless=True, fill_value=MASK_NODATA_CODE,
                 out_shape=(h, w), resampling=Resampling.nearest,
             )
         finally:

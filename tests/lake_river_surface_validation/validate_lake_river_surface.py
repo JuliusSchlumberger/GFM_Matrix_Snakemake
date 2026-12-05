@@ -7,6 +7,7 @@ import matplotlib
 import numpy as np
 import pytest
 import rasterio
+import yaml
 from affine import Affine
 from rasterio.fill import fillnodata
 from scipy.optimize import minimize
@@ -16,7 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 matplotlib.use("Agg")
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from flood_model import flood_depth_dense  # noqa: E402
-from lake_river_surface import _tree_isotonic, lake_river_surface, water_surface  # noqa: E402
+from lake_river_surface import (  # noqa: E402
+    MASK_NODATA_CODE, OCEAN_CODE, RIVER_CODE, _tree_isotonic, lake_river_surface, water_surface,
+)
 from pipeline_plots import plot_lake_river_surface_quicklook  # noqa: E402
 from rasters import (  # noqa: E402
     decode_dem_cm, grid_spacing_m, read_lake_river_entry, read_lake_river_surface, save_lake_river_surface,
@@ -370,3 +373,11 @@ def test_quicklook_renders_the_surface_and_its_height_above_msl(tmp_path: Path) 
     out = tmp_path / "lake_river_surface.png"
     plot_lake_river_surface_quicklook(monotone, msl, mask == LAND, out, "compute_lake_river_surface | test")
     assert out.stat().st_size > 10_000
+
+
+def test_config_mask_codes_and_the_catalog_mask_nodata_equal_the_src_constants() -> None:
+    config_dir = Path(__file__).resolve().parents[2] / "snakemake_workflow" / "config"
+    tile_generation = yaml.safe_load((config_dir / "config.yml").read_text(encoding="utf-8"))["tile_generation"]
+    catalog = yaml.safe_load((config_dir / "data_catalog_gfm.yml").read_text(encoding="utf-8"))
+    assert (tile_generation["ocean_code"], tile_generation["river_code"]) == (OCEAN_CODE, RIVER_CODE)
+    assert catalog["deltadtm_mask"]["nodata"] == MASK_NODATA_CODE

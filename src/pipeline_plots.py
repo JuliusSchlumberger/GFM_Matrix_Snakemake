@@ -13,7 +13,7 @@ from rasterio.enums import Resampling
 from rasterio.windows import from_bounds
 
 from config_utils import retry_transient_io
-from lake_river_surface import LAND_CODE
+from lake_river_surface import LAND_CODE, MASK_NODATA_CODE
 from merge import open_depth
 from population_grid import cell_area_km2
 from process_pool import available_cpus
@@ -29,7 +29,7 @@ def land_polygons_from_deltadtm_mask(mask_vrt: str | Path, bounds: tuple[float, 
     """
     with retry_transient_io(rasterio.open, mask_vrt) as src:
         window = from_bounds(*bounds, transform=src.transform)
-        arr = src.read(1, window=window, boundless=True, fill_value=255)
+        arr = src.read(1, window=window, boundless=True, fill_value=MASK_NODATA_CODE)
         transform = src.window_transform(window)
 
     land = (arr == LAND_CODE).astype(np.uint8)

@@ -26,7 +26,9 @@ from rasterio.windows import Window, from_bounds
 from scipy import ndimage
 
 from config_utils import atomic_write, retry_transient_io
-from lake_river_surface import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE, SURFACE_TAG_PREFIX, surface_tags
+from lake_river_surface import (
+    LAKE_CODE, LAND_CODE, MASK_NODATA_CODE, OCEAN_CODE, RIVER_CODE, SURFACE_TAG_PREFIX, surface_tags,
+)
 
 from merge import WATERDEPTH_NODATA_INT16, WATERDEPTH_SCALE, decode_waterdepth_array
 
@@ -211,12 +213,12 @@ def compute_model_bbox(
         valid = (da.values != da.raster.nodata).squeeze()
     else:
         da_mask = data_catalog.get_rasterdataset(mask_source, bbox=tile_bbox)
-        da_mask.raster.set_nodata(255)
+        da_mask.raster.set_nodata(MASK_NODATA_CODE)
         mask_vals = da_mask.raster.reproject_like(da, method="nearest").values.squeeze()
         dem_vals = da.values.squeeze()
 
         # No mask coverage (255) counts as land, as in extract_dem.
-        is_land = (mask_vals == LAND_CODE) | (mask_vals == 255)
+        is_land = (mask_vals == LAND_CODE) | (mask_vals == MASK_NODATA_CODE)
         dem_valid = dem_vals != da.raster.nodata
         confirmed_high_land = is_land & dem_valid & (dem_vals >= elevation_threshold_m)
         valid = ~confirmed_high_land
@@ -470,7 +472,7 @@ def extract_local_dem_mask(
     dem_raw_vals = da_raw.raster.reproject_like(dem, method="nearest").values.squeeze()
 
     da_mask = data_catalog.get_rasterdataset(global_mask_source, bbox=bbox)
-    da_mask.raster.set_nodata(255)
+    da_mask.raster.set_nodata(MASK_NODATA_CODE)
     global_mask_vals = da_mask.raster.reproject_like(dem, method="nearest").values.squeeze()
 
     mask_vals, diag = derive_local_water_mask(
@@ -559,7 +561,7 @@ def extract_dem(
 
     if derive_mask_from_dem:
         da_mask = data_catalog.get_rasterdataset(mask_source, bbox=bbox)
-        da_mask.raster.set_nodata(255)
+        da_mask.raster.set_nodata(MASK_NODATA_CODE)
         global_mask_vals = da_mask.raster.reproject_like(da, method="nearest").values.squeeze()
         mask_vals, diag = derive_local_water_mask(
             raw_vals_for_mask, da.raster.nodata, global_mask_vals, flat_fill_value=flat_fill_value,
@@ -570,13 +572,13 @@ def extract_dem(
                            diag["n_edge_components"], diag["n_defaulted_to_ocean"])
     else:
         da_mask = data_catalog.get_rasterdataset(mask_source, bbox=bbox)
-        da_mask.raster.set_nodata(255)  # uint8 nodata; mirrors extract_dem_mask
+        da_mask.raster.set_nodata(MASK_NODATA_CODE)  # uint8 nodata; mirrors extract_dem_mask
         mask_vals = da_mask.raster.reproject_like(da, method="nearest").values.squeeze()
 
         da_gebco = data_catalog.get_rasterdataset(gebco_source, bbox=_buffer_bbox_for_coarse_source(bbox))
         gebco_vals = da_gebco.raster.reproject_like(da, method="nearest").values.squeeze()
         mask_vals, _ = resolve_offshore_mask_gaps_via_gebco(
-            mask_vals, 255, gebco_vals, da_gebco.raster.nodata,
+            mask_vals, MASK_NODATA_CODE, gebco_vals, da_gebco.raster.nodata,
         )
 
     is_land = mask_vals == LAND_CODE
@@ -597,7 +599,7 @@ def extract_dem_mask(
     mask_source: str,
     bbox: list[float],
     dem: xr.DataArray,
-    nodata_sentinel: int = 255,
+    nodata_sentinel: int = MASK_NODATA_CODE,
     gebco_source: str = "gebco",
 ) -> xr.DataArray:
     """Clip the DeltaDTM mask and reproject it (nearest) onto the DEM grid.

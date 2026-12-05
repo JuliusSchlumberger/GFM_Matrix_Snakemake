@@ -21,6 +21,7 @@ LAND_CODE = 0
 OCEAN_CODE = 1
 LAKE_CODE = 2
 RIVER_CODE = 3
+MASK_NODATA_CODE = 255  # outside DeltaDTM coverage
 
 LAKE_RIVER_SURFACES = ("msl", "filled", "carved", "monotone")
 # simulation.flooding.lake_river_surface: these keys are `lake_river_surface`'s keyword arguments.

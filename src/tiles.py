@@ -12,6 +12,7 @@ from rasterio.windows import from_bounds
 from shapely.geometry import box as shapely_box
 
 from config_utils import retry_transient_io
+from lake_river_surface import MASK_NODATA_CODE
 from rasters import grid_spacing_m
 
 
@@ -187,7 +188,7 @@ def _mosaic_mask_for_trim(
     transform = Affine.translation(minx, maxy) * Affine.scale(px_size_x, -px_size_y)
     out_width = max(1, round((maxx - minx) / px_size_x))
     out_height = max(1, round((maxy - miny) / px_size_y))
-    out = np.full((out_height, out_width), 255, dtype=np.uint8)
+    out = np.full((out_height, out_width), MASK_NODATA_CODE, dtype=np.uint8)
 
     for path, ix0, iy0, ix1, iy1 in windows:
         dst_window = from_bounds(ix0, iy0, ix1, iy1, transform).round_lengths().round_offsets()
@@ -199,7 +200,7 @@ def _mosaic_mask_for_trim(
         with _open_mask_tile(path) as src:
             src_window = from_bounds(ix0, iy0, ix1, iy1, src.transform)
             data = retry_transient_io(
-                src.read, 1, window=src_window, boundless=True, fill_value=255,
+                src.read, 1, window=src_window, boundless=True, fill_value=MASK_NODATA_CODE,
                 out_shape=(h, w), resampling=Resampling.nearest,
             )
         out[r0:r0 + h, c0:c0 + w] = data
