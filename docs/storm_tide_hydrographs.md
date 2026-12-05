@@ -185,7 +185,8 @@ The shape is independent of SLR: the same hydrograph serves every SLR scenario o
 ### 3.5 Coastline nodes
 
 To carry tide gradients between stations (estuaries, macrotidal bays), the levels file also holds
-one node per FES2022 grid cell on the DeltaDTM coastline. A node blends the corrected skew-surge
+one node per FES2022 grid cell on the DeltaDTM coastline, that of the eikonal seeds: the open-sea
+cells next to any land, lake or river cell (docs/methods_02 §4.1). A node blends the corrected skew-surge
 models of its 5 nearest product stations (inverse distance, power 3; quantiles and GPD parameters
 averaged) and convolves them with its **own** gauge-corrected FES tide, using the atlas of its
 nearest station. TC levels are blended the same way if the nearest station has a TC part. Nodes
