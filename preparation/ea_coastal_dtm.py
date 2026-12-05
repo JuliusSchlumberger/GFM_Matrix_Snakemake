@@ -12,7 +12,7 @@ Usage (standalone CLI, staged):
   python ea_coastal_dtm.py download --tiles tiles.gpkg --out-dir dtm
   python ea_coastal_dtm.py mosaic --out-dir dtm
 
-Usage (repo pipeline, all three stages into inputs/validation/England/new_inputs/lidar_dem):
+Usage (repo pipeline, all three stages into inputs/validation/England/new_inputs/lidar_dem_2m):
   python run_preparation.py ea_coastal_dtm --config snakemake_workflow/config/config.yml
 
 Requires: geopandas, shapely, requests; GDAL python bindings for `mosaic`.
@@ -29,25 +29,18 @@ from shapely.geometry import box
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import retry_transient_io  # noqa: E402
 
-# Shared defaults - both run(config) and the standalone CLI's own --buffer-m flag
-# below read this, so they can't drift apart.
-#
-# 30 km, not the original 7.5 km: checked against the EA Flood Zone 3 (sea)
-# validation benchmark (inputs/validation/England/fz3_sea_modelled.gpkg) - at
-# 7.5 km, 13.7% of its 7,071 km^2 (969 km^2) fell outside the tile selection,
-# concentrated in estuaries a straight-line coastal buffer can't follow (Humber,
-# the Wash, Severn, Suffolk's Deben/Orwell - tidal flooding travels far inland
-# along the river there). 30 km is the buffer at which 0% of the benchmark is
-# left uncovered (checked at 2.5 km steps to 15 km, then 20/25/30 km).
+# Default of both run(config) and the CLI's --buffer-m. 30 km is the smallest buffer
+# (checked at 2.5 km steps to 15 km, then 20/25/30 km) that leaves none of the EA Flood
+# Zone 3 (sea) benchmark (inputs/validation/England/fz3_sea_modelled.gpkg) uncovered. At
+# 7.5 km, 13.7 % of its 7,071 km^2 (969 km^2) falls outside the selection, in estuaries a
+# straight coastal buffer cannot follow (Humber, the Wash, Severn, Suffolk's Deben/Orwell),
+# where tidal flooding travels far inland along the river.
 _BUFFER_M = 30000
 
-# The Defra gateway enforces a short burst-rate limit, confirmed empirically
-# (2026-12-01): ~20 sequential requests within ~10s (no concurrency involved)
-# started returning 429 "You are making too many requests", recovering again
-# within 15s. It is request-COUNT-based, not a concurrent-connections cap -
-# running several requests in parallel (tried first) exhausted the same quota
-# faster and made things worse. This pacing (one request at a time, >=0.75s
-# apart) stays well under the ~2 req/s observed burst threshold.
+# The Defra gateway answers 429 "You are making too many requests" after ~20 sequential
+# requests within ~10 s and recovers within 15 s. The limit counts requests, not
+# concurrent connections, so parallel requests only exhaust it faster. One request at
+# a time, >= 0.75 s apart, stays well under the ~2 req/s burst threshold.
 _MIN_REQUEST_INTERVAL_S = 0.75
 _RATE_LIMIT_RETRIES = 4
 _RATE_LIMIT_BACKOFF_S = 20
@@ -56,23 +49,11 @@ BNG = "EPSG:27700"
 OS_GRID_LETTERS = "ABCDEFGHJKLMNOPQRSTUVWXYZ"  # no I
 TILE = 5000
 
-# The script originally shipped with two download methods (a Defra ArcGIS GP
-# "portal" job-submission service, and a separate ArcGIS ImageServer
-# exportImage endpoint) - both confirmed dead 2026-11-03: every path under
-# environment.data.gov.uk/arcgis/rest/services and /image/rest/services now
-# returns a generic {"error":{"code":400,"message":"Invalid URL"}} body (200
-# status) or an outright 403 from the Azure gateway fronting it, for the
-# service root as much as for any specific service - EA decommissioned that
-# whole API generation, not just these two endpoints. The replacement is the
-# Defra Data Services Platform's WCS 2.0.1 service (found via the dataset's
-# "Survey Data - Download" resource on data.gov.uk, which now points at an
-# interactive-only app, plus its sibling WCS resource, which is live and
-# standard OGC): https://environment.data.gov.uk/spatialdata/
-# lidar-composite-digital-terrain-model-dtm-2m/wcs - confirmed working
-# end-to-end (GetCapabilities, a real GetCoverage request returning a valid
-# GeoTIFF). One coverage spans all of England at native 2 m resolution, so a
-# GetCoverage subset request per tile is simpler than the old job-queue
-# methods - no polling, no AOI-batching, no result-URL harvesting.
+# The Defra Data Services Platform's WCS 2.0.1 service, the dataset's WCS resource on
+# data.gov.uk (its "Survey Data - Download" resource is an interactive app, and every
+# path under environment.data.gov.uk/arcgis/rest/services and /image/rest/services
+# answers "Invalid URL" or 403). One coverage spans all of England at native 2 m, so
+# each tile is one GetCoverage subset request: no job queue, polling or result URLs.
 WCS_SERVER = "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-2m/wcs"
 WCS_COVERAGE_ID = "09ea3b37-df3a-4e8b-ac69-fb0842227b04__Lidar_Composite_Elevation_DTM_2m"
 
@@ -96,10 +77,10 @@ def build_tiles(land, buffer_m):
     # county/unitary-authority polygons (Natural Earth's England admin-1 layer is
     # subdivided that way, not one outline for the whole country), so a per-row
     # .boundary includes every inland county-to-county border, not just the real
-    # coastline - buffering those too blanketed nearly the whole country (212,350
-    # km^2 at 30 km, 163% of England's own 130,279 km^2 land area, and genuinely
-    # included Birmingham/Leicester/Nottingham). Dissolving first drops the
-    # internal borders, leaving only the true outer perimeter to buffer.
+    # coastline - buffering those too blankets nearly the whole country (212,350
+    # km^2 at 30 km, 163% of England's own 130,279 km^2 land area, Birmingham,
+    # Leicester and Nottingham included). Dissolving first drops the internal
+    # borders, leaving only the true outer perimeter to buffer.
     dissolved = land.union_all() if hasattr(land, "union_all") else land.unary_union
     land = gpd.GeoDataFrame(geometry=[dissolved], crs=BNG)
     coast = land.boundary.buffer(buffer_m).union_all() if hasattr(land, "union_all") \
@@ -128,13 +109,11 @@ def load_land(path):
 # -------------------------------------------------------------- WCS method --
 
 def prune_stale_tiles(tiles, outdir) -> int:
-    """Delete any {tile}.tif in outdir not in the current tile selection.
+    """Delete any {tile}.tif in outdir not in the current tile selection; return the number removed.
 
-    download_wcs already names files by tile ID and skips ones already on disk,
-    so re-running after the tile selection changes (a different --buffer-m, or the
-    2026-11-03 county-boundary fix in build_tiles) downloads only what's newly
-    missing - but anything downloaded under the OLD selection that's no longer
-    wanted would otherwise sit there forever. Returns the number removed.
+    download_wcs names files by tile ID and skips those on disk, so after the selection
+    changes (another --buffer-m, a change to build_tiles) a rerun downloads only the
+    newly selected tiles; this removes the tiles the selection dropped.
     """
     valid_names = set(tiles["tile"])
     removed = 0
@@ -206,10 +185,8 @@ def download_wcs(tiles, outdir) -> list[str]:
                 failed.append(t.tile)
                 break
 
-            # retry_transient_io: an SMB blip on the shared P:\ root raises
-            # FileNotFoundError/OSError here even though outdir still exists -
-            # confirmed in a real 29289s run that died on tile TR34ne this way,
-            # losing every tile still queued behind it.
+            # A shared-mount blip raises FileNotFoundError/OSError here although outdir
+            # exists; unretried, it ends the run and loses every tile still queued.
             retry_transient_io(dst.write_bytes, r.content)
             print("got", dst.name)
             break
@@ -259,10 +236,9 @@ def run(config: dict) -> None:
     All three stages write flat into inputs/validation/England/new_inputs/lidar_dem_2m
     under paths.root, alongside this repo's other England validation inputs. Each stage
     is resumable: coastal_tiles.gpkg is rebuilt only if missing, prune_stale_tiles
-    removes any already-downloaded tile no longer in the current selection (e.g.
-    after a --buffer-m change or a build_tiles fix), download_wcs then skips
-    whatever's still on disk and fetches only what's newly missing, and mosaic
-    always rescans and rewrites the VRT (cheap - just a rglob + BuildVRT).
+    removes any downloaded tile outside the current selection, download_wcs then
+    skips whatever is on disk and fetches only what is missing, and mosaic always
+    rescans and rewrites the VRT (cheap - just a rglob + BuildVRT).
     """
     # Per-resolution directory: EA's 1m and 2m products share the OS 5km tile names, so in one
     # directory download_wcs's dst.exists() skip-check would keep tiles of the other resolution.

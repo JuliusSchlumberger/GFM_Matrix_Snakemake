@@ -1,9 +1,9 @@
 """Build a small, bounded fine-grained tile cluster for SF Bay's local-input validation.
 
-SF Bay has no catalog `regions` dict to borrow a named test area from the way Wales did
+SF Bay has no catalog `regions` dict to borrow a named test area from, as Wales has
 (`wales_nrw_floodzone_seas`'s severn_estuary/menai_strait) - there is no SF Bay entry in
 data_catalog_validation.yml at all (validation/validate_sf_bay.py is a standalone path).
-Alameda County is used instead (user, 2026-11-06): a per-county CoSMoS depth raster is
+Alameda County is used instead: a per-county CoSMoS depth raster is
 already staged at
 `{root}/inputs/validation/California/alameda_flooding_slr000.zip` - its own bounds
 (read directly via rasterio's zip:// VFS, no extraction needed) are the candidate-grid
@@ -18,7 +18,7 @@ connectivity_tiling.py, unchanged.
 
 `_MAX_WATERLEVEL_M` here is derived from COAST-RP (not a local design-levels product - SF
 Bay's boundary stays global, datasource.txt): max storm_tide_rp_0250 among COAST-RP stations
-within the Bay Area bbox is 1.725 m (queried directly this session), vs England/Wales's
+within the Bay Area bbox is 1.725 m, vs England/Wales's
 ~9.1-9.5 m (Severn/Bristol Channel has one of the world's largest tidal ranges) - SF Bay's
 real levels are far smaller, so a looser 5.0 m ceiling (comfortably covers MDT + any local
 amplification) is used rather than reusing England/Wales's 10.0 m by rote.

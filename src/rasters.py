@@ -624,10 +624,9 @@ def compute_friction(
     Rate = n / 100 per metre, with n the class value of `lookup_source` (a Manning's n
     roughness table, index `copernicus_worldcover`, column `manning_n`): the table sets
     the relative class values only, calibration the absolute rate. Unclassified cells
-    get `default_friction` (same per-metre
-    convention, should match `flooding.default_friction`). The per-grid-step
-    correction the eikonal solver needs is applied at runtime via
-    `simulation.flooding.friction_scale_factor`, not here.
+    get `default_friction` (same per-metre convention, should match
+    `flooding.default_friction`). The calibration multiplier
+    `simulation.flooding.friction_scale_factor` is applied at runtime, not here.
     """
     from hydromt.exceptions import NoDataException
 

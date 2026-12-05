@@ -6,8 +6,8 @@ and inputs/COAST_HG (see docs/data.md); this is the full time series those are
 derived from. tidal_elevation is the tide-only GTSM run (no MSL change, relative to
 1986-2005 MSL); total water level = tide + residual, so it is not downloaded.
 
-tidal_elevation needs a DIFFERENT request than storm_surge_residual - confirmed
-against the CDS API's own /constraints endpoint 2026-11-03, not guessed:
+tidal_elevation needs a different request than storm_surge_residual (per the CDS
+API's /constraints endpoint):
 experiment="historical" (not "reanalysis" - the dataset's own description: tide
 is "not based on any future climate scenario, since the tide-generating forces
 ... are not related to any climatological nor meteorological conditions"),
