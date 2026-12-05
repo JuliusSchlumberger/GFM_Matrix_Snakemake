@@ -19,11 +19,10 @@ from pathlib import Path
 import netCDF4
 import numpy as np
 import pandas as pd
-from sklearn.neighbors import BallTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from study_paths import catalog_path  # noqa: E402
-from earth import EARTH_RADIUS_KM  # noqa: E402
+from storm_tide_product import nearest  # noqa: E402
 
 GTSM_TIDE_FILE = Path("tidal_elevation") / "historical_tide_2000_01_v1.nc"  # under data catalog gtsm_era5_surge
 
@@ -31,13 +30,6 @@ GTSM_TIDE_FILE = Path("tidal_elevation") / "historical_tide_2000_01_v1.nc"  # un
 def station_lonlat(path: Path) -> np.ndarray:
     with netCDF4.Dataset(path) as ds:
         return np.column_stack([ds["station_x_coordinate"][:], ds["station_y_coordinate"][:]]).astype(float)
-
-
-def nearest(src_lonlat: np.ndarray, query_lonlat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    ok = np.isfinite(src_lonlat).all(axis=1)
-    idx = np.flatnonzero(ok)
-    d, i = BallTree(np.radians(src_lonlat[ok][:, ::-1]), metric="haversine").query(np.radians(query_lonlat[:, ::-1]), k=1)
-    return idx[i[:, 0]], d[:, 0] * EARTH_RADIUS_KM
 
 
 def main() -> None:

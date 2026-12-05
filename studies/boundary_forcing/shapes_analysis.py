@@ -16,7 +16,7 @@ Usage:
 """
 
 import argparse
-import time
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -27,6 +27,9 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy.stats import spearmanr  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from site_sets import INK, MUTED, _save, _style  # noqa: E402
+
 MEASURES = ("d_above_msl", "d_above_mhw", "d_above_mhws", "cum_above_msl", "t_within_0.1", "t_within_0.25",
             "t_within_0.5", "t_within_0.75", "surge_dur50")
 RANGE_BINS = (0, 1, 2, 4, 20)
@@ -34,28 +37,6 @@ RP_BINS = (0, 2, 5, 10, 1000)
 T_REF_HR = 12.0
 SOURCES = ("gesla", "gtsm", "coast_hg_average", "coast_hg_spring")
 COLORS = dict(zip(SOURCES, ("#0b0b0b", "#2a78d6", "#eb6834", "#1baf7a")))
-INK, MUTED, GRID = "#0b0b0b", "#898781", "#e1e0d9"
-
-
-def _save(fig, path: Path) -> None:
-    # Windows intermittently refuses to truncate a PNG another process (viewer, indexer) holds.
-    for attempt in range(5):
-        try:
-            fig.savefig(path, dpi=fig.dpi)
-            break
-        except OSError:
-            if attempt == 4:
-                raise
-            time.sleep(2)
-    plt.close(fig)
-
-
-def _style(ax) -> None:
-    ax.grid(color=GRID, linewidth=0.6)
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    ax.tick_params(colors=MUTED, labelcolor=INK)
 
 
 def load(out: Path) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
