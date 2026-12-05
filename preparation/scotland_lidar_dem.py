@@ -153,13 +153,14 @@ def mosaic(indir: Path, out: Path) -> None:
     later (higher-numbered, higher-resolution) phase's tile paints on top and wins
     on overlap, GDAL's BuildVRT default stacking order. resolution="highest" picks
     the finer 0.5 m (phase-3..5) pixel size where 1 m (phase-1/2) tiles also exist.
+    A tile GDAL cannot open fails the build (strict) instead of leaving a hole.
     """
     from osgeo import gdal
 
     gdal.UseExceptions()
     tifs = sorted(str(p) for p in indir.rglob("*.tif"))
     print(f"building VRT from {len(tifs)} tiles -> {out}", file=sys.stderr, flush=True)
-    gdal.BuildVRT(str(out), tifs, resolution="highest")
+    gdal.BuildVRT(str(out), tifs, options=gdal.BuildVRTOptions(resolution="highest", strict=True))
     print(f"-> {out}", flush=True)
 
 

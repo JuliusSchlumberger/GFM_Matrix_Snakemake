@@ -227,6 +227,8 @@ def _raise_if_failed(failed: list[str]) -> None:
 
 def mosaic(outdir):
     from osgeo import gdal
+
+    gdal.UseExceptions()
     all_tifs = sorted(str(p) for p in outdir.rglob("*.tif"))
     # The WCS service returns a tile's "no survey coverage here" response (e.g. a
     # 5 km square entirely over open sea) as an all-zero raster with NO nodata tag
@@ -243,7 +245,8 @@ def mosaic(outdir):
             dropped += 1
             continue
         tifs.append(tif)
-    gdal.BuildVRT(str(outdir / "dtm_2m_2022_coastal.vrt"), tifs)
+    # strict: a tile GDAL cannot open fails the build instead of reading as no coverage.
+    gdal.BuildVRT(str(outdir / "dtm_2m_2022_coastal.vrt"), tifs, options=gdal.BuildVRTOptions(strict=True))
     print(f"{len(tifs)} rasters -> {outdir / 'dtm_2m_2022_coastal.vrt'} "
           f"({dropped} no-coverage tiles dropped)")
 

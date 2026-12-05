@@ -4,8 +4,11 @@ import sys
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pytest
+import rasterio
 import requests
+from rasterio.transform import from_origin
 from shapely.geometry import box
 
 REPO = Path(__file__).resolve().parents[2]
@@ -80,6 +83,16 @@ def test_scotland_download_returns_the_keys_that_failed(tmp_path: Path, monkeypa
     assert scot.download(sel, tmp_path, workers=2) == ["lidar/b_bad.tif", "lidar/c_bad.tif"]
     with pytest.raises(RuntimeError, match="2 tile download"):
         scot._raise_if_failed(["lidar/b_bad.tif", "lidar/c_bad.tif"])
+
+
+@pytest.mark.parametrize("build_mosaic", [ea.mosaic, lambda tile_dir: scot.mosaic(tile_dir, tile_dir / "dtm.vrt")])
+def test_a_mosaic_over_a_tile_gdal_cannot_open_fails(tmp_path: Path, build_mosaic) -> None:
+    with rasterio.open(tmp_path / "a.tif", "w", driver="GTiff", height=2, width=2, count=1, dtype="float32",
+                       crs=ea.BNG, transform=from_origin(0, 10, 5, 5), nodata=-9999.0) as dst:
+        dst.write(np.zeros((1, 2, 2), dtype="float32"))
+    (tmp_path / "b.tif").write_bytes(b"truncated download")
+    with pytest.raises(RuntimeError, match="b.tif"):
+        build_mosaic(tmp_path)
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, *answers) -> list:
