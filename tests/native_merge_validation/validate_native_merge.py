@@ -72,10 +72,10 @@ def test_vrt_over_chunks_is_the_per_cell_maximum_of_the_tiles(tmp_path) -> None:
     tiles = _write_tiles(tmp_path)
     config = _config(tmp_path, 2000.0)
     with pytest.raises(FileNotFoundError, match="chunk"):
-        driver.run(config, ["RP100"], "SLR_0", vrt=True)
-    written = [p for k in range(2) for p in driver.run(config, ["RP100"], "SLR_0", batch=k, n_batches=2)]
+        driver.run(config, "RP100", "SLR_0", vrt=True)
+    written = [p for k in range(2) for p in driver.run(config, "RP100", "SLR_0", batch=k, n_batches=2)]
     assert len(written) == len(set(written)) > 2
-    vrt = driver.run(config, ["RP100"], "SLR_0", vrt=True)[0]
+    vrt = driver.run(config, "RP100", "SLR_0", vrt=True)[0]
 
     with rasterio.open(vrt) as raw:
         assert raw.dtypes[0] == "int16" and raw.scales == (0.01,)
@@ -95,8 +95,18 @@ def test_vrt_over_chunks_is_the_per_cell_maximum_of_the_tiles(tmp_path) -> None:
         assert len(src.files) - 1 == len(written)  # the VRT itself + one file per chunk
 
 
+def test_vrt_fails_on_a_chunk_gdal_cannot_open(tmp_path) -> None:
+    _write_tiles(tmp_path)
+    broken = tmp_path / "broken.tif"
+    broken.write_bytes(b"not a GeoTIFF")
+    good = tmp_path / "mo" / "1" / "results" / "waterdepth_RP100_SLR_0.tif"
+    with pytest.raises(RuntimeError):
+        driver.build_vrt([good, broken], tmp_path / "w.vrt")
+    assert not (tmp_path / "w.vrt").exists()
+
+
 def test_missing_tile_output_fails(tmp_path) -> None:
     _write_tiles(tmp_path)
     (tmp_path / "mo" / "2" / "results" / "waterdepth_RP100_SLR_0.tif").unlink()
     with pytest.raises(FileNotFoundError, match="missing waterdepth"):
-        driver.run(_config(tmp_path, 2000.0), ["RP100"], "SLR_0")
+        driver.run(_config(tmp_path, 2000.0), "RP100", "SLR_0")

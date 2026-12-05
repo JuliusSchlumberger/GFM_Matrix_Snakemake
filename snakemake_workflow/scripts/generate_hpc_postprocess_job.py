@@ -70,7 +70,7 @@ def _add_native_merge_jobs(chain: JobChain, linux_code_root: str, name_prefix: s
     vrt_jobs = []
     for rp in return_periods:
         for slr in waterlevel_names:
-            event = f"--return-periods {rp} --waterlevel-name {slr}"
+            event = f"--return-period {rp} --waterlevel-name {slr}"
             merges = [job(f"{name_prefix}local_native_merge_{rp}_{slr}_batch_{k:03d}",
                           f"{event} --batch {k} --n-batches {n_batches}") for k in range(n_batches)]
             vrt_jobs.append(job(f"{name_prefix}local_native_vrt_{rp}_{slr}", f"{event} --vrt", after=merges))
