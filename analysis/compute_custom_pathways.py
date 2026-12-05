@@ -1,6 +1,6 @@
 """Evaluate a hand-specified set of adaptation pathway sequences for one SSP.
 
-Covers 4-stage chains beyond compute_adaptation_pathways.py's --max-stages=3 cap.
+Covers 4-stage chains beyond compute_adaptation_pathways.py's MAX_STAGES (3).
 Writes --out-dir/custom_pathways_{ssp}.csv, one row per (entity, sequence).
 
 Usage:
@@ -44,18 +44,8 @@ def main() -> None:
     parser.add_argument("--ssp", required=True)
     parser.add_argument("--out-dir", default=None)
     parser.add_argument("--countries", nargs="+", default=None)
-    parser.add_argument("--continents", nargs="+", default=CONTINENTS)
     parser.add_argument("--continent-eai-threshold", type=float, default=5_000_000.0)
-    parser.add_argument("--continent-threshold-overrides", nargs="+", default=[],
-                        help="per-continent overrides, e.g. Oceania=300000 (continents are far from uniform in "
-                             "scale - Oceania never reaches even the --continent-eai-threshold default, so its own panel would "
-                             "otherwise always be trivial)")
-    parser.add_argument("--to-year", type=int, default=None)
     args = parser.parse_args()
-    continent_thr_overrides = {}
-    for item in args.continent_threshold_overrides:
-        name, _, val = item.partition("=")
-        continent_thr_overrides[name] = float(val)
 
     st = load_pathway_setup(args)
     exp_dir, out_dir, countries, to_year, years = st.exp_dir, st.out_dir, st.countries, st.to_year, st.years
@@ -120,13 +110,13 @@ def main() -> None:
     baseline_grid, _, _ = grids[("baseline", None)]
     all_isos = baseline_grid.index.tolist()
     cont_of = iso_to_continent(all_isos)
-    continent_members = {c: [i for i, k in cont_of.items() if k == c and i in all_isos] for c in args.continents}
+    continent_members = {c: [i for i, k in cont_of.items() if k == c and i in all_isos] for c in CONTINENTS}
 
-    for cont in args.continents:
+    for cont in CONTINENTS:
         members = continent_members[cont]
         if not members:
             continue
-        thr = continent_thr_overrides.get(cont, args.continent_eai_threshold)
+        thr = args.continent_eai_threshold
         eai_by_block = {}
         for strat, design in strategy_designs:
             if (strat, design) not in grids:

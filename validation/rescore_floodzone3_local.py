@@ -102,12 +102,12 @@ def _score_one_rp(rp, slr, cfg, scorer, native_crs, native_dir, benchmark_key, r
 
 def main() -> None:
     args = _local_scorer_args(__doc__)
-    cfg, scorer, native_dir, native_crs = _local_scoring(args)
+    cfg, scorer, native_dir, native_crs, return_periods = _local_scoring(args)
     val_cfg = cfg["validation"]
     slr = val_cfg["waterlevel_name"]
 
     rows = []
-    for rp in args.return_periods:
+    for rp in return_periods:
         print(f"=== {rp} ===", flush=True)
         row = _score_one_rp(rp, slr, cfg, scorer, native_crs, native_dir, args.benchmark_key, args.region)
         if row is not None:

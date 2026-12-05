@@ -2,9 +2,10 @@
 
 Dynamic Adaptive Policy Pathways (Haasnoot et al. 2013): a measure holds until its EAI
 reaches the threshold, then the chain switches to the next block. Blocks are 4 measures
-x 2 designs (SLR_500="small", SLR_1000="large"); a chain is up to --max-stages distinct
+x 2 designs (SLR_500="small", SLR_1000="large"); a chain is up to MAX_STAGES distinct
 blocks, never using a family's large design before its small one (324 chains for 3
-stages). A chain succeeds if a stage's EAI never re-crosses before --to-year. The
+stages). A chain succeeds if a stage's EAI never re-crosses before
+visualization.tipping_points.to_year. The
 SLR/population trajectory is measure-independent, so one EAI(t) curve per block is
 reused. Single representative pathway per SSP: p50 SLR, first population variant.
 Entities whose baseline never tips are reported as "no_adaptation_needed".
@@ -15,7 +16,7 @@ visualization.output_dir); `stage_years` is ';'-separated, one switch year per s
 Usage:
     python analysis/compute_adaptation_pathways.py --config snakemake_workflow/config/config.yml \\
         --expdir <merged_results>/exposure [--out-dir <figures>] \\
-        [--countries NGA THA EGY] [--continent-eai-threshold 5000000] [--max-stages 3]
+        [--countries NGA THA EGY] [--continent-eai-threshold 5000000]
 """
 
 import argparse
@@ -37,6 +38,7 @@ from analysis_figures import CONTINENTS, iso_to_continent, load_growth_matrix_cs
 
 MEASURES = ["avoid", "protect", "retreat", "protect_avoid"]
 DESIGN_LABEL = {"SLR_500": "small", "SLR_1000": "large"}
+MAX_STAGES = 3
 
 
 def _all_chains(blocks: list[tuple[str, str]], max_stages: int) -> list[tuple[tuple[str, str], ...]]:
@@ -82,10 +84,7 @@ def main() -> None:
     parser.add_argument("--expdir", required=True, help="directory with exposure_*_growth_matrix.csv files")
     parser.add_argument("--out-dir", default=None)
     parser.add_argument("--countries", nargs="+", default=None, help="default: visualization.tipping_points.countries")
-    parser.add_argument("--continents", nargs="+", default=CONTINENTS)
     parser.add_argument("--continent-eai-threshold", type=float, default=5_000_000.0)
-    parser.add_argument("--to-year", type=int, default=None, help="default: visualization.tipping_points.to_year")
-    parser.add_argument("--max-stages", type=int, default=3)
     args = parser.parse_args()
 
     st = load_pathway_setup(args)
@@ -98,8 +97,8 @@ def main() -> None:
     ext0 = extend_growth_factors(st.growth_df, variants[v0], to_year=to_year)
 
     blocks = [(m, d) for m in MEASURES for d in designs]
-    chains = _all_chains(blocks, args.max_stages)
-    print(f"{len(blocks)} building blocks, {len(chains)} candidate chains (max {args.max_stages} stages)", flush=True)
+    chains = _all_chains(blocks, MAX_STAGES)
+    print(f"{len(blocks)} building blocks, {len(chains)} candidate chains (max {MAX_STAGES} stages)", flush=True)
 
     strategy_designs: list[tuple[str, str | None]] = [("baseline", None)] + [(m, d) for m, d in blocks]
     grids = {(s, d): load_growth_matrix_csv(_growth_matrix_path(exp_dir, s, d)) for s, d in strategy_designs
@@ -150,10 +149,10 @@ def main() -> None:
     baseline_grid, _, _ = grids[("baseline", None)]
     all_isos = baseline_grid.index.tolist()
     cont_of = iso_to_continent(all_isos)
-    continent_members = {c: [i for i, k in cont_of.items() if k == c and i in all_isos] for c in args.continents}
+    continent_members = {c: [i for i, k in cont_of.items() if k == c and i in all_isos] for c in CONTINENTS}
 
     continent_rows = []
-    for cont in args.continents:
+    for cont in CONTINENTS:
         members = continent_members[cont]
         if not members:
             continue
@@ -197,7 +196,7 @@ def main() -> None:
             lambda g: not ((g["outcome"].str.startswith("success", na=False)).any() or (g["outcome"] == "no_adaptation_needed").any())
         )
         for entity, ssp in no_success[["entity", "ssp"]].drop_duplicates().itertuples(index=False):
-            print(f"  {entity} / {ssp}: NO chain (up to {args.max_stages} stages) reaches beyond {to_year}")
+            print(f"  {entity} / {ssp}: NO chain (up to {MAX_STAGES} stages) reaches beyond {to_year}")
 
     print(f"\nWritten: {country_out} and {continent_out}")
 

@@ -104,7 +104,6 @@ def main() -> None:
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "deltas_ssp126_materialized.yml"),
                         help="a deltas scenario config")
     parser.add_argument("--csv", default=None, help="default: delta_flood_extent.csv one level above the deltas run roots")
-    parser.add_argument("--slr-trajectories-csv", default=None, help="default: visualization.slr_trajectories_csv from config")
     parser.add_argument("--out", default=None, help="default: delta_affected_fraction_timeseries.png one level above "
                                                     "the deltas runs' figure folders")
     args = parser.parse_args()
@@ -113,7 +112,7 @@ def main() -> None:
     viz = cfg["visualization"]
     table_dir, figure_dir = delta_study_dirs(cfg)
     csv_path = Path(args.csv) if args.csv else table_dir / "delta_flood_extent.csv"
-    traj_path = Path(args.slr_trajectories_csv) if args.slr_trajectories_csv else Path(viz["slr_trajectories_csv"])
+    traj_path = Path(viz["slr_trajectories_csv"])
     out_path = Path(args.out) if args.out else figure_dir / "delta_affected_fraction_timeseries.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 

@@ -143,7 +143,7 @@ class PathwaySetup:
 
 
 def load_pathway_setup(args) -> PathwaySetup:
-    """Build the PathwaySetup from parsed CLI args (`config`, `expdir`, `out_dir`, `countries`, `to_year`).
+    """Build the PathwaySetup from parsed CLI args (`config`, `expdir`, `out_dir`, `countries`).
 
     Creates `out_dir`.
     """
@@ -163,7 +163,7 @@ def load_pathway_setup(args) -> PathwaySetup:
     countries = args.countries or tp["countries"]
     default_thr = float(tp["eai_threshold"])
     thr_by_iso = {k: float(v) for k, v in (tp["per_country_eai_threshold"] or {}).items()}
-    to_year = args.to_year or int(tp["to_year"])
+    to_year = int(tp["to_year"])
     ssps = list(tp["ssps"])
     designs = list(cfg["adaptation"]["slr_intensities"])
 

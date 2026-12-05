@@ -5,7 +5,7 @@ eikonal_runner.log_run_timing; `outcome` on the HPC path, default "solved") and 
 run counts by outcome, total compute hours, and seconds per run and per tile.
 
 Run it on the cluster - ~200k small files are slow over a network share:
-    python analysis/summarize_run_timings.py --timings-dir <model_outputs>/run_timings [--csv timings.csv]
+    python analysis/summarize_run_timings.py --timings-dir <model_outputs>/run_timings
 """
 
 import argparse
@@ -14,6 +14,8 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
+
+READER_THREADS = 32
 
 
 def _read(path: str) -> dict | None:
@@ -30,12 +32,10 @@ def _read(path: str) -> dict | None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--timings-dir", required=True, help="<model_outputs>/run_timings")
-    parser.add_argument("--csv", default=None, help="optional: write the per-run table here")
-    parser.add_argument("--workers", type=int, default=32, help="reader threads")
     args = parser.parse_args()
 
     paths = [e.path for e in os.scandir(args.timings_dir) if e.name.endswith(".json")]
-    with ThreadPoolExecutor(args.workers) as ex:
+    with ThreadPoolExecutor(READER_THREADS) as ex:
         rows = [r for r in ex.map(_read, paths, chunksize=500) if r is not None]
     d = pd.DataFrame(rows)
     print(f"{len(paths)} timing files, {len(d)} readable, {d.tile_id.nunique()} tiles")
@@ -52,9 +52,6 @@ def main() -> None:
     print(f"Per run, solved only:  {stats(d.loc[d.outcome == 'solved', 'elapsed_s'])}")
     per_tile = d.groupby("tile_id").elapsed_s.agg(["sum", "count"])
     print(f"Per domain (tile, sum over its {int(per_tile['count'].median())} runs): {stats(per_tile['sum'])}")
-    if args.csv:
-        d.to_csv(args.csv, index=False)
-        print(f"\nPer-run table written to {args.csv}")
 
 
 if __name__ == "__main__":

@@ -190,13 +190,9 @@ def _score_wales(cfg, gfm_catalog, bench_catalog, val_cfg, slr) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--merged-outputs", default=None,
-                        help="override postprocessing.merged_outputs")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    if args.merged_outputs:
-        cfg["postprocessing"]["merged_outputs"] = args.merged_outputs
     val_cfg = cfg["validation"]
     slr = val_cfg["waterlevel_name"]
 

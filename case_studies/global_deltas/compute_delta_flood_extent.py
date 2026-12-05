@@ -34,6 +34,7 @@ from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from rasters import decode_waterdepth_cm, polygon_domain_mask  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_DIR = _REPO_ROOT / "snakemake_workflow" / "config"
 RETURN_PERIOD = "RP100"
 SCENARIOS_DEFAULT = ["ssp126", "ssp245"]
 VOLGA_ID = 44  # zero tile coverage in both scenarios
@@ -167,14 +168,13 @@ def score_delta(delta_row, candidate_tiles: list[int], model_outputs: Path, slr_
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config-dir", default=str(_REPO_ROOT / "snakemake_workflow" / "config"))
     parser.add_argument("--scenarios", nargs="+", default=SCENARIOS_DEFAULT)
     parser.add_argument("--out", default=None,
                         help="default: delta_flood_extent.csv one level above the deltas run roots")
     parser.add_argument("--delta-ids", nargs="+", type=int, default=None, help="only these delta Ids (testing)")
     args = parser.parse_args()
 
-    prod_cfg = load_config(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml")
+    prod_cfg = load_config(CONFIG_DIR / "config.yml")
 
     deltas = retry_transient_io(gpd.read_file, Path(prod_cfg["paths"]["deltas_shapefile"]))
     deltas = deltas[deltas["Id"] != VOLGA_ID].reset_index(drop=True)
@@ -185,7 +185,7 @@ def main() -> None:
     deltas["centroid_lat"] = centroids.y
     print(f"{len(deltas)} delta(s) (Id={VOLGA_ID} Volga excluded - zero tile coverage)")
 
-    first_cfg = load_config(Path(args.config_dir) / f"deltas_{args.scenarios[0]}_materialized.yml")
+    first_cfg = load_config(CONFIG_DIR / f"deltas_{args.scenarios[0]}_materialized.yml")
     tile_grid = retry_transient_io(gpd.read_file, Path(first_cfg["tile_grid"]["path"]))
     if tile_grid.crs != deltas.crs:
         tile_grid = tile_grid.to_crs(deltas.crs)
@@ -200,7 +200,7 @@ def main() -> None:
     t_start = time.time()
     n_deltas = len(deltas)
     for scenario in args.scenarios:
-        cfg = load_config(Path(args.config_dir) / f"deltas_{scenario}_materialized.yml")
+        cfg = load_config(CONFIG_DIR / f"deltas_{scenario}_materialized.yml")
         model_outputs = Path(cfg["simulation"]["model_outputs"])
         slr_scenarios = cfg["boundary_conditions"]["waterlevel_names"]
         print(f"\n=== {scenario} (model_outputs={model_outputs}) ===", flush=True)

@@ -6,7 +6,7 @@ Style after https://github.com/JuliusSchlumberger/Pathways_Analysis_Dashboard
 Usage:
     python analysis/plot_custom_pathways.py --config snakemake_workflow/config/config.yml \\
         --csv-ssp2 <figures>/custom_pathways_SSP2.csv --csv-ssp5 <figures>/custom_pathways_SSP5.csv \\
-        --out-dir <figures> [--to-year 2150]
+        --out-dir <figures>
 """
 
 import argparse
@@ -262,10 +262,9 @@ def main() -> None:
     parser.add_argument("--config", required=True)
     parser.add_argument("--csv-ssp2", required=True)
     parser.add_argument("--csv-ssp5", required=True)
-    parser.add_argument("--to-year", type=int, default=None, help="default: visualization.tipping_points.to_year")
     parser.add_argument("--out-dir", required=True)
     args = parser.parse_args()
-    to_year = args.to_year or int(load_config(args.config)["visualization"]["tipping_points"]["to_year"])
+    to_year = int(load_config(args.config)["visualization"]["tipping_points"]["to_year"])
 
     dfs = {"SSP2": pd.read_csv(args.csv_ssp2), "SSP5": pd.read_csv(args.csv_ssp5)}
     sub_by_ssp = {ssp: df[df["ssp"] == ssp] for ssp, df in dfs.items()}

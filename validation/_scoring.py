@@ -17,7 +17,7 @@ from scipy import ndimage
 from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io, return_period_label  # noqa: E402
 from merge import open_depth  # noqa: E402
 import validation as v  # noqa: E402
 from earth import KM_PER_DEG  # noqa: E402
@@ -191,14 +191,14 @@ def _local_scorer_args(description: str) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
     _add_benchmark_arguments(parser)
-    parser.add_argument("--return-periods", nargs="+", default=["RP100", "RP250"])
     return parser.parse_args()
 
 
-def _local_scoring(args: argparse.Namespace) -> tuple[dict, _BenchmarkScorer, Path, rasterio.crs.CRS]:
-    """Return (config, scorer, local_native dir, its CRS) of a local-input scenario's scorer.
+def _local_scoring(args: argparse.Namespace) -> tuple[dict, _BenchmarkScorer, Path, rasterio.crs.CRS, list[str]]:
+    """Return (config, scorer, local_native dir, its CRS, return periods) of a local-input scenario's scorer.
 
-    The CRS is the first return period's merge's; exits when the benchmark is empty after filtering.
+    The return periods ("RP100") are the scenario's boundary_conditions.return_periods; the CRS is the
+    first one's merge's. Exits when the benchmark is empty after filtering.
     """
     cfg = load_config(args.config)
     val_cfg = cfg["validation"]
@@ -212,7 +212,9 @@ def _local_scoring(args: argparse.Namespace) -> tuple[dict, _BenchmarkScorer, Pa
     if full_gdf.empty:
         sys.exit(f"{args.benchmark_key}: empty after filtering - nothing to score.")
 
+    return_periods = [return_period_label(rp) for rp in cfg["boundary_conditions"]["return_periods"]]
     native_dir = Path(cfg["postprocessing"]["merged_outputs"]) / "local_native"
-    with retry_transient_io(rasterio.open, native_dir / f"waterdepth_{args.return_periods[0]}_{slr}.vrt") as probe:
+    with retry_transient_io(rasterio.open, native_dir / f"waterdepth_{return_periods[0]}_{slr}.vrt") as probe:
         native_crs = probe.crs
-    return cfg, _BenchmarkScorer(val_cfg, gfm_catalog, args.country, spec, full_gdf), native_dir, native_crs
+    scorer = _BenchmarkScorer(val_cfg, gfm_catalog, args.country, spec, full_gdf)
+    return cfg, scorer, native_dir, native_crs, return_periods

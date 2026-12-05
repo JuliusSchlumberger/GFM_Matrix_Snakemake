@@ -66,10 +66,8 @@ def main() -> None:
     parser.add_argument("--expdir", required=True, help="directory with exposure_*_growth_matrix.csv files")
     parser.add_argument("--out-dir", default=None)
     parser.add_argument("--countries", nargs="+", default=None, help="default: visualization.tipping_points.countries")
-    parser.add_argument("--continents", nargs="+", default=CONTINENTS)
     parser.add_argument("--continent-eai-threshold", type=float, default=5_000_000.0,
                         help="see module docstring - no principled default, override as needed")
-    parser.add_argument("--to-year", type=int, default=None, help="default: visualization.tipping_points.to_year")
     args = parser.parse_args()
 
     st = load_pathway_setup(args)
@@ -114,10 +112,10 @@ def main() -> None:
     baseline_grid, _, _ = grids[("baseline", None)]
     all_isos = baseline_grid.index.tolist()
     cont_of = iso_to_continent(all_isos)
-    continent_members = {c: [i for i, k in cont_of.items() if k == c and i in all_isos] for c in args.continents}
+    continent_members = {c: [i for i, k in cont_of.items() if k == c and i in all_isos] for c in CONTINENTS}
 
     continent_rows = []
-    for cont in args.continents:
+    for cont in CONTINENTS:
         members = continent_members[cont]
         if not members:
             continue
