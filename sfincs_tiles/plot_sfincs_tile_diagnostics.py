@@ -53,7 +53,7 @@ from figure_style import (  # noqa: E402
 )
 from rasters import decode_waterlevel_cm  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from earth import KM_PER_DEG  # noqa: E402
+from earth import KM_PER_DEG, M_PER_DEG  # noqa: E402
 
 INACTIVE, ACTIVE, BOUNDARY = 0, 1, 2
 MASK_COLORS = ["#f5f5f2", "#a8c8e8", BOUNDARY_CELL_COLOR]  # inactive, active, boundary
@@ -272,7 +272,7 @@ def plot_biggest_disagreement(tile_dir: Path, out_path: Path, run_key: str) -> N
 def _order_along_coast(lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     # greedy nearest-neighbour chain from the station farthest from the centroid; km
     kx = KM_PER_DEG * np.cos(np.radians(np.mean(lat)))
-    xy = np.column_stack([lon * kx, lat * 110.57])
+    xy = np.column_stack([lon * kx, lat * KM_PER_DEG])
     start = int(np.argmax(np.hypot(*(xy - xy.mean(axis=0)).T)))
     order, left = [start], set(range(len(xy))) - {start}
     while left:
@@ -301,7 +301,7 @@ def _coastrp_context(tile_dir: Path, knn: int, idw_power: float) -> dict:
     # COAST-RP points follow a coarser coastline and often sit a few hundred m on land
     # pixels; this drops only the ones up rivers/inland. All still feed the seed above.
     on_ocean = np.zeros(len(st_lon), dtype=bool)
-    px_m = abs(native_transform.e) * 110570.0
+    px_m = abs(native_transform.e) * M_PER_DEG
     w = int(np.ceil(STATION_OCEAN_TOL_M / px_m))
     for k in np.nonzero(inside)[0]:
         r, c = rasterio.transform.rowcol(native_transform, st_lon[k], st_lat[k])
@@ -369,7 +369,7 @@ def _profile_panel(ax, ctx: dict, zsmax_lonlat, bzs, letter: str, title: str | N
     kx = KM_PER_DEG * np.cos(np.radians(np.mean(st_lat[idx])))
 
     def km(lon, lat) -> np.ndarray:
-        return np.column_stack([np.asarray(lon) * kx, np.asarray(lat) * 110.57])
+        return np.column_stack([np.asarray(lon) * kx, np.asarray(lat) * KM_PER_DEG])
 
     d_c, j_c = cKDTree(km(ctx["c_lon"], ctx["c_lat"])).query(km(st_lon[idx], st_lat[idx]))
     has_point = d_c <= NEAREST_MAX_KM

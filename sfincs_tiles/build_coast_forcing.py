@@ -31,6 +31,7 @@ from subgrid_coast import NODATA_CODE, OCEAN_CODE, domain_edge, open_sea, subgri
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from flood_model import coastline_mask, idw_seed_values_at  # noqa: E402
 from earth import EARTH_RADIUS_KM  # noqa: E402
+from event_volume import COAST_HG_VARIABLE, GENERATOR_VARIABLE  # noqa: E402
 
 OCEAN_FRACTION_MIN = 0.5
 MSK_INACTIVE, MSK_ACTIVE, MSK_BOUNDARY = 0, 1, 2
@@ -38,8 +39,6 @@ THIN_BLOCK_CELLS = 4  # first guess: one forcing point per 4 x 4 block of SFINCS
 INTERP_TOL_M = 0.05   # max |SFINCS-interpolated - own series| over the window, per boundary cell
 MAX_DENSIFY_ROUNDS = 50
 BLEND_CHUNK = 2000    # boundary cells per blending chunk (memory: chunk x knn x time steps)
-HYDROGRAPH_VARIABLE = "hydrograph_average_tide_signal"
-PRODUCT_VARIABLE = "storm_tide_hydrograph"
 FORCING_RP = 100
 MAX_MATCH_KM = 55.0  # ~0.5 deg of latitude; the hydrograph stations are dense along real coastline
 
@@ -130,11 +129,11 @@ def read_hydrographs(nc_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray,
     """
     with retry_transient_io(xr.open_dataset, nc_path) as ds:
         lon, lat = ds.station_x_coordinate.values, ds.station_y_coordinate.values
-        if PRODUCT_VARIABLE not in ds:
-            series, times = ds[HYDROGRAPH_VARIABLE].values, ds.time.values
+        if GENERATOR_VARIABLE not in ds:
+            series, times = ds[COAST_HG_VARIABLE].values, ds.time.values
             times = times - times[int(np.nanargmax(np.nanmean(series, axis=0)))]
         else:
-            series = ds[PRODUCT_VARIABLE].sel(return_period=FORCING_RP).values.astype(np.float64)
+            series = ds[GENERATOR_VARIABLE].sel(return_period=FORCING_RP).values.astype(np.float64)
             times = ds.time.values.astype("timedelta64[m]")  # xarray versions differ in decoding it
     return lon, lat, series, times / np.timedelta64(1, "h")
 

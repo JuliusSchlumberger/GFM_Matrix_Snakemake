@@ -41,6 +41,7 @@ import xarray as xr
 from scipy.stats import FitError
 from sklearn.neighbors import BallTree
 
+from event_volume import GENERATOR_VARIABLE
 from gesla import extract_record
 from gtsm_series import load_series, station_series
 from process_pool import process_pool
@@ -869,7 +870,7 @@ def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path) -> None:
     peak at time 0, NaN outside each station's window (`event_volume.load_coast_hg` reads it)."""
     half = hyd.shape[2] // 2
     step = np.timedelta64(600, "s")
-    ds = xr.Dataset({"storm_tide_hydrograph": (("stations", "return_period", "time"), hyd,
+    ds = xr.Dataset({GENERATOR_VARIABLE: (("stations", "return_period", "time"), hyd,
                                                {"units": "m", "vertical_reference": "local mean sea level"})},
                     coords={"station_id": ("stations", lev.station_id.to_numpy()),
                             "station_x_coordinate": ("stations", lev.lon.to_numpy()),
@@ -877,7 +878,7 @@ def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path) -> None:
                             "return_period": list(RPS),
                             "time": (np.arange(-half, half + 1) * step).astype("timedelta64[ns]")},
                     attrs={"title": "GFM per-RP storm-tide hydrographs", "source": "src/storm_tide_product.py"})
-    enc = {"storm_tide_hydrograph": {"zlib": True, "complevel": 1, "chunksizes": (64, len(RPS), hyd.shape[2])}}
+    enc = {GENERATOR_VARIABLE: {"zlib": True, "complevel": 1, "chunksizes": (64, len(RPS), hyd.shape[2])}}
     tmp = dest.with_suffix(".nc.part")
     ds.to_netcdf(tmp, encoding=enc)
     tmp.replace(dest)

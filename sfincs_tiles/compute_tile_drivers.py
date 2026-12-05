@@ -36,7 +36,7 @@ from config_utils import atomic_write  # noqa: E402
 from flood_model import open_sea_mask  # noqa: E402
 from lake_river_surface import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
-from rasters import WATERLEVEL_SCALE, decode_dem_cm, decode_friction_int16, grid_spacing_m  # noqa: E402
+from rasters import DEM_NODATA_M, WATERLEVEL_SCALE, decode_dem_cm, decode_friction_int16, grid_spacing_m  # noqa: E402
 
 DRIVERS_NAME = "tile_drivers.csv"
 ENCLOSED_DEPTH_M = 0.2  # a cell is behind a sill when its spill level is this far above its ground
@@ -45,7 +45,6 @@ DRIVER_COLUMNS = ["coast_km", "bathtub_zone_km2", "reach_km", "friction_m_per_km
                   "overtop_coast_pct", "enclosed_pct", "land_km2", "land_pct", "coast_density_km_per_km2",
                   "zone_land_pct", "zone_depth_m", "surge_range_m", "surge_range_iqr_m", "peak_level_m",
                   "peak_level_spread_m", "peak_hold_h"]
-NO_GROUND_M = 99.0  # DEM nodata: high ground that never floods
 _S8 = np.ones((3, 3), dtype=bool)
 
 
@@ -68,7 +67,7 @@ def tile_fields(dem_m: np.ndarray, mask: np.ndarray, peak_levels_m: np.ndarray) 
     zone = low & np.isin(labels, seaward[seaward > 0])
     enclosed = np.zeros_like(zone)
     if zone.any():
-        ground = np.where(np.isfinite(dem_m), dem_m, NO_GROUND_M).astype(np.float64)
+        ground = np.where(np.isfinite(dem_m), dem_m, DEM_NODATA_M).astype(np.float64)
         enclosed = zone & (spill_level(ground, sea) > ground + ENCLOSED_DEPTH_M)
     return {"coast": coast, "front": coast & (dem_m < peak_m), "zone": zone, "enclosed": enclosed,
             "valid": np.isfinite(dem_m) | (mask != LAND_CODE), "land": land & np.isfinite(dem_m),

@@ -46,7 +46,9 @@ from flood_model import (  # noqa: E402
 from flood_variants import VARIANTS, base_variant, run_key, variant_flooding  # noqa: E402
 from lake_river_surface import lake_river_cells, water_surface  # noqa: E402
 from process_pool import process_pool, workers_for_memory  # noqa: E402
-from rasters import WATERDEPTH_NODATA_INT16, decode_waterlevel_cm, encode_waterdepth_cm, grid_spacing_m  # noqa: E402
+from rasters import (  # noqa: E402
+    DEM_NODATA_M, WATERDEPTH_NODATA_INT16, decode_waterlevel_cm, encode_waterdepth_cm, grid_spacing_m,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
@@ -66,7 +68,7 @@ def build_inputs_from_sfincs_subgrid(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, rasterio.Affine, str]:
     """Load (dem, mask, friction, transform, crs) on SFINCS's subgrid UTM grid.
 
-    DEM NaN -> 99.0 m dry sentinel (rasters.DEM_NODATA_M). The lon/lat mask is reprojected
+    DEM NaN -> the DEM_NODATA_M dry sentinel. The lon/lat mask is reprojected
     nearest; the UTM rectangle overshoots it at the corners (meridian convergence), and
     those cells get NODATA_CODE. Friction = manning_subgrid.tif / 100 * friction_scale_factor,
     NaN filled with default_friction * 100 before scaling.
@@ -79,7 +81,7 @@ def build_inputs_from_sfincs_subgrid(
         transform = src.transform
         crs = src.crs
         shape = src.shape
-    dem = np.where(np.isnan(dem), np.float32(99.0), dem)
+    dem = np.where(np.isnan(dem), np.float32(DEM_NODATA_M), dem)
 
     with retry_transient_io(rasterio.open, man_path) as src:
         manning_n = src.read(1).astype(np.float32)
@@ -103,14 +105,14 @@ def _write_waterdepth(waterdepth: np.ndarray, transform, crs, output_path: Path)
 
 
 def solver_inputs(dem: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Turn NODATA_CODE cells into dry land at 99 m for `flood_depth_dense`.
+    """Turn NODATA_CODE cells into dry land at DEM_NODATA_M for `flood_depth_dense`.
 
     flood_depth_dense zeroes every non-land cell, so the no-data frame would be a 0 m
     channel carrying water along the border (tile 631: Gran Bajo de San Julian flooded
     past its 20-30 m rim). Coastline and seeds still use the original mask.
     """
     nodata = mask == NODATA_CODE
-    return (np.where(nodata, np.float32(99.0), dem).astype(dem.dtype),
+    return (np.where(nodata, np.float32(DEM_NODATA_M), dem).astype(dem.dtype),
             np.where(nodata, np.int8(LAND_CODE), mask).astype(mask.dtype))
 
 

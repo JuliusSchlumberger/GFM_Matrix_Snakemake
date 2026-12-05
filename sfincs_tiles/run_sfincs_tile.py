@@ -18,12 +18,12 @@ import rasterio.features
 import shapely.geometry
 from hydromt_sfincs import SfincsModel
 from hydromt_sfincs.workflows.downscaling import downscale_floodmap
-from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import BASE_DIR_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from retry_io import retry_transient_io  # noqa: E402
+from subgrid_coast import LAND_CODE, native_mask_on_grid  # noqa: E402
 from tile_steps import HMAX_NAME, install_file  # noqa: E402
 
 
@@ -41,15 +41,8 @@ def _mask_polygon_wgs84(mask_path: Path, code: int) -> gpd.GeoDataFrame:
 def _apply_land_mask_doublecheck(hmax: np.ndarray, transform, crs, land_mask_path: Path) -> np.ndarray:
     # downscale_floodmap's polygon gdf_mask can let coastline edge cells slip through as
     # land; this raster-vs-raster (nearest) check has no vector/raster boundary to disagree on.
-    with retry_transient_io(rasterio.open, land_mask_path) as src:
-        land_on_subgrid = np.empty(hmax.shape, dtype=np.float64)
-        reproject(
-            source=rasterio.band(src, 1), destination=land_on_subgrid,
-            src_transform=src.transform, src_crs=src.crs,
-            dst_transform=transform, dst_crs=crs,
-            resampling=Resampling.nearest,
-        )
-    return np.where(land_on_subgrid == 0.0, hmax, np.nan)
+    land = native_mask_on_grid(land_mask_path, transform, crs, hmax.shape) == LAND_CODE
+    return np.where(land, hmax, np.nan)
 
 
 def compute_max_inundation(sfincs_dir: Path, land_mask_path: Path) -> tuple[np.ndarray, dict]:
@@ -83,7 +76,7 @@ def compute_max_inundation(sfincs_dir: Path, land_mask_path: Path) -> tuple[np.n
         zsmax = zsmax.max(dim="timemax", skipna=True)
     zsmax = zsmax.squeeze().load()
 
-    land_gdf = _mask_polygon_wgs84(land_mask_path, code=0)
+    land_gdf = _mask_polygon_wgs84(land_mask_path, code=LAND_CODE)
 
     hmax_subgrid_path = sfincs_dir / HMAX_NAME
     # downscale_floodmap writes a COG with overviews: on local scratch, then rewritten without them.
