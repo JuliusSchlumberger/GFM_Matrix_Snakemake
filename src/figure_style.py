@@ -5,10 +5,11 @@ AGREE = both sides wet. A_ONLY/B_ONLY are direction-free; keep one A/B conventio
 per comparison type (e.g. A = the physics reference) so colours mean the same.
 """
 
-import time
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+
+from config_utils import retry_transient_io
 
 # Background colours distinct from the category palette.
 LAND_COLOR = "#cfcfcf"
@@ -141,23 +142,12 @@ def apply_style() -> None:
     })
 
 
-def _savefig_retry(fig: plt.Figure, path: Path, **kwargs) -> None:
-    # Windows intermittently refuses to truncate a file another process (viewer, indexer) holds.
-    for attempt in range(5):
-        try:
-            fig.savefig(path, **kwargs)
-            return
-        except OSError:
-            if attempt == 4:
-                raise
-            time.sleep(2)
-
-
 def save_figure(fig: plt.Figure, path: Path) -> None:
     """Save `fig` as PNG (300 dpi) and PDF (fonts embedded) under `path`'s stem."""
     path = Path(path)
-    _savefig_retry(fig, path.with_suffix(".png"), dpi=300, bbox_inches="tight")
-    _savefig_retry(fig, path.with_suffix(".pdf"), bbox_inches="tight")
+    # Windows intermittently refuses to truncate a file another process (viewer, indexer) holds.
+    retry_transient_io(fig.savefig, path.with_suffix(".png"), retries=5, delay_s=2.0, dpi=300, bbox_inches="tight")
+    retry_transient_io(fig.savefig, path.with_suffix(".pdf"), retries=5, delay_s=2.0, bbox_inches="tight")
 
 
 def style_axes_muted(ax: plt.Axes) -> None:

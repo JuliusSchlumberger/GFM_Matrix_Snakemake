@@ -33,7 +33,6 @@ _SLOW = (
 _RETRY_PAUSES = {
     "config_utils": {"RETRY_DELAY_S": 0.0, "UNREACHABLE_BACKOFF_S": ()},
     "retry_io": {"RETRY_DELAY_S": 0.0},
-    "tiles": {"_RASTER_OPEN_RETRY_DELAY_S": 0.0},
 }
 
 

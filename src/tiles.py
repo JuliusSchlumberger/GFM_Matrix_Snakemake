@@ -1,8 +1,6 @@
 """Load the tile grid and mosaic DeltaDTM mask coverage onto a bbox window."""
 
-import logging
 import os
-import time
 from pathlib import Path
 
 import geopandas as gpd
@@ -16,25 +14,9 @@ from shapely.geometry import box as shapely_box
 from config_utils import retry_transient_io
 from earth import M_PER_DEG
 
-logger = logging.getLogger(__name__)
-
-_RASTER_OPEN_RETRIES = 4
-_RASTER_OPEN_RETRY_DELAY_S = 5.0
-
 
 def _open_mask_tile(path: Path, **open_kwargs):
-    # Retries transient SMB blips on the shared data root (RasterioIOError on files that exist).
-    last_err = None
-    for attempt in range(1, _RASTER_OPEN_RETRIES + 1):
-        try:
-            return rasterio.open(path, **open_kwargs)
-        except rasterio.errors.RasterioIOError as e:
-            last_err = e
-            if attempt < _RASTER_OPEN_RETRIES:
-                logger.warning("    [retry %d/%d] failed to open %s: %s - retrying in %.0fs",
-                               attempt, _RASTER_OPEN_RETRIES - 1, path, e, _RASTER_OPEN_RETRY_DELAY_S)
-                time.sleep(_RASTER_OPEN_RETRY_DELAY_S)
-    raise last_err
+    return retry_transient_io(rasterio.open, path, **open_kwargs)
 
 
 def load_tile_grid(tile_grid_path: str | Path) -> gpd.GeoDataFrame:
