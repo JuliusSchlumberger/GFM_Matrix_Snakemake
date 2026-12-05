@@ -579,7 +579,7 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
     add_profile_set_argument(parser)
     if command == "post":
         parser.add_argument("--rescore", action="store_true",
-                            help="first rewrite every tile's raw calibration result from its rasters (new metrics)")
+                            help="first rewrite every tile's calibration_result.json from its rasters")
         return
     parser.add_argument("--n-jobs", type=int, default=50)
     parser.add_argument("--time-margin", type=float, default=1.5,
