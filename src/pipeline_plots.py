@@ -15,8 +15,8 @@ from rasterio.windows import from_bounds
 from config_utils import retry_transient_io
 from lake_river_surface import LAND_CODE
 from merge import open_depth
+from population_grid import cell_area_km2
 from process_pool import available_cpus
-from earth import KM_PER_DEG
 
 logger = logging.getLogger(__name__)
 
@@ -90,14 +90,13 @@ def cached_land_polygons(mask_vrt: str | Path, bounds: tuple[float, float, float
 def pixel_area_km2_grid(transform, width: int, height: int, row_offset: int = 0) -> np.ndarray:
     """Compute a (height, width) per-cell area grid in km² for an EPSG:4326 window.
 
-    Approximation: 1° latitude ≈ 111.32 km, 1° longitude ≈ cos(lat) × 111.32 km,
-    evaluated per row. `row_offset` is the window's row within the full raster, so
-    block-wise reads get their true latitude.
+    Exact cell areas on the WGS84 ellipsoid (population_grid.cell_area_km2), per row.
+    `row_offset` is the window's row within the full raster, so block-wise reads get their
+    true latitude.
     """
-    row_centres = transform.f + (row_offset + np.arange(height) + 0.5) * transform.e
-    pixel_height_km = abs(transform.e) * KM_PER_DEG
-    pixel_width_km = np.cos(np.radians(row_centres)) * transform.a * KM_PER_DEG
-    return np.broadcast_to((pixel_width_km * pixel_height_km)[:, None], (height, width))
+    row_tops = transform.f + (row_offset + np.arange(height)) * transform.e
+    row_km2 = cell_area_km2(row_tops, row_tops + transform.e, abs(transform.a))
+    return np.broadcast_to(row_km2[:, None], (height, width))
 
 
 def compute_flood_area_km2(raster_path: str | Path, threshold_m: float) -> float:

@@ -179,8 +179,8 @@ def validate_country_national_coverage(
     # the model's own reference resolution (30.0 m, every production/merged output). A scored
     # raster at a genuinely different resolution (e.g. a future local-input run) would need
     # this converted via that raster's own real pixel size instead - not attempted here, since
-    # these rasters are geographic (EPSG:4326) and would need the same cos(lat)-aware
-    # degrees->metres conversion pixel_area_km2_grid already does, not a flat ratio.
+    # these rasters are geographic (EPSG:4326) and would need a latitude-aware
+    # degrees->metres conversion, as pixel_area_km2_grid's areas are, not a flat ratio.
     tolerance_cells = round(float(val_cfg["coastline_tolerance_m"]) / 30.0)
 
     def _is_national_extent(key: str) -> bool:

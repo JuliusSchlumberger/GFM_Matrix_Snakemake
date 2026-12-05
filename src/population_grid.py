@@ -10,13 +10,27 @@ import rasterio
 from rasterio.warp import Resampling, reproject, transform_bounds
 from rasterio.windows import Window
 
-from earth import EARTH_RADIUS_KM
+# WGS84 ellipsoid: semi-major axis and flattening.
+WGS84_A_KM = 6378.137
+WGS84_F = 1 / 298.257223563
+_WGS84_E2 = WGS84_F * (2 - WGS84_F)
+_WGS84_E = np.sqrt(_WGS84_E2)
 
 
-def cell_area_km2(lat_top: float, lat_bottom: float, dlon_deg: float) -> float:
-    """Area (km2) of a lon/lat cell on the sphere."""
-    return (EARTH_RADIUS_KM ** 2 * np.radians(dlon_deg)
-            * abs(np.sin(np.radians(lat_top)) - np.sin(np.radians(lat_bottom))))
+def _authalic_q(lat_deg):
+    s = np.sin(np.radians(lat_deg))
+    return s / (2 * (1 - _WGS84_E2 * s * s)) + np.arctanh(_WGS84_E * s) / (2 * _WGS84_E)
+
+
+def cell_area_km2(lat_top, lat_bottom, dlon_deg: float):
+    """Area (km2) of a lon/lat cell on the WGS84 ellipsoid; array latitudes give one area per cell.
+
+    a^2 (1 - e^2) dlon |q(lat_top) - q(lat_bottom)| with q(phi) = sin phi / (2 (1 - e^2 sin^2 phi))
+    + atanh(e sin phi) / (2 e): the ellipsoid's area element integrated between the two parallels,
+    exact (the global 1-degree grid sums to the WGS84 area, 510,065,621.7 km2).
+    """
+    return (WGS84_A_KM ** 2 * (1 - _WGS84_E2) * np.radians(dlon_deg)
+            * np.abs(_authalic_q(lat_top) - _authalic_q(lat_bottom)))
 
 
 def population_per_pixel(pop_path: str | Path, shape: tuple, transform, crs,
@@ -55,15 +69,14 @@ def population_per_pixel(pop_path: str | Path, shape: tuple, transform, crs,
         wtr = src.window_transform(win)
     count[(count == nodata) | ~np.isfinite(count) | (count < 0)] = 0.0
     lat_top = wtr.f + wtr.e * np.arange(count.shape[0])
-    area = np.array([cell_area_km2(t, t + wtr.e, abs(wtr.a)) for t in lat_top])[:, None] * np.ones(count.shape[1])
+    area = cell_area_km2(lat_top, lat_top + wtr.e, abs(wtr.a))[:, None] * np.ones(count.shape[1])
     density = np.divide(count, area, out=np.zeros_like(count), where=area > 0)
     out_density = np.zeros(shape, dtype=np.float64)
     reproject(density, out_density, src_transform=wtr, src_crs=src_crs, dst_transform=transform, dst_crs=crs,
               resampling=Resampling.nearest)
     if rasterio.crs.CRS.from_user_input(crs).is_geographic:
         lat = transform.f + transform.e * (np.arange(h) + 0.5)
-        pixel_km2 = np.array([cell_area_km2(t - transform.e / 2, t + transform.e / 2, abs(transform.a))
-                              for t in lat])[:, None]
+        pixel_km2 = cell_area_km2(lat - transform.e / 2, lat + transform.e / 2, abs(transform.a))[:, None]
     else:
         pixel_km2 = abs(transform.a * transform.e - transform.b * transform.d) / 1e6
     return out_density * pixel_km2, out_density

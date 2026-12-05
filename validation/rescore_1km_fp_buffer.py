@@ -13,10 +13,9 @@ reuses their unmodified building blocks. tp/fn/tn are the existing (unbuffered)
 confusion_counts_soft result; only fp is recomputed with domain_mask additionally
 restricted to a 1 km buffer around benchmark-wet cells (fraction > 0), via
 scipy.ndimage.distance_transform_edt in real metres (per-block centre-latitude pixel
-size - a block spans at most a few km of latitude, so this is a small approximation,
-same spirit as pixel_area_km2_grid's own per-row approximation elsewhere). The buffer
-is computed independently per processing block (8192 px for England, per-chunk for
-Wales): a benchmark polygon within 1 km of a block edge can make this undercount the
+size - a block spans at most a few km of latitude, so this is a small approximation).
+The buffer is computed independently per processing block (8192 px for England, per-chunk
+for Wales): a benchmark polygon within 1 km of a block edge can make this undercount the
 buffer there slightly, same edge-effect the existing coastline_tolerance_m
 diagnostic already accepts.
 
