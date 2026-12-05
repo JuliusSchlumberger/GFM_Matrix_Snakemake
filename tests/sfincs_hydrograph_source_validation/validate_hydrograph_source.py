@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 import xarray as xr
-import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
@@ -15,7 +14,6 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 from build_coast_forcing import (  # noqa: E402
     blended_shapes, common_window, peak_relative_shapes, read_hydrographs, stations_used,
 )
-from gfm_config import storm_tide_hydrograph_path  # noqa: E402
 
 LON, LAT = 10.0, 50.0
 STEP = np.timedelta64(600, "s")
@@ -66,16 +64,3 @@ def test_blend_peaks_at_zero_where_its_stations_peak_at_different_times() -> Non
     out = blended_shapes(at, stations, shapes, 3, 3.0)["shape"]
     assert np.isfinite(out).all() and np.allclose(out.max(axis=1), 0.0)
 
-
-def test_config_picks_the_hydrograph_file_of_the_storm_tide_source() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        cfg = {"paths": {"root": "/data", "processed_inputs_dir": "{root}/processed_inputs"},
-               "boundary_conditions": {"storm_tide_source": "gfm_product",
-                                       "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product"}}
-        path = Path(tmp) / "config.yml"
-        path.write_text(yaml.safe_dump(cfg))
-        assert storm_tide_hydrograph_path(path) == Path(
-            "/data/processed_inputs/storm_tide_product/GFM_storm_tide_hydrographs.nc")
-        cfg["boundary_conditions"]["storm_tide_source"] = "coast_rp"
-        path.write_text(yaml.safe_dump(cfg))
-        assert storm_tide_hydrograph_path(path) == Path("/data/inputs/COAST_HG/COAST-HG_RP100.nc")

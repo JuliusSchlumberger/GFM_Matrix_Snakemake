@@ -7,6 +7,7 @@ pooled by summing counts across tiles first (flood_agreement.metrics_from_counts
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -16,7 +17,9 @@ import pandas as pd
 
 from calibration_paths import DEPTH_ACCURACY_NAME, SweepGrid, threaded_map
 from flood_agreement import SFINCS_CLASS_LABELS, depth_error_metrics_from_pooled, diff_stats, metrics_from_counts
-from retry_io import retry_transient_io
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import retry_transient_io  # noqa: E402
 
 RESULT_NAME = "calibration_result.json"
 DISPLAY_LABEL = {

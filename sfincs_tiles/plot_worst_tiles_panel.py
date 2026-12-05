@@ -27,7 +27,7 @@ from matplotlib.patches import Patch
 from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, decode_waterdepth_cm, run_path  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, read_waterdepth, run_path  # noqa: E402
 from flood_agreement import WET_THRESHOLD_M  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from sfincs_grid import active_on_subgrid  # noqa: E402
@@ -76,7 +76,7 @@ def classify_with_water(tile_dir: Path, run_key: str) -> tuple[np.ma.MaskedArray
     if sg_nodata is not None and not np.isnan(sg_nodata):
         sfincs_depth = np.where(sfincs_depth == sg_nodata, np.nan, sfincs_depth)
 
-    eikonal_depth, ek_transform, ek_crs, ek_shape = decode_waterdepth_cm(ek_path)
+    eikonal_depth, ek_transform, ek_crs, ek_shape = read_waterdepth(ek_path)
     if ek_shape != sg_shape:
         return None  # stale/mismatched raster: skip rather than misrepresent
 

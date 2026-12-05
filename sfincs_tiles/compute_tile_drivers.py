@@ -28,11 +28,10 @@ from calibration_paths import (  # noqa: E402
 )
 from calibration_results import RESULT_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
-from retry_io import retry_transient_io  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from event_volume import spill_level  # noqa: E402
-from config_utils import atomic_write  # noqa: E402
+from config_utils import atomic_write, retry_transient_io  # noqa: E402
 from flood_model import open_sea_mask  # noqa: E402
 from lake_river_surface import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE  # noqa: E402
 from process_pool import available_cpus  # noqa: E402

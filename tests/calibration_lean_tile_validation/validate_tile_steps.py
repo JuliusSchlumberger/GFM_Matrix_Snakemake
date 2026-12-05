@@ -25,7 +25,8 @@ UTM = Affine(30.0, 0, 500000.0, 0, -30.0, 6000000.0)
 
 
 def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
-    cfg = {"paths": {"root": str(tmp_path / "root"), "processed_inputs_dir": "{root}/processed_inputs"},
+    cfg = {"paths": {"root": str(tmp_path / "root"), "processed_inputs_dir": "{root}/processed_inputs",
+                     "hydromt_data_catalog": "snakemake_workflow/config/data_catalog_gfm.yml"},
            "simulation": {"model_outputs": "{root}/model_outputs", "preprocessing_inputs_dir": None,
                           "flooding": {"knn": 15, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,
                                        "lake_river_surface": {"method": "msl"}, **flooding}},
@@ -33,6 +34,8 @@ def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
            "boundary_conditions": {"storm_tide_source": "gfm_product",
                                    "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
                                    "station_inputs_dir": "{processed_inputs_dir}",
+                                   "waterlevel_nc_dir": "{processed_inputs_dir}/levels",
+                                   "nc_filename_template": "levels.nc", "nc_variable_template": "level",
                                    "mdt_correction": {"convert_conventions": False}, "static_level_m": None}}
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(cfg))

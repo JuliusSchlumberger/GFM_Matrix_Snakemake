@@ -10,16 +10,12 @@ import rasterio
 from rasterio.warp import Resampling, reproject
 from scipy import ndimage
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from retry_io import retry_transient_io  # noqa: E402
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import retry_transient_io  # noqa: E402
 from flood_model import open_sea_mask  # noqa: E402
-from lake_river_surface import lake_river_cells  # noqa: E402
+from lake_river_surface import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE, lake_river_cells  # noqa: E402
 
 _STRUCTURE_8 = np.ones((3, 3), dtype=bool)
-# DeltaDTM mask codes of a tile's mask.tif; = src/lake_river_surface's (validate_sfincs_src_parity.py).
-LAND_CODE, OCEAN_CODE, LAKE_CODE, RIVER_CODE = 0, 1, 2, 3
 NODATA_CODE = 4  # subgrid cells the native lon/lat mask.tif does not cover
 
 

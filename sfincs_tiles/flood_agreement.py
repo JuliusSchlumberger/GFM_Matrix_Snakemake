@@ -75,8 +75,9 @@ def depth_error_metrics_from_pooled(pooled: dict, within_band_m: float = 0.2) ->
             "median_error_m": median_error_m, band_key: pct_within}
 
 
-# Twin of src/validation.py's confusion_counts / metrics_from_counts: hydromt-sfincs-dev can't import src/
-# (src/config_utils needs hydromt 0.9). Pinned by tests/metric_parity_validation/validate_sfincs_src_parity.py.
+# Twin of src/validation.py's confusion_counts / metrics_from_counts: src/validation imports
+# hydromt.exceptions, which hydromt-sfincs-dev's hydromt 1.x lacks, and compute_calibration_result.py
+# runs there. Pinned by tests/metric_parity_validation/validate_sfincs_src_parity.py.
 def confusion_counts(
     model_wet: np.ndarray, benchmark_wet: np.ndarray, domain_mask: np.ndarray, weight: np.ndarray,
 ) -> tuple[float, float, float]:

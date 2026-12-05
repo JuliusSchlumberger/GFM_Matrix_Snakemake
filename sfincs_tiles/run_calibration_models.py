@@ -30,14 +30,13 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import rasterio
-import yaml
 from pyproj import Transformer
 from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from logs import configure_logging  # noqa: E402
 from boundaries import msl_stations, static_level_inputs  # noqa: E402
-from config_utils import atomic_write  # noqa: E402
+from config_utils import atomic_write, load_config, retry_transient_io  # noqa: E402
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from event_volume import VolumeCap  # noqa: E402
 from flood_model import (  # noqa: E402
@@ -55,8 +54,6 @@ from calibration_paths import (  # noqa: E402
     BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, INPUT_BYTES_PER_CELL, RUNS_NAME, SOLVE_BYTES_PER_CELL,
     WATERLEVEL_NAME, SweepGrid, read_calibration_boundaries, read_hydrograph_table, run_path, sweep_grid,
 )
-from gfm_config import read_root  # noqa: E402
-from retry_io import retry_transient_io  # noqa: E402
 from subgrid_coast import (  # noqa: E402
     LAND_CODE, NODATA_CODE, OCEAN_CODE, native_mask_on_grid, subgrid_coastline_mask,
 )
@@ -245,11 +242,9 @@ def main() -> None:
                         help="at most this many parallel solves (default: the job's cores, as memory allows)")
     args = parser.parse_args()
 
-    with open(args.config, encoding="utf-8") as f:
-        config = yaml.safe_load(f)
-    root = read_root(Path(args.config))
+    config = load_config(args.config)
     flooding = config["simulation"]["flooding"]
-    base_dir = root / args.base_dir_name
+    base_dir = Path(config["paths"]["root"]) / args.base_dir_name
     tile_dir = base_dir / args.tile_id
     out_dir = args.out_dir or tile_dir / "outputs"
     sfincs_dir = tile_dir / "sfincs_model"

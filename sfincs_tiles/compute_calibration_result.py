@@ -24,27 +24,24 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import rasterio
-import yaml
 from hydromt_sfincs import SfincsModel
 from rasterio.warp import Resampling, reproject
 from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, RUNS_NAME, decode_waterdepth_cm,
-    run_path, shard,
+    ANALYSIS_DIR, BASE_DIR_NAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, RUNS_NAME, read_waterdepth, run_path,
+    shard,
 )
 from flood_agreement import (  # noqa: E402
     DEPTH_CATEGORY_EDGES, DEPTH_CORR_FINE_EDGES, WET_THRESHOLD_M, confusion_counts, depth_corr_sufficient_stats,
     depth_diff_hists, depth_given_model_hists, depth_joint_hist, metrics_from_counts,
 )
-from gfm_config import DATA_CATALOG, read_root, resolve_catalog_path  # noqa: E402
-from retry_io import retry_transient_io  # noqa: E402
 from sfincs_grid import coverage_weight, load_footprints  # noqa: E402
 from subgrid_coast import LAND_CODE  # noqa: E402
 
-# Appended, not inserted: most of src/ needs the gfm env's hydromt; population_grid does not.
-sys.path.append(str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import catalog_source_path, load_config, retry_transient_io  # noqa: E402
 from population_grid import population_per_pixel  # noqa: E402
 
 
@@ -169,7 +166,7 @@ def compute_result(tile_dir: Path, flooding: dict, coverage: np.ndarray | None =
         p = run_path(out_dir, key)
         if not p.exists():
             continue
-        depth, _, _, rshape = decode_waterdepth_cm(p)
+        depth, _, _, rshape = read_waterdepth(p)
         if rshape != shape:
             continue
         wet = score & np.isfinite(depth) & (depth > WET_THRESHOLD_M)
@@ -193,9 +190,9 @@ def write_result(out_dir: Path, result: dict, hists: dict[str, np.ndarray],
     retry_transient_io(np.savez_compressed, out_dir / DEPTH_GIVEN_MODEL_NAME, **given_model)
 
 
-def population_path(config_path: Path) -> Path:
+def population_path(config: dict) -> Path:
     """Return the data catalog's ``population`` raster (WorldPop counts)."""
-    return resolve_catalog_path(DATA_CATALOG, read_root(config_path), "population")
+    return catalog_source_path(config, "population")
 
 
 def score_tile(tile_dir: Path, flooding: dict, pop_path: Path | None, footprints: gpd.GeoDataFrame) -> dict:
@@ -227,12 +224,10 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use")
     args = parser.parse_args()
 
-    with open(args.config, encoding="utf-8") as f:
-        config = yaml.safe_load(f)
-    root = read_root(Path(args.config))
-    base = root / args.base_dir_name
+    config = load_config(args.config)
+    base = Path(config["paths"]["root"]) / args.base_dir_name
     flooding = config["simulation"]["flooding"]
-    pop_path = population_path(Path(args.config))
+    pop_path = population_path(config)
     footprints = load_footprints(base / ANALYSIS_DIR / "tile_selection.gpkg")
     if args.tile_id:
         result = score_tile(base / args.tile_id, flooding, pop_path, footprints)

@@ -25,13 +25,14 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import BOUNDARIES_FILENAME, WATERLEVEL_NAME, read_calibration_boundaries  # noqa: E402
-from retry_io import retry_transient_io  # noqa: E402
 from subgrid_coast import NODATA_CODE, OCEAN_CODE, domain_edge, open_sea, subgrid_coastline_mask  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import retry_transient_io  # noqa: E402
 from flood_model import coastline_mask, idw_seed_values_at  # noqa: E402
 from earth import EARTH_RADIUS_KM  # noqa: E402
 from event_volume import COAST_HG_VARIABLE, GENERATOR_VARIABLE  # noqa: E402
+from rasters import decode_waterlevel_cm  # noqa: E402
 
 OCEAN_FRACTION_MIN = 0.5
 MSK_INACTIVE, MSK_ACTIVE, MSK_BOUNDARY = 0, 1, 2
@@ -168,8 +169,7 @@ def production_seed_levels(tile_dir: Path, seed_rule: dict) -> tuple[np.ndarray,
     c, r = cols + 0.5, rows + 0.5
     cells = np.column_stack([transform.c + transform.a * c + transform.b * r,
                              transform.f + transform.d * c + transform.e * r])
-    # int16 cm -> float32 m as rasters.decode_waterlevel_cm (rasters needs the gfm env's hydromt)
-    station_levels = st[WATERLEVEL_NAME].to_numpy().astype(np.float32) / np.float32(100.0)
+    station_levels = decode_waterlevel_cm(st[WATERLEVEL_NAME].to_numpy())
     levels = idw_seed_values_at(cells, rows, cols, np.column_stack([st.geometry.x, st.geometry.y]),
                                 station_levels, int(seed_rule["knn"]), mask, OCEAN_CODE,
                                 float(seed_rule["idw_power"]))

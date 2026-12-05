@@ -10,23 +10,20 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
-import xarray as xr
 from rasterio.fill import fillnodata
 from rasterio.warp import Resampling, reproject
 from scipy.ndimage import distance_transform_edt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from retry_io import retry_transient_io  # noqa: E402
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from logs import configure_logging  # noqa: E402
+from config_utils import retry_transient_io  # noqa: E402
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from flood_model import local_msl_grid  # noqa: E402
 from rasters import grid_spacing_m  # noqa: E402
 from lake_river_surface import (  # noqa: E402
     LAND_CODE, OCEAN_CODE, lake_river_cells,
 )
-from local_msl import msl_station_levels  # noqa: E402
 
 # GEBCO bounds relative to local MSL. Storm surge never reaches deeper; deeper bathymetry only
 # shrinks the CFL timestep.
@@ -151,12 +148,6 @@ def build_combined_elevation(
     }
 
 
-def read_msl_stations(mdt_path: Path, convert_mdt: bool, static_level_m: float | None) -> tuple[np.ndarray, np.ndarray]:
-    """Return (lonlat, 2020 local MSL m) per station from the MDT station file (`local_msl`)."""
-    with retry_transient_io(xr.open_dataset, mdt_path) as ds:
-        return msl_station_levels(ds, convert_mdt, static_level_m)
-
-
 def write_elevation(out_path: Path, combined: np.ndarray, info: dict) -> None:
     """Write `combined` as float32 GeoTIFF (NaN nodata) with dem.tif's profile."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,11 +161,11 @@ def main() -> None:
     configure_logging()
     import argparse
 
-    import yaml
+    from boundaries import msl_stations, static_level_inputs
+    from calibration_paths import BASE_DIR_NAME
+    from config_utils import catalog_source_path, load_config
 
     _repo_root = Path(__file__).resolve().parent.parent
-    from calibration_paths import BASE_DIR_NAME
-    from gfm_config import DATA_CATALOG, msl_inputs, read_root, resolve_catalog_path
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tile-id", required=True)
@@ -183,15 +174,15 @@ def main() -> None:
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME, help="output root directory name under paths.root")
     args = parser.parse_args()
 
-    config_path = Path(args.config)
-    root = read_root(config_path)
-    flooding = yaml.safe_load(config_path.read_text(encoding="utf-8"))["simulation"]["flooding"]
+    config = load_config(args.config)
+    root = Path(config["paths"]["root"])
+    flooding = config["simulation"]["flooding"]
     surface = flooding["lake_river_surface"]
 
     tile_dir = root / args.base_dir_name / args.tile_id / "inputs"
     combined, info = build_combined_elevation(
-        tile_dir / "dem.tif", tile_dir / "mask.tif", resolve_catalog_path(DATA_CATALOG, root, "gebco"),
-        read_msl_stations(*msl_inputs(config_path)), int(flooding["knn"]), float(flooding["idw_power"]), surface,
+        tile_dir / "dem.tif", tile_dir / "mask.tif", catalog_source_path(config, "gebco"),
+        msl_stations(static_level_inputs(config)), int(flooding["knn"]), float(flooding["idw_power"]), surface,
     )
 
     print(f"Local MSL (DEM datum): {info['msl_m_min']:+.4f} to {info['msl_m_max']:+.4f} m")

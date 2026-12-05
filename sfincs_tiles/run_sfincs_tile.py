@@ -22,9 +22,11 @@ from hydromt_sfincs.workflows.downscaling import downscale_floodmap
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import BASE_DIR_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
-from retry_io import retry_transient_io  # noqa: E402
 from subgrid_coast import LAND_CODE, native_mask_on_grid  # noqa: E402
 from tile_steps import HMAX_NAME, install_file  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import retry_transient_io  # noqa: E402
 
 
 def _mask_polygon_wgs84(mask_path: Path, code: int) -> gpd.GeoDataFrame:

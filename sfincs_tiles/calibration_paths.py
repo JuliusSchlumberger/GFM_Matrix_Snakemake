@@ -1,16 +1,20 @@
 """Layout, file names and shared readers of the SFINCS calibration (both envs).
 
-Imports numpy, pandas, geopandas and rasterio lazily so gfm and hydromt-sfincs-dev can share it.
+Its readers import numpy, pandas, rasterio and src/ themselves: tile_steps.py, run for every step
+of every tile, imports this module and starts without them.
 """
 
 from __future__ import annotations
 
 import math
+import sys
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 BASE_DIR_NAME = "sfincs_comparison"  # the calibration under paths.root; tile folders directly inside
 # Non-tile entries of the base dir. tile_ids.txt and resolved_config.yml stay at its top level.
@@ -24,8 +28,9 @@ WATERLEVEL_NAME = "SLR_0"
 # flood models run on; build_sfincs_tile.py's defaults.
 MAIN_RES_M = 120.0
 SUBGRID_NR_PIXELS = 4
-BOUNDARIES_FILENAME = "boundaries.gpkg"  # = src/boundaries.BOUNDARIES_FILENAME
-WATERLEVEL_NODATA_INT16 = -32768  # = src/rasters.WATERLEVEL_NODATA_INT16
+# = src/boundaries.BOUNDARIES_FILENAME, pinned by tests/metric_parity_validation: tile_steps.py needs
+# it at import, and importing src/boundaries would add seconds to each of its calls.
+BOUNDARIES_FILENAME = "boundaries.gpkg"
 HYDROGRAPHS_NAME = "corrected_hydrographs.npz"  # per tile: elapsed_hr + one series (m) per forcing point
 # Full sweep grids of the calibration, 0.05-1.0 in steps of 0.05: land-cover friction_scale_factor
 # (per metre, x the subgrid cell size) and uniform attenuation (m/km), the latter up to the published
@@ -87,30 +92,11 @@ def run_path(out_dir: Path, key: str) -> Path:
     return out_dir / f"{key}{_RUN_SUFFIX}"
 
 
-WATERDEPTH_SCALE = 100.0  # waterdepth rasters are int16 cm
-WATERDEPTH_NODATA_INT16 = 32767
-
-
-# Twin of src/boundaries.py's read_scenario_boundaries for RP100_SLR_0: hydromt-sfincs-dev can't
-# import src/boundaries. Pinned by tests/metric_parity_validation/validate_sfincs_src_parity.py.
 def read_calibration_boundaries(path: Path):
-    """Read the RP100_SLR_0 stations of a tile's boundaries.gpkg: int16 cm in a SLR_0 column.
+    """Read the RP100_SLR_0 stations of a tile's boundaries.gpkg: int16 cm in a SLR_0 column."""
+    from boundaries import read_scenario_boundaries
 
-    Rows with a level only, in file order; the other scenarios' columns are dropped.
-    """
-    import geopandas as gpd
-    import numpy as np
-
-    from retry_io import retry_transient_io
-
-    stations = retry_transient_io(gpd.read_file, path)
-    column = f"{RETURN_PERIOD}_{WATERLEVEL_NAME}"
-    if column not in stations.columns:
-        raise ValueError(f"boundaries file holds no levels of scenario {column}")
-    values = stations[column].to_numpy()
-    has_level = values != WATERLEVEL_NODATA_INT16
-    return gpd.GeoDataFrame({WATERLEVEL_NAME: values[has_level].astype(np.int16)},
-                            geometry=stations.geometry.to_numpy()[has_level], crs=stations.crs)
+    return read_scenario_boundaries(path, RETURN_PERIOD, WATERLEVEL_NAME)
 
 
 def write_hydrograph_table(path: Path, hydro) -> None:
@@ -130,24 +116,21 @@ def read_hydrograph_table(path: Path):
         return pd.DataFrame(f["values"], columns=f["columns"].tolist())
 
 
-# Twin of src/rasters.py's decode_waterdepth_cm: hydromt-sfincs-dev can't import src/
-# (src/config_utils needs hydromt 0.9). Pinned by tests/metric_parity_validation/validate_sfincs_src_parity.py.
-def decode_waterdepth_cm(path: Path):
-    """Decode an int16-cm waterdepth raster to float32 metres, NaN at nodata.
+def read_waterdepth(path: Path):
+    """Read an int16-cm waterdepth raster as float32 metres, NaN where it holds no value.
 
-    Only nodata cells become NaN; a stored 0 cm (dry, or below 1 cm) stays 0.0. So NaN
-    does not mean "dry": callers test wetness as ``np.isfinite(d) & (d > threshold)``.
-    Returns ``(depth_m, transform, crs, shape)``.
+    A stored 0 cm (dry, or below 1 cm) stays 0.0, so NaN does not mean "dry": callers test
+    wetness as ``np.isfinite(d) & (d > threshold)``. Returns ``(depth_m, transform, crs, shape)``.
     """
     import numpy as np
     import rasterio
+    from merge import WATERDEPTH_NODATA_INT16, decode_waterdepth_array
 
     with rasterio.open(path) as src:
         raw = src.read(1)
-        nodata = src.nodata if src.nodata is not None else WATERDEPTH_NODATA_INT16
         transform, crs, shape = src.transform, src.crs, src.shape
-    depth_m = raw.astype(np.float32) / WATERDEPTH_SCALE
-    depth_m[raw == nodata] = np.nan
+    depth_m = decode_waterdepth_array(raw)
+    depth_m[raw == WATERDEPTH_NODATA_INT16] = np.nan
     return depth_m, transform, crs, shape
 
 

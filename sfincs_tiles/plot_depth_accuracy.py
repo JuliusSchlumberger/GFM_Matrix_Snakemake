@@ -35,9 +35,10 @@ from calibration_results import (  # noqa: E402
 from flood_agreement import (  # noqa: E402
     DIFF_EDGES, MODEL_DEPTH_EDGES, SFINCS_CLASS_LABELS, SFINCS_DEPTH_EDGES, WET_THRESHOLD_M, diff_stats,
 )
-from gfm_config import load_config, read_figures_root, read_root  # noqa: E402
+from gfm_config import read_figures_root, read_root  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import load_config  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 from figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, MM_PER_INCH, MUTED, apply_style, panel_letters, save_figure, write_caption,

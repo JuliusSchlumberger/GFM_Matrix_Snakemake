@@ -31,15 +31,15 @@ from rasterio.windows import from_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME, decode_waterdepth_cm, run_path,
+    ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME, read_waterdepth, run_path,
 )
 from flood_agreement import DIFF_EDGES, SFINCS_CLASS_EDGES, WET_THRESHOLD_M  # noqa: E402
-from gfm_config import DATA_CATALOG, read_root, resolve_catalog_path  # noqa: E402
-from retry_io import retry_transient_io  # noqa: E402
+from gfm_config import read_root  # noqa: E402
 from sfincs_grid import active_on_subgrid, coverage_weight, load_footprints  # noqa: E402
 from subgrid_coast import LAND_CODE  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import catalog_source_path, load_config, retry_transient_io  # noqa: E402
 from population_grid import population_per_pixel  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 
@@ -65,7 +65,7 @@ def tile_pass(tile_dir: Path, run_key: str, pop_path: Path, footprints) -> dict:
     if nodata is not None and not np.isnan(nodata):
         sf[sf == nodata] = np.nan
     path = run_path(tile_dir / "outputs", run_key)
-    model, _, _, mshape = decode_waterdepth_cm(path)
+    model, _, _, mshape = read_waterdepth(path)
     if mshape != shape:
         raise ValueError(f"{path.name} {mshape} does not match the subgrid {shape}")
     mog = np.empty(shape, dtype=np.float32)
@@ -112,9 +112,9 @@ def _pass_task(args) -> tuple[str, str | None]:
 
 def select(args) -> None:
     """Stratify tiles with SFINCS flooding by population density; write subset_tiles.csv."""
-    root = read_root(Path(args.config))
-    base = root / args.base_dir_name
-    pop_path = resolve_catalog_path(DATA_CATALOG, root, "population")
+    config = load_config(args.config)
+    base = Path(config["paths"]["root"]) / args.base_dir_name
+    pop_path = catalog_source_path(config, "population")
     rows = []
     for p in sorted(base.glob("*/outputs/calibration_result.json")):
         r = json.loads(p.read_text())
@@ -159,9 +159,9 @@ def _passed(tiles_out: Path, tile_id: str, run_key: str) -> bool:
 
 
 def pass_tiles(args) -> None:
-    root = read_root(Path(args.config))
-    base = root / args.base_dir_name
-    pop_path = resolve_catalog_path(DATA_CATALOG, root, "population")
+    config = load_config(args.config)
+    base = Path(config["paths"]["root"]) / args.base_dir_name
+    pop_path = catalog_source_path(config, "population")
     run_key = args.run_key or selected_run_key(base)
     tiles_out = args.out_dir / "tiles"
     tiles_out.mkdir(parents=True, exist_ok=True)

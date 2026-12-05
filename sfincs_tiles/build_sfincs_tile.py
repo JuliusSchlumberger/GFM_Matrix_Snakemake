@@ -26,8 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
     BASE_DIR_NAME, HYDROGRAPHS_NAME, MAIN_RES_M, SUBGRID_NR_PIXELS, read_hydrograph_table, write_hydrograph_table,
 )
-from gfm_config import read_root, storm_tide_hydrograph_path  # noqa: E402
-from retry_io import retry_transient_io  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from boundaries import storm_tide_hydrograph_path  # noqa: E402
+from config_utils import load_config, retry_transient_io  # noqa: E402
 
 
 def _validate_subgrid_params(resolution_m: float, subgrid_nr_pixels: int) -> None:
@@ -121,7 +123,7 @@ def build_sfincs_tile(
     (build_coast_forcing.py), which also writes the forcing points and hydrographs to `model_dir`;
     zsini is the start level of the boundary cells and the sea inside them. `seed_rule`: production's
     seeding parameters, knn and idw_power (config simulation.flooding);
-    `hydrograph_nc`: the storm-tide hydrographs (gfm_config.storm_tide_hydrograph_path).
+    `hydrograph_nc`: the storm-tide hydrographs (boundaries.storm_tide_hydrograph_path).
     The run covers the whole forcing series from TREF.
     Inputs are the tile's inputs/ and, in `model_dir`, the prep rasters.
     Raises RuntimeError if the mask has no waterlevel-boundary cells.
@@ -294,13 +296,12 @@ def main() -> None:
                              "(default: sfincs.coast_offset_cells)")
     args = parser.parse_args()
 
-    root = read_root(Path(args.config))
-    with open(args.config, encoding="utf-8") as f:
-        config = yaml.safe_load(f)
+    config = load_config(args.config)
+    root = Path(config["paths"]["root"])
     seed_rule = {"knn": config["simulation"]["flooding"]["knn"],
                  "idw_power": config["simulation"]["flooding"]["idw_power"]}
     build_sfincs_tile(
-        args.tile_id, root, seed_rule, storm_tide_hydrograph_path(Path(args.config)),
+        args.tile_id, root, seed_rule, storm_tide_hydrograph_path(config),
         base_dir_name=args.base_dir_name, model_dir=args.model_dir,
         coast_offset_cells=(int(config["sfincs"]["coast_offset_cells"]) if args.coast_offset_cells is None
                             else args.coast_offset_cells),

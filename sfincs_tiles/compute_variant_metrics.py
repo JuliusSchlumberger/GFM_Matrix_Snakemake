@@ -30,10 +30,10 @@ from calibration_paths import (  # noqa: E402
 from calibration_results import (  # noqa: E402
     SELECT_BY, blocked_cv, choice_tables, cv_folds, depth_accuracy_table, load_results, run_tables, select_runs,
 )
-from gfm_config import load_config, read_root  # noqa: E402
-from retry_io import retry_transient_io  # noqa: E402
+from gfm_config import read_root  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import load_config, retry_transient_io  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
 
 METADATA_NAME = "tile_selection_metadata.csv"

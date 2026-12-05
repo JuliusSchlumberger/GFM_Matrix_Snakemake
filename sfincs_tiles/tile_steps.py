@@ -30,10 +30,6 @@ from calibration_paths import (  # noqa: E402
     ANALYSIS_DIR, BOUNDARIES_FILENAME, DEPTH_ACCURACY_NAME, DEPTH_GIVEN_MODEL_NAME, HYDROGRAPHS_NAME, RETURN_PERIOD,
     RUNS_NAME, WATERLEVEL_NAME,
 )
-from gfm_config import (  # noqa: E402
-    DATA_CATALOG, load_config, msl_inputs, read_root, resolve_catalog_path, storm_tide_hydrograph_path,
-    tile_inputs_root,
-)
 
 MODEL_DIR = "sfincs_model"
 STAMPS_DIR = "outputs/stamps"
@@ -212,11 +208,14 @@ def _stat(path: Path) -> list[int] | None:
 
 def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path], tuple[str, ...], list[Path]]:
     """Return a step's (input files, config keys, output files)."""
+    from boundaries import static_level_inputs, storm_tide_hydrograph_path
+    from config_utils import catalog_source_path, load_config
+
+    config = load_config(config_path)
     inputs, model = tile_dir / "inputs", tile_dir / MODEL_DIR
-    root = read_root(config_path)
-    msl_stations = msl_inputs(config_path)[0]
-    build_inputs = [*(inputs / n for n in INPUT_NAMES), resolve_catalog_path(DATA_CATALOG, root, "gebco"), msl_stations,
-                    storm_tide_hydrograph_path(config_path)]
+    msl_stations = Path(static_level_inputs(config)["mdt_path"])
+    build_inputs = [*(inputs / n for n in INPUT_NAMES), catalog_source_path(config, "gebco"), msl_stations,
+                    storm_tide_hydrograph_path(config)]
     build_files = [model / n for n in KEPT_BUILD_FILES]
     grid = [model / n for n in ("sfincs.inp", "sfincs.msk", "sfincs.ind")]
     if step == "build":
@@ -236,7 +235,7 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
         runs = sorted(outputs.glob(f"*_waterdepth_{RETURN_PERIOD}_{WATERLEVEL_NAME}.tif"))
         return ([model / HMAX_NAME, *grid, model / "matched_boundary_points.gpkg", inputs / "mask.tif",
                  outputs / RUNS_NAME, *runs, tile_dir.parent / ANALYSIS_DIR / "tile_selection.gpkg",
-                 resolve_catalog_path(DATA_CATALOG, root, "population")],
+                 catalog_source_path(config, "population")],
                 RESULT_KEYS, [outputs / n for n in ("calibration_result.json", DEPTH_ACCURACY_NAME,
                                                     DEPTH_GIVEN_MODEL_NAME)])
     raise ValueError(f"unknown step {step!r} (one of {', '.join(STEPS)})")
@@ -244,6 +243,8 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
 
 def fingerprint(step: str, tile_dir: Path, config_path: Path, settings: dict[str, str]) -> dict:
     """Return what a step is made from: its inputs' [size, mtime_ns] (None if absent) and settings."""
+    from config_utils import load_config
+
     inputs, keys, _ = step_spec(step, tile_dir, config_path)
     config = load_config(config_path)
     fp = {"inputs": {str(p): _stat(p) for p in inputs}, "settings": dict(sorted(settings.items())),
@@ -303,6 +304,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.command == "inputs-dir":
+        from gfm_config import tile_inputs_root
+
         print(tile_inputs_root(args.config) / args.tile_id / "inputs")
     elif args.command == "link":
         print(f"  {args.dst.name}: {link_or_copy(args.src, args.dst)}")

@@ -12,10 +12,9 @@ from pathlib import Path
 import numpy as np
 import rasterio
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from retry_io import retry_transient_io  # noqa: E402
-
-FRICTION_SCALE = 1_000_000  # = src/rasters.FRICTION_SCALE (validate_sfincs_src_parity.py)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from config_utils import retry_transient_io  # noqa: E402
+from rasters import FRICTION_SCALE  # noqa: E402
 
 # Real n spans ~0.02 (open water) to ~0.15-0.2 (forest/urban); the wider envelope
 # catches a missed or doubled *100 conversion (~100x off), not unusual land cover.
