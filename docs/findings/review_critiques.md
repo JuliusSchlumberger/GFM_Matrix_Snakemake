@@ -18,7 +18,9 @@ effective / 30 (7.5 = 0.25).
 `simulation.flooding.slr_propagation: two_component` (config.yml): the static level S = MDT + SLR
 fingerprint spreads over coast-connected land below it without attenuation and acts as sea; only
 the storm tide on top attenuates. On the Bangkok / Chao Phraya tiles this floods 1.8-2.7x the
-attenuated area from +0.5 m SLR, and the same area at SLR 0.
+attenuated area from +0.5 m SLR, and the same area at SLR 0. S is the local mean sea level, not
+mean higher high water: the events carry the tide (storm tide = tide + surge), so land between the
+two enters the EAI through the events, not as permanently flooded at p = 1.
 
 ## 1b. Transferability across return periods and SLR
 

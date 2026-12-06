@@ -71,8 +71,9 @@ hops 4-5. England has 53 % of its 1,836 tiles at hop 0, Wales 95 % at hops 0-2, 
 England most (local_input_validation.md). The flood-model variant (`eikonal_landcover_cap`,
 `eikonal_uniform`, `eikonal_uniform_cap`) changes Wales's whole-country bias by < 0.01, as expected
 of a reach limit rather than a friction effect. Once a whole hop is dry for a scenario, every
-higher hop is dry too (seeds come only from strictly lower hops): those solves can be skipped
-(TODO.md).
+higher hop is dry too (seeds come only from strictly lower hops). Such a tile writes a zero raster
+without solving (src/eikonal_runner.py:531); skipping the higher hops' jobs and their reads of the
+neighbours' outputs as well would save little (England RP100 / SLR_0: hops 9-13, 66 tiles).
 
 ## High-latitude underprediction: long storm-tide peaks on flat plains
 

@@ -28,13 +28,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 ## Before and around the HPC rerun
 
-- [ ] **#6** Storm-tide product build: station failures stop a stage unless they are ValueError, IndexError,
-  ArithmeticError or a SciPy fit error (`_STATION_ERRORS`, src/storm_tide_product.py:~108); a KeyError or a
-  corrupt record .npz stops the build. A failed build resumes with `gfm_hpc product --skip-existing` (the
-  plan's `resume`): the 45 GB cache and the early stages stay, but the coastline-node stage, 2 h 12 min of the
-  ~3 h warm-cache build (file times of the Dec 2 build), writes only at its end and always reruns; checkpoint
-  it per batch of nodes if a build fails there. Untried on a full build: watch `full_rerun.yml`'s product
-  step.
 - [ ] **#7** choose_parameters (`hpc/plans/full_rerun.yml:78`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
 - [ ] **#8** After the production run, score it separately (validation stays outside the plans): Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
 - [ ] **#9** `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
@@ -60,10 +53,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 ## Flood model and solver
 
-- [ ] **#19** Skip dry hops: a hop>=1 tile without seeds from its neighbours already writes a zero raster without
-  solving (src/eikonal_runner.py:531,581), after reading the neighbours' outputs. Left: once a whole hop is
-  dry for a scenario, skip the higher hops' jobs and reads too (England RP100 / SLR_0: hops 9-13, 66 tiles;
-  docs/findings/eikonal_solver.md). Saves little. Decide: close.
 - [ ] **#21** Storm tide along channels the static level floods (`static_inundation`, src/flood_model.py:212): the
   static level (MSL + SLR) runs up lakes and rivers whose surface lies below it without attenuation, as
   intended. The storm tide on top also arrives undiminished there: each static-wet cell takes its nearest
@@ -73,23 +62,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   the storm tide above it attenuates along them. Decide after the SLR run of #75 (SFINCS at SLR_1000), which
   shows which is closer.
 - [ ] **#22** Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `<data_root>/investigations/lake_river_surface/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
-- [ ] **#23** Tide in the static level: events carry the tide already (storm tide = tide + surge), so this concerns only
-  the static level S = MDT + 2020 offset + SLR fingerprint: what counts as permanently flooded (the EAI's p =
-  1 anchor and the static exposure) and what reaches inland without attenuation. Option: S at mean higher high
-  water instead of mean sea level, the usual high-tide line of permanent-inundation estimates, from the
-  FES2022 tide the product build already predicts (high waters in src/skew_surge.py). Decide.
-- [ ] **#24** SLR fingerprints and vertical land motion (VLM): `compute_slr_fingerprints`
-  (preparation/prepare_boundary_conditions.py:218) scales the nearest AR6 point's 2100 relative SLR, VLM
-  included, by T / GMSL. AR6 ships VLM separately
-  (`inputs/SLR/ar6-regional-confidence/.../verticallandmotion_<ssp>_medium_confidence_values.nc`), linear in
-  time. Without VLM the 2100 ratio holds across horizons and SSPs below 50 N (change at T = 1 m: median 0.01
-  m, 5-95 % within about +-0.1 to 0.25 m) and drifts only near melting ice in the Arctic. Scaling VLM by T /
-  GMSL overstates it by 10-20 % along the SSP2-4.5 median (37-76 % along SSP5-8.5; understates it 14-21 %
-  along SSP1-2.6). The tide-gauge points matter more: 13 % of stations take a gauge, whose VLM is a straight
-  line from the site's record extended 150-290 years, giving ~3 m steps between neighbouring stations (Chao
-  Phraya gauge 4.60 m at T = 1.5 m, the 202 other upper-Gulf stations 1.48-1.51 m). Proposal: fingerprint(T) =
-  (total - VLM)_2100 / GMSL x T + VLM(t_T) - VLM(2020), t_T from the SSP2-4.5 median trajectory, VLM rate kept
-  per station; separately, keep the gauge points or replace their subsidence with a spatial product. Decide.
 - [ ] **#25** `src/connectivity_tiling.py` turns km into degrees at 111.32 km/deg on both axes, so east-west
   lengths shrink with cos(lat). It matters for the forced-split overlap (`overlap_target_km` 20, :437): each
   side of a forced cut is solved 0.18 deg past it, 20 km north-south but 10 km east-west at 60 N and 7 km at
@@ -115,11 +87,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 ## SFINCS calibration
 
 - [ ] **#27** 150 of the 1,500 calibration tiles blend +-72 h and +-120 h stations and simulate only +-72 h (`common_window`, sfincs_tiles/build_coast_forcing.py:157); a seam-free +-120 h needs the product to build +-120 h series for the neighbours of long-surge stations.
-- [ ] **#28** SFINCS is forced 3 cells (360 m) seaward of the coastline, each forcing point at the eikonal seed level of
-  its nearest coastline cell (`level_at_nearest_seed`, sfincs_tiles/build_coast_forcing.py:195); both models
-  use the same seeds. Where the coast bends, that nearest cell can lie on another stretch of coast, so SFINCS
-  is forced up to 6 cm below the eikonal there (2 % of 739 stations > 2 cm low; tiles 796/927/1248/1972/2862).
-  Decide: close as negligible.
 
 - [ ] **#30** `docs/methods_02_flood_depth.md:78`: "optima are the same with and without the volume cap" comes from
   the six-ring cap's calibration runs; recheck after the sweep with the entry-cell cap.
@@ -214,6 +181,10 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 - [ ] **#69** After the SFINCS rerun: `docs/methods_04a_SFINCSvalidation.md:26,50,53` give per-tile statistics of the 1,500-tile run (boundary cells, nearest-shape share, hydrograph windows); recount them on the 2,860 tiles.
 - [ ] **#70** `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.
+- [ ] **#82** Pointers to TODO items that do not exist: `docs/findings/sfincs_coast_boundary.md:115`
+  (IJsselmeer and Markermeer ocean-coded), `tests/vertical_datum_validation/validate_vertical_datum.py:5`
+  ("Section 3 verification notes"), `environment.yml:67` (protected; says openpyxl has no user, but
+  `pd.read_excel` reads .xlsx with it: src/population_growth.py:101, src/analysis_figures.py:374).
 
 ## Figures
 

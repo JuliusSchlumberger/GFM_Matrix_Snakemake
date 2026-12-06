@@ -234,6 +234,17 @@ RP100).
   (`prepare_boundary_conditions.area_mean`, preparation/prepare_boundary_conditions.py:191). Against
   an unweighted mean every SLR fingerprint and the 2020 offset scale by 0.892 (global mean 2100 0.548
   instead of 0.489 m; median coastal rise at I = 1 m 0.909 instead of 1.019 m).
+- Vertical land motion (VLM): the SLR fingerprint scales the nearest AR6 point's 2100 relative SLR,
+  VLM included, by I / GMSL (`compute_slr_fingerprints`, preparation/prepare_boundary_conditions.py:218);
+  AR6 also gives VLM on its own, linear in time
+  (`inputs/SLR/ar6-regional-confidence/.../verticallandmotion_<ssp>_medium_confidence_values.nc`).
+  Without VLM the 2100 ratio holds across horizons and SSPs below 50 N (change at I = 1 m: median
+  0.01 m, 5-95 % within about +-0.1 to 0.25 m) and drifts only near melting ice in the Arctic.
+  Scaling VLM by I / GMSL overstates it by 10-20 % along the SSP2-4.5 median and 37-76 % along
+  SSP5-8.5, and understates it by 14-21 % along SSP1-2.6. 13 % of the stations take a tide-gauge
+  point, whose VLM extends a straight line through the gauge record by 150-290 years, so neighbouring
+  stations can differ by ~3 m (Chao Phraya gauge 4.60 m at I = 1.5 m, the 202 other upper-Gulf
+  stations 1.48-1.51 m). Both stay: VLM scales with the fingerprint and the gauge points are kept.
 - FES extraction: pyTMD alters a cached atlas grid in place, so later extraction groups come back
   NaN (never wrong values); `tide_prediction.extract_constants` guards against
   it. Without the guard
