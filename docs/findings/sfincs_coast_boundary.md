@@ -112,7 +112,8 @@ Outputs: `<data_root>/investigations/sfincs_coast_boundary/stage0b_coast_hg/`.
   all of 1677's pairs above 10 cm are in the IJsselmeer and Markermeer.
 - **1677: the IJsselmeer and Markermeer are ocean-coded and connected to the North Sea in the native
   mask**, so they get boundary cells at storm-tide seeds (as the eikonal coastline does). C1 vs L0
-  on this tile will be dominated by that. Logged in TODO.md.
+  on this tile will be dominated by that. The current grid's tiles 1270 and 1272 code them the same
+  way: TODO.md #83.
 
 Leaning: blend (the per-cell series is then as smooth as the seeds). To decide on the product run:
 the acceptable jump between neighbours.

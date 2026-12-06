@@ -1,8 +1,7 @@
 """Cover vertical_datum's datum-bridge registry and nodata/sign handling on synthetic grids.
 
-No <data_root> dependency: compute_single_geoid_grid and the real
-OSGM15/GOCO06s sign convention are instead confirmed empirically against PROJ's
-own registered ETRS89->ODN transform (see TODO.md, Section 3 verification notes).
+No <data_root> dependency; the real-data checks of the vertical reference are in
+docs/findings/vertical_reference.md.
 """
 
 import sys

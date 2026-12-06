@@ -64,7 +64,7 @@ dependencies:
   - boule=0.6.0                   # ellipsoid definitions for pyshtools' geoid() call
   - requests=2.31.0               # sync_deltadtm.py downloads
   - affine=2.4.0
-  - openpyxl=3.1.2                # pandas ExcelWriter engine (its only user, a calibration xlsx report script, was removed - see TODO.md)
+  - openpyxl=3.1.2                # pandas .xlsx engine: read_excel of the FLOPROS and SSP population tables
   - tomli=2.0.1                   # TOML fallback for Python <3.11 (no stdlib tomllib) - calibration scripts
   - cartopy=0.22.0                # map projections (plot_domain_maps.py, imported by run_preparation.py)
   - pyarrow=14.0.1                # pandas parquet engine (storm-tide product tables)

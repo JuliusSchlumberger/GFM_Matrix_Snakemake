@@ -83,6 +83,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   water whose only sea connection lies in an equal-hop tile (1,174 of 2,873 hop-0 tiles, 176 of 481 at hop >= 1):
   a one-round fix on the current grid floods less (tile 115: -207 km2 at SLR_1000), sea-rooting alone changes
   flooded land by <= 0.05 km2 (docs/findings/lake_river_surface.md).
+- [ ] **#83** The IJsselmeer and Markermeer are ocean-coded (mask code 1) and 8-connected to the Wadden Sea
+  and the North Sea in the production masks (tiles 1270 and 1272), so the eikonal seeds and SFINCS forces
+  them with North Sea storm tides behind the Afsluitdijk (docs/findings/sfincs_coast_boundary.md, stage 0).
+  Other dammed water bodies coded as sea are likely. A fix recodes them as lake before the next tile-input
+  build (a list, or a rule for sea cut off by a dam); decide whether to.
 
 ## SFINCS calibration
 
@@ -181,10 +186,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 - [ ] **#69** After the SFINCS rerun: `docs/methods_04a_SFINCSvalidation.md:26,50,53` give per-tile statistics of the 1,500-tile run (boundary cells, nearest-shape share, hydrograph windows); recount them on the 2,860 tiles.
 - [ ] **#70** `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:179`. Update `known_caveats` on approval.
-- [ ] **#82** Pointers to TODO items that do not exist: `docs/findings/sfincs_coast_boundary.md:115`
-  (IJsselmeer and Markermeer ocean-coded), `tests/vertical_datum_validation/validate_vertical_datum.py:5`
-  ("Section 3 verification notes"), `environment.yml:67` (protected; says openpyxl has no user, but
-  `pd.read_excel` reads .xlsx with it: src/population_growth.py:101, src/analysis_figures.py:374).
 
 ## Figures
 
