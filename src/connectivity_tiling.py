@@ -56,6 +56,10 @@ class ConnectivityConfig:
     preferred_ceiling_cells: float = 30_000_000.0  # tier-1 merge target
     hard_ceiling_cells: float = 100_000_000.0   # tier-2 merge / absolute cap
     coastal_buffer_km: float = 20.0             # Phase 6 pad width for hop=0 domains only
+    # False: no two domains overlap. A forced cut leaves no overlap, a domain is cut where it would
+    # reach over another component's tiles, a merge must not reach over another domain and the
+    # coastal pad stops where it would reach into one.
+    allow_overlap: bool = True
     water_codes: tuple[int, ...] = field(default_factory=lambda: ())  # populated from ocean_code in __post_init__
 
     def __post_init__(self):
@@ -309,7 +313,8 @@ class Domain:
     """
 
     bbox: tuple[float, float, float, float]  # (minx, miny, maxx, maxy), degrees
-    split_reason: str                        # "no_split_needed" | "natural_gap" | "forced" | "merged"
+    # "no_split_needed" | "natural_gap" | "forced" | "component_cut" | "merged"
+    split_reason: str
     approx_native_cells: float
     component_id: int = -1
 
@@ -360,6 +365,7 @@ def split_component_to_budget(
     mask_index: dict, dem_index: dict, cfg: ConnectivityConfig,
     depth: int = 0, max_depth: int = 25, member_coords: set[str] | None = None,
     native_px_cache: dict[int, tuple[float, float]] | None = None,
+    other_coords: set[str] | None = None,
 ) -> list[Domain]:
     """Recursively split one component's bbox into domains under `cfg.budget_cells`.
 
@@ -367,6 +373,8 @@ def split_component_to_budget(
     `cfg.water_codes`, never for elevation alone), then prefers an interior gap of
     >= `cfg.min_split_gap_coarse_cells` over a forced cut with `cfg.overlap_target_km`
     overlap. Always pass `member_coords` in production (see `_mosaic_nearest_coarse`).
+    Without `cfg.allow_overlap`, a domain is also cut until it covers none of `other_coords`, the
+    1 deg tiles of other components.
     """
     if native_px_cache is None:
         native_px_cache = {}
@@ -380,17 +388,53 @@ def split_component_to_budget(
     is_water = np.isin(mask_samples, cfg.water_codes)
     is_nodata_or_water = is_water | ~dem_valid
     keep = ~is_nodata_or_water
+    forbidden = None
+    if not cfg.allow_overlap and other_coords:
+        forbidden = _tiles_mask(other_coords, transform, keep.shape)
 
     return _split_window(
         keep, transform, 0, keep.shape[0] - 1, 0, keep.shape[1] - 1, cfg, depth, max_depth,
-        mask_index, native_px_cache,
+        mask_index, native_px_cache, forbidden=forbidden,
     )
+
+
+def _tiles_mask(coords: set[str], transform, shape: tuple[int, int]) -> np.ndarray:
+    """Return the cells of a coarse grid whose centres lie in the 1 deg tiles `coords`."""
+    out = np.zeros(shape, dtype=bool)
+    height, width = shape
+    lon = transform.c + transform.a * (np.arange(width) + 0.5)
+    lat = transform.f + transform.e * (np.arange(height) + 0.5)
+    for coord in coords:
+        parsed = _parse_coord_from_filename(coord)
+        if parsed is None:
+            continue
+        tile_lat, tile_lon = parsed
+        cols = np.flatnonzero((lon >= tile_lon) & (lon < tile_lon + 1))
+        rows = np.flatnonzero((lat >= tile_lat) & (lat < tile_lat + 1))
+        if len(cols) and len(rows):
+            out[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1] = True
+    return out
+
+
+def _component_cut(forbidden: np.ndarray) -> tuple[int, int]:
+    """Return (axis, k): cut before row (axis 0) or column (axis 1) k to part a window from `forbidden`.
+
+    The change between rows or columns with and without forbidden cells nearest the middle of the
+    longer axis, else of the other; with none (forbidden cells in every row and column), the middle.
+    """
+    order = (0, 1) if forbidden.shape[0] >= forbidden.shape[1] else (1, 0)
+    for axis in order:
+        profile = forbidden.any(axis=1 - axis)
+        changes = np.flatnonzero(profile[1:] != profile[:-1]) + 1
+        if len(changes):
+            return axis, int(changes[np.argmin(np.abs(changes - len(profile) / 2))])
+    return order[0], max(1, forbidden.shape[order[0]] // 2)
 
 
 def _split_window(
     keep: np.ndarray, transform, row0: int, row1: int, col0: int, col1: int,
     cfg: ConnectivityConfig, depth: int, max_depth: int,
-    mask_index: dict, native_px_cache: dict[int, tuple[float, float]],
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]], forbidden: np.ndarray | None = None,
 ) -> list[Domain]:
     sub = keep[row0:row1 + 1, col0:col1 + 1]
     if not sub.any():
@@ -403,18 +447,35 @@ def _split_window(
 
     bbox = window_bounds(Window(c0, r0, c1 - c0 + 1, r1 - r0 + 1), transform)
     native_cells = _native_cells(bbox, mask_index, native_px_cache)
+    blocked = forbidden is not None and bool(forbidden[r0:r1 + 1, c0:c1 + 1].any())
 
-    if native_cells <= cfg.budget_cells or depth >= max_depth:
+    if (native_cells <= cfg.budget_cells and not blocked) or depth >= max_depth:
         leaf_reason = "no_split_needed" if depth == 0 else "n/a_leaf"  # overwritten by the parent call below
         return [Domain(bbox=bbox, split_reason=leaf_reason, approx_native_cells=native_cells)]
+
+    if blocked:
+        axis, k = _component_cut(forbidden[r0:r1 + 1, c0:c1 + 1])
+        if axis == 0:
+            parts = [(r0, r0 + k - 1, c0, c1), (r0 + k, r1, c0, c1)]
+        else:
+            parts = [(r0, r1, c0, c0 + k - 1), (r0, r1, c0 + k, c1)]
+        pieces = [d for a0, a1, b0, b1 in parts for d in _split_window(
+            keep, transform, a0, a1, b0, b1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
+            forbidden=forbidden)]
+        for d in pieces:
+            if d.split_reason == "n/a_leaf":
+                d.split_reason = "component_cut"
+        return pieces
 
     not_kept = ~keep[r0:r1 + 1, c0:c1 + 1]
     row_gap = _first_interior_gap(not_kept.all(axis=1), cfg.min_split_gap_coarse_cells)
     if row_gap is not None:
         mid = r0 + (row_gap[0] + row_gap[1]) // 2
-        top = _split_window(keep, transform, r0, mid, c0, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache)
+        top = _split_window(keep, transform, r0, mid, c0, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
+                            forbidden=forbidden)
         bottom = _split_window(
             keep, transform, mid + 1, r1, c0, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
+            forbidden=forbidden,
         )
         for d in top + bottom:
             if d.split_reason == "n/a_leaf":
@@ -424,9 +485,11 @@ def _split_window(
     col_gap = _first_interior_gap(not_kept.all(axis=0), cfg.min_split_gap_coarse_cells)
     if col_gap is not None:
         mid = c0 + (col_gap[0] + col_gap[1]) // 2
-        left = _split_window(keep, transform, r0, r1, c0, mid, cfg, depth + 1, max_depth, mask_index, native_px_cache)
+        left = _split_window(keep, transform, r0, r1, c0, mid, cfg, depth + 1, max_depth, mask_index, native_px_cache,
+                             forbidden=forbidden)
         right = _split_window(
             keep, transform, r0, r1, mid + 1, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
+            forbidden=forbidden,
         )
         for d in left + right:
             if d.split_reason == "n/a_leaf":
@@ -434,30 +497,33 @@ def _split_window(
         return left + right
 
     height, width = r1 - r0 + 1, c1 - c0 + 1
-    overlap_deg = cfg.overlap_target_km / KM_PER_DEG
-    coarse_deg = cfg.coarse_resolution_m / M_PER_DEG
-    overlap_coarse_cells = max(1, round(overlap_deg / coarse_deg))
+    if cfg.allow_overlap:
+        overlap_deg = cfg.overlap_target_km / KM_PER_DEG
+        coarse_deg = cfg.coarse_resolution_m / M_PER_DEG
+        ahead = behind = max(1, round(overlap_deg / coarse_deg))
+    else:
+        ahead, behind = 0, -1  # the second piece starts right after the cut row or column
 
     if height >= width:
         mid = r0 + height // 2
         top = _split_window(
-            keep, transform, r0, min(mid + overlap_coarse_cells, r1), c0, c1, cfg, depth + 1, max_depth,
-            mask_index, native_px_cache,
+            keep, transform, r0, min(mid + ahead, r1), c0, c1, cfg, depth + 1, max_depth,
+            mask_index, native_px_cache, forbidden=forbidden,
         )
         bottom = _split_window(
-            keep, transform, max(mid - overlap_coarse_cells, r0), r1, c0, c1, cfg, depth + 1, max_depth,
-            mask_index, native_px_cache,
+            keep, transform, max(mid - behind, r0), r1, c0, c1, cfg, depth + 1, max_depth,
+            mask_index, native_px_cache, forbidden=forbidden,
         )
         pieces = top + bottom
     else:
         mid = c0 + width // 2
         left = _split_window(
-            keep, transform, r0, r1, c0, min(mid + overlap_coarse_cells, c1), cfg, depth + 1, max_depth,
-            mask_index, native_px_cache,
+            keep, transform, r0, r1, c0, min(mid + ahead, c1), cfg, depth + 1, max_depth,
+            mask_index, native_px_cache, forbidden=forbidden,
         )
         right = _split_window(
-            keep, transform, r0, r1, max(mid - overlap_coarse_cells, c0), c1, cfg, depth + 1, max_depth,
-            mask_index, native_px_cache,
+            keep, transform, r0, r1, max(mid - behind, c0), c1, cfg, depth + 1, max_depth,
+            mask_index, native_px_cache, forbidden=forbidden,
         )
         pieces = left + right
     for d in pieces:
@@ -472,6 +538,15 @@ def _union_bbox(a, b):
     return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
 
 
+def _overlapping(box: tuple[float, float, float, float], boxes: np.ndarray, tol_deg: float = 1e-9) -> np.ndarray:
+    # Shared area, not a shared edge or corner.
+    if not len(boxes):
+        return np.zeros(0, dtype=bool)
+    width = np.minimum(box[2], boxes[:, 2]) - np.maximum(box[0], boxes[:, 0])
+    height = np.minimum(box[3], boxes[:, 3]) - np.maximum(box[1], boxes[:, 1])
+    return (width > tol_deg) & (height > tol_deg)
+
+
 def _bbox_distance(a, b):
     dx = max(b[0] - a[2], a[0] - b[2], 0)
     dy = max(b[1] - a[3], a[1] - b[3], 0)
@@ -480,8 +555,10 @@ def _bbox_distance(a, b):
 
 def _merge_small_domains_tiered_one_component(
     working: list[Domain], min_size_cells: float, preferred_ceiling: float, hard_ceiling: float,
-    mask_index: dict, native_px_cache: dict[int, tuple[float, float]],
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]], outside: np.ndarray | None = None,
 ) -> list[Domain]:
+    # `outside` (n, 4): other components' domains a merged bbox must not overlap, nor this component's
+    # others; None allows overlaps.
     excluded: set[int] = set()
     while True:
         candidates_idx = [i for i, d in enumerate(working) if d.approx_native_cells < min_size_cells and i not in excluded]
@@ -489,6 +566,16 @@ def _merge_small_domains_tiered_one_component(
             break
         i = min(candidates_idx, key=lambda k: working[k].approx_native_cells)
         others = [j for j in range(len(working)) if j != i]
+        if outside is not None:
+            inside = np.array([d.bbox for d in working], dtype=float).reshape(-1, 4)
+
+            def overlap_free(j: int) -> bool:
+                union = _union_bbox(working[i].bbox, working[j].bbox)
+                hit = _overlapping(union, inside)
+                hit[[i, j]] = False
+                return not hit.any() and not _overlapping(union, outside).any()
+
+            others = [j for j in others if overlap_free(j)]
         if not others:
             excluded.add(i)
             continue
@@ -526,13 +613,14 @@ def _merge_small_domains_tiered_one_component(
 
 def merge_small_domains_tiered(
     domains: list[Domain], min_size_cells: float, preferred_ceiling: float, hard_ceiling: float,
-    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None, allow_overlap: bool = True,
 ) -> list[Domain]:
     """Merge domains below `min_size_cells` within each component, two-tier by size.
 
     Tier 1: nearest neighbour whose union stays <= `preferred_ceiling`; tier 2: the
     neighbour giving the smallest union <= `hard_ceiling`. Merging per component
-    avoids an O(n^2) loop over all domains worldwide.
+    avoids an O(n^2) loop over all domains worldwide. Without `allow_overlap`, only
+    partners whose union overlaps no other domain, of any component, qualify.
     """
     if native_px_cache is None:
         native_px_cache = {}
@@ -543,11 +631,17 @@ def merge_small_domains_tiered(
     logger.info("  merge: %d domain(s) across %d component(s)", len(domains), len(by_component))
     t0 = time.time()
     result: list[Domain] = []
+    current = {component_id: [d.bbox for d in group] for component_id, group in by_component.items()}
     for progress_i, (component_id, group) in enumerate(sorted(by_component.items(), key=lambda kv: -len(kv[1]))):
         n_before = len(group)
+        outside = None
+        if not allow_overlap:
+            outside = np.array([b for c, boxes in current.items() if c != component_id for b in boxes],
+                               dtype=float).reshape(-1, 4)
         merged_group = _merge_small_domains_tiered_one_component(
-            group, min_size_cells, preferred_ceiling, hard_ceiling, mask_index, native_px_cache,
+            group, min_size_cells, preferred_ceiling, hard_ceiling, mask_index, native_px_cache, outside=outside,
         )
+        current[component_id] = [d.bbox for d in merged_group]
         result.extend(merged_group)
         if n_before >= 10 or (progress_i + 1) % 100 == 0 or (progress_i + 1) == len(by_component):
             logger.info("  [merge %d/%d] component_id=%s: %d -> %d domain(s), t=%.0fs total", progress_i + 1,
@@ -638,13 +732,14 @@ def compute_hop_distances(
 
 def pad_hop0_domains_bbox(
     domains: list[Domain], hop: list[int | None], buffer_km: float, hard_ceiling_cells: float,
-    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None, allow_overlap: bool = True,
 ) -> tuple[list[Domain], int]:
     """Pad hop=0 domains by `buffer_km` per side unless that exceeds `hard_ceiling_cells`.
 
     Run after `compute_hop_distances`: only domains forced from the open coast need
     an ocean margin, and padding cannot change hop distance. Returns
-    ``(domains, n_capped)``, `n_capped` = hop=0 domains left unpadded.
+    ``(domains, n_capped)``, `n_capped` = hop=0 domains left unpadded. Without `allow_overlap`,
+    a pad stops where it would reach into another domain (`_clip_pads`).
     """
     if native_px_cache is None:
         native_px_cache = {}
@@ -666,7 +761,55 @@ def pad_hop0_domains_bbox(
         else:
             n_capped += 1
             padded.append(d)
+    if not allow_overlap:
+        padded = _clip_pads(domains, padded, mask_index, native_px_cache)
     return padded, n_capped
+
+
+def _clip_pads(domains: list[Domain], padded: list[Domain], mask_index: dict,
+               native_px_cache: dict[int, tuple[float, float]]) -> list[Domain]:
+    """Shrink pads so that no two domains overlap where their unpadded boxes did not.
+
+    Two overlapping boxes part along the axis on which their unpadded boxes lie furthest apart:
+    two pads meet in the middle of the gap, a pad stops at an unpadded box.
+    """
+    from shapely import STRtree
+
+    core = [d.bbox for d in domains]
+    boxes = [list(p.bbox) for p in padded]
+    grown = [p.bbox != d.bbox for p, d in zip(padded, domains)]
+    geoms = [box(*b) for b in boxes]
+    left, right = STRtree(geoms).query(geoms, predicate="intersects")
+    for i, j in zip(left, right):
+        i, j = int(i), int(j)
+        if i >= j or not (grown[i] or grown[j]) or not _overlapping(tuple(boxes[i]), np.array([boxes[j]])).any():
+            continue
+        a, b = core[i], core[j]
+        gap_x, gap_y = max(b[0] - a[2], a[0] - b[2]), max(b[1] - a[3], a[1] - b[3])
+        if max(gap_x, gap_y) < 0:
+            continue  # the unpadded boxes overlap: no pad cut parts them
+        lo, hi = (0, 2) if gap_x >= gap_y else (1, 3)
+        first, second = (i, j) if core[i][hi] <= core[j][lo] else (j, i)
+        if grown[first] and grown[second]:
+            cut = (core[first][hi] + core[second][lo]) / 2
+        else:
+            cut = core[second][lo] if grown[first] else core[first][hi]
+        boxes[first][hi] = min(boxes[first][hi], cut)
+        boxes[second][lo] = max(boxes[second][lo], cut)
+    return [Domain(bbox=tuple(b), split_reason=p.split_reason, component_id=p.component_id,
+                   approx_native_cells=_native_cells(tuple(b), mask_index, native_px_cache))
+            if tuple(b) != p.bbox else p for b, p in zip(boxes, padded)]
+
+
+def overlapping_pairs(domains: list[Domain]) -> list[tuple[int, int]]:
+    """Return the index pairs of domains whose boxes share area (not just an edge)."""
+    from shapely import STRtree
+
+    geoms = [box(*d.bbox) for d in domains]
+    left, right = STRtree(geoms).query(geoms, predicate="intersects")
+    boxes = np.array([d.bbox for d in domains], dtype=float)
+    return [(int(i), int(j)) for i, j in zip(left, right)
+            if i < j and _overlapping(tuple(boxes[i]), boxes[[j]]).any()]
 
 
 def assign_tile_id(domains: list[Domain], hop: list[int]) -> gpd.GeoDataFrame:

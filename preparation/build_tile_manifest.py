@@ -33,6 +33,7 @@ from connectivity_tiling import (  # noqa: E402
     connected_components,
     load_raw_tile_index,
     merge_small_domains_tiered,
+    overlapping_pairs,
     pad_hop0_domains_bbox,
     split_component_to_budget,
 )
@@ -118,6 +119,8 @@ def run(config: dict) -> None:
 
     Also writes per-phase GeoPackages, a size histogram and methods maps to build/
     next to it. Phase 3 resumes from tile_generation_phase3_checkpoint.jsonl.
+    `tile_generation.allow_overlap: false` builds domains that do not overlap
+    (ConnectivityConfig.allow_overlap); absent, they may.
     """
     tg_cfg = config["tile_generation"]
     output_path = Path(config["tile_grid"]["path"])
@@ -146,6 +149,7 @@ def run(config: dict) -> None:
         preferred_ceiling_cells=tg_cfg["preferred_ceiling_cells"],
         hard_ceiling_cells=tg_cfg["hard_ceiling_cells"],
         coastal_buffer_km=tg_cfg["coastal_buffer_km"],
+        allow_overlap=bool(tg_cfg.get("allow_overlap", True)),
     )
 
     print("Phase 0: load_raw_tile_index", flush=True)
@@ -170,6 +174,7 @@ def run(config: dict) -> None:
         print(f"Resuming Phase 3 - {len(done_ids)} component(s) already checkpointed in {checkpoint_path}", flush=True)
 
     n_total = len(sizes)
+    all_coords = set(sub["coord"])
     t_phase3 = time.time()
     for component_id, (n_members, root_idx) in enumerate(sizes):
         if component_id in done_ids:
@@ -180,6 +185,7 @@ def run(config: dict) -> None:
         member_coords = set(sub.loc[members, "coord"])
         pieces = split_component_to_budget(
             cluster_bbox, mask_index, dem_index, cfg, member_coords=member_coords, native_px_cache=native_px_cache,
+            other_coords=None if cfg.allow_overlap else all_coords - member_coords,
         )
         for d in pieces:
             d.component_id = component_id
@@ -197,7 +203,7 @@ def run(config: dict) -> None:
 
     merged = merge_small_domains_tiered(
         all_domains, cfg.merge_trigger_cells, cfg.preferred_ceiling_cells, cfg.hard_ceiling_cells,
-        mask_index, native_px_cache=native_px_cache,
+        mask_index, native_px_cache=native_px_cache, allow_overlap=cfg.allow_overlap,
     )
     print(f"Phase 4 merge: {len(all_domains)} -> {len(merged)} domain(s)", flush=True)
     _write_intermediate(_domains_to_gdf(merged), "02_domains_merged.gpkg")
@@ -213,11 +219,13 @@ def run(config: dict) -> None:
 
     padded_domains, n_capped = pad_hop0_domains_bbox(
         final_domains, final_hop, cfg.coastal_buffer_km, cfg.hard_ceiling_cells,
-        mask_index, native_px_cache=native_px_cache,
+        mask_index, native_px_cache=native_px_cache, allow_overlap=cfg.allow_overlap,
     )
     if n_capped:
         print(f"Phase 6 coastal pad: {n_capped} hop=0 domain(s) left unpadded "
               f"(padding would exceed the hard ceiling)", flush=True)
+    if not cfg.allow_overlap:
+        print(f"Overlapping domain pairs: {len(overlapping_pairs(padded_domains))}", flush=True)
 
     final_gdf = assign_tile_id(padded_domains, final_hop)
     retry_transient_io(final_gdf.to_file, output_path, driver="GPKG")
