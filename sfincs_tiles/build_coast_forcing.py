@@ -40,7 +40,6 @@ THIN_BLOCK_CELLS = 4  # first guess: one forcing point per 4 x 4 block of SFINCS
 INTERP_TOL_M = 0.05   # max |SFINCS-interpolated - own series| over the window, per boundary cell
 MAX_DENSIFY_ROUNDS = 50
 BLEND_CHUNK = 2000    # boundary cells per blending chunk (memory: chunk x knn x time steps)
-FORCING_RP = 100
 MAX_MATCH_KM = 55.0  # ~0.5 deg of latitude; the hydrograph stations are dense along real coastline
 
 
@@ -122,11 +121,12 @@ def choose_points(cell_xy: np.ndarray, rows: np.ndarray, cols: np.ndarray, serie
     raise RuntimeError(f"forcing points did not converge in {MAX_DENSIFY_ROUNDS} rounds")
 
 
-def read_hydrographs(nc_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def read_hydrographs(nc_path: Path, return_period: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return (lon, lat, series (n, t) m above local MSL, hours from the storm peak (t,)).
 
-    Product: RP FORCING_RP, NaN outside a station's own window (+-72 h, or +-120 h where the
-    surge lasts long). COAST-HG: 149 h, every station's peak at the same step.
+    Product: the `return_period` (years) series, NaN outside a station's own window (+-72 h, or
+    +-120 h where the surge lasts long). COAST-HG (one shape for every return period): 149 h, every
+    station's peak at the same step.
     """
     with retry_transient_io(xr.open_dataset, nc_path) as ds:
         lon, lat = ds.station_x_coordinate.values, ds.station_y_coordinate.values
@@ -134,7 +134,7 @@ def read_hydrographs(nc_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray,
             series, times = ds[COAST_HG_VARIABLE].values, ds.time.values
             times = times - times[int(np.nanargmax(np.nanmean(series, axis=0)))]
         else:
-            series = ds[GENERATOR_VARIABLE].sel(return_period=FORCING_RP).values.astype(np.float64)
+            series = ds[GENERATOR_VARIABLE].sel(return_period=return_period).values.astype(np.float64)
             times = ds.time.values.astype("timedelta64[m]")  # xarray versions differ in decoding it
     return lon, lat, series, times / np.timedelta64(1, "h")
 
@@ -149,12 +149,12 @@ def common_window(series: np.ndarray) -> slice:
         raise ValueError("the hydrograph stations have no unbroken common window")
     return slice(int(steps[0]), int(steps[-1]) + 1)
 
-def production_seed_levels(tile_dir: Path, seed_rule: dict) -> tuple[np.ndarray, np.ndarray]:
+def production_seed_levels(tile_dir: Path, seed_rule: dict, return_period: int) -> tuple[np.ndarray, np.ndarray]:
     """Return ((n, 2) lon/lat, (n,) level_m) of production's eikonal seeds on the tile's native mask.
 
     As flood_model.flood_depth_dense seeds a production tile: coastline_mask cells, each the IDW
-    (k = seed_rule["knn"], weights distance^-seed_rule["idw_power"]) of every RP100_SLR_0 row of
-    the tile's boundaries.gpkg (stations and coastline nodes) in its own ocean component.
+    (k = seed_rule["knn"], weights distance^-seed_rule["idw_power"]) of every RP<return_period>_SLR_0
+    row of the tile's boundaries.gpkg (stations and coastline nodes) in its own ocean component.
     """
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
         mask, transform = src.read(1), src.transform
@@ -162,9 +162,9 @@ def production_seed_levels(tile_dir: Path, seed_rule: dict) -> tuple[np.ndarray,
     if not len(rows):
         raise ValueError(f"{tile_dir}: no coastline cell in inputs/mask.tif - nothing to take the forcing from")
     stations_gpkg = tile_dir / "inputs" / BOUNDARIES_FILENAME
-    st = read_calibration_boundaries(stations_gpkg)
+    st = read_calibration_boundaries(stations_gpkg, return_period)
     if st.empty:
-        raise ValueError(f"{stations_gpkg}: no RP100_SLR_0 station")
+        raise ValueError(f"{stations_gpkg}: no RP{return_period}_SLR_0 station")
     # cell centres, as rasterio.transform.xy
     c, r = cols + 0.5, rows + 0.5
     cells = np.column_stack([transform.c + transform.a * c + transform.b * r,
@@ -235,10 +235,11 @@ def _cell_shapes(lonlat: np.ndarray, hg_lonlat: np.ndarray, shapes: np.ndarray, 
 
 
 def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: dict, hydrograph_nc: Path,
-                  start_cells: np.ndarray | None = None,
+                  *, return_period: int, start_cells: np.ndarray | None = None,
                   ) -> tuple[gpd.GeoDataFrame, pd.DataFrame, np.ndarray, dict]:
-    """Build the forcing of the msk-2 cells of `msk` (SFINCS grid `transform`, `crs`).
+    """Build the forcing of the msk-2 cells of `msk` (SFINCS grid `transform`, `crs`) at `return_period`.
 
+    Seed levels and hydrographs are the `return_period` (years) ones, at SLR_0.
     The series cover the whole hydrographs: the window all stations used have data for. Returns
     (forcing points EPSG:4326, hydrographs: elapsed_hr from the window's start + one column per
     point, the window-start level of the boundary cells and `start_cells` (for zsini; NaN
@@ -252,10 +253,10 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
                                transform.f + transform.d * c + transform.e * r])
     lon, lat = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform(cell_xy[:, 0], cell_xy[:, 1])
     lonlat = np.column_stack([lon, lat])
-    seed_lonlat, seed_levels = production_seed_levels(tile_dir, seed_rule)
+    seed_lonlat, seed_levels = production_seed_levels(tile_dir, seed_rule, return_period)
     level = level_at_nearest_seed(lonlat, seed_lonlat, seed_levels).astype(np.float64)
 
-    hg_lon, hg_lat, hg, peak_hr = read_hydrographs(hydrograph_nc)
+    hg_lon, hg_lat, hg, peak_hr = read_hydrographs(hydrograph_nc, return_period)
     hg_lonlat = np.column_stack([hg_lon, hg_lat])
     knn, power = int(seed_rule["knn"]), float(seed_rule["idw_power"])
     used = stations_used(lonlat, hg_lonlat, knn)
@@ -274,7 +275,7 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
     hydro = pd.DataFrame(point_shapes.T + level[idx])
     hydro.insert(0, "elapsed_hr", peak_hr[window] - peak_hr[window][0])
     points = gpd.GeoDataFrame(
-        {"kind": "coast", "row": rows[idx], "col": cols[idx], "rp100_level_m": level[idx],
+        {"kind": "coast", "row": rows[idx], "col": cols[idx], "seed_level_m": level[idx],
          "hydrograph_station": cell["nearest"][idx], "hydrograph_dist_km": cell["nearest_km"][idx],
          "n_hydrographs": cell["n_used"][idx]},
         geometry=gpd.points_from_xy(lonlat[idx, 0], lonlat[idx, 1]), crs="EPSG:4326")

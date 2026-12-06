@@ -26,7 +26,9 @@ from hydromt_sfincs import SfincsModel
 from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, RUNS_NAME, read_waterdepth, run_path, shard  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    ANALYSIS_DIR, BASE_DIR_NAME, RUNS_NAME, calibration_return_period, read_waterdepth, run_path, shard,
+)
 from flood_agreement import WET_THRESHOLD_M, confusion_counts, depth_error_sums, metrics_from_counts  # noqa: E402
 from sfincs_grid import coverage_weight, load_footprints  # noqa: E402
 from subgrid_coast import LAND_CODE, native_mask_on_grid  # noqa: E402
@@ -70,7 +72,7 @@ def _compare(depth: np.ndarray, wet: np.ndarray, ref: dict) -> dict:
     return out
 
 
-def compute_result(tile_dir: Path, flooding: dict, coverage: np.ndarray | None = None,
+def compute_result(tile_dir: Path, flooding: dict, return_period: int, coverage: np.ndarray | None = None,
                    pop_path: Path | None = None, runs_dir: Path | None = None) -> dict:
     """Build one tile's calibration_result dict vs SFINCS's hmax_subgrid.tif.
 
@@ -84,6 +86,8 @@ def compute_result(tile_dir: Path, flooding: dict, coverage: np.ndarray | None =
 
     Parameters
     ----------
+    return_period : int
+        The calibration's return period (years), which names the run rasters.
     coverage : np.ndarray of float, optional
         On the hmax_subgrid.tif grid: each cell's share of the tile (sfincs_grid.coverage_weight).
         Multiplies every area and population weight; cells of share 0 are not scored. None: 1.
@@ -144,7 +148,7 @@ def compute_result(tile_dir: Path, flooding: dict, coverage: np.ndarray | None =
     runs_path = out_dir / RUNS_NAME
     runs = json.loads(runs_path.read_text()) if runs_path.exists() else {}
     for key, meta in runs.items():
-        p = run_path(out_dir, key)
+        p = run_path(out_dir, key, return_period)
         if not p.exists():
             continue
         depth, _, _, rshape = read_waterdepth(p)
@@ -169,19 +173,21 @@ def population_path(config: dict) -> Path:
     return catalog_source_path(config, "population")
 
 
-def score_tile(tile_dir: Path, flooding: dict, pop_path: Path | None, footprints: gpd.GeoDataFrame) -> dict:
+def score_tile(tile_dir: Path, flooding: dict, return_period: int, pop_path: Path | None,
+               footprints: gpd.GeoDataFrame) -> dict:
     """Score one tile, weighting each cell by its coverage share, and write its result; return the result."""
     with retry_transient_io(rasterio.open, tile_dir / "sfincs_model" / "hmax_subgrid.tif") as src:
         coverage = coverage_weight(src.shape, src.transform, src.crs, tile_dir.name, footprints)
-    result = compute_result(tile_dir, flooding, coverage=coverage, pop_path=pop_path)
+    result = compute_result(tile_dir, flooding, return_period, coverage=coverage, pop_path=pop_path)
     write_result(tile_dir / "outputs", result)
     return result
 
 
-def _score_or_error(tile_dir: Path, flooding: dict, pop_path: Path | None, footprints: gpd.GeoDataFrame) -> str | None:
+def _score_or_error(tile_dir: Path, flooding: dict, return_period: int, pop_path: Path | None,
+                    footprints: gpd.GeoDataFrame) -> str | None:
     # One tile's failure must not stop the batch; failures are reported at the end (exit 1).
     try:
-        score_tile(tile_dir, flooding, pop_path, footprints)
+        score_tile(tile_dir, flooding, return_period, pop_path, footprints)
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"
     return None
@@ -200,10 +206,11 @@ def main() -> None:
     config = load_config(args.config)
     base = Path(config["paths"]["root"]) / args.base_dir_name
     flooding = config["simulation"]["flooding"]
+    return_period = calibration_return_period(config)
     pop_path = population_path(config)
     footprints = load_footprints(base / ANALYSIS_DIR / "tile_selection.gpkg")
     if args.tile_id:
-        result = score_tile(base / args.tile_id, flooding, pop_path, footprints)
+        result = score_tile(base / args.tile_id, flooding, return_period, pop_path, footprints)
         csi = ", ".join(f"{k}:{v['vs_sfincs']['CSI']:.3f}" for k, v in result["runs"].items())
         print(f"tile {args.tile_id}: sfincs {result['sfincs']['flooded_km2']:.1f} km2 "
               f"(inactive land {result['domain']['sfincs_inactive_land_km2']:.1f} km2 excluded); CSI {csi}")
@@ -214,7 +221,8 @@ def main() -> None:
     print(f"{len(tiles)} of {len(ids)} tile(s) have a SFINCS result to score", flush=True)
     failed, t0 = [], time.time()
     with ProcessPoolExecutor(available_cpus()) as pool:
-        futures = {pool.submit(_score_or_error, t, flooding, pop_path, footprints): t.name for t in tiles}
+        futures = {pool.submit(_score_or_error, t, flooding, return_period, pop_path, footprints): t.name
+                   for t in tiles}
         for i, fut in enumerate(as_completed(futures), 1):
             if (err := fut.result()) is not None:
                 failed.append(futures[fut])

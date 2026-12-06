@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 import run_calibration_models as rcm  # noqa: E402
-from calibration_paths import run_path  # noqa: E402
+from calibration_paths import DEFAULT_RETURN_PERIOD, run_path  # noqa: E402
 from subgrid_coast import native_mask_on_grid  # noqa: E402
 from config_utils import materialize_config  # noqa: E402
 from process_pool import process_pool  # noqa: E402
@@ -66,7 +66,7 @@ def _depths(out_dir: Path) -> dict[str, np.ndarray]:
     out = {}
     for name, parameter in RUNS:
         key = rcm.run_key(name, parameter)
-        with rasterio.open(run_path(out_dir, key)) as src:
+        with rasterio.open(run_path(out_dir, key, DEFAULT_RETURN_PERIOD)) as src:
             out[key] = src.read(1)
     return out
 

@@ -22,7 +22,10 @@ JOBS_DIR = "_jobs/tiles"  # HPC job scripts (tile and post jobs), tile lists and
 ANALYSIS_DIR = "_analysis"  # tile selection, run tables, variant_selection.json, drivers, exposure_depth/
 ARCHIVE_DIR = "_archive"  # earlier sweeps' tables, one folder per --archive suffix
 FIGURES_DIR = "sfincs_runs"  # under paths.figures_root: one folder of figures per base dir
-RETURN_PERIOD = "RP100"
+# resolved_config.yml: the return period (years) of a calibration's forcing, seeds and run rasters; one
+# per base dir, set when generate_calibration_jobs.py starts it.
+RETURN_PERIOD_KEY = "calibration_return_period"
+DEFAULT_RETURN_PERIOD = 100
 WATERLEVEL_NAME = "SLR_0"
 # SFINCS grid: 120 m main cells of 4 x 4 subgrid pixels at 30 m (DeltaDTM's resolution), the grid the
 # flood models run on; build_sfincs_tile.py's defaults.
@@ -50,7 +53,6 @@ DEPTH_ACCURACY_NAME = "variant_runs_depth_accuracy.csv"  # per base dir: every r
 # scoring a tile (compute_calibration_result) peaks at ~55 B/cell.
 SOLVE_BYTES_PER_CELL = 100
 INPUT_BYTES_PER_CELL = 20
-_RUN_SUFFIX = f"_waterdepth_{RETURN_PERIOD}_{WATERLEVEL_NAME}.tif"
 
 
 def shard(items: list, spec: str | None) -> list:
@@ -84,16 +86,26 @@ def selection_path(root: str | Path, base_dir_name: str = BASE_DIR_NAME) -> Path
     return Path(root) / base_dir_name / ANALYSIS_DIR / SELECTION_NAME
 
 
-def run_path(out_dir: Path, key: str) -> Path:
-    """Return the waterdepth raster path of run `key` (flood_variants.run_key)."""
-    return out_dir / f"{key}{_RUN_SUFFIX}"
+def calibration_return_period(config: dict) -> int:
+    """Return the return period (years) a calibration runs at: its RETURN_PERIOD_KEY, else 100."""
+    return int(config.get(RETURN_PERIOD_KEY, DEFAULT_RETURN_PERIOD))
 
 
-def read_calibration_boundaries(path: Path):
-    """Read the RP100_SLR_0 stations of a tile's boundaries.gpkg: int16 cm in a SLR_0 column."""
+def run_suffix(return_period: int) -> str:
+    """Return the file-name suffix of a run's waterdepth raster at `return_period` (years)."""
+    return f"_waterdepth_RP{return_period}_{WATERLEVEL_NAME}.tif"
+
+
+def run_path(out_dir: Path, key: str, return_period: int) -> Path:
+    """Return the waterdepth raster path of run `key` (flood_variants.run_key) at `return_period`."""
+    return out_dir / f"{key}{run_suffix(return_period)}"
+
+
+def read_calibration_boundaries(path: Path, return_period: int):
+    """Read the RP<return_period>_SLR_0 stations of a tile's boundaries.gpkg: int16 cm in a SLR_0 column."""
     from boundaries import read_scenario_boundaries
 
-    return read_scenario_boundaries(path, RETURN_PERIOD, WATERLEVEL_NAME)
+    return read_scenario_boundaries(path, f"RP{return_period}", WATERLEVEL_NAME)
 
 
 def write_hydrograph_table(path: Path, hydro) -> None:

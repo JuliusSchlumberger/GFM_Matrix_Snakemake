@@ -35,7 +35,7 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    BASE_DIR_NAME, BOUNDARIES_FILENAME, FIGURES_DIR, HYDROGRAPHS_NAME, WATERLEVEL_NAME,
+    BASE_DIR_NAME, BOUNDARIES_FILENAME, FIGURES_DIR, HYDROGRAPHS_NAME, WATERLEVEL_NAME, calibration_return_period,
     read_calibration_boundaries, read_hydrograph_table, selection_path,
 )
 from gfm_config import read_figures_root, read_root  # noqa: E402
@@ -199,12 +199,12 @@ def plot_boundary_forcing(mask2d: np.ndarray, transform: rasterio.Affine, crs: s
     print(f"Wrote {out_path}")
 
 
-def plot_biggest_disagreement(tile_dir: Path, out_path: Path, run_key: str) -> None:
+def plot_biggest_disagreement(tile_dir: Path, out_path: Path, run_key: str, return_period: int) -> None:
     """Zoom on the largest contiguous eikonal-only or SFINCS-only patch.
 
     Writes nothing (prints SKIP) without usable subgrid data or without disagreement.
     """
-    cls = build_classification(tile_dir, run_key)
+    cls = build_classification(tile_dir, run_key, return_period)
     if cls is None:
         print(f"SKIP {out_path}: no usable SFINCS/eikonal subgrid data for this tile")
         return
@@ -283,13 +283,14 @@ def _order_along_coast(lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np
     return np.array(order), np.concatenate([[0.0], np.cumsum(steps)])
 
 
-def _coastrp_context(tile_dir: Path, knn: int, idw_power: float) -> dict:
+def _coastrp_context(tile_dir: Path, knn: int, idw_power: float, return_period: int) -> dict:
     from flood_model import _idw_seed_values, coastline_mask  # src/, heavy imports only needed here
 
     with rasterio.open(tile_dir / "inputs" / "mask.tif") as src:
         mask_native = src.read(1).astype(np.int8)
         native_transform, bounds = src.transform, src.bounds
-    stations = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME).to_crs("EPSG:4326")
+    stations = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME,
+                                           return_period).to_crs("EPSG:4326")
     level_m = decode_waterlevel_cm(stations[WATERLEVEL_NAME].to_numpy())
     st_lon, st_lat = stations.geometry.x.to_numpy(), stations.geometry.y.to_numpy()
     coast = coastline_mask(mask_native, ocean_code=OCEAN_CODE)
@@ -423,17 +424,18 @@ def _legend_corner_map(ctx: dict, extra_lon=(), extra_lat=(), box_w: float = 0.5
 
 
 def plot_coastrp_forcing(tile_dir: Path, sfincs_dir: Path, mask2d: np.ndarray, transform: rasterio.Affine,
-                         crs: str, out_path: Path, knn: int, idw_power: float) -> None:
-    """Plot COAST-RP RP100 levels vs. the eikonal IDW seed and SFINCS forcing/zsmax.
+                         crs: str, out_path: Path, knn: int, idw_power: float, return_period: int) -> None:
+    """Plot the station levels at `return_period` vs. the eikonal IDW seed and SFINCS forcing/zsmax.
 
     `knn` is the eikonal seed's number of nearest stations.
     """
     with plt.rc_context({"font.size": 14, "axes.labelsize": 15, "xtick.labelsize": 13, "ytick.labelsize": 13}):
-        _plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path, knn, idw_power)
+        _plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path, knn, idw_power, return_period)
 
 
-def _plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path, knn, idw_power: float) -> None:
-    ctx = _coastrp_context(tile_dir, knn, idw_power)
+def _plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path, knn, idw_power: float,
+                          return_period: int) -> None:
+    ctx = _coastrp_context(tile_dir, knn, idw_power, return_period)
     level_m = ctx["level_m"]
     vmax = float(np.ceil(level_m.max() * 2) / 2)
     cmap = plt.get_cmap("YlOrRd")
@@ -535,11 +537,12 @@ def main(argv: list[str] | None = None) -> None:
         if key is None:
             selection = json.loads(selection_path(root, args.base_dir_name).read_text())
             key = selection["variants"][selection["best_variant"]]["run_key"]
-        plot_biggest_disagreement(tile_dir, out_path("biggest_disagreement"), key)
+        plot_biggest_disagreement(tile_dir, out_path("biggest_disagreement"), key, calibration_return_period(cfg))
     if "coastrp_forcing" in args.figures:
         plot_coastrp_forcing(tile_dir, sfincs_dir, mask2d, transform, crs, out_path("coastrp_forcing"),
                              knn=int(cfg["simulation"]["flooding"]["knn"]),
-                             idw_power=float(cfg["simulation"]["flooding"]["idw_power"]))
+                             idw_power=float(cfg["simulation"]["flooding"]["idw_power"]),
+                             return_period=calibration_return_period(cfg))
 
 
 if __name__ == "__main__":

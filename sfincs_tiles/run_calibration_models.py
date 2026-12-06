@@ -51,7 +51,8 @@ from rasters import (  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
     BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, INPUT_BYTES_PER_CELL, RUNS_NAME, SOLVE_BYTES_PER_CELL,
-    WATERLEVEL_NAME, SweepGrid, read_calibration_boundaries, read_hydrograph_table, run_path, sweep_grid,
+    WATERLEVEL_NAME, SweepGrid, calibration_return_period, read_calibration_boundaries, read_hydrograph_table,
+    run_path, sweep_grid,
 )
 from subgrid_coast import (  # noqa: E402
     LAND_CODE, NODATA_CODE, OCEAN_CODE, native_mask_on_grid, subgrid_coastline_mask,
@@ -235,15 +236,16 @@ def main() -> None:
     out_dir = tile_dir / "outputs"
     sfincs_dir = tile_dir / "sfincs_model"
 
+    return_period = calibration_return_period(config)
     runs = calibration_runs(sweep_grid(config))
-    todo = [r for r in runs if args.overwrite or not run_path(out_dir, run_key(*r)).exists()]
+    todo = [r for r in runs if args.overwrite or not run_path(out_dir, run_key(*r), return_period).exists()]
     if not todo:
         print(f"tile {args.tile_id}: {len(runs)} run(s) already done")
         return
 
-    boundaries = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME)
+    boundaries = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME, return_period)
     if boundaries.empty:
-        raise SystemExit(f"tile {args.tile_id}: no RP100_SLR_0 station in {BOUNDARIES_FILENAME}")
+        raise SystemExit(f"tile {args.tile_id}: no RP{return_period}_SLR_0 station in {BOUNDARIES_FILENAME}")
     dem, mask, base_friction, transform, crs = build_inputs_from_sfincs_subgrid(
         sfincs_dir, tile_dir / "inputs" / "mask.tif", friction_scale_factor=1.0,
         default_friction=float(flooding["default_friction"]))
@@ -268,7 +270,8 @@ def main() -> None:
     tile = {"dem": solver_dem, "mask": solver_mask, "base_friction": base_friction, "transform": transform,
             "crs": crs, "seed_rows": seed_rows, "seed_cols": seed_cols, "seed_values": seed_values,
             "cell_dx_m": cell_dx_m, "cell_dy_m": cell_dy_m, "flooding": flooding,
-            "sfincs_dir": sfincs_dir, "out_dir": out_dir, "water_surface_m": water_surface_m}
+            "sfincs_dir": sfincs_dir, "out_dir": out_dir, "water_surface_m": water_surface_m,
+            "return_period": return_period}
     # The solves are independent: one per core of the job, as many as fit in its memory.
     n_workers = workers_for_memory(len(solves), SOLVE_BYTES_PER_CELL * solver_dem.size,
                                    INPUT_BYTES_PER_CELL * solver_dem.size)
@@ -325,7 +328,7 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
                 t["cell_dx_m"], t["cell_dy_m"], spec["model"], water_surface_m=t["water_surface_m"])
             diag = {**diagnostics, **cap_diag, "base_run": run_key(name, parameter)}
         key = run_key(output, parameter)
-        _write_waterdepth(depth, t["transform"], t["crs"], run_path(t["out_dir"], key))
+        _write_waterdepth(depth, t["transform"], t["crs"], run_path(t["out_dir"], key, t["return_period"]))
         runtime = solve_s + time.monotonic() - t1
         records.append((key, {"variant": output, "parameter": parameter,
                               "solver": _jsonable(diag), "solve_s": round(solve_s, 1),

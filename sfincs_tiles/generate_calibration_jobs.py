@@ -47,9 +47,9 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "src"))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, ARCHIVE_DIR, BASE_DIR_NAME, FIGURES_DIR, INPUT_BYTES_PER_CELL, JOBS_DIR, MAIN_RES_M, RETURN_PERIOD,
-    RUNS_NAME, SOLVE_BYTES_PER_CELL, SUBGRID_NR_PIXELS, SWEEP_CONFIG_KEY, WATERLEVEL_NAME, SweepGrid, selection_path,
-    sweep_grid,
+    ANALYSIS_DIR, ARCHIVE_DIR, BASE_DIR_NAME, DEFAULT_RETURN_PERIOD, FIGURES_DIR, INPUT_BYTES_PER_CELL, JOBS_DIR,
+    MAIN_RES_M, RETURN_PERIOD_KEY, RUNS_NAME, SOLVE_BYTES_PER_CELL, SUBGRID_NR_PIXELS, SWEEP_CONFIG_KEY, SweepGrid,
+    calibration_return_period, run_suffix, selection_path, sweep_grid,
 )
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from tile_steps import STAMPS_DIR  # noqa: E402
@@ -119,11 +119,15 @@ def _sweep_from_args(args, current: SweepGrid | None = None) -> SweepGrid:
         "friction_scale_factors": args.friction_scale_factors or keep.friction_scale_factors}})
 
 
-def _stored_sweep(base: Path) -> SweepGrid:
+def _stored_config(base: Path) -> dict:
     import yaml
 
     path = base / "resolved_config.yml"
-    return sweep_grid(yaml.safe_load(path.read_text(encoding="utf-8"))) if path.exists() else SweepGrid()
+    return yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _stored_sweep(base: Path) -> SweepGrid:
+    return sweep_grid(_stored_config(base))
 
 
 def _hpc_view(config: str | Path, profile_sets: list[str] | None) -> dict:
@@ -135,12 +139,17 @@ def _hpc_view(config: str | Path, profile_sets: list[str] | None) -> dict:
     return linux_config
 
 
-def _write_resolved_config(config: Path, base: Path, profile_sets: list[str] | None, grid: SweepGrid) -> dict:
-    """Write {base}/resolved_config.yml (Linux path view of `config`, sweep `grid`), which every job reads."""
+def _write_resolved_config(config: Path, base: Path, profile_sets: list[str] | None, grid: SweepGrid,
+                           return_period: int) -> dict:
+    """Write {base}/resolved_config.yml (Linux path view of `config`, sweep `grid`, `return_period`).
+
+    Every job of the calibration reads it.
+    """
     import yaml
 
     linux_config = _hpc_view(config, profile_sets)
     linux_config[SWEEP_CONFIG_KEY] = grid.as_config()
+    linux_config[RETURN_PERIOD_KEY] = int(return_period)
     (base / "resolved_config.yml").write_text(yaml.safe_dump(linux_config), encoding="utf-8", newline="\n")
     return linux_config
 
@@ -303,14 +312,19 @@ def cmd_run(args) -> str | None:
     """
     config_path = Path(args.config)
     base = read_root(config_path) / args.base_dir_name
+    return_period = getattr(args, "return_period", None)
     if not (base / "tile_ids.txt").exists():
         from select_calibration_tiles import select_tiles
 
         base.mkdir(parents=True, exist_ok=True)
-        _write_resolved_config(config_path, base, args.profile_set, _sweep_from_args(args))
+        _write_resolved_config(config_path, base, args.profile_set, _sweep_from_args(args),
+                               return_period or DEFAULT_RETURN_PERIOD)
         select_tiles(config_path, base)
     elif args.uniform_rates_m_per_km or args.friction_scale_factors:
         raise SystemExit(f"{base} has its tiles: change its sweep grid with `sweep` or `rerun`")
+    elif return_period and return_period != (stored := calibration_return_period(_stored_config(base))):
+        raise SystemExit(f"{base} runs at RP{stored}: a calibration keeps its return period; "
+                         "start another base dir")
     return write_tile_jobs(args)
 
 
@@ -430,6 +444,7 @@ def reset_tiles(base: Path, part: str, reset_runs: bool, dry_run: bool) -> dict[
     Listed tiles without a directory are counted, not created.
     """
     counts = {"tiles": 0, "missing": 0, "rasters": 0}
+    suffix = run_suffix(calibration_return_period(_stored_config(base)))
     for t in (base / "tile_ids.txt").read_text().split():
         if not (base / t).is_dir():
             counts["missing"] += 1
@@ -440,7 +455,7 @@ def reset_tiles(base: Path, part: str, reset_runs: bool, dry_run: bool) -> dict[
         if part == "sfincs":
             doomed += [base / t / STAMPS_DIR / f"{step}.json" for step in SFINCS_STEPS]
         if part == "eikonal" and out.is_dir():
-            rasters = sorted(out.glob(f"eikonal_*_waterdepth_{RETURN_PERIOD}_{WATERLEVEL_NAME}.tif"))
+            rasters = sorted(out.glob(f"eikonal_*{suffix}"))
             counts["rasters"] += len(rasters)
             doomed += rasters + [out / f for f in TILE_RESULTS]
             runs_path = out / RUNS_NAME
@@ -449,7 +464,7 @@ def reset_tiles(base: Path, part: str, reset_runs: bool, dry_run: bool) -> dict[
                 runs_path.write_text(json.dumps({k: r for k, r in runs.items()
                                                  if not r["variant"].startswith("eikonal")}, indent=1))
         if reset_runs and out.is_dir():
-            rasters = sorted(out.glob(f"*_waterdepth_{RETURN_PERIOD}_{WATERLEVEL_NAME}*.tif"))
+            rasters = sorted(out.glob(f"*{suffix.removesuffix('.tif')}*.tif"))
             counts["rasters"] += len(rasters)
             doomed += rasters + [out / f for f in ("model_runs.json", "eikonal_solver_diagnostics.json",
                                                    "calibration_result.json")]
@@ -507,7 +522,8 @@ def cmd_rerun(args) -> str | None:
             print(("dry run: would archive " if args.dry_run else "archived ") + line)
     counts = reset_tiles(base, args.part, args.reset_runs, args.dry_run)
     if not args.dry_run:
-        _write_resolved_config(Path(args.config), base, args.profile_set, _sweep_from_args(args))
+        _write_resolved_config(Path(args.config), base, args.profile_set, _sweep_from_args(args),
+                               calibration_return_period(_stored_config(base)))
     what = f"{counts['tiles']} tile(s)"
     if args.reset_runs or args.part == "eikonal":
         what += f", {counts['rasters']} model raster(s)"
@@ -591,6 +607,9 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
                         help="no post job (variant selection, analyses) after the jobs")
     if command == "run":
         _add_sweep_arguments(parser, "a new calibration's; default: the full grids, calibration_paths")
+        parser.add_argument("--return-period", type=int, default=None, metavar="YEARS",
+                            help=f"a new calibration's return period (default {DEFAULT_RETURN_PERIOD}); "
+                                 "a started one keeps its own")
     if command == "rerun":
         parser.add_argument("--part", choices=["models", "eikonal", "sfincs"], required=True)
         parser.add_argument("--reset-runs", action="store_true",

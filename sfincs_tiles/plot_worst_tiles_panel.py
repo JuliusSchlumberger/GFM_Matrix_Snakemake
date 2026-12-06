@@ -27,7 +27,10 @@ from matplotlib.patches import Patch
 from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, read_waterdepth, run_path  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    ANALYSIS_DIR, BASE_DIR_NAME, FIGURES_DIR, calibration_return_period, read_waterdepth, run_path,
+)
+from config_utils import load_config  # noqa: E402
 from flood_agreement import WET_THRESHOLD_M  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from sfincs_grid import active_on_subgrid  # noqa: E402
@@ -52,20 +55,21 @@ NO_DATA_LABEL = "Outside SFINCS domain / no data"
 NO_DATA_HATCH_COLOR = "#9a9a96"
 
 
-def build_classification(tile_dir: Path, run_key: str) -> np.ndarray | None:
+def build_classification(tile_dir: Path, run_key: str, return_period: int) -> np.ndarray | None:
     """Classify SFINCS vs run `run_key` wet/dry agreement on SFINCS's native subgrid.
 
     Masked outside SFINCS-active land; None if an input is missing or shapes differ.
     Rows keep the subgrid's own (south-up) order.
     """
-    out = classify_with_water(tile_dir, run_key)
+    out = classify_with_water(tile_dir, run_key, return_period)
     return None if out is None else out[0]
 
 
-def classify_with_water(tile_dir: Path, run_key: str) -> tuple[np.ma.MaskedArray, np.ndarray] | None:
+def classify_with_water(tile_dir: Path, run_key: str,
+                        return_period: int) -> tuple[np.ma.MaskedArray, np.ndarray] | None:
     """Return build_classification's array and the permanent water (ocean, lake, river) on its grid."""
     hmax_subgrid_path = tile_dir / "sfincs_model" / "hmax_subgrid.tif"
-    ek_path = run_path(tile_dir / "outputs", run_key)
+    ek_path = run_path(tile_dir / "outputs", run_key, return_period)
     native_mask_path = tile_dir / "inputs" / "mask.tif"
     if not (hmax_subgrid_path.exists() and ek_path.exists() and native_mask_path.exists()):
         return None
@@ -136,7 +140,7 @@ def _caption_corner(cls: np.ma.MaskedArray, box_w: float = 0.5, box_h: float = 0
     return min(windows, key=lambda k: score(windows[k]))
 
 
-def _make_panel(worst, base_dir: Path, out_path: Path, run_key: str, panel_title: str) -> None:
+def _make_panel(worst, base_dir: Path, out_path: Path, run_key: str, return_period: int, panel_title: str) -> None:
     if worst.empty:
         print(f"SKIP {out_path.name}: no eligible tile")
         return
@@ -149,7 +153,7 @@ def _make_panel(worst, base_dir: Path, out_path: Path, run_key: str, panel_title
 
     for letter_idx, (ax, row) in enumerate(zip(axes.flat, worst.itertuples())):
         tile_dir = base_dir / str(row.tile_id)
-        classified = classify_with_water(tile_dir, run_key)
+        classified = classify_with_water(tile_dir, run_key, return_period)
         corner = "upper left"
         if classified is None:
             ax.text(0.5, 0.5, "no subgrid data", ha="center", va="center", transform=ax.transAxes, fontsize=6.5)
@@ -209,6 +213,7 @@ def main() -> None:
     args = parser.parse_args()
 
     base_dir = read_root(Path(args.config)) / args.base_dir_name
+    return_period = calibration_return_period(load_config(args.config))
     raster_dir = base_dir
     fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
@@ -243,9 +248,9 @@ def main() -> None:
     print(f"Wrote {selection_path}")
 
     _make_panel(sfincs_over, raster_dir, fig_dir / f"worst_tiles_panel_sfincs_overpredicts{sfx}.png", key,
-                "SFINCS over-predicting")
+                return_period, "SFINCS over-predicting")
     _make_panel(eikonal_over, raster_dir, fig_dir / f"worst_tiles_panel_eikonal_overpredicts{sfx}.png", key,
-                "Model over-predicting")
+                return_period, "Model over-predicting")
 
 
 if __name__ == "__main__":

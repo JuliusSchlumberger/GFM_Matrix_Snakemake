@@ -24,7 +24,8 @@ from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    BASE_DIR_NAME, HYDROGRAPHS_NAME, MAIN_RES_M, SUBGRID_NR_PIXELS, read_hydrograph_table, write_hydrograph_table,
+    BASE_DIR_NAME, HYDROGRAPHS_NAME, MAIN_RES_M, SUBGRID_NR_PIXELS, calibration_return_period, read_hydrograph_table,
+    write_hydrograph_table,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -84,8 +85,9 @@ def _set_mask(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, msk: np.ndarray) -> N
 
 
 def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, tile_dir: Path, sfincs_dir: Path,
-                                   seed_rule: dict, hydrograph_nc: Path, factor: int, fine_transform,
-                                   fine_shape: tuple[int, int], offset_cells: int) -> tuple[np.ndarray, np.ndarray]:
+                                   seed_rule: dict, hydrograph_nc: Path, return_period: int, factor: int,
+                                   fine_transform, fine_shape: tuple[int, int],
+                                   offset_cells: int) -> tuple[np.ndarray, np.ndarray]:
     # build_coast_forcing.py: msk from the native mask's ocean fraction per SFINCS cell. Writes the
     # forcing points and hydrographs to `sfincs_dir`; returns (msk, the start levels of the boundary
     # cells and the open sea inside them, NaN elsewhere).
@@ -96,7 +98,7 @@ def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, 
     msk = coast_msk(coarse, offset_cells)
     _set_mask(sf, tile_gdf, msk)
     points, hydro, start, stats = coast_forcing(msk, sf.grid.data["mask"].raster.transform, sf.crs, tile_dir.parent,
-                                                seed_rule, hydrograph_nc,
+                                                seed_rule, hydrograph_nc, return_period=return_period,
                                                 start_cells=open_sea(coarse) & (msk == MSK_ACTIVE))
     points.to_file(sfincs_dir / "matched_boundary_points.gpkg", driver="GPKG")
     write_hydrograph_table(sfincs_dir / HYDROGRAPHS_NAME, hydro)
@@ -112,7 +114,7 @@ TREF = datetime(2026, 1, 1)  # only elapsed time matters
 
 
 def build_sfincs_tile(
-    tile_id: str, root: Path, seed_rule: dict, hydrograph_nc: Path,
+    tile_id: str, root: Path, seed_rule: dict, hydrograph_nc: Path, return_period: int,
     base_dir_name: str = BASE_DIR_NAME,
     coast_offset_cells: int = 0,
     model_dir: Path | None = None,
@@ -123,7 +125,8 @@ def build_sfincs_tile(
     (build_coast_forcing.py), which also writes the forcing points and hydrographs to `model_dir`;
     zsini is the start level of the boundary cells and the sea inside them. `seed_rule`: production's
     seeding parameters, knn and idw_power (config simulation.flooding);
-    `hydrograph_nc`: the storm-tide hydrographs (boundaries.storm_tide_hydrograph_path).
+    `hydrograph_nc`: the storm-tide hydrographs (boundaries.storm_tide_hydrograph_path); seeds and
+    hydrographs are the `return_period` (years) ones.
     The run covers the whole forcing series from TREF.
     Inputs are the tile's inputs/ and, in `model_dir`, the prep rasters.
     Raises RuntimeError if the mask has no waterlevel-boundary cells.
@@ -158,7 +161,7 @@ def build_sfincs_tile(
     fine_transform = main_transform * main_transform.scale(1.0 / SUBGRID_NR_PIXELS)
     fine_height, fine_width = main_height * SUBGRID_NR_PIXELS, main_width * SUBGRID_NR_PIXELS
     coast_msk, coast_start = _create_coast_mask_and_forcing(
-        sf, tile_gdf, tile_dir, sfincs_dir, seed_rule, hydrograph_nc, SUBGRID_NR_PIXELS,
+        sf, tile_gdf, tile_dir, sfincs_dir, seed_rule, hydrograph_nc, return_period, SUBGRID_NR_PIXELS,
         fine_transform, (fine_height, fine_width), coast_offset_cells)
     n_active = int((sf.grid.data["mask"] > 0).sum())
     n_bnd = int((sf.grid.data["mask"] == 2).sum())
@@ -301,7 +304,7 @@ def main() -> None:
     seed_rule = {"knn": config["simulation"]["flooding"]["knn"],
                  "idw_power": config["simulation"]["flooding"]["idw_power"]}
     build_sfincs_tile(
-        args.tile_id, root, seed_rule, storm_tide_hydrograph_path(config),
+        args.tile_id, root, seed_rule, storm_tide_hydrograph_path(config), calibration_return_period(config),
         base_dir_name=args.base_dir_name, model_dir=args.model_dir,
         coast_offset_cells=(int(config["sfincs"]["coast_offset_cells"]) if args.coast_offset_cells is None
                             else args.coast_offset_cells),

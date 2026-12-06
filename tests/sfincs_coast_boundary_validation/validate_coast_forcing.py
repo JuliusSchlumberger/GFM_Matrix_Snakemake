@@ -78,7 +78,7 @@ def _coast_case(root: Path, tile: tuple, land: tuple, seeds: list, hydrographs: 
                                (shape[0] * SUBGRID, shape[1] * SUBGRID))
     coarse = coarsen_mask(fine, SUBGRID)
     msk = coast_msk(coarse, OFFSET_CELLS)
-    points, hydro, start, stats = coast_forcing(msk, main, crs, inputs.parent, RULE, nc,
+    points, hydro, start, stats = coast_forcing(msk, main, crs, inputs.parent, RULE, nc, return_period=100,
                                                 start_cells=open_sea(coarse) & (msk == MSK_ACTIVE))
     return {"msk": msk, "points": points, "series": hydro.drop(columns="elapsed_hr").to_numpy().T,
             "elapsed_hr": hydro["elapsed_hr"].to_numpy(), "start": start, "stats": stats, "tile_dir": inputs.parent}
@@ -112,7 +112,7 @@ def test_forcing_near_the_antimeridian_is_finite_and_within_its_stations(antimer
     assert np.isfinite(series).all() and np.isfinite(antimeridian["elapsed_hr"]).all()
     assert antimeridian["elapsed_hr"][0] == 0 and (np.diff(antimeridian["elapsed_hr"]) > 0).all()
     assert np.isfinite(start[msk == MSK_BOUNDARY]).all()
-    levels = antimeridian["points"]["rp100_level_m"]
+    levels = antimeridian["points"]["seed_level_m"]
     assert levels.between(2.0, 3.0).all() and np.allclose(series.max(axis=1), levels)
     assert antimeridian["stats"]["max_interp_error_m"] <= INTERP_TOL_M
 
@@ -124,10 +124,10 @@ def test_stations_across_the_antimeridian_force_the_coast_next_to_them(antimerid
     points, series = antimeridian["points"], antimeridian["series"]
     east, west = (points.geometry.x > 179.88).to_numpy(), (points.geometry.x < 179.2).to_numpy()
     assert east.any() and west.any()
-    assert (points.loc[east, "rp100_level_m"] > 2.5).all() and (points.loc[west, "rp100_level_m"] < 2.5).all()
+    assert (points.loc[east, "seed_level_m"] > 2.5).all() and (points.loc[west, "seed_level_m"] < 2.5).all()
     assert (points.loc[east, "hydrograph_station"] == 1).all()
     assert (points.loc[east, "hydrograph_dist_km"] < MAX_MATCH_KM).all() and (points.loc[east, "n_hydrographs"] == 2).all()
-    level = points.loc[east, "rp100_level_m"].to_numpy()[:, None]
+    level = points.loc[east, "seed_level_m"].to_numpy()[:, None]
     off_narrow = np.abs(series[east] - (level + _narrow(1.6) - 1.6)).mean(axis=1)
     off_broad = np.abs(series[east] - (level + _broad(1.2) - 1.2)).mean(axis=1)
     assert (off_narrow < off_broad).all()
@@ -147,7 +147,7 @@ def test_boundary_cell_series_peaks_at_its_seed_level_with_the_mdt_added(tmp_pat
     series, msk = case["series"], case["msk"]
     assert len(series) > 10
     assert np.allclose(series.max(axis=1), peak_m + mdt_m)
-    assert np.allclose(case["points"]["rp100_level_m"], peak_m + mdt_m)
+    assert np.allclose(case["points"]["seed_level_m"], peak_m + mdt_m)
     assert np.allclose(series - hydrograph_m, mdt_m, atol=1e-6)
     assert np.allclose(case["start"][msk == MSK_BOUNDARY], hydrograph_m[0] + mdt_m, atol=1e-6)
 
@@ -168,10 +168,10 @@ def test_forcing_between_two_stations_lies_between_them_and_peaks_at_the_nearest
                        seeds=[(3.2, 51.02, 1.0), (3.2, 51.48, 2.0)],
                        hydrographs=[(3.2, 51.05, _broad(1.2)), (3.2, 51.45, _narrow(1.6))], crs="EPSG:32631")
     points, series = case["points"], case["series"]
-    level = points["rp100_level_m"].to_numpy()
+    level = points["seed_level_m"].to_numpy()
     assert ((level >= 1.0) & (level <= 2.0)).all()
     assert level[points.geometry.y.argmax()] > level[points.geometry.y.argmin()]
-    seed_lonlat, seed_level = production_seed_levels(case["tile_dir"], RULE)
+    seed_lonlat, seed_level = production_seed_levels(case["tile_dir"], RULE, 100)
     nearest = level_at_nearest_seed(np.column_stack([points.geometry.x, points.geometry.y]), seed_lonlat, seed_level)
     assert np.allclose(series.max(axis=1), nearest)
     shapes = np.vstack([_broad(1.2) - 1.2, _narrow(1.6) - 1.6])

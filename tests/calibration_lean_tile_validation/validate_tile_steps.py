@@ -205,3 +205,18 @@ def test_production_inputs_dir_follows_preprocessing_inputs_dir(tmp_path) -> Non
     cfg["simulation"]["preprocessing_inputs_dir"] = "{root}/main_production/inputs"
     config.write_text(yaml.safe_dump(cfg))
     assert tile_inputs_root(config) == tmp_path / "root" / "main_production" / "inputs"
+
+
+def test_the_result_step_stamps_only_the_runs_of_its_return_period(tmp_path) -> None:
+    config = _config(tmp_path)
+    cfg = yaml.safe_load(config.read_text())
+    cfg["calibration_return_period"] = 10
+    config.write_text(yaml.safe_dump(cfg))
+    tile = tmp_path / "root" / "cal_RP10" / "7"
+    outputs = tile / "outputs"
+    outputs.mkdir(parents=True)
+    for name in ("bathtub_waterdepth_RP10_SLR_0.tif", "bathtub_waterdepth_RP100_SLR_0.tif"):
+        (outputs / name).write_bytes(b"x")
+    inputs, _, _ = ts.step_spec("result", tile, config)
+    assert [p.name for p in inputs if p.parent == outputs and p.suffix == ".tif"] == [
+        "bathtub_waterdepth_RP10_SLR_0.tif"]

@@ -37,7 +37,7 @@ def test_product_rp100_keeps_its_whole_window_and_peaks_at_zero_hours() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             nc = Path(tmp) / "product.nc"
             _product(nc, half_steps)
-            _, _, series, peak_hr = read_hydrographs(nc)
+            _, _, series, peak_hr = read_hydrographs(nc, 100)
             assert peak_hr[int(np.nanargmax(series[0]))] == 0.0
             assert np.isclose(np.nanmax(series), 1.2)  # RP100, not RP10
             window = common_window(series)
@@ -64,3 +64,13 @@ def test_blend_peaks_at_zero_where_its_stations_peak_at_different_times() -> Non
     out = blended_shapes(at, stations, shapes, 3, 3.0)["shape"]
     assert np.isfinite(out).all() and np.allclose(out.max(axis=1), 0.0)
 
+
+
+def test_product_series_is_the_calibrations_return_period() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        nc = Path(tmp) / "product.nc"
+        _product(nc)
+        assert np.isclose(np.nanmax(read_hydrographs(nc, 10)[2]), 0.8)
+        assert np.isclose(np.nanmax(read_hydrographs(nc, 100)[2]), 1.2)
+        with pytest.raises(KeyError):
+            read_hydrographs(nc, 500)  # not in the product: no silent fallback to another return period

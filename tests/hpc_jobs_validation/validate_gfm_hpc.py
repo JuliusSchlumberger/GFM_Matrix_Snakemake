@@ -704,3 +704,17 @@ def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
         gfm_hpc.main(["check-run", "--config", str(cfg)])
     assert oom.value.code == gfm_hpc.RUN_INCOMPLETE
     assert "1 tile(s) out of memory" in capsys.readouterr().err
+
+
+def test_a_calibration_keeps_the_return_period_it_started_with(tmp_path, submitted) -> None:
+    cfg = fx.make_fixture(tmp_path)
+    parse = gfm_hpc.build_parser().parse_args
+    argv = ["sfincs", "run", "--config", str(cfg), "--base-dir-name", "cal_rp10", "--n-jobs", "1", "--no-post"]
+    sfincs.run("run", parse([*argv, "--return-period", "10"]))
+    resolved = sfincs.read_root(cfg) / "cal_rp10" / "resolved_config.yml"
+    assert yaml.safe_load(resolved.read_text())["calibration_return_period"] == 10
+    with pytest.raises(SystemExit, match="runs at RP10"):
+        sfincs.run("run", parse([*argv, "--return-period", "500"]))
+    sfincs.run("rerun", parse(["sfincs", "rerun", "--config", str(cfg), "--base-dir-name", "cal_rp10",
+                               "--part", "models", "--n-jobs", "1", "--no-post"]))
+    assert yaml.safe_load(resolved.read_text())["calibration_return_period"] == 10

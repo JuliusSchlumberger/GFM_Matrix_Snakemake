@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, RETURN_PERIOD, RUNS_NAME, WATERLEVEL_NAME,
+    ANALYSIS_DIR, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, RUNS_NAME, calibration_return_period, run_suffix,
 )
 
 MODEL_DIR = "sfincs_model"
@@ -231,7 +231,7 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
                 [model / HMAX_NAME])
     if step == "result":
         outputs = tile_dir / "outputs"
-        runs = sorted(outputs.glob(f"*_waterdepth_{RETURN_PERIOD}_{WATERLEVEL_NAME}.tif"))
+        runs = sorted(outputs.glob(f"*{run_suffix(calibration_return_period(config))}"))
         return ([model / HMAX_NAME, *grid, model / "matched_boundary_points.gpkg", inputs / "mask.tif",
                  outputs / RUNS_NAME, *runs, tile_dir.parent / ANALYSIS_DIR / "tile_selection.gpkg",
                  catalog_source_path(config, "population")],
