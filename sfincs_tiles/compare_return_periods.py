@@ -32,7 +32,7 @@ _THIS_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _THIS_DIR.parent
 
 sys.path.insert(0, str(_THIS_DIR))
-from calibration_paths import ANALYSIS_DIR, FIGURES_DIR, PER_TILE_NAME  # noqa: E402
+from calibration_paths import ANALYSIS_DIR, FIGURES_DIR, PER_TILE_NAME, rp_test_base_name  # noqa: E402
 from calibration_results import COUNTS, COUNTS_POP, DISPLAY_LABEL  # noqa: E402
 from flood_agreement import metrics_from_counts  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
@@ -74,11 +74,6 @@ class RPComparison(NamedTuple):
     reference_rp: int
     min_flood_km2: float
     n_boot: int
-
-
-def rp_base_dir_name(base_dir_name: str, rp: int) -> str:
-    """Return the base dir name of return period `rp`'s calibration in a return-period test."""
-    return f"{base_dir_name}/RP{rp}"
 
 
 def bias_crossings(parameter: np.ndarray, bias: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -473,7 +468,7 @@ def read_per_tile_tables(root: Path, base_dir_name: str, return_periods: Sequenc
     """Read each return period's variant_runs_per_tile.csv into one table with an rp column."""
     frames = []
     for rp in sorted({int(rp) for rp in return_periods}):
-        name = rp_base_dir_name(base_dir_name, rp)
+        name = rp_test_base_name(base_dir_name, rp)
         path = Path(root) / name / ANALYSIS_DIR / PER_TILE_NAME
         if not path.exists():
             raise FileNotFoundError(f"{path} not found: run compute_variant_metrics.py --base-dir-name {name}")

@@ -718,3 +718,37 @@ def test_a_calibration_keeps_the_return_period_it_started_with(tmp_path, submitt
     sfincs.run("rerun", parse(["sfincs", "rerun", "--config", str(cfg), "--base-dir-name", "cal_rp10",
                                "--part", "models", "--n-jobs", "1", "--no-post"]))
     assert yaml.safe_load(resolved.read_text())["calibration_return_period"] == 10
+
+
+def test_rp_test_runs_one_sample_at_every_return_period_after_its_inputs_job(tmp_path, submitted) -> None:
+    import pandas as pd
+
+    cfg = fx.make_fixture(tmp_path)
+    drivers = tmp_path / "tile_drivers.csv"
+    pd.DataFrame({"tile_id": [1, 2, 3], "bathtub_zone_km2": [1.0, 5.0, 9.0],
+                  "peak_hold_h": [2.0, 6.0, 4.0]}).to_csv(drivers, index=False)
+    parse = gfm_hpc.build_parser().parse_args
+    sfincs.run("rp-test", parse(["sfincs", "rp-test", "--config", str(cfg), "--base-dir-name", "rp_pilot",
+                                 "--sample", "2", "--drivers", str(drivers), "--n-jobs", "2"]))
+    top = sfincs.read_root(cfg) / "rp_pilot"
+    ids = (top / "tile_ids.txt").read_text().split()
+    assert len(ids) == 2 and set(ids) <= {"1", "2", "3"}
+    for rp in (10, 100, 500):
+        base = top / f"RP{rp}"
+        assert (base / "tile_ids.txt").read_text().split() == ids
+        assert yaml.safe_load((base / "resolved_config.yml").read_text())["calibration_return_period"] == rp
+    jobs_dir = top / "_jobs" / "tiles"
+    jobs = fx.jobs(jobs_dir / "submit_all.sh")
+    finals = [n for n in jobs if n.startswith("cal_final_")]
+    assert len(finals) == 2 and all(jobs[n]["after"] == ["cal_inputs"] and jobs[n]["needs_success"] for n in finals)
+    analyses = ["cal_post_sweep_RP10", "cal_post_sweep_RP100", "cal_post_sweep_RP500"]
+    assert [n for n in jobs if n.startswith("cal_post_sweep") and "shard" not in n] == analyses
+    assert jobs["cal_post_rp_compare"]["after"] == analyses
+    targets = (jobs_dir / "inputs_targets.txt").read_text().split()
+    assert [t.split("/")[-3] for t in targets] == ids and all(t.endswith("/inputs/boundaries.gpkg") for t in targets)
+    listed = sorted((f.stem.rsplit("_", 1)[-1], t) for f in jobs_dir.glob("tiles_*_RP*.txt") for t in f.read_text().split())
+    assert listed == sorted((f"RP{rp}", t) for rp in (10, 100, 500) for t in ids)  # every run once
+    assert 'BASE_DIR_NAME="rp_pilot/RP' in (jobs_dir / "final_000.sbatch").read_text()
+    assert submitted == []
+    with pytest.raises(SystemExit, match="drivers"):
+        sfincs.run("rp-test", parse(["sfincs", "rp-test", "--config", str(cfg), "--base-dir-name", "other"]))

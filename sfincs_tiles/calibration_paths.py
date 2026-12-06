@@ -96,6 +96,11 @@ def run_suffix(return_period: int) -> str:
     return f"_waterdepth_RP{return_period}_{WATERLEVEL_NAME}.tif"
 
 
+def rp_test_base_name(base_dir_name: str, return_period: int) -> str:
+    """Return the base dir name of one return period's calibration in a return-period test."""
+    return f"{base_dir_name}/RP{return_period}"
+
+
 def run_path(out_dir: Path, key: str, return_period: int) -> Path:
     """Return the waterdepth raster path of run `key` (flood_variants.run_key) at `return_period`."""
     return out_dir / f"{key}{run_suffix(return_period)}"

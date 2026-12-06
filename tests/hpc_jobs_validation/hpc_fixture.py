@@ -47,6 +47,7 @@ def site(state_root: str, tiers: bool = False) -> dict:
             "flood_totals": {"partition": "24vcpu", "cpus_per_task": 24, "mem": "32G"},
             "sfincs_tile": dict(four),
             "sfincs_post": {**four, "time": "0-12:00:00"},
+            "preprocess": {**four, "time": "2-00:00:00"},
             "validation": {**four, "time": "2-00:00:00"},
             "simulate_packed": {**four, "time": "0-08:00:00"},
         },

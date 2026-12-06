@@ -22,12 +22,17 @@ tile jobs as `run` does.
 Within a tile, run_final_tile.sh redoes each step whose inputs or settings changed (tile_steps.py).
 `--archive SUFFIX` first copies the base dir's result tables to _archive/SUFFIX and moves its
 figure folder to <figures>_SUFFIX.
+rp-test: a return-period test (<root>/sfincs_rp_test): a stratified sample of hop-0 tiles
+(--sample, strata from an earlier calibration's tile_drivers.csv, --drivers) run as one calibration
+per return period (<base>/RP<rp>), their runs packed into --n-jobs jobs after a job that builds the
+tiles' boundaries.gpkg; post jobs per return period, then compare_return_periods.py.
 
 Usage (normally through hpc/gfm_hpc.py sfincs ...):
     python generate_calibration_jobs.py run [--submit]
     python generate_calibration_jobs.py rerun --part models [--reset-runs] [--dry-run] [--submit]
     python generate_calibration_jobs.py sweep --uniform-rates-m-per-km 0.05 0.1 --friction-scale-factors 0.2 0.3
     python generate_calibration_jobs.py rerun --part eikonal --archive previous --n-jobs 4 --submit
+    python generate_calibration_jobs.py rp-test --sample 50 --drivers <tile_drivers.csv> --n-jobs 4
 
 Job resources: the sfincs_* profiles of config_hpc.yml (--profile-set to override).
 """
@@ -47,9 +52,9 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "src"))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, ARCHIVE_DIR, BASE_DIR_NAME, DEFAULT_RETURN_PERIOD, FIGURES_DIR, INPUT_BYTES_PER_CELL, JOBS_DIR,
+    ANALYSIS_DIR, ARCHIVE_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, DEFAULT_RETURN_PERIOD, FIGURES_DIR, INPUT_BYTES_PER_CELL, JOBS_DIR,
     MAIN_RES_M, RETURN_PERIOD_KEY, RUNS_NAME, SOLVE_BYTES_PER_CELL, SUBGRID_NR_PIXELS, SWEEP_CONFIG_KEY, SweepGrid,
-    calibration_return_period, run_suffix, selection_path, sweep_grid,
+    calibration_return_period, rp_test_base_name, run_suffix, selection_path, sweep_grid,
 )
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from tile_steps import STAMPS_DIR  # noqa: E402
@@ -80,6 +85,10 @@ SCORE_MIN_PER_MCELL = 0.08
 SFINCS_CORE_MIN_PER_MCELL = 2.9
 SOLVE_CORE_MIN_PER_MCELL = {"bathtub": 0.004, "straight_line": 0.048, "eikonal": 0.0062}
 FALLBACK_SUBGRID_MCELLS = 36.0  # the median tile of that run: a tile with neither subgrid nor footprint
+RP_TEST_DIR_NAME = "sfincs_rp_test"  # a return-period test under paths.root, <name>/RP<rp> per return period
+RP_TEST_RETURN_PERIODS = (10, 100, 500)
+RP_TEST_SEED = 20261206
+RP_TEST_TILES_PER_POST_SHARD = 25  # a return-period test's post shards per return period: its tiles / this
 
 
 class TileWork(NamedTuple):
@@ -172,13 +181,14 @@ def _submit(submit: str) -> None:
 
 
 def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str],
-                  rescore: bool = False) -> list[str]:
-    """Add the post jobs; return their names.
+                  rescore: bool = False, *, tag: str = "", shards: int = POST_SHARDS) -> list[str]:
+    """Add the post jobs; return their names, the analysis job's last.
 
-    POST_SHARDS jobs each compute their share of the tile drivers. Then, after all shards, one job
+    `shards` jobs each compute their share of the tile drivers. Then, after all shards, one job
     writes the progress report, the analysis (variant_selection.json, figures; it merges the
     driver parts) and the exposure/depth assessment of the best variant's run on every tile.
     `rescore` first rewrites every tile's calibration result from its rasters (each shard its share).
+    `tag` ends the job and file names, for several calibrations' post jobs in one chain.
     A post job runs every step and exits 1 at the end when one failed; the exposure/depth steps read
     the analysis's variant_selection.json and run when this job's analysis wrote it, also when a later
     analysis step (a figure) failed.
@@ -186,16 +196,16 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
     root = linux_config["paths"]["root"]
     common = f'--config "{root}/{base_dir_name}/resolved_config.yml" --base-dir-name "{base_dir_name}"'
     cd = f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1'
-    shards = []
-    for k in range(POST_SHARDS):
-        spec, name = f"{k}/{POST_SHARDS}", f"cal_post_sweep_shard{k}"
+    shard_names = []
+    for k in range(shards):
+        spec, name = f"{k}/{shards}", f"cal_post_sweep_shard{k}{tag}"
         steps = [*([f'"$SFINCS_PY" compute_calibration_result.py {common} --shard {spec}'] if rescore else []),
                  f'"$GFM_PY" compute_tile_drivers.py {common} --shard {spec}']
         # No -e: a failed step must not skip the next one; `rc` fails the job at the end instead.
         chain.add(name, "sfincs_post", [cd, "rc=0", *(f"{step} || rc=1" for step in steps), "exit $rc"],
-                  after=after, filename=f"post_sweep_shard{k}.sbatch", errexit=False)
-        shards.append(name)
-    raw = "cal_post_sweep"
+                  after=after, filename=f"post_sweep_shard{k}{tag}.sbatch", errexit=False)
+        shard_names.append(name)
+    raw = f"cal_post_sweep{tag}"
     exposure_steps = ("exposure_depth_pass.py select", "exposure_depth_pass.py pass --all-tiles",
                       "exposure_depth.py report --all-tiles")
     selection = selection_path(root, base_dir_name).as_posix()
@@ -217,8 +227,8 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
         "  rc=1",
         "fi",
         "exit $rc",
-    ], after=shards, filename="post_models_sweep.sbatch", errexit=False)
-    return [*shards, raw]
+    ], after=shard_names, filename=f"post_models_sweep{tag}.sbatch", errexit=False)
+    return [*shard_names, raw]
 
 
 def _memory_bytes(spec: str) -> int:
@@ -292,13 +302,19 @@ def _unfinished_tiles_check(tile_lists: list[str], base: str) -> list[str]:
     run_final_tile.sh records a failed tile in its FAILED_MARKER and exits 0, so the loop goes on;
     a tile that died before recording its failure has no done marker either.
     """
+    return [*_tile_lists_check(tile_lists), 'unfinished=""', *_unfinished_loop(tile_lists, base),
+            *_unfinished_exit()]
+
+
+def _unfinished_loop(tile_lists: list[str], base: str, label: str = "") -> list[str]:
     files = " ".join(f'"{path}"' for path in tile_lists)
-    return [*_tile_lists_check(tile_lists),
-            'unfinished=""',
-            f"for TILE in $(cat {files}); do",
-            f'  [ -f "{base}/$TILE/outputs/{DONE_MARKER}" ] || unfinished="$unfinished $TILE"',
-            "done",
-            'if [ -n "$unfinished" ]; then',
+    return [f"for TILE in $(cat {files}); do",
+            f'  [ -f "{base}/$TILE/outputs/{DONE_MARKER}" ] || unfinished="$unfinished {label}$TILE"',
+            "done"]
+
+
+def _unfinished_exit() -> list[str]:
+    return ['if [ -n "$unfinished" ]; then',
             f'  echo "tile(s) not done:$unfinished (see their outputs/{FAILED_MARKER})" >&2',
             "  exit 1",
             "fi"]
@@ -572,8 +588,158 @@ def cmd_sweep(args) -> None:
     print(f"{path}\n  was: {old.describe()}\n  now: {new.describe()}")
 
 
+def cmd_rp_test(args) -> str | None:
+    """Start a return-period test if it has no tile list, then write the jobs of its unfinished runs.
+
+    The start draws --sample tiles (select_calibration_tiles.sample_tiles, by the strata of --drivers)
+    into <base>/tile_ids.txt. Each return period is a calibration of those tiles in <base>/RP<rp>,
+    started with its return period and the sweep grid of the flags; a return period added later
+    starts its own on the same tiles.
+    """
+    config_path = Path(args.config)
+    root = read_root(config_path)
+    top = root / args.base_dir_name
+    ids_path = top / "tile_ids.txt"
+    if not ids_path.exists():
+        if args.drivers is None:
+            raise SystemExit("a new return-period test draws its tiles by the strata of --drivers "
+                             "(an earlier calibration's tile_drivers.csv on this tile grid)")
+        from select_calibration_tiles import sample_tiles
+
+        ids = sample_tiles(config_path, Path(args.drivers), args.sample, args.seed,
+                           top / ANALYSIS_DIR / "rp_test_sample.csv")
+        ids_path.write_text("".join(f"{t}\n" for t in ids), newline="\n")
+    ids = ids_path.read_text().split()
+    for rp in sorted(set(args.return_periods)):
+        base = root / rp_test_base_name(args.base_dir_name, rp)
+        if not (base / "tile_ids.txt").exists():
+            from select_calibration_tiles import select_tiles
+
+            base.mkdir(parents=True, exist_ok=True)
+            _write_resolved_config(config_path, base, args.profile_set, _sweep_from_args(args), rp)
+            select_tiles(config_path, base, tile_ids=ids)
+        elif args.uniform_rates_m_per_km or args.friction_scale_factors:
+            raise SystemExit(f"{base} has its tiles: change its sweep grid with `sweep`")
+    return write_rp_test_jobs(args, ids)
+
+
+def _add_inputs_job(chain, linux_config: dict, linux_dir: str, tile_ids: list[str]) -> str:
+    """Add the job building the tiles' boundaries.gpkg with Snakemake; return its name.
+
+    Production's rules (extract_boundaries and the station caches it reads) on production's
+    scenario NetCDFs as they are; a current boundaries.gpkg is kept.
+    """
+    import yaml
+    from hpc_common import SNAKEMAKE, read_targets_lines
+
+    simulation = linux_config["simulation"]
+    inputs_root = simulation["preprocessing_inputs_dir"] or simulation["model_outputs"]
+    (chain.local_dir / "inputs_targets.txt").write_text(
+        "".join(f"{inputs_root}/{t}/inputs/{BOUNDARIES_FILENAME}\n" for t in tile_ids), newline="\n")
+    (chain.local_dir / "inputs_config.yml").write_text(yaml.safe_dump(linux_config), encoding="utf-8",
+                                                       newline="\n")
+    name = "cal_inputs"
+    chain.add(name, "preprocess", [
+        f'cd "{linux_config["paths"]["code_root"]}" || exit 1',
+        f'stage_configfile_locally "{linux_dir}/inputs_config.yml" LOCAL_CONFIGFILE || exit 1',
+        *read_targets_lines("TARGETS", f"{linux_dir}/inputs_targets.txt"),
+        f'GFM_CONFIG_PATH="$LOCAL_CONFIGFILE" {SNAKEMAKE} --cores "$SLURM_CPUS_PER_TASK" --rerun-incomplete '
+        '"${TARGETS[@]}"',
+    ], filename="inputs.sbatch", helpers=("stage_config",))
+    return name
+
+
+def write_rp_test_jobs(args, tile_ids: list[str]) -> str | None:
+    """Write a return-period test's jobs; return the submit script's Linux path, None when all is done.
+
+    Its unfinished (return period, tile) runs go to --n-jobs jobs, longest first (`tile_cost`), each
+    job running one tile at a time on all its cores, the rate `tile_cost` was fitted on. Unless
+    --no-inputs, they start once the inputs job (`_add_inputs_job`) succeeded. The post jobs of each
+    return period follow, then compare_return_periods.py.
+    """
+    from hpc_common import lpt_pack, resolve_profile
+
+    config_path = Path(args.config)
+    linux_config = _hpc_view(config_path, args.profile_set)
+    root = read_root(config_path)
+    rps = sorted(set(args.return_periods))
+    cpus = int(resolve_profile(linux_config["hpc"], "sfincs_tile")["cpus_per_task"])
+    cost: dict[tuple[int, str], float] = {}
+    n_done = 0
+    for rp in rps:
+        base = root / rp_test_base_name(args.base_dir_name, rp)
+        estimated = estimated_subgrid_cells(base)
+        solves = solves_per_family(_stored_sweep(base))
+        for tid in (base / "tile_ids.txt").read_text().split():
+            if (base / tid / "outputs" / DONE_MARKER).exists():
+                n_done += 1
+                continue
+            cells = subgrid_cells(base / tid) or estimated.get(tid)
+            cost[(rp, tid)] = tile_cost(cells / 1e6 if cells else FALLBACK_SUBGRID_MCELLS, 1, cpus, solves,
+                                        TileWork())
+    if not cost:
+        print(f"Nothing to do: {n_done} run(s) already done.")
+        return None
+
+    lroot, code = linux_config["paths"]["root"], linux_config["paths"]["code_root"]
+    lout = f"{lroot}/{args.base_dir_name}/{JOBS_DIR}"
+    chain = _chain(linux_config, root / args.base_dir_name / JOBS_DIR, lout)
+    hpc = linux_config["hpc"]
+    if not (hpc["container"]["cmd"] and hpc["container"]["sfincs_image"]):
+        raise ValueError("hpc.container.cmd and hpc.container.sfincs_image must be set (config_hpc.yml)")
+    exports = {"GFM_DATA_ROOT": lroot, "GFM_CODE_ROOT": code, "CONTAINER_CMD": hpc["container"]["cmd"],
+               "SFINCS_IMAGE": hpc["container"]["sfincs_image"], "SFINCS_TIMEOUT_S": hpc["sfincs_timeout_s"]}
+    inputs = [_add_inputs_job(chain, linux_config, lout, tile_ids)] if args.inputs else []
+    loads = []
+    for j, items in enumerate(lpt_pack(cost, min(args.n_jobs, len(cost)))):
+        job_min = sum(cost[i] for i in items)
+        loads.append(job_min)
+        lists = {}
+        for rp in rps:
+            tids = [t for r, t in items if r == rp]
+            if tids:
+                name = f"tiles_{j:03d}_RP{rp}.txt"
+                (chain.local_dir / name).write_text("\n".join(tids) + "\n", newline="\n")
+                lists[rp] = f"{lout}/{name}"
+        body = [f'cd "{code}/sfincs_tiles" || exit 1',
+                f"# {len(items)} run(s), estimated {job_min / 60:.1f} h (generate_calibration_jobs.py rp-test)",
+                *_tile_lists_check(list(lists.values()))]
+        for rp, tiles_file in lists.items():
+            body += _tile_loop(tiles_file, f'BASE_DIR_NAME="{rp_test_base_name(args.base_dir_name, rp)}" '
+                                           f'bash "{code}/sfincs_tiles/run_final_tile.sh"')
+        body.append('unfinished=""')
+        for rp, tiles_file in lists.items():
+            body += _unfinished_loop([tiles_file], f"{lroot}/{rp_test_base_name(args.base_dir_name, rp)}", f"RP{rp}/")
+        body += _unfinished_exit()
+        hours = max(1, math.ceil(job_min * args.time_margin / 60.0))
+        # No -e: a failed tile must not end the loop; the check after it fails the job instead.
+        chain.add(f"cal_final_{j:03d}", "sfincs_tile", body, after=inputs, needs_success=bool(inputs),
+                  filename=f"final_{j:03d}.sbatch", resources={"time": _slurm_hours(hours)}, errexit=False,
+                  env="sfincs", exports=exports)
+    if args.post:
+        tile_jobs = chain.names("cal_final_")
+        shards = max(1, min(POST_SHARDS, math.ceil(len(tile_ids) / RP_TEST_TILES_PER_POST_SHARD)))
+        analyses = [_add_post_job(chain, linux_config, rp_test_base_name(args.base_dir_name, rp), tile_jobs,
+                                  tag=f"_RP{rp}", shards=shards)[-1] for rp in rps]
+        chain.add("cal_post_rp_compare", "sfincs_post", [
+            f'cd "{code}/sfincs_tiles" || exit 1',
+            f'"$GFM_PY" compare_return_periods.py --config "{lroot}/{rp_test_base_name(args.base_dir_name, rps[0])}'
+            f'/resolved_config.yml" --base-dir-name "{args.base_dir_name}" --return-periods '
+            + " ".join(str(rp) for rp in rps),
+        ], after=analyses, filename="post_rp_compare.sbatch")
+    submit = chain.write_submit("submit_all.sh")
+    loads.sort()
+    print(f"{len(cost)} run(s) of {len(tile_ids)} tile(s) at {', '.join(f'RP{rp}' for rp in rps)} to run "
+          f"({n_done} already done) over {len(loads)} job(s), one tile at a time on {cpus} cores")
+    print(f"estimated hours per job: {loads[0] / 60:.1f}-{loads[-1] / 60:.1f} (x{args.time_margin:g} margin for "
+          f"--time; total {sum(loads) / 60:.0f} h)")
+    if args.submit:
+        _submit(submit)
+    return submit
+
+
 COMMANDS = {"run": cmd_run, "post": cmd_post, "rerun": cmd_rerun,
-            "sweep": cmd_sweep}
+            "sweep": cmd_sweep, "rp-test": cmd_rp_test}
 
 
 def _add_sweep_arguments(parser: argparse.ArgumentParser, default: str) -> None:
@@ -584,10 +750,10 @@ def _add_sweep_arguments(parser: argparse.ArgumentParser, default: str) -> None:
 
 
 def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
-    """Add the options of `command` (run, post, rerun, sweep) to `parser`."""
+    """Add the options of `command` (run, post, rerun, sweep, rp-test) to `parser`."""
     from hpc_common import add_profile_set_argument
 
-    parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
+    parser.add_argument("--base-dir-name", default=RP_TEST_DIR_NAME if command == "rp-test" else BASE_DIR_NAME)
     if command == "sweep":
         _add_sweep_arguments(parser, "default: keep the calibration's current list")
         return
@@ -600,9 +766,10 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
     parser.add_argument("--n-jobs", type=int, default=50)
     parser.add_argument("--time-margin", type=float, default=1.5,
                         help="a job's --time: its tiles' estimated minutes (tile_cost) x this")
-    parser.add_argument("--max-lanes", type=int, default=None,
-                        help="tiles a job runs at once, each on cores/N (SFINCS threads too) and memory/N, as far "
-                             "as the tile's subgrid fits (default: the job's cores)")
+    if command != "rp-test":
+        parser.add_argument("--max-lanes", type=int, default=None,
+                            help="tiles a job runs at once, each on cores/N (SFINCS threads too) and memory/N, as "
+                                 "far as the tile's subgrid fits (default: the job's cores)")
     parser.add_argument("--no-post", dest="post", action="store_false",
                         help="no post job (variant selection, analyses) after the jobs")
     if command == "run":
@@ -619,6 +786,16 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
                                  "figure folder to <figures>_SUFFIX")
         parser.add_argument("--dry-run", action="store_true", help="only report what would be archived and reset")
         _add_sweep_arguments(parser, "default: the full grid, calibration_paths")
+    if command == "rp-test":
+        _add_sweep_arguments(parser, "a new return period's; default: the full grids, calibration_paths")
+        parser.add_argument("--return-periods", type=int, nargs="+", default=list(RP_TEST_RETURN_PERIODS),
+                            metavar="YEARS")
+        parser.add_argument("--sample", type=int, default=500, help="tiles a new test draws")
+        parser.add_argument("--seed", type=int, default=RP_TEST_SEED, help="seed of a new test's draw")
+        parser.add_argument("--drivers", type=Path, default=None,
+                            help="tile_drivers.csv of an earlier calibration on this tile grid: a new test's strata")
+        parser.add_argument("--no-inputs", dest="inputs", action="store_false",
+                            help="no job building the tiles' boundaries.gpkg before the tile jobs")
 
 
 def run(command: str, args: argparse.Namespace) -> str | None:

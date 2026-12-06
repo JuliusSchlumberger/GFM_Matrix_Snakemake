@@ -96,16 +96,15 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#30** `docs/methods_02_flood_depth.md:78`: "optima are the same with and without the volume cap" comes from
   the six-ring cap's calibration runs; recheck after the sweep with the entry-cell cap.
 
-- [ ] **#75** Does the RP100 calibration hold at other RPs? On a stratified, seeded sample of 500 hop-0
-  tiles, run SFINCS at RP10, RP100 and RP500 in one batch (paired; each RP's own levels and hydrographs from
-  the product), each scored against every flood-model variant as in the sweep. Criterion fixed beforehand:
-  per RP, the factor where the pooled area bias crosses 1 (500-tile resamples of the RP100 runs: land cover
-  0.30-0.35, uniform 0.096-0.113 m/km, 5-95 %), and the CSI lost at RP10 and RP500 with the RP100 factor;
-  the argmax of CSI is too flat to compare (0.784 / 0.789 / 0.781 at 0.25 / 0.30 / 0.35). The RP is a
-  constant now (`sfincs_tiles/calibration_paths.py:25`, `build_coast_forcing.py:137,167`,
-  `run_calibration_models.py:246`): make it a setting with an output root per RP. ~1,000 new SFINCS runs,
-  ~1,600 core-h (median 26 min on 4 threads). Runs before the full SFINCS sweep, followed by a gate; the
-  sweep reuses its RP100 runs. Decide: add RP100 at SLR_1000 on the same tiles (tests the SLR propagation
+- [ ] **#75** Does the RP100 calibration hold at other RPs? `gfm_hpc sfincs rp-test` (docs/hpc.md) runs a seeded,
+  stratified sample of hop-0 tiles at RP10, RP100 and RP500 (a calibration per RP with its own levels and
+  hydrographs, every flood-model variant) and `compare_return_periods.py` compares them. Criterion fixed
+  beforehand: per RP, the factor where the pooled area bias crosses 1 (500-tile resamples of the RP100 runs:
+  land cover 0.30-0.35, uniform 0.096-0.113 m/km, 5-95 %), and the CSI lost at RP10 and RP500 with the RP100
+  factor; the argmax of CSI is too flat to compare (0.784 / 0.789 / 0.781 at 0.25 / 0.30 / 0.35). Pilot first:
+  50 tiles in 4 jobs of 4 cores, on the current scenario NetCDFs and product. Then 500 tiles (~1,500 SFINCS
+  runs, ~2,400 core-h; median 26 min on 4 threads) as a full_rerun.yml step before the SFINCS sweep, followed
+  by a gate (not in the plan yet). Decide: add RP100 at SLR_1000 on the same tiles (tests the SLR propagation
   and #21).
 
 - [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:97` `_mask_on_subgrid` repeats the nearest reprojection

@@ -59,7 +59,7 @@ python hpc/gfm_hpc.py run preprocess --scenario NAME [--preprocess-only | --fuse
 python hpc/gfm_hpc.py run simulate|postprocess|exposure --scenario NAME [--resume] [--submit]
 python hpc/gfm_hpc.py run flood-totals --scenario NAME [--submit]
 python hpc/gfm_hpc.py product [--build-dir DIR | --skip-existing] [--submit]
-python hpc/gfm_hpc.py sfincs run|post|rerun|sweep [...] [--submit]
+python hpc/gfm_hpc.py sfincs run|post|rerun|sweep|rp-test [...] [--submit]
 python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
 python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch SECONDS]
 python hpc/gfm_hpc.py failures --scenario NAME [--out <report.csv>]
@@ -175,6 +175,7 @@ python hpc/gfm_hpc.py sfincs run --submit
 python hpc/gfm_hpc.py sfincs rerun --part models [--reset-runs] [--dry-run] [--submit]
 python hpc/gfm_hpc.py sfincs rerun --part sfincs [--dry-run] [--submit]
 python hpc/gfm_hpc.py sfincs rerun --part eikonal --archive previous --n-jobs 4 [--dry-run] [--submit]
+python hpc/gfm_hpc.py sfincs rp-test --sample 50 --drivers <tile_drivers.csv> --n-jobs 4 [--submit]
 ```
 
 `rerun` rewrites the tile lists that queued calibration jobs read: cancel those first with the command it
@@ -192,6 +193,9 @@ Within a tile, `run_calibration_models.py` runs as many solves at once as the co
 The raw analysis also writes `variant_runs_solver.csv` (per tile and run: the eikonal run's wet cells, solve seconds, and the tile's SFINCS run time and mean time step from its `sfincs.log`) and its per-variant summary `variant_runs_solver_summary.csv`, with SFINCS as one more row. The core-seconds per tile of each variant's runs are panel (d) of `metric_distributions.png` (plausibility step), SFINCS's in its caption; table `metric_distributions.csv`.
 The flood-model variants and how the best one is selected are in [methods_04a](methods_04a_SFINCSvalidation.md#flood-model-variants).
 `run_final_tile.sh` takes the roots, interpreters, container and `hpc.sfincs_timeout_s` from the exports of its job header.
+A calibration runs at one return period, RP100 unless `run --return-period` starts it at another (`calibration_return_period` in its `resolved_config.yml`; seeds, forcing peaks and hydrographs, run file names).
+
+`rp-test` tests whether the calibrated parameter holds across return periods ([TODO #75](../TODO.md)): `--sample` hop-0 tiles drawn by `select_calibration_tiles.sample_tiles` (seeded, stratified by |latitude| band and the median halves of `bathtub_zone_km2` and `peak_hold_h` from `--drivers`, an earlier calibration's `tile_drivers.csv` on this tile grid), each run as one calibration per `--return-periods` (default 10 100 500) in `<data_root>/sfincs_rp_test/RP<rp>/`. Its first job builds the tiles' `boundaries.gpkg` with Snakemake from production's scenario NetCDFs as they are (`--no-inputs` skips it); the tile jobs start once it succeeded and run one tile at a time on all their cores. Each return period gets its post jobs, then `compare_return_periods.py` writes the comparison (`sfincs_rp_test/_analysis/rp_*.csv`, `rp_factor_comparison.png`). A later `rp-test` with another return period adds it on the same tiles.
 
 ## Validation
 

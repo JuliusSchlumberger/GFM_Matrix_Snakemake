@@ -19,6 +19,7 @@ path of its own.
 ├── main_production/             production run root
 ├── case_studies/<case>/<domain>/<input>/   case-study run roots
 ├── sfincs_comparison/           SFINCS calibration (sfincs_tiles/)
+├── sfincs_rp_test/              its return-period test: RP<rp>/ per return period, _analysis/, _jobs/
 ├── investigations/<topic>/      study data and figures (paths.investigations_root)
 ├── figures/<run>/               a run's deliverable figures (visualization.output_dir)
 └── hpc_harness/<plan>/          harness state (hpc/plans/*.yml state_dir); configs/: HPC-view configs
