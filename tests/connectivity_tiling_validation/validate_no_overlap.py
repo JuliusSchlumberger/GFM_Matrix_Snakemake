@@ -128,6 +128,18 @@ def test_a_merge_that_would_cover_another_domain_is_refused() -> None:
     assert sorted(d.bbox for d in kept) == sorted(d.bbox for d in domains) and overlapping_pairs(kept) == []
 
 
+def test_a_domain_left_without_a_partner_joins_the_merge_that_frees_it() -> None:
+    # X's union with A covers B and its union with B covers A; once A and B are one domain, X can join it.
+    x = Domain((0.0, 1.0, 1.0, 2.0), "natural_gap", 1.0, 1)
+    a = Domain((2.0, 0.0, 3.0, 1.5), "natural_gap", 2.0, 1)
+    b = Domain((2.0, 1.5, 3.0, 3.0), "natural_gap", 3.0, 1)
+    merged = merge_small_domains_tiered([x, a, b], 10.0, 1e12, 1e12, {}, allow_overlap=False)
+    assert [d.bbox for d in merged] == [(0.0, 0.0, 3.0, 3.0)]
+    blocker = Domain((1.2, 2.5, 1.8, 3.5), "no_split_needed", 50.0, 2)  # another component, above the gap
+    kept = merge_small_domains_tiered([x, a, b, blocker], 10.0, 1e12, 1e12, {}, allow_overlap=False)
+    assert sorted(d.bbox for d in kept if d.component_id == 1) == [(0.0, 1.0, 1.0, 2.0), (2.0, 0.0, 3.0, 3.0)]
+
+
 def test_coastal_pads_stop_at_their_neighbours() -> None:
     buffer_km = 1.0
     pad = buffer_km / KM_PER_DEG

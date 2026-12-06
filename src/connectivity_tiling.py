@@ -558,46 +558,45 @@ def _merge_small_domains_tiered_one_component(
     mask_index: dict, native_px_cache: dict[int, tuple[float, float]], outside: np.ndarray | None = None,
 ) -> list[Domain]:
     # `outside` (n, 4): other components' domains a merged bbox must not overlap, nor this component's
-    # others; None allows overlaps.
-    excluded: set[int] = set()
+    # others; None allows overlaps. A merge only adds constraints on the pairs it leaves, so a domain
+    # left without a partner is tried again only if the merged domain can be its partner.
+    def union_cells(a: Domain, b: Domain) -> float:
+        return _native_cells(_union_bbox(a.bbox, b.bbox), mask_index, native_px_cache)
+
+    def overlap_free(i: int, j: int, inside: np.ndarray) -> bool:
+        if outside is None:
+            return True
+        union = _union_bbox(working[i].bbox, working[j].bbox)
+        hit = _overlapping(union, inside)
+        hit[[i, j]] = False
+        return not hit.any() and not _overlapping(union, outside).any()
+
+    excluded: set[int] = set()  # id() of the domains without a partner
     while True:
-        candidates_idx = [i for i, d in enumerate(working) if d.approx_native_cells < min_size_cells and i not in excluded]
+        candidates_idx = [i for i, d in enumerate(working)
+                          if d.approx_native_cells < min_size_cells and id(d) not in excluded]
         if not candidates_idx:
             break
         i = min(candidates_idx, key=lambda k: working[k].approx_native_cells)
+        inside = np.array([d.bbox for d in working], dtype=float).reshape(-1, 4)
         others = [j for j in range(len(working)) if j != i]
-        if outside is not None:
-            inside = np.array([d.bbox for d in working], dtype=float).reshape(-1, 4)
+        cells: dict[int, float] = {}
 
-            def overlap_free(j: int) -> bool:
-                union = _union_bbox(working[i].bbox, working[j].bbox)
-                hit = _overlapping(union, inside)
-                hit[[i, j]] = False
-                return not hit.any() and not _overlapping(union, outside).any()
+        def cells_with(k: int) -> float:
+            if k not in cells:
+                cells[k] = union_cells(working[i], working[k])
+            return cells[k]
 
-            others = [j for j in others if overlap_free(j)]
-        if not others:
-            excluded.add(i)
+        # Tier 1: the nearest partner under the preferred ceiling; tier 2: the smallest union under the
+        # hard one. Stable sorts keep the lowest index among ties.
+        by_distance = sorted(others, key=lambda k: _bbox_distance(working[i].bbox, working[k].bbox))
+        j = next((k for k in by_distance if cells_with(k) <= preferred_ceiling and overlap_free(i, k, inside)), None)
+        if j is None:
+            j = next((k for k in sorted(others, key=cells_with)
+                      if cells[k] <= hard_ceiling and overlap_free(i, k, inside)), None)
+        if j is None:
+            excluded.add(id(working[i]))
             continue
-
-        preferred = [
-            j for j in others
-            if _native_cells(_union_bbox(working[i].bbox, working[j].bbox), mask_index, native_px_cache) <= preferred_ceiling
-        ]
-        if preferred:
-            j = min(preferred, key=lambda k: _bbox_distance(working[i].bbox, working[k].bbox))
-        else:
-            under_hard = [
-                j for j in others
-                if _native_cells(_union_bbox(working[i].bbox, working[j].bbox), mask_index, native_px_cache) <= hard_ceiling
-            ]
-            if not under_hard:
-                excluded.add(i)
-                continue
-            j = min(
-                under_hard,
-                key=lambda k: _native_cells(_union_bbox(working[i].bbox, working[k].bbox), mask_index, native_px_cache),
-            )
 
         merged_bbox = _union_bbox(working[i].bbox, working[j].bbox)
         new_domain = Domain(
@@ -607,7 +606,11 @@ def _merge_small_domains_tiered_one_component(
         )
         keep_idx = [k for k in range(len(working)) if k not in (i, j)]
         working = [working[k] for k in keep_idx] + [new_domain]
-        excluded = set()
+        if excluded:
+            inside = np.array([d.bbox for d in working], dtype=float).reshape(-1, 4)
+            ceiling, new = max(preferred_ceiling, hard_ceiling), len(working) - 1
+            excluded = {id(d) for k, d in enumerate(working[:-1]) if id(d) in excluded
+                        and not (union_cells(d, new_domain) <= ceiling and overlap_free(k, new, inside))}
     return working
 
 
