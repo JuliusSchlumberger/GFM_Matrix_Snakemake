@@ -116,6 +116,18 @@ counts): 89 of the 1,500 calibration tiles have such water, 26 with >= 100k px: 
   lower-hop neighbour. The rest is the water mask's fragmentation: 4.8k-10.9k separate pieces per
   tile, only 65k / 219k / 100k px in pieces touching the tile edge (3943's largest piece, 410k px,
   does not). The hop-0 neighbours connect 19-88 % of theirs (1195: 19 %, 1194: 88 %).
+  Whole grid (masks; surfaces and RP100 floods on 19 sampled tiles): 1,174 of 2,873 hop-0 tiles hold
+  lake/river water whose only sea connection lies in an equal-hop tile (5,405 components, 86.5 M px,
+  5.9 % of hop-0 lake/river px; 95 % through a direct neighbour), the largest being inland lakes that
+  drain through another tile (Lake Nicaragua, Lagoa Mirim, Alaska Peninsula). Rooting that water at
+  the sea moves its surface little (sample: p10 / p50 / p90 -0.80 / 0.00 / +0.32 m), as it lies far up
+  the network (filled surface p50 8.2 m above the local MSL) and the neighbour's surface at the tile
+  edge is already above MSL; flooded land at RP100 changed by at most 0.05 km2 (tiles 115, 405, 925,
+  974, 1194, 1995). Letting hop-0 tiles take entries from hop-0 neighbours in one round re-roots
+  channels already linked to the sea and floors them at the neighbour's level: tile 115 floods 17 km2
+  less at SLR_0 and 207 km2 (3.5 %) less at SLR_1000. At hop >= 1 the same gap holds 122 M px in 176
+  of 481 tiles (graph only), led by the lower Amazon (3278, 3306, 3310, 3327, 3336), where no water is
+  sea-connected.
 - Storm tide along statically inundated channels: `flood_model.static_inundation`
   (src/flood_model.py:212) lets the static level into lakes and rivers whose surface lies below it,
   and every static-wet cell takes the level of its nearest coastline seed, so the storm tide runs up

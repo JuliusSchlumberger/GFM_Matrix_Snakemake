@@ -64,7 +64,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   solving (src/eikonal_runner.py:531,581), after reading the neighbours' outputs. Left: once a whole hop is
   dry for a scenario, skip the higher hops' jobs and reads too (England RP100 / SLR_0: hops 9-13, 66 tiles;
   docs/findings/eikonal_solver.md). Saves little. Decide: close.
-- [ ] **#20** Lake/river sea connection between tiles of equal hop: a hop-0 tile's river whose sea connection lies in another hop-0 tile keeps the filled surface (`lake_river_surface._from_sea`, src/lake_river_surface.py:137); quantify on the grid before deciding (docs/findings/lake_river_surface.md).
 - [ ] **#21** Storm tide along channels the static level floods (`static_inundation`, src/flood_model.py:212): the
   static level (MSL + SLR) runs up lakes and rivers whose surface lies below it without attenuation, as
   intended. The storm tide on top also arrives undiminished there: each static-wet cell takes its nearest
@@ -108,7 +107,10 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   grid solves 1.62x the area it covers (the hop-0 pad is 31 % of it). Needs edge exchange for the static
   flood, open-sea detection, the new sea's nearest-seed level, lake/river surfaces and (if enabled) the
   volume cap, an iterating workflow and a new grid. First: solve 2-3 test regions as one domain and
-  compare with the tiled result (flood the overlaps miss, rounds a partition needs).
+  compare with the tiled result (flood the overlaps miss, rounds a partition needs). It also settles lake/river
+  water whose only sea connection lies in an equal-hop tile (1,174 of 2,873 hop-0 tiles, 176 of 481 at hop >= 1):
+  a one-round fix on the current grid floods less (tile 115: -207 km2 at SLR_1000), sea-rooting alone changes
+  flooded land by <= 0.05 km2 (docs/findings/lake_river_surface.md).
 
 ## SFINCS calibration
 
