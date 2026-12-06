@@ -747,8 +747,10 @@ def pad_hop0_domains_bbox(
 
     Run after `compute_hop_distances`: only domains forced from the open coast need
     an ocean margin, and padding cannot change hop distance. Returns
-    ``(domains, n_capped)``, `n_capped` = hop=0 domains left unpadded. Without `allow_overlap`,
-    a pad stops where it would reach into another domain (`_clip_pads`).
+    ``(domains, n_capped)``, `n_capped` = hop=0 domains left unpadded. East-west the pad in
+    degrees is widened by 1/cos of the padded box's most poleward latitude, so that it is at
+    least `buffer_km` along the whole side. Without `allow_overlap`, a pad stops where it would
+    reach into another domain (`_clip_pads`).
     """
     if native_px_cache is None:
         native_px_cache = {}
@@ -760,7 +762,9 @@ def pad_hop0_domains_bbox(
             padded.append(d)
             continue
         minx, miny, maxx, maxy = d.bbox
-        candidate_bbox = (minx - buffer_deg, miny - buffer_deg, maxx + buffer_deg, maxy + buffer_deg)
+        poleward_deg = min(max(abs(miny), abs(maxy)) + buffer_deg, 89.0)  # 89: short of the pole
+        buffer_x_deg = buffer_deg / math.cos(math.radians(poleward_deg))
+        candidate_bbox = (minx - buffer_x_deg, miny - buffer_deg, maxx + buffer_x_deg, maxy + buffer_deg)
         candidate_cells = _native_cells(candidate_bbox, mask_index, native_px_cache)
         if candidate_cells <= hard_ceiling_cells:
             padded.append(Domain(

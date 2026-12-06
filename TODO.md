@@ -67,13 +67,14 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   side of a forced cut is solved 0.18 deg past it, 20 km north-south but 10 km east-west at 60 N and 7 km at
   70 N; a flood from a coast on the other side that runs further past the cut is cut off when both sides have
   the same hop (they do not seed each other). At least 113 of the grid's 812 forced-split tiles lie above
-  60 deg. The coarse cell (:142, also `min_split_gap_coarse_cells`) has the same slip without consequence; so
-  does the hop-0 pad (:755) at 20 km, but not at the 1 km of the grid without overlaps (#78): east-west it is
-  0.50 km at 60 deg and 0.17 km at 80 deg (413 hop-0 tiles lie above 60 deg), short of the sea SFINCS needs
-  for its boundary 3 cells (360 m) seaward of the coastline. After the full rerun: check whether floods reach
-  the outer edge of the overlap at forced cuts above ~55 deg; if they do, or when the pad shrinks, convert per
-  axis with the next tile-grid rebuild (the rerun reuses the grid; changing the builder alone desyncs code
-  and grid).
+  60 deg. The coarse cell (:142, also `min_split_gap_coarse_cells`) has the same slip without consequence. The
+  hop-0 pad is converted per axis; the grid on `<data_root>` keeps the narrower east-west pad until the next
+  tile-grid rebuild (the full rerun reuses it), and rebuilt with 20 km it holds 122.6 instead of 114.6 G native
+  cells. A pad that would take a tile over the 100 M-cell ceiling is dropped whole: 6 hop-0 tiles instead of 4
+  (newly the New Siberian Islands tile 2050 and the Kola tile 2173, both 102-103 M padded); padding up to
+  the ceiling would keep them a margin. After the full rerun: check whether floods reach the outer edge of the
+  overlap at forced cuts above ~55 deg; if they do, convert it per axis with the next tile-grid rebuild
+  (changing the builder alone desyncs code and grid).
 - [ ] **#78** Tiles as a partition with edge exchange instead of overlaps. Mock
   (`studies/tile_partition/build_partition_mock.py`, from the build's split pieces): forced cuts split at the
   middle, a merged tile owns only its pieces, a 1 km sea margin instead of the 20 km pad. Its rectangles hold

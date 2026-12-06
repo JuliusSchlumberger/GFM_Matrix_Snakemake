@@ -163,7 +163,8 @@ def test_coastal_pads_stop_at_their_neighbours() -> None:
     padded, _ = pad_hop0_domains_bbox(domains, [0, 0, 1], buffer_km, 1e12, {}, allow_overlap=False)
     assert overlapping_pairs(padded) == []
     a, b, c = (d.bbox for d in padded)
-    assert a[0] == pytest.approx(-pad) and a[1] == pytest.approx(-pad)  # open sides padded in full
+    pad_x = pad / np.cos(np.deg2rad(1.0 + pad))
+    assert a[0] == pytest.approx(-pad_x) and a[1] == pytest.approx(-pad)  # open sides padded in full
     assert a[2] == pytest.approx(1.0) and b[0] == pytest.approx(1.0)  # the two pads meet at the cut
     assert a[3] == pytest.approx(1.005)  # the pad stops at the unpadded neighbour
-    assert b[2] == pytest.approx(2.0 + pad) and c == (0.0, 1.005, 1.0, 2.0)
+    assert b[2] == pytest.approx(2.0 + pad_x) and c == (0.0, 1.005, 1.0, 2.0)

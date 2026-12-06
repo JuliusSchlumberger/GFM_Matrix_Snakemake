@@ -17,7 +17,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from connectivity_tiling import (  # noqa: E402
     ConnectivityConfig, Domain, _native_cells, build_connectivity_graph, connected_components, load_raw_tile_index,
-    merge_small_domains_tiered, split_component_to_budget,
+    merge_small_domains_tiered, pad_hop0_domains_bbox, split_component_to_budget,
 )
 from earth import KM_PER_DEG, M_PER_DEG  # noqa: E402
 from tiles import _scan_mask_dir  # noqa: E402
@@ -192,3 +192,18 @@ def _union(bboxes: list) -> tuple[float, float, float, float]:
 def _within(inner, outer, tol: float = 1e-9) -> bool:
     return (inner[0] >= outer[0] - tol and inner[1] >= outer[1] - tol
             and inner[2] <= outer[2] + tol and inner[3] <= outer[3] + tol)
+
+
+@pytest.mark.parametrize("allow_overlap", [True, False])
+def test_the_coastal_pad_is_as_wide_east_west_as_north_south_at_high_latitude(allow_overlap: bool) -> None:
+    buffer_km = 20.0
+    domains = [Domain((10.0, 60.0, 11.0, 61.0), "no_split_needed", 1.0, 1),
+               Domain((10.0, -1.0, 11.0, 0.5), "no_split_needed", 1.0, 2)]
+    padded, n_capped = pad_hop0_domains_bbox(domains, [0, 0], buffer_km, 1e12, {}, allow_overlap=allow_overlap)
+    assert n_capped == 0
+    for (x0, y0, x1, y1), core in zip((d.bbox for d in padded), domains):
+        poleward = max(abs(y0), abs(y1))  # the narrowest point of the east and west pads
+        ew_km = np.array([core.bbox[0] - x0, x1 - core.bbox[2]]) * KM_PER_DEG * np.cos(np.deg2rad(poleward))
+        assert ew_km == pytest.approx([buffer_km, buffer_km])
+        assert (core.bbox[1] - y0) * KM_PER_DEG == pytest.approx(buffer_km)
+        assert (y1 - core.bbox[3]) * KM_PER_DEG == pytest.approx(buffer_km)

@@ -122,8 +122,9 @@ boundary forcing of any kind - is dropped from the final domain set.
 **Coastal buffer.** Every hop-0 domain's bbox is padded outward by a fixed
 margin after the hop-distance assignment above, unless the padded domain would
 exceed the 100 M-cell hard ceiling. The margin is `coastal_buffer_km` (20 km)
-over 111.32 km per degree, about 0.18° on every side: ~20 km north-south and
-20·cos(latitude) km east-west (10 km at 60°). The
+on every side: 20 km over 111.32 km per degree (about 0.18°) north-south, and
+east-west that divided by the cosine of the padded box's most poleward
+latitude (0.36° at 60°), so that the east and west sides get 20 km too. The
 trimming step earlier already gives an *implicit* buffer around a coastal
 nose or headland for free (water within the land's own row/column bounding
 extent survives, since domains are rectangles, not per-pixel masks), but
