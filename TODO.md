@@ -63,14 +63,17 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   shows which is closer.
 - [ ] **#22** Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `<data_root>/investigations/lake_river_surface/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
 - [ ] **#25** `src/connectivity_tiling.py` turns km into degrees at 111.32 km/deg on both axes, so east-west
-  lengths shrink with cos(lat). It matters for the forced-split overlap (`overlap_target_km` 20, :437): each
+  lengths shrink with cos(lat). It matters for the forced-split overlap (`overlap_target_km` 20, :507): each
   side of a forced cut is solved 0.18 deg past it, 20 km north-south but 10 km east-west at 60 N and 7 km at
   70 N; a flood from a coast on the other side that runs further past the cut is cut off when both sides have
   the same hop (they do not seed each other). At least 113 of the grid's 812 forced-split tiles lie above
-  60 deg. The hop-0 pad (:651, an ocean margin, of which a few km suffice) and the coarse cell (:126, also
-  `min_split_gap_coarse_cells`) have the same slip without consequence. After the full rerun: check whether
-  floods reach the outer edge of the overlap at forced cuts above ~55 deg; if they do, convert per axis with
-  the next tile-grid rebuild (the rerun reuses the grid; changing the builder alone desyncs code and grid).
+  60 deg. The coarse cell (:142, also `min_split_gap_coarse_cells`) has the same slip without consequence; so
+  does the hop-0 pad (:755) at 20 km, but not at the 1 km of the grid without overlaps (#78): east-west it is
+  0.50 km at 60 deg and 0.17 km at 80 deg (413 hop-0 tiles lie above 60 deg), short of the sea SFINCS needs
+  for its boundary 3 cells (360 m) seaward of the coastline. After the full rerun: check whether floods reach
+  the outer edge of the overlap at forced cuts above ~55 deg; if they do, or when the pad shrinks, convert per
+  axis with the next tile-grid rebuild (the rerun reuses the grid; changing the builder alone desyncs code
+  and grid).
 - [ ] **#78** Tiles as a partition with edge exchange instead of overlaps. Mock
   (`studies/tile_partition/build_partition_mock.py`, from the build's split pieces): forced cuts split at the
   middle, a merged tile owns only its pieces, a 1 km sea margin instead of the 20 km pad. Its rectangles hold
@@ -84,7 +87,10 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   a wall by default, msk 3 drains, msk 6 acts as a wall). First: three test regions solved as one domain vs
   partitioned. Decide: D1 partition of the current tiling or 1-degree blocks; D2 sea margin; D3 warm start;
   D4 exchange tolerance; D5 calibration halo or the current tiles for calibration; D6 keep round 0 too;
-  D7 after the full rerun.
+  D7 after the full rerun. The builder also makes the grid itself without overlaps
+  (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
+  instead of 3,354, 58.9 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
+  unreachable (110 now). Pads that cross +-180 deg still overlap 10 tiles on the other side.
 - [ ] **#83** The IJsselmeer and Markermeer are ocean-coded (mask code 1) and 8-connected to the Wadden Sea
   and the North Sea in the production masks (tiles 1270 and 1272), so the eikonal seeds and SFINCS forces
   them with North Sea storm tides behind the Afsluitdijk (docs/findings/sfincs_coast_boundary.md, stage 0).
