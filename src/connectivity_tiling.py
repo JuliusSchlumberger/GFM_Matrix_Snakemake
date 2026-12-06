@@ -56,7 +56,8 @@ class ConnectivityConfig:
     preferred_ceiling_cells: float = 30_000_000.0  # tier-1 merge target
     hard_ceiling_cells: float = 100_000_000.0   # tier-2 merge / absolute cap
     coastal_buffer_km: float = 20.0             # Phase 6 pad width for hop=0 domains only
-    # False: no two domains overlap. A forced cut leaves no overlap, a domain is cut where it would
+    # False: no two domains overlap. Phase 3 runs on a coarse grid of whole cells per degree, so that
+    # every cell lies in one 1 deg tile; a forced cut leaves no overlap, a domain is cut where it would
     # reach over another component's tiles, a merge must not reach over another domain and the
     # coastal pad stops where it would reach into one.
     allow_overlap: bool = True
@@ -378,8 +379,13 @@ def split_component_to_budget(
     """
     if native_px_cache is None:
         native_px_cache = {}
+    resolution_m = cfg.coarse_resolution_m
+    if not cfg.allow_overlap:
+        # A cell across a tile edge would take one tile's land and the other tile's ownership; whole
+        # cells per degree, from the component's whole-degree bbox, put every component on one grid.
+        resolution_m = M_PER_DEG / max(1, round(M_PER_DEG / cfg.coarse_resolution_m))
     result = _mosaic_nearest_coarse(
-        cluster_bbox, mask_index, dem_index, cfg.coarse_resolution_m, allowed_coords=member_coords,
+        cluster_bbox, mask_index, dem_index, resolution_m, allowed_coords=member_coords,
     )
     if result is None:
         return []

@@ -26,20 +26,25 @@ COARSE_DEG = 1 / COARSE_PER_DEG
 LAND, OCEAN, MASK_NODATA, DEM_NODATA = 0, 1, 255, -9999.0
 
 
-def _cfg(budget_cells: float, allow_overlap: bool) -> ConnectivityConfig:
+def _cfg(budget_cells: float, allow_overlap: bool, coarse_per_deg: float = COARSE_PER_DEG) -> ConnectivityConfig:
     return ConnectivityConfig(
-        elev_threshold_m=30.0, ocean_code=OCEAN, coarse_resolution_m=M_PER_DEG / COARSE_PER_DEG,
+        elev_threshold_m=30.0, ocean_code=OCEAN, coarse_resolution_m=M_PER_DEG / coarse_per_deg,
         strip_resolution_m=M_PER_DEG / COARSE_PER_DEG, strip_width_deg=COARSE_DEG, budget_cells=budget_cells,
         min_split_gap_coarse_cells=10, overlap_target_km=2 * COARSE_DEG * KM_PER_DEG, allow_overlap=allow_overlap)
 
 
 def _write_tiles(root: Path) -> tuple[dict, dict, dict[str, np.ndarray]]:
-    # An L of three land tiles (one component) around a tile holding another component's island, and
-    # a land tile alone that only a forced cut can bring under a small budget.
+    # An L of three land tiles (one component) around a tile holding another component's island, a
+    # land tile alone that only a forced cut can bring under a small budget, and two land tiles that
+    # meet without a floodable connection (a ridge above the threshold along the first one's east edge).
     full = np.ones((COARSE_PER_DEG, COARSE_PER_DEG), dtype=bool)
     island = np.zeros_like(full)
     island[20:30, 20:30] = True
-    layouts = {"N20E020": full, "N20E021": full, "N21E021": full, "N21E020": island, "N30E030": full}
+    ridge = np.zeros_like(full)
+    ridge[:, -2:] = True
+    layouts = {"N20E020": full, "N20E021": full, "N21E021": full, "N21E020": island, "N30E030": full,
+               "N40E040": full, "N40E041": full}
+    ridges = {"N40E040": ridge}
     mask_dir, dem_dir = root / "mask", root / "dem"
     mask_dir.mkdir()
     dem_dir.mkdir()
@@ -49,8 +54,9 @@ def _write_tiles(root: Path) -> tuple[dict, dict, dict[str, np.ndarray]]:
         lat, lon = int(coord[1:3]), int(coord[4:7])
         transform = Affine(1 / NATIVE_PER_DEG, 0, lon, 0, -1 / NATIVE_PER_DEG, lat + 1)
         land_n = np.kron(land, np.ones((factor, factor), dtype=bool)).astype(bool)
+        high_n = np.kron(ridges.get(coord, np.zeros_like(land)), np.ones((factor, factor), dtype=bool)).astype(bool)
         mask = np.where(land_n, LAND, OCEAN).astype(np.uint8)
-        dem = np.where(land_n, 5.0, DEM_NODATA).astype(np.float32)
+        dem = np.where(land_n, np.where(high_n, 50.0, 5.0), DEM_NODATA).astype(np.float32)
         profile = {"driver": "GTiff", "height": NATIVE_PER_DEG, "width": NATIVE_PER_DEG, "count": 1,
                    "crs": "EPSG:4326", "transform": transform}
         with rasterio.open(mask_dir / f"DeltaDTM_mask_{coord}.tif", "w", dtype="uint8", nodata=MASK_NODATA,
@@ -112,8 +118,16 @@ def test_a_forced_cut_leaves_two_touching_pieces(tiles: dict) -> None:
     assert all(d.approx_native_cells <= budget for d in domains)
     for coord, points in tiles["floodable"].items():
         assert _covered(points, domains).all(), coord
-    lone = [d.bbox for d in domains if d.bbox[0] >= 30.0 - 1e-9]  # the N30E030 tile's pieces
+    lone = [d.bbox for d in domains if 30.0 - 1e-9 <= d.bbox[0] < 31.0]  # the N30E030 tile's pieces
     assert len(lone) >= 2 and sum((b[2] - b[0]) * (b[3] - b[1]) for b in lone) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_components_meeting_at_a_tile_edge_do_not_overlap_on_a_grid_off_the_degrees(tiles: dict) -> None:
+    # 47.7 coarse cells per degree: a cell across the N40E040/N40E041 edge would hold N40E040's land.
+    domains = _split(tiles, _cfg(200_000, allow_overlap=False, coarse_per_deg=47.7))
+    assert overlapping_pairs(domains) == []
+    for coord, points in tiles["floodable"].items():
+        assert _covered(points, domains).all(), coord
 
 
 def test_a_merge_that_would_cover_another_domain_is_refused() -> None:
