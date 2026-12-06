@@ -71,18 +71,20 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   `min_split_gap_coarse_cells`) have the same slip without consequence. After the full rerun: check whether
   floods reach the outer edge of the overlap at forced cuts above ~55 deg; if they do, convert per axis with
   the next tile-grid rebuild (the rerun reuses the grid; changing the builder alone desyncs code and grid).
-- [ ] **#78** Tiles as a partition with edge exchange instead of overlaps: no overlap beyond a small sea
-  margin; each tile is seeded by its own coast and by its neighbours' levels along the shared edges, and
-  neighbours are updated until no edge level changes (the result of one solve over all tiles; the order
-  only sets the number of rounds). The SFINCS comparison keeps each tile's first, isolated solve. Today
-  5,258 of the 6,575 touching tile pairs have equal hop and exchange nothing (resolves #20, #25), and the
-  grid solves 1.62x the area it covers (the hop-0 pad is 31 % of it). Needs edge exchange for the static
-  flood, open-sea detection, the new sea's nearest-seed level, lake/river surfaces and (if enabled) the
-  volume cap, an iterating workflow and a new grid. First: solve 2-3 test regions as one domain and
-  compare with the tiled result (flood the overlaps miss, rounds a partition needs). It also settles lake/river
-  water whose only sea connection lies in an equal-hop tile (1,174 of 2,873 hop-0 tiles, 176 of 481 at hop >= 1):
-  a one-round fix on the current grid floods less (tile 115: -207 km2 at SLR_1000), sea-rooting alone changes
-  flooded land by <= 0.05 km2 (docs/findings/lake_river_surface.md).
+- [ ] **#78** Tiles as a partition with edge exchange instead of overlaps. Mock
+  (`studies/tile_partition/build_partition_mock.py`, from the build's split pieces): forced cuts split at the
+  middle, a merged tile owns only its pieces, a 1 km sea margin instead of the 20 km pad. Its rectangles hold
+  91.7 instead of 145.9 G native cells (-37 %), it solves 73.1 G (-50 %); 27 tiles lie inside others; 4,719
+  edges (880,000 km) join tiles of one component, 3,611 of them between equal-hop tiles that exchange nothing
+  today; 688 tiles have none. Needs: halo seeds across every edge both ways (`collect_neighbor_wave_seeds`
+  on a one-cell ring), a warm-start solve so a revisit costs only the cells that rise, the same exchange for
+  the static flood and the lake/river surfaces (settles the 1,174 hop-0 tiles whose lake/river water reaches
+  the sea only through an equal-hop tile, docs/findings/lake_river_surface.md, and #25), edge files per
+  scenario, a mosaic merge, and calibration domains with a land halo (SFINCS has no pass-through land edge:
+  a wall by default, msk 3 drains, msk 6 acts as a wall). First: three test regions solved as one domain vs
+  partitioned. Decide: D1 partition of the current tiling or 1-degree blocks; D2 sea margin; D3 warm start;
+  D4 exchange tolerance; D5 calibration halo or the current tiles for calibration; D6 keep round 0 too;
+  D7 after the full rerun.
 - [ ] **#83** The IJsselmeer and Markermeer are ocean-coded (mask code 1) and 8-connected to the Wadden Sea
   and the North Sea in the production masks (tiles 1270 and 1272), so the eikonal seeds and SFINCS forces
   them with North Sea storm tides behind the Afsluitdijk (docs/findings/sfincs_coast_boundary.md, stage 0).
