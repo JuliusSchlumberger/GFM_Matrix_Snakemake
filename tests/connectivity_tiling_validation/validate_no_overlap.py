@@ -160,7 +160,7 @@ def test_coastal_pads_stop_at_their_neighbours() -> None:
     # Two hop-0 domains touching at x = 1 (a forced cut), a hop-1 domain 0.005 deg above the first.
     domains = [Domain((0.0, 0.0, 1.0, 1.0), "forced", 1.0, 1), Domain((1.0, 0.0, 2.0, 1.0), "forced", 1.0, 1),
                Domain((0.0, 1.005, 1.0, 2.0), "no_split_needed", 1.0, 1)]
-    padded, _ = pad_hop0_domains_bbox(domains, [0, 0, 1], buffer_km, 1e12, {}, allow_overlap=False)
+    padded = pad_hop0_domains_bbox(domains, [0, 0, 1], buffer_km, {}, allow_overlap=False)
     assert overlapping_pairs(padded) == []
     a, b, c = (d.bbox for d in padded)
     pad_x = pad / np.cos(np.deg2rad(1.0 + pad))

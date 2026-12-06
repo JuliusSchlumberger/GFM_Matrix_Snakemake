@@ -217,13 +217,13 @@ def run(config: dict) -> None:
     final_domains = [d for i, d in enumerate(merged) if i not in unreachable_set]
     final_hop = [h for i, h in enumerate(hop) if i not in unreachable_set]
 
-    padded_domains, n_capped = pad_hop0_domains_bbox(
-        final_domains, final_hop, cfg.coastal_buffer_km, cfg.hard_ceiling_cells,
+    padded_domains = pad_hop0_domains_bbox(
+        final_domains, final_hop, cfg.coastal_buffer_km,
         mask_index, native_px_cache=native_px_cache, allow_overlap=cfg.allow_overlap,
     )
-    if n_capped:
-        print(f"Phase 6 coastal pad: {n_capped} hop=0 domain(s) left unpadded "
-              f"(padding would exceed the hard ceiling)", flush=True)
+    n_over = sum(1 for d in padded_domains if d.approx_native_cells > cfg.hard_ceiling_cells)
+    if n_over:
+        print(f"Phase 6 coastal pad: {n_over} hop=0 domain(s) exceed the hard ceiling once padded", flush=True)
     if not cfg.allow_overlap:
         print(f"Overlapping domain pairs: {len(overlapping_pairs(padded_domains))}", flush=True)
 

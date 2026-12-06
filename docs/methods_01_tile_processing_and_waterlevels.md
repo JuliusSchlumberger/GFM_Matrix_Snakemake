@@ -120,8 +120,9 @@ domain within its own component - i.e. one that could never receive
 boundary forcing of any kind - is dropped from the final domain set.
 
 **Coastal buffer.** Every hop-0 domain's bbox is padded outward by a fixed
-margin after the hop-distance assignment above, unless the padded domain would
-exceed the 100 M-cell hard ceiling. The margin is `coastal_buffer_km` (20 km)
+margin after the hop-distance assignment above, also where that takes it past
+the 100 M-cell hard ceiling of the merge, and never past ±180° longitude: tiles
+are not linked across the date line and hold no data beyond it. The margin is `coastal_buffer_km` (20 km)
 on every side: 20 km over 111.32 km per degree (about 0.18°) north-south, and
 east-west that divided by the cosine of the padded box's most poleward
 latitude (0.36° at 60°), so that the east and west sides get 20 km too. The
@@ -156,7 +157,7 @@ base tiles) - and on the full global set of 7,105 base tiles, all using a
 | Domains exceeding the hard ceiling | 0% | 0% | 0% |
 
 Domain sizes are before the coastal buffer, which grows the hop-0 domains to a median
-38.5 M cells (p25 / p75 31.1 / 46.7 M) and the largest to 99.6 M, still under the hard ceiling.
+41.6 M cells (p25 / p75 34.6 / 50.2 M) and the largest to 110.5 M; six exceed the hard ceiling.
 
 A meaningful fraction of domains in every test require relayed (hop >= 1)
 ocean forcing. Every domain dropped as

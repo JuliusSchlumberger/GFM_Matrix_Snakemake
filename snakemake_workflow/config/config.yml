@@ -96,7 +96,7 @@ tile_generation:
   # --- Phase 4 (merge_small_domains_tiered): merges never cross a component boundary ---
   merge_trigger_cells: 20_000_000 # domains below this are merge candidates
   preferred_ceiling_cells: 30_000_000 # tier 1: nearest same-component neighbour whose merge stays under this
-  hard_ceiling_cells: 100_000_000 # tier 2 / absolute cap; the Phase 6 pad must not exceed it either
+  hard_ceiling_cells: 100_000_000 # tier 2 / cap of a merge; the Phase 6 pad may take a hop-0 domain past it
 
   # --- Phase 6 (pad_hop0_domains_bbox): coastal buffer, hop=0 domains only ---
   coastal_buffer_km: 20 # outward bbox pad per side, guaranteeing a minimum ocean margin

@@ -199,11 +199,27 @@ def test_the_coastal_pad_is_as_wide_east_west_as_north_south_at_high_latitude(al
     buffer_km = 20.0
     domains = [Domain((10.0, 60.0, 11.0, 61.0), "no_split_needed", 1.0, 1),
                Domain((10.0, -1.0, 11.0, 0.5), "no_split_needed", 1.0, 2)]
-    padded, n_capped = pad_hop0_domains_bbox(domains, [0, 0], buffer_km, 1e12, {}, allow_overlap=allow_overlap)
-    assert n_capped == 0
+    padded = pad_hop0_domains_bbox(domains, [0, 0], buffer_km, {}, allow_overlap=allow_overlap)
     for (x0, y0, x1, y1), core in zip((d.bbox for d in padded), domains):
         poleward = max(abs(y0), abs(y1))  # the narrowest point of the east and west pads
         ew_km = np.array([core.bbox[0] - x0, x1 - core.bbox[2]]) * KM_PER_DEG * np.cos(np.deg2rad(poleward))
         assert ew_km == pytest.approx([buffer_km, buffer_km])
         assert (core.bbox[1] - y0) * KM_PER_DEG == pytest.approx(buffer_km)
         assert (y1 - core.bbox[3]) * KM_PER_DEG == pytest.approx(buffer_km)
+
+
+@pytest.mark.parametrize("allow_overlap", [True, False])
+def test_coastal_pads_stop_at_the_date_line(allow_overlap: bool) -> None:
+    pad = 1.0 / KM_PER_DEG
+    domains = [Domain((179.5, -1.0, 180.0, 0.0), "no_split_needed", 1.0, 1),
+               Domain((-180.0, 0.0, -179.5, 1.0), "no_split_needed", 1.0, 2)]
+    east, west = (d.bbox for d in pad_hop0_domains_bbox(domains, [0, 0], 1.0, {}, allow_overlap=allow_overlap))
+    assert east[2] == 180.0 and west[0] == -180.0
+    assert east[0] < 179.5 - pad + 1e-9 and west[2] > -179.5 + pad - 1e-9  # the other sides padded in full
+
+
+def test_a_hop0_domain_is_padded_however_large() -> None:
+    domain = Domain((0.0, 0.0, 3.0, 3.0), "no_split_needed", 117e6, 1)  # ~117 M native cells, over any ceiling
+    [padded] = pad_hop0_domains_bbox([domain], [0], 20.0, {})
+    assert padded.bbox[0] < 0.0 and padded.bbox[1] < 0.0 and padded.bbox[2] > 3.0 and padded.bbox[3] > 3.0
+    assert padded.approx_native_cells > domain.approx_native_cells

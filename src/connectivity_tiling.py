@@ -54,7 +54,7 @@ class ConnectivityConfig:
     overlap_target_km: float = 20.0             # bounded overlap width for a FORCED split (no natural gap)
     merge_trigger_cells: float = 20_000_000.0   # below this, a domain is a merge candidate
     preferred_ceiling_cells: float = 30_000_000.0  # tier-1 merge target
-    hard_ceiling_cells: float = 100_000_000.0   # tier-2 merge / absolute cap
+    hard_ceiling_cells: float = 100_000_000.0   # tier-2 merge cap (a Phase 6 pad may exceed it)
     coastal_buffer_km: float = 20.0             # Phase 6 pad width for hop=0 domains only
     # False: no two domains overlap. Phase 3 runs on a coarse grid of whole cells per degree, so that
     # every cell lies in one 1 deg tile; a forced cut leaves no overlap, a domain is cut where it would
@@ -740,22 +740,21 @@ def compute_hop_distances(
 # Phase 6 - coastal buffer pad, hop=0 domains only
 
 def pad_hop0_domains_bbox(
-    domains: list[Domain], hop: list[int | None], buffer_km: float, hard_ceiling_cells: float,
+    domains: list[Domain], hop: list[int | None], buffer_km: float,
     mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None, allow_overlap: bool = True,
-) -> tuple[list[Domain], int]:
-    """Pad hop=0 domains by `buffer_km` per side unless that exceeds `hard_ceiling_cells`.
+) -> list[Domain]:
+    """Pad hop=0 domains by `buffer_km` per side, within -180..180 deg longitude.
 
     Run after `compute_hop_distances`: only domains forced from the open coast need
-    an ocean margin, and padding cannot change hop distance. Returns
-    ``(domains, n_capped)``, `n_capped` = hop=0 domains left unpadded. East-west the pad in
-    degrees is widened by 1/cos of the padded box's most poleward latitude, so that it is at
-    least `buffer_km` along the whole side. Without `allow_overlap`, a pad stops where it would
-    reach into another domain (`_clip_pads`).
+    an ocean margin, and padding cannot change hop distance. A padded domain may exceed the
+    merge's hard ceiling. East-west the pad in degrees is widened by 1/cos of the padded box's
+    most poleward latitude, so that it is at least `buffer_km` along the whole side. The tiles
+    are not linked across +-180 deg and hold no data beyond it, so a pad stops there. Without
+    `allow_overlap`, a pad also stops where it would reach into another domain (`_clip_pads`).
     """
     if native_px_cache is None:
         native_px_cache = {}
     buffer_deg = buffer_km / KM_PER_DEG
-    n_capped = 0
     padded: list[Domain] = []
     for d, h in zip(domains, hop):
         if h != 0:
@@ -764,19 +763,12 @@ def pad_hop0_domains_bbox(
         minx, miny, maxx, maxy = d.bbox
         poleward_deg = min(max(abs(miny), abs(maxy)) + buffer_deg, 89.0)  # 89: short of the pole
         buffer_x_deg = buffer_deg / math.cos(math.radians(poleward_deg))
-        candidate_bbox = (minx - buffer_x_deg, miny - buffer_deg, maxx + buffer_x_deg, maxy + buffer_deg)
-        candidate_cells = _native_cells(candidate_bbox, mask_index, native_px_cache)
-        if candidate_cells <= hard_ceiling_cells:
-            padded.append(Domain(
-                bbox=candidate_bbox, split_reason=d.split_reason,
-                approx_native_cells=candidate_cells, component_id=d.component_id,
-            ))
-        else:
-            n_capped += 1
-            padded.append(d)
+        bbox = (max(minx - buffer_x_deg, -180.0), miny - buffer_deg, min(maxx + buffer_x_deg, 180.0), maxy + buffer_deg)
+        padded.append(Domain(bbox=bbox, split_reason=d.split_reason, component_id=d.component_id,
+                             approx_native_cells=_native_cells(bbox, mask_index, native_px_cache)))
     if not allow_overlap:
         padded = _clip_pads(domains, padded, mask_index, native_px_cache)
-    return padded, n_capped
+    return padded
 
 
 def _clip_pads(domains: list[Domain], padded: list[Domain], mask_index: dict,

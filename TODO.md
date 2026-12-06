@@ -68,13 +68,12 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   70 N; a flood from a coast on the other side that runs further past the cut is cut off when both sides have
   the same hop (they do not seed each other). At least 113 of the grid's 812 forced-split tiles lie above
   60 deg. The coarse cell (:142, also `min_split_gap_coarse_cells`) has the same slip without consequence. The
-  hop-0 pad is converted per axis; the grid on `<data_root>` keeps the narrower east-west pad until the next
-  tile-grid rebuild (the full rerun reuses it), and rebuilt with 20 km it holds 122.6 instead of 114.6 G native
-  cells. A pad that would take a tile over the 100 M-cell ceiling is dropped whole: 6 hop-0 tiles instead of 4
-  (newly the New Siberian Islands tile 2050 and the Kola tile 2173, both 102-103 M padded); padding up to
-  the ceiling would keep them a margin. After the full rerun: check whether floods reach the outer edge of the
-  overlap at forced cuts above ~55 deg; if they do, convert it per axis with the next tile-grid rebuild
-  (changing the builder alone desyncs code and grid).
+  hop-0 pad is converted per axis, never dropped for size and stops at +-180 deg; the grid on `<data_root>`
+  keeps the old pad until the next tile-grid rebuild (the full rerun reuses it): rebuilt with 20 km it holds
+  122.7 instead of 114.6 G native cells and 6 hop-0 tiles over the 100 M-cell ceiling (largest 110.5 M).
+  After the full rerun: check whether floods reach the outer edge of the overlap at forced cuts above ~55 deg;
+  if they do, convert it per axis with the next tile-grid rebuild (changing the builder alone desyncs code
+  and grid).
 - [ ] **#78** Tiles as a partition with edge exchange instead of overlaps. Mock
   (`studies/tile_partition/build_partition_mock.py`, from the build's split pieces): forced cuts split at the
   middle, a merged tile owns only its pieces, a 1 km sea margin instead of the 20 km pad. Its rectangles hold
