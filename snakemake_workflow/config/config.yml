@@ -81,6 +81,8 @@ tile_generation:
 
   coarse_resolution_m: 500 # resolution of every coarse read (Phase 1 edge check, Phase 3 trim/split
   # grid as whole cells per degree, Phase 5 coastline check); domains never overlap, they only touch
+  workers: null # worker processes of Phases 1, 3 and 5; null: every core this process may use (the
+  # HPC job's allocation)
 
   # --- Phase 1 (build_connectivity_graph) ---
   strip_resolution_m: 500 # resolution of the cross-border strip read for edge connectivity

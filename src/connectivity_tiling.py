@@ -15,6 +15,8 @@ import math
 import re
 import time
 from collections import deque
+from collections.abc import Callable, Iterator
+from concurrent.futures import as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +32,7 @@ from shapely.geometry import box
 from config_utils import retry_transient_io
 from flood_model import coastline_mask
 from lake_river_surface import LAND_CODE, MASK_NODATA_CODE
+from process_pool import process_pool
 from rasters import resolve_offshore_mask_gaps_via_gebco
 from tiles import _clamp_window, _coord_str, _degree_tiles_for_bbox, _open_mask_tile
 from earth import KM_PER_DEG, M_PER_DEG
@@ -37,6 +40,38 @@ from earth import KM_PER_DEG, M_PER_DEG
 logger = logging.getLogger(__name__)
 
 _DEG_TO_NATIVE_PX = 3600.0  # DeltaDTM 1 arcsec; fallback when no indexed tile covers a latitude row
+
+_WORKER_INPUTS: dict = {}
+
+
+def _keep_worker_inputs(inputs: dict) -> None:
+    _WORKER_INPUTS.update(inputs)
+
+
+def _call_with_worker_inputs(job: tuple[Callable, object]):
+    fn, task = job
+    return fn(task, **_WORKER_INPUTS)
+
+
+def _imap(fn: Callable, tasks: list, workers: int, inputs: dict, ordered: bool = True) -> Iterator:
+    # fn(task, **inputs) per task: in this process at one worker, else in a pool whose workers get
+    # `inputs` once; results in task order, or as they finish with ordered=False.
+    if workers <= 1 or len(tasks) <= 1:
+        for task in tasks:
+            yield fn(task, **inputs)
+        return
+    with process_pool(min(workers, len(tasks)), initializer=_keep_worker_inputs, initargs=(inputs,)) as pool:
+        jobs = [(fn, task) for task in tasks]
+        if ordered:
+            yield from pool.map(_call_with_worker_inputs, jobs)
+        else:
+            for future in as_completed([pool.submit(_call_with_worker_inputs, job) for job in jobs]):
+                yield future.result()
+
+
+def _contiguous_chunks(items: list, n_chunks: int) -> list[list]:
+    size = max(1, math.ceil(len(items) / max(1, n_chunks)))
+    return [items[k:k + size] for k in range(0, len(items), size)]
 
 
 @dataclass
@@ -240,41 +275,49 @@ def load_raw_tile_index(mask_dir: Path, lat_min_deg: int, lat_max_deg: int) -> g
 
 
 def build_connectivity_graph(
-    sub: gpd.GeoDataFrame, mask_index: dict, dem_index: dict, cfg: ConnectivityConfig,
+    sub: gpd.GeoDataFrame, mask_index: dict, dem_index: dict, cfg: ConnectivityConfig, workers: int = 1,
 ) -> list[tuple[int, int]]:
     """Return `(i, j)` row pairs of adjacent tiles with floodable land across the border.
 
     Floodable = mask land with valid elevation < `cfg.elev_threshold_m`, required in a
-    `cfg.strip_width_deg` strip on BOTH sides. Ocean is never a connector.
+    `cfg.strip_width_deg` strip on BOTH sides. Ocean is never a connector. `workers` processes
+    check runs of consecutive tiles; the pairs come out in the same order for any number.
     """
     lat_lon_to_idx = {(row.lat, row.lon): i for i, row in sub.iterrows()}
-
-    def has_floodable(bbox):
-        result = _mosaic_nearest_coarse(bbox, mask_index, dem_index, cfg.strip_resolution_m)
-        if result is None:
-            return False
-        mask_samples, dem_samples, _ = result
-        is_land = mask_samples == LAND_CODE
-        dem_valid = dem_samples != -9999.0
-        floodable = is_land & dem_valid & (dem_samples < cfg.elev_threshold_m)
-        return bool(floodable.any())
-
+    tiles = [(i, row.lat, row.lon, row.geometry.bounds) for i, row in sub.iterrows()]
+    inputs = {"mask_index": mask_index, "dem_index": dem_index, "cfg": cfg, "lat_lon_to_idx": lat_lon_to_idx}
     edges = []
-    for i, row in sub.iterrows():
-        lat, lon = row.lat, row.lon
+    for chunk_edges in _imap(_border_edges, _contiguous_chunks(tiles, 4 * workers), workers, inputs):
+        edges.extend(chunk_edges)
+    return edges
+
+
+def _has_floodable(bbox, mask_index: dict, dem_index: dict, cfg: ConnectivityConfig) -> bool:
+    result = _mosaic_nearest_coarse(bbox, mask_index, dem_index, cfg.strip_resolution_m)
+    if result is None:
+        return False
+    mask_samples, dem_samples, _ = result
+    floodable = (mask_samples == LAND_CODE) & (dem_samples != -9999.0) & (dem_samples < cfg.elev_threshold_m)
+    return bool(floodable.any())
+
+
+def _border_edges(tiles: list, mask_index: dict, dem_index: dict, cfg: ConnectivityConfig,
+                  lat_lon_to_idx: dict) -> list[tuple[int, int]]:
+    edges = []
+    w = cfg.strip_width_deg
+    for i, lat, lon, (minx, miny, maxx, maxy) in tiles:
         for dlat, dlon, side in [(0, 1, "east"), (1, 0, "north")]:
             j = lat_lon_to_idx.get((lat + dlat, lon + dlon))
             if j is None:
                 continue
-            minx, miny, maxx, maxy = row.geometry.bounds
-            w = cfg.strip_width_deg
             if side == "east":
                 strip_a = (maxx - w, miny, maxx, maxy)
                 strip_b = (maxx, miny, maxx + w, maxy)
             else:
                 strip_a = (minx, maxy - w, maxx, maxy)
                 strip_b = (minx, maxy, maxx, maxy + w)
-            if has_floodable(strip_a) and has_floodable(strip_b):
+            if (_has_floodable(strip_a, mask_index, dem_index, cfg)
+                    and _has_floodable(strip_b, mask_index, dem_index, cfg)):
                 edges.append((i, j))
     return edges
 
@@ -397,6 +440,31 @@ def split_component_to_budget(
         keep, transform, 0, keep.shape[0] - 1, 0, keep.shape[1] - 1, cfg, depth, max_depth,
         mask_index, native_px_cache, forbidden=forbidden, coast=coast,
     )
+
+
+def split_components(
+    components: list[tuple[int, tuple[float, float, float, float], set[str]]], mask_index: dict, dem_index: dict,
+    cfg: ConnectivityConfig, all_coords: set[str], native_px_cache: dict[int, tuple[float, float]] | None = None,
+    workers: int = 1,
+) -> Iterator[tuple[int, list[Domain]]]:
+    """Yield `(component_id, domains)` for each `(component_id, bbox, member coords)` once it is split.
+
+    Each component goes through `split_component_to_budget`, the 1 deg tiles of all others
+    forbidden. With `workers` > 1 they run in a pool in the order given and come out as they finish.
+    """
+    inputs = {"mask_index": mask_index, "dem_index": dem_index, "cfg": cfg, "all_coords": all_coords,
+              "native_px_cache": {} if native_px_cache is None else native_px_cache}
+    yield from _imap(_split_component, components, workers, inputs, ordered=False)
+
+
+def _split_component(component: tuple, mask_index: dict, dem_index: dict, cfg: ConnectivityConfig,
+                     all_coords: set[str], native_px_cache: dict) -> tuple[int, list[Domain]]:
+    component_id, bbox, member_coords = component
+    pieces = split_component_to_budget(bbox, mask_index, dem_index, cfg, member_coords=member_coords,
+                                       native_px_cache=native_px_cache, other_coords=all_coords - member_coords)
+    for d in pieces:
+        d.component_id = component_id
+    return component_id, pieces
 
 
 def _tiles_mask(coords: set[str], transform, shape: tuple[int, int]) -> np.ndarray:
@@ -721,6 +789,16 @@ def _domain_has_coastline(
     return coastline_cells_lonlat(bbox, mask_index, gebco_path, cfg, open_cache)[0].size > 0
 
 
+def _coastline_flags(bboxes: list, mask_index: dict, cfg: ConnectivityConfig, gebco_path: Path) -> list[bool]:
+    # Nearby domains share their 1 deg mask tiles: the handles stay open over a run of domains, as
+    # re-opening them is a real cost on a networked data_root; the reads are the same.
+    open_cache: dict = {}
+    try:
+        return [_domain_has_coastline(bbox, mask_index, gebco_path, cfg, open_cache) for bbox in bboxes]
+    finally:
+        close_open_cache(open_cache)
+
+
 def _bbox_shares_edge(a: tuple[float, float, float, float], b: tuple[float, float, float, float],
                       tol_deg: float = 1e-6) -> bool:
     # Contact along a side, not at a corner only: water crosses no corner point. tol_deg absorbs
@@ -731,34 +809,32 @@ def _bbox_shares_edge(a: tuple[float, float, float, float], b: tuple[float, floa
 
 
 def compute_hop_distances(
-    domains: list[Domain], mask_index: dict, cfg: ConnectivityConfig, gebco_path: Path,
+    domains: list[Domain], mask_index: dict, cfg: ConnectivityConfig, gebco_path: Path, workers: int = 1,
 ) -> tuple[list[int | None], list[int]]:
     """Compute each domain's BFS hop distance to the nearest domain with a coastline.
 
     Domains holding the solver's coastline (open sea next to land, on the coarse mask with
     cells outside DeltaDTM resolved from GEBCO at `gebco_path`) are hop=0; domains sharing a
     side link within one component_id. Returns ``(hop, unreachable)``: `hop` is None for
-    domains with no path to the sea, which must be dropped before simulation.
+    domains with no path to the sea, which must be dropped before simulation. `workers`
+    processes check runs of consecutive domains for a coastline.
     """
     n = len(domains)
     logger.info("  compute_hop_distances: checking ocean adjacency for %d domain(s)...", n)
     t0 = time.time()
-    has_coastline = []
-    # Many nearby domains share the same underlying 1deg mask tile; keep handles open
-    # across the loop instead of re-opening per domain (real cost on a networked
-    # data_root) - the read+resample call itself is unchanged, so results are identical.
-    open_cache: dict = {}
-    try:
-        for i, d in enumerate(domains):
-            has_coastline.append(_domain_has_coastline(d.bbox, mask_index, gebco_path, cfg, open_cache))
-            if (i + 1) % 250 == 0 or (i + 1) == n:
-                elapsed = time.time() - t0
-                rate = (i + 1) / elapsed if elapsed > 0 else 0
-                eta_s = (n - (i + 1)) / rate if rate > 0 else float("nan")
-                logger.info("  PROGRESS: %d/%d domain(s) checked (%.1f%%) elapsed=%.0fs ETA=%.1f min",
-                            i + 1, n, 100 * (i + 1) / n, elapsed, eta_s / 60)
-    finally:
-        close_open_cache(open_cache)
+    has_coastline: list[bool] = []
+    inputs = {"mask_index": mask_index, "cfg": cfg, "gebco_path": gebco_path}
+    runs = _contiguous_chunks([d.bbox for d in domains], max(math.ceil(n / 50), 4 * workers))
+    for flags in _imap(_coastline_flags, runs, workers, inputs):
+        logged = len(has_coastline) // 250
+        has_coastline.extend(flags)
+        done = len(has_coastline)
+        if done // 250 > logged or done == n:
+            elapsed = time.time() - t0
+            rate = done / elapsed if elapsed > 0 else 0
+            eta_s = (n - done) / rate if rate > 0 else float("nan")
+            logger.info("  PROGRESS: %d/%d domain(s) checked (%.1f%%) elapsed=%.0fs ETA=%.1f min",
+                        done, n, 100 * done / n, elapsed, eta_s / 60)
     logger.info("  ocean-adjacency check done, t=%.0fs - building domain-adjacency graph...", time.time() - t0)
 
     t1 = time.time()

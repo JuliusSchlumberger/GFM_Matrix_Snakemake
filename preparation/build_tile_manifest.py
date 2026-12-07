@@ -4,9 +4,10 @@ Entry point: run(config), via `python run_preparation.py tile_generation`.
 Stages are in src/connectivity_tiling.py; design in docs/methods_01 section 3.
 Scenario-independent: depends only on the DeltaDTM mask, elevation and
 tile_generation.elev_threshold_m. tile_id is assigned in hop_distance-ascending
-run order. Phase 3 (~1.2 h of ~5.3 h globally) checkpoints each component,
-with a marker line even for zero-domain components so resume skips them;
-delete the checkpoint to force a clean run.
+run order. Phases 1, 3 and 5 (about 5 h in one process globally) run in
+tile_generation.workers processes. Phase 3 checkpoints each component, with a
+marker line even for zero-domain components so resume skips them; delete the
+checkpoint to force a clean run.
 """
 
 import json
@@ -35,8 +36,9 @@ from connectivity_tiling import (  # noqa: E402
     merge_small_domains_tiered,
     overlapping_pairs,
     pad_hop0_domains_bbox,
-    split_component_to_budget,
+    split_components,
 )
+from process_pool import available_cpus  # noqa: E402
 from tiles import _scan_mask_dir, tiling_build_dir  # noqa: E402
 
 from plot_domain_maps import plot_dropped_unreachable_map, plot_final_domains_map  # noqa: E402
@@ -159,9 +161,10 @@ def run(config: dict) -> None:
     print(f"  {len(sub)} raw DeltaDTM tiles within {lat_min_deg}..{lat_max_deg} deg latitude", flush=True)
     _write_intermediate(sub, "00_raw_tile_index.gpkg")
 
-    print("\nPhase 1: build_connectivity_graph", flush=True)
+    workers = tg_cfg["workers"] or available_cpus()
+    print(f"\nPhase 1: build_connectivity_graph ({workers} worker process(es) in Phases 1, 3 and 5)", flush=True)
     t0 = time.time()
-    edges = build_connectivity_graph(sub, mask_index, dem_index, cfg)
+    edges = build_connectivity_graph(sub, mask_index, dem_index, cfg, workers=workers)
     print(f"  {len(edges)} floodable-land connection(s), t={time.time() - t0:.0f}s", flush=True)
 
     clusters = connected_components(len(sub), edges)
@@ -175,28 +178,24 @@ def run(config: dict) -> None:
         print(f"Resuming Phase 3 - {len(done_ids)} component(s) already checkpointed in {checkpoint_path}", flush=True)
 
     n_total = len(sizes)
-    all_coords = set(sub["coord"])
+    todo = []
+    for component_id, (_n_members, root_idx) in enumerate(sizes):
+        if component_id not in done_ids:
+            members = clusters[root_idx]
+            todo.append((component_id, tuple(sub.loc[members, "geometry"].total_bounds),
+                         set(sub.loc[members, "coord"])))
     t_phase3 = time.time()
-    for component_id, (n_members, root_idx) in enumerate(sizes):
-        if component_id in done_ids:
-            continue
-        members = clusters[root_idx]
-        bounds = sub.loc[members, "geometry"].total_bounds
-        cluster_bbox = tuple(bounds)
-        member_coords = set(sub.loc[members, "coord"])
-        pieces = split_component_to_budget(
-            cluster_bbox, mask_index, dem_index, cfg, member_coords=member_coords, native_px_cache=native_px_cache,
-            other_coords=all_coords - member_coords,
-        )
-        for d in pieces:
-            d.component_id = component_id
+    components = split_components(todo, mask_index, dem_index, cfg, set(sub["coord"]), native_px_cache, workers)
+    for done, (component_id, pieces) in enumerate(components, 1):
         _append_checkpoint(checkpoint_path, pieces, component_id)
         all_domains.extend(pieces)
         print(
-            f"  [{component_id + 1}/{n_total}] {n_members} tile(s) -> {len(pieces)} domain(s) "
-            f"(elapsed {(time.time() - t_phase3) / 60:.1f} min)",
+            f"  [{done}/{len(todo)}] component {component_id}: {sizes[component_id][0]} tile(s) -> "
+            f"{len(pieces)} domain(s) (elapsed {(time.time() - t_phase3) / 60:.1f} min)",
             flush=True,
         )
+    # Workers finish components in any order; every later phase takes them in component order.
+    all_domains.sort(key=lambda d: d.component_id)
 
     print(f"\nPhase 3 complete: {len(all_domains)} domain(s) across {n_total} component(s), "
           f"t={time.time() - t_phase3:.0f}s", flush=True)
@@ -209,7 +208,7 @@ def run(config: dict) -> None:
     print(f"Phase 4 merge: {len(all_domains)} -> {len(merged)} domain(s)", flush=True)
     _write_intermediate(_domains_to_gdf(merged), "02_domains_merged.gpkg")
 
-    hop, unreachable = compute_hop_distances(merged, mask_index, cfg, Path(catalog["gebco"].path))
+    hop, unreachable = compute_hop_distances(merged, mask_index, cfg, Path(catalog["gebco"].path), workers=workers)
     n_hop0 = sum(1 for h in hop if h == 0)
     print(f"Phase 5 hop-distance: hop=0 {n_hop0}/{len(merged)}, unreachable (dropped) {len(unreachable)}", flush=True)
     unreachable_set = set(unreachable)

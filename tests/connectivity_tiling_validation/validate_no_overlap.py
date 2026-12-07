@@ -16,7 +16,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from connectivity_tiling import (  # noqa: E402
     ConnectivityConfig, Domain, build_connectivity_graph, connected_components, load_raw_tile_index,
-    merge_small_domains_tiered, overlapping_pairs, pad_hop0_domains_bbox, split_component_to_budget,
+    merge_small_domains_tiered, overlapping_pairs, pad_hop0_domains_bbox, split_component_to_budget, split_components,
 )
 from earth import KM_PER_DEG, M_PER_DEG  # noqa: E402
 from tiles import _scan_mask_dir  # noqa: E402
@@ -90,6 +90,24 @@ def _split(tiles: dict, cfg: ConnectivityConfig) -> list[Domain]:
             d.component_id = component_id
         domains.extend(pieces)
     return domains
+
+
+def test_two_workers_build_the_same_graph_and_pieces_as_one(tiles: dict) -> None:
+    sub, mask_index, dem_index = tiles["sub"], tiles["mask_index"], tiles["dem_index"]
+    cfg = _cfg(25_000)
+    edges = build_connectivity_graph(sub, mask_index, dem_index, cfg)
+    assert build_connectivity_graph(sub, mask_index, dem_index, cfg, workers=2) == edges
+    clusters = sorted(connected_components(len(sub), edges).values(), key=len, reverse=True)
+    todo = [(component_id, tuple(sub.loc[members, "geometry"].total_bounds), set(sub.loc[members, "coord"]))
+            for component_id, members in enumerate(clusters)]
+
+    def pieces(workers: int) -> list:
+        return sorted((component_id, [(d.bbox, d.split_reason, d.approx_native_cells, d.has_coast, d.component_id)
+                                      for d in domains])
+                      for component_id, domains in split_components(todo, mask_index, dem_index, cfg,
+                                                                    set(sub["coord"]), workers=workers))
+
+    assert len(todo) > 1 and pieces(2) == pieces(1)
 
 
 def _covered(points: np.ndarray, domains: list[Domain]) -> np.ndarray:

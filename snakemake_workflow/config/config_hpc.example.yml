@@ -53,6 +53,9 @@ hpc:
     # Measured at 4 workers: ~5 GB main process + ~3 GB per worker; the rest of SLURM's 70 GB was
     # file cache. 16 workers: ~55 GB resident.
     product: {partition: "16vcpu", cpus_per_task: 16, mem: "120G", time: "2-00:00:00"}
+    # The tile grid (full_rerun's tile_grid step): one process per core in Phases 1, 3 and 5, which
+    # take about 5 h in one process. A worker holds one component's 500 m grid, ~1-2 GB at most.
+    tile_grid: {partition: "16vcpu", cpus_per_task: 16, mem: "120G", time: "0-06:00:00"}
 
   # Sized for ~0.6 min/solve and up to 4,504 tiles (hop 0: 3,761, hop 1/2: 462+139); the 3,354-tile
   # grid (hop 0: 2,873) fits with room to spare. Re-estimate after a solver change

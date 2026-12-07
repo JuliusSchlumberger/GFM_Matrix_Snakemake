@@ -53,11 +53,12 @@ def inputs(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, Path]:
     return _scan_mask_dir(root), gebco_path
 
 
-def _hops(inputs: tuple[dict, Path], boxes: list[tuple[float, float, float, float]], components: list[int]) -> list:
+def _hops(inputs: tuple[dict, Path], boxes: list[tuple[float, float, float, float]], components: list[int],
+          workers: int = 1) -> list:
     cfg = ConnectivityConfig(elev_threshold_m=30.0, ocean_code=OCEAN, coarse_resolution_m=M_PER_DEG / 50)
     domains = [Domain(bbox=b, split_reason="no_split_needed", approx_native_cells=0.0, component_id=c)
                for b, c in zip(boxes, components)]
-    return compute_hop_distances(domains, inputs[0], cfg, inputs[1])[0]
+    return compute_hop_distances(domains, inputs[0], cfg, inputs[1], workers=workers)[0]
 
 
 def test_an_enclosed_pond_coded_as_sea_is_no_coastline(inputs: tuple[dict, Path]) -> None:
@@ -78,3 +79,10 @@ def test_a_domain_sharing_a_side_with_a_hop0_domain_of_its_component_is_hop1(inp
     assert _hops(inputs, [inland, coast], [0, 0]) == [1, 0]
     assert _hops(inputs, [inland, coast], [0, 1]) == [None, 0]
     assert _hops(inputs, [corner, coast], [0, 0])[0] is None  # a corner passes no water
+
+
+def test_two_workers_find_the_same_hops_as_one(inputs: tuple[dict, Path]) -> None:
+    boxes = [(0.0, 50.0, 1.0, 51.0), (1.0, 50.0, 2.0, 51.0), (2.0, 50.0, 3.0, 51.0), (6.0, 50.0, 7.5, 51.0),
+             (8.0, 50.0, 9.5, 51.0)]
+    components = [0, 0, 0, 1, 2]
+    assert _hops(inputs, boxes, components, workers=2) == _hops(inputs, boxes, components) == [2, 1, 0, 0, None]

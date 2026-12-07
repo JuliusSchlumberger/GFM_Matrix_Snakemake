@@ -42,11 +42,12 @@ steps:
 
   # ── tile grid: tiles that only touch (preparation/build_tile_manifest.py) ──
   # Replaces the grid, its build/ files (Phase 3 would resume their checkpoint) and the tile inputs
-  # of the grid it replaces (tile ids are reused with other extents).
+  # of the grid it replaces (tile ids are reused with other extents). Phases 1, 3 and 5 run in one
+  # process per core of the job.
   - id: tile_grid
     after: [check_proj]
     destructive: true
-    job: {profile: default, time: "0-12:00:00"}
+    job: {profile: tile_grid}
     run: |
       GRID=$(gfm_hpc config production --hpc --key tile_grid.path)
       INPUTS=$(gfm_hpc config production --hpc --key simulation.preprocessing_inputs_dir)

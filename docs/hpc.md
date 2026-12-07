@@ -107,6 +107,7 @@ Size `mem` for the processes' resident memory with a margin; SLURM's figure also
 | `dispatch` | jobs that only write and submit the next chain |
 | `sfincs_tile`, `sfincs_post` | SFINCS calibration (`--time` computed per `sfincs_tile` job) |
 | `validation`, `product` | `validate --submit`, `product --submit` |
+| `tile_grid` | the tile grid, full_rerun's `tile_grid` step |
 
 `--profile-set PROFILE.FIELD=VALUE` (repeatable) overrides one value for a run; it is written into the chain's `resolved_config.yml`, so jobs submitted later by the chain keep it.
 One simulation solve peaks at about `base_mb + bytes_per_pixel x DEM pixels` (`simulation.eikonal_mem_estimate`), so give a simulation job at least `cpus_per_task` times that for its largest tile.
