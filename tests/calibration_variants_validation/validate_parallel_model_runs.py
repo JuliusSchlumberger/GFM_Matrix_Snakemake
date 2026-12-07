@@ -33,7 +33,7 @@ def _tile(out_dir: Path) -> dict:
             "sfincs_dir": out_dir, "out_dir": out_dir, "water_surface_m": np.full(dem.shape, 0.2, np.float32)}
 
 
-def test_production_water_surface_puts_ocean_on_local_msl_and_every_lake_river_cell_on_a_surface(tmp_path) -> None:
+def test_tile_water_surface_puts_ocean_on_local_msl_and_every_lake_river_cell_on_a_surface(tmp_path) -> None:
     # Native lon/lat tile: sea in the west, a river through land rising eastwards; SFINCS subgrid in UTM.
     from rasterio.warp import calculate_default_transform
 
@@ -54,7 +54,7 @@ def test_production_water_surface_puts_ocean_on_local_msl_and_every_lake_river_c
     sub_mask = native_mask_on_grid(inputs / "mask.tif", sub_tr, "EPSG:32631", (height, width))
     settings = {"method": "monotone", "bank_search_px": 200, "smooth_window_m": 500.0, "mouth_efold_m": 2000.0}
     stations = (np.array([[2.9, 50.9], [3.2, 51.1]]), np.full(2, 0.3))
-    ground = rcm.production_water_surface(inputs, sub_tr, "EPSG:32631", sub_mask, stations, 2, 3.0, settings)
+    ground = rcm.tile_water_surface(inputs, sub_tr, "EPSG:32631", sub_mask, stations, 2, 3.0, settings)
     ocean, river = sub_mask == rcm.OCEAN_CODE, sub_mask == 3
     np.testing.assert_allclose(ground[ocean], 0.3, atol=1e-5)
     assert np.isfinite(ground[river]).all() and (ground[river] >= 0.3 - 1e-5).all()

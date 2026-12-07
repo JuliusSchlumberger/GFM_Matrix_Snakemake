@@ -49,6 +49,7 @@ def lake_river_surface(
     dem_m: np.ndarray, mask: np.ndarray, msl_m: np.ndarray, cell_dx_m: float, cell_dy_m: float, *,
     method: str, bank_search_px: int, smooth_window_m: float, mouth_efold_m: float,
     entry_m: np.ndarray | None = None, entry_sea_distance_m: np.ndarray | None = None,
+    same_hop_entry_m: np.ndarray | None = None, same_hop_entry_sea_distance_m: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     """Return the ground (m, DEM datum) of lake and river cells, their distance from the sea (m), diagnostics.
 
@@ -62,7 +63,9 @@ def lake_river_surface(
     to a cell touching ocean, or to an entry, an outermost cell of the grid where `entry_m` (the
     sea-connected surface of the lower partner tiles across that side, `entry_sea_distance_m` its
     distance from the sea; `rasters.read_lake_river_entry`) is finite: there a channel crosses into
-    the tile from theirs.
+    the tile from theirs. `same_hop_entry_m` and `same_hop_entry_sea_distance_m` are the same from
+    partner tiles of equal hop; they are entries only of lakes and rivers that neither the sea nor
+    `entry_m` reaches.
     Upstream is farther from those cells along the channel (shortest path in metres).
     carved: the minimum over everything upstream. monotone: the least-squares fit that never falls
     going upstream (isotonic regression on the shortest-path tree). Both then pull each channel's
@@ -74,6 +77,8 @@ def lake_river_surface(
         raise ValueError(f"lake/river surface method {method!r} not in {LAKE_RIVER_SURFACES}")
     if (entry_m is None) != (entry_sea_distance_m is None):
         raise ValueError("lake_river_surface: pass entry_m and entry_sea_distance_m together")
+    if (same_hop_entry_m is None) != (same_hop_entry_sea_distance_m is None):
+        raise ValueError("lake_river_surface: pass same_hop_entry_m and same_hop_entry_sea_distance_m together")
     lake_river = lake_river_cells(mask)
     info = {"n_lake_river_cells": int(lake_river.sum())}
     sea_distance = np.full(mask.shape, np.nan, dtype=np.float32)
@@ -86,8 +91,9 @@ def lake_river_surface(
     surface = np.fmax(np.where(lake_river, filled, np.nan), msl_m)  # fmax: water with no rim -> MSL
     if method in ("carved", "monotone"):
         entry = None if entry_m is None else (entry_m, entry_sea_distance_m)
+        same_hop_entry = None if same_hop_entry_m is None else (same_hop_entry_m, same_hop_entry_sea_distance_m)
         surface, sea_distance, channel_info = _from_sea(surface, msl_m, lake_river, mask == OCEAN_CODE, entry,
-                                                        cell_dx_m, cell_dy_m, mouth_efold_m, method)
+                                                        same_hop_entry, cell_dx_m, cell_dy_m, mouth_efold_m, method)
         info.update(channel_info)
     surface[~lake_river] = np.nan
     info["n_lake_river_at_msl"] = int((surface[lake_river] <= msl_m[lake_river]).sum())
@@ -136,23 +142,36 @@ def _level_unreached_water(interpolated: np.ndarray, lake_river: np.ndarray) -> 
     interpolated[unreached] = level[labels[unreached] - 1]
 
 
-def _from_sea(surface, msl_m, lake_river, ocean, entry, cell_dx_m, cell_dy_m, efold_m,
+def _from_sea(surface, msl_m, lake_river, ocean, entry, same_hop_entry, cell_dx_m, cell_dy_m, efold_m,
               method) -> tuple[np.ndarray, np.ndarray, dict]:
     if lake_river.size >= np.iinfo(np.int32).max:
         raise ValueError(f"lake/river surface: {lake_river.size} cells exceed the int32 channel tree")
     seeds = lake_river & binary_dilation(ocean, structure=_STRUCTURE_8)
+    edge = np.ones(lake_river.shape, dtype=bool)
+    edge[1:-1, 1:-1] = False
+    edge &= lake_river
     entered = None
     if entry is not None:
-        outermost = np.ones(lake_river.shape, dtype=bool)
-        outermost[1:-1, 1:-1] = False
-        entered = outermost & lake_river & np.isfinite(entry[0]) & np.isfinite(entry[1])
+        entered = edge & np.isfinite(entry[0]) & np.isfinite(entry[1])
         seeds |= entered
+    info = {"n_lake_river_entry_cells": 0 if entered is None else int(entered.sum())}
+    if same_hop_entry is not None:
+        side = edge & np.isfinite(same_hop_entry[0]) & np.isfinite(same_hop_entry[1])
+        if side.any():
+            # A channel already linked to the sea keeps its own root: rooting it at a same-hop partner
+            # too would floor it at that partner's level.
+            side &= ~_seeded_pieces(lake_river, seeds)
+        info["n_lake_river_same_hop_entry_cells"] = int(side.sum())
+        if side.any():
+            lower = (np.nan, np.nan) if entry is None else entry
+            entry = (np.where(side, same_hop_entry[0], lower[0]), np.where(side, same_hop_entry[1], lower[1]))
+            entered = side if entered is None else entered | side
+            seeds |= side
     rows, cols = np.nonzero(seeds)
     dist, parent = _sea_tree(lake_river, rows.astype(np.int64), cols.astype(np.int64),
                              np.float32(cell_dx_m), np.float32(cell_dy_m))
     reached = np.flatnonzero(np.isfinite(dist))
     sea_distance = np.full(surface.shape, np.nan, dtype=np.float32)
-    info = {"n_lake_river_entry_cells": 0 if entered is None else int(entered.sum())}
     if reached.size == 0:
         return surface, sea_distance, {**info, "n_lake_river_sea_connected": 0, "n_lake_river_lowered": 0,
                                        "lake_river_lowered_max_m": 0.0}
@@ -195,6 +214,14 @@ def _from_sea(surface, msl_m, lake_river, ocean, entry, cell_dx_m, cell_dy_m, ef
         info.update({"n_lake_river_raised": int((change > 0.01).sum()),
                      "lake_river_raised_max_m": float(max(0.0, change.max()))})
     return out, sea_distance, info
+
+
+def _seeded_pieces(lake_river, seeds) -> np.ndarray:
+    # The lake/river cells 8-connected (as in the channel tree) to a seed.
+    labels, n = label(lake_river, structure=_STRUCTURE_8)
+    seeded = np.zeros(n + 1, dtype=bool)
+    seeded[labels[seeds]] = True
+    return seeded[labels]
 
 
 @njit(cache=True)

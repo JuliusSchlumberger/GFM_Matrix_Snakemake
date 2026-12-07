@@ -2,8 +2,9 @@
 # Run the SFINCS calibration for ONE tile: inputs -> SFINCS model -> flood-model runs
 # -> SFINCS run -> downscale -> calibration_result.json.
 # The model is built, run and downscaled on node-local scratch ($TMPDIR); the tile folder keeps only
-# what a later step reads (tile_steps.py), and its inputs are hardlinks to production's (copies where
-# linking fails; production replaces an input instead of editing it, so a link never changes under us).
+# what a later step reads (tile_steps.py), and its inputs are hardlinks to production's, its same-hop
+# partners' lake/river surfaces included (copies where linking fails; production replaces an input
+# instead of editing it, so a link never changes under us).
 # Each step records what it was made from (outputs/stamps/<step>.json: input sizes and mtimes,
 # settings) and runs again when that changes; the SFINCS run rebuilds the model on scratch first.
 # A failure appends to outputs/calibration_run.failed (cleared on success) and exits 0 so the job's
@@ -68,6 +69,8 @@ for f in tile_geometry.gpkg dem.tif mask.tif friction.tif boundaries.gpkg; do
   [ -f "$SRC/$f" ] || fail "missing $SRC/$f"
   tile_steps link "$SRC/$f" "$IN/$f" || fail "linking $f failed"
 done
+tile_steps link-same-hop --config "$CONFIG" --tile-id "$TILE_ID" --inputs-dir "$IN" \
+  || fail "linking the same-hop partners' lake/river surfaces failed"
 
 build_model() {  # build the model in $WORK (scratch), then put its kept files into $SM
   rm -rf "$WORK"; mkdir -p "$WORK" || fail "cannot create $WORK"

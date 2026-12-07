@@ -9,6 +9,7 @@ Runs in either env.
 Usage (run_final_tile.sh):
     python tile_steps.py inputs-dir --config <cfg> --tile-id 1122
     python tile_steps.py link <src file> <dst file>
+    python tile_steps.py link-same-hop --config <cfg> --tile-id 1122 --inputs-dir <tile dir>/inputs
     python tile_steps.py install <scratch model dir> <tile model dir>
     python tile_steps.py state build --tile-dir <dir> --config <cfg> [--setting KEY=VALUE ...]   # current|stale
     python tile_steps.py record build --tile-dir <dir> --config <cfg> [--setting KEY=VALUE ...]
@@ -27,7 +28,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, RUNS_NAME, calibration_return_period, run_suffix,
+    ANALYSIS_DIR, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, LAKE_RIVER_SURFACE_NAME, RUNS_NAME, SAME_HOP_SURFACES_DIR,
+    calibration_return_period, run_suffix, same_hop_surfaces,
 )
 
 MODEL_DIR = "sfincs_model"
@@ -74,6 +76,41 @@ def link_or_copy(src: Path, dst: Path) -> str:
         tmp.unlink(missing_ok=True)
         raise
     return how
+
+
+def link_same_hop_surfaces(config_path: Path, tile_id: int, inputs_dir: Path) -> list[str]:
+    """Link the same-hop partners' production lake/river surfaces into `inputs_dir`; return a line per file.
+
+    Partners are `tiles.hop_partners` on the production tile grid; links of other tiles are removed.
+    A production run without the tile's own lake_river_surface.tif gets none: its channels whose way
+    to the sea lies in a partner keep the bank surface. Raises FileNotFoundError where production
+    has the tile's surface but not a partner's.
+    """
+    from gfm_config import tile_grid_path, tile_inputs_root
+    from tiles import hop_partners, load_tile_grid
+
+    production = tile_inputs_root(config_path)
+    lines = []
+    sources = {}
+    if (production / str(tile_id) / "inputs" / LAKE_RIVER_SURFACE_NAME).exists():
+        _, same = hop_partners(load_tile_grid(tile_grid_path(config_path)))
+        sources = {f"{p}_{LAKE_RIVER_SURFACE_NAME}": production / str(p) / "inputs" / LAKE_RIVER_SURFACE_NAME
+                   for p in same[tile_id]}
+        missing = sorted(str(src) for src in sources.values() if not src.exists())
+        if missing:
+            raise FileNotFoundError(f"tile {tile_id}: production has its {LAKE_RIVER_SURFACE_NAME} but not its "
+                                    f"same-hop partners' {missing}")
+    else:
+        lines.append(f"production has no {LAKE_RIVER_SURFACE_NAME} for tile {tile_id}: no same-hop partner surfaces")
+    links = inputs_dir / SAME_HOP_SURFACES_DIR
+    for stale in same_hop_surfaces(inputs_dir):
+        if stale.name not in sources:
+            stale.unlink()
+            lines.append(f"{stale.name}: removed")
+    if sources:
+        links.mkdir(parents=True, exist_ok=True)
+    lines.extend(f"{name}: {link_or_copy(src, links / name)}" for name, src in sorted(sources.items()))
+    return lines
 
 
 def _bitwise_equal(a, b) -> bool:
@@ -213,8 +250,8 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
     config = load_config(config_path)
     inputs, model = tile_dir / "inputs", tile_dir / MODEL_DIR
     msl_stations = Path(static_level_inputs(config)["mdt_path"])
-    build_inputs = [*(inputs / n for n in INPUT_NAMES), catalog_source_path(config, "gebco"), msl_stations,
-                    storm_tide_hydrograph_path(config)]
+    build_inputs = [*(inputs / n for n in INPUT_NAMES), *same_hop_surfaces(inputs), catalog_source_path(config, "gebco"),
+                    msl_stations, storm_tide_hydrograph_path(config)]
     build_files = [model / n for n in KEPT_BUILD_FILES]
     grid = [model / n for n in ("sfincs.inp", "sfincs.msk", "sfincs.ind")]
     if step == "build":
@@ -222,8 +259,8 @@ def step_spec(step: str, tile_dir: Path, config_path: Path) -> tuple[list[Path],
     if step == "models":
         files = [model / n for n in ("subgrid/dep_subgrid.tif", "subgrid/manning_subgrid.tif", HYDROGRAPHS_NAME,
                                      "matched_boundary_points.gpkg", "sfincs.inp")]
-        return ([*files, *(inputs / n for n in ("dem.tif", "mask.tif", BOUNDARIES_FILENAME)), msl_stations],
-                MODEL_KEYS, [tile_dir / "outputs" / RUNS_NAME])
+        return ([*files, *(inputs / n for n in ("dem.tif", "mask.tif", BOUNDARIES_FILENAME)),
+                 *same_hop_surfaces(inputs), msl_stations], MODEL_KEYS, [tile_dir / "outputs" / RUNS_NAME])
     if step == "sfincs_run":
         return [*build_inputs, *build_files], BUILD_KEYS, [model / "sfincs_map.nc"]
     if step == "downscale":
@@ -290,6 +327,10 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("link", help="hardlink (or copy) one input into the tile folder")
     p.add_argument("src", type=Path)
     p.add_argument("dst", type=Path)
+    p = sub.add_parser("link-same-hop", help="link the same-hop partners' production lake/river surfaces")
+    p.add_argument("--config", required=True, type=Path)
+    p.add_argument("--tile-id", required=True, type=int)
+    p.add_argument("--inputs-dir", required=True, type=Path)
     p = sub.add_parser("install", help="install a scratch model's kept files into the tile folder")
     p.add_argument("build_dir", type=Path)
     p.add_argument("model_dir", type=Path)
@@ -307,6 +348,9 @@ def main(argv: list[str] | None = None) -> None:
         print(tile_inputs_root(args.config) / args.tile_id / "inputs")
     elif args.command == "link":
         print(f"  {args.dst.name}: {link_or_copy(args.src, args.dst)}")
+    elif args.command == "link-same-hop":
+        for line in link_same_hop_surfaces(args.config, args.tile_id, args.inputs_dir):
+            print(f"  {line}")
     elif args.command == "install":
         changed = install_model(args.build_dir, args.model_dir)
         print(f"  kept model files: {len(KEPT_BUILD_FILES) - len(changed)} unchanged"

@@ -132,6 +132,46 @@ def test_a_channel_entering_from_a_lower_hop_neighbour_starts_on_its_surface_and
     np.testing.assert_array_equal(with_filled, filled)
 
 
+def test_a_same_hop_entry_starts_a_channel_with_no_other_way_to_the_sea_as_a_lower_one_does() -> None:
+    dem, mask, msl, entry, entry_distance = _inland_tile()
+    lower, lower_distance, _ = lake_river_surface(dem, mask, msl, CELL_M, CELL_M, **SETTINGS, method="monotone",
+                                                  entry_m=entry, entry_sea_distance_m=entry_distance)
+    same, same_distance, info = lake_river_surface(dem, mask, msl, CELL_M, CELL_M, **SETTINGS, method="monotone",
+                                                   same_hop_entry_m=entry, same_hop_entry_sea_distance_m=entry_distance)
+    assert info["n_lake_river_entry_cells"] == 0 and info["n_lake_river_same_hop_entry_cells"] == 1
+    np.testing.assert_array_equal(same, lower)
+    np.testing.assert_array_equal(same_distance, lower_distance)
+
+
+@pytest.mark.parametrize("root", ["sea", "lower_partner"])
+def test_a_same_hop_entry_leaves_a_channel_that_reaches_the_sea_otherwise_alone(root: str) -> None:
+    # The river runs on to the east edge, where a same-hop partner's surface stands far above its banks.
+    if root == "sea":
+        dem, mask, msl = _ridge_tile()
+        entry = {}
+    else:
+        dem, mask, msl, entry_m, entry_distance = _inland_tile()
+        entry = {"entry_m": entry_m, "entry_sea_distance_m": entry_distance}
+    mask[20, 130:] = RIVER
+    dem[20, 130:] = 0.0
+    side = np.full(mask.shape, np.nan, dtype=np.float32)
+    side[20, -1] = 8.0
+    side_distance = np.where(np.isfinite(side), 9000.0, np.nan).astype(np.float32)
+    alone, alone_distance, _ = lake_river_surface(dem, mask, msl, CELL_M, CELL_M, **SETTINGS, method="monotone",
+                                                  **entry)
+    same, same_distance, info = lake_river_surface(dem, mask, msl, CELL_M, CELL_M, **SETTINGS, method="monotone",
+                                                   **entry, same_hop_entry_m=side, same_hop_entry_sea_distance_m=side_distance)
+    assert info["n_lake_river_same_hop_entry_cells"] == 0 and np.nanmax(alone[20]) < side[20, -1]
+    np.testing.assert_array_equal(same, alone)
+    np.testing.assert_array_equal(same_distance, alone_distance)
+
+
+def test_same_hop_entries_need_their_sea_distance() -> None:
+    dem, mask, msl, entry, _ = _inland_tile()
+    with pytest.raises(ValueError, match="same_hop_entry_m and same_hop_entry_sea_distance_m together"):
+        lake_river_surface(dem, mask, msl, CELL_M, CELL_M, **SETTINGS, method="monotone", same_hop_entry_m=entry)
+
+
 def _fit(f, parent, depth) -> np.ndarray:
     return _tree_isotonic(np.asarray(f, dtype=np.float64), np.argsort(-np.asarray(depth), kind="stable"),
                           np.asarray(parent, dtype=np.int64))
@@ -305,6 +345,20 @@ def test_hop1_tile_channel_continues_the_hop0_partners_surface_and_distance(tmp_
     steps = np.diff(np.concatenate([partner_distance[20, 10:60], distance[20, 0:70]]))
     np.testing.assert_allclose(steps, steps[0], rtol=1e-4)
     np.testing.assert_array_equal(surface[mask == LAKE], alone[mask == LAKE])
+
+
+def test_a_same_hop_partner_surface_starts_only_a_channel_its_side_cuts_off_from_the_sea(tmp_path: Path) -> None:
+    settings = {**SETTINGS, "method": "monotone"}
+    partner, d, _ = _split_ridge_tiles(tmp_path, settings)
+    tile = (d / "dem.tif", d / "mask.tif", MSL_STATIONS)
+    kw = {"k": 2, "idw_power": 3.0, "settings": settings}
+    lower = compute_tile_lake_river_surface(*tile, **kw, partner_surface_paths=[partner])
+    same = compute_tile_lake_river_surface(*tile, **kw, same_hop_surface_paths=[partner])
+    both = compute_tile_lake_river_surface(*tile, **kw, partner_surface_paths=[partner], same_hop_surface_paths=[partner])
+    assert same[2]["n_lake_river_same_hop_entry_cells"] == 1 and both[2]["n_lake_river_same_hop_entry_cells"] == 0
+    for got in (same, both):
+        np.testing.assert_array_equal(got[0], lower[0])
+        np.testing.assert_array_equal(got[1], lower[1])
 
 
 def test_partner_entries_take_the_sea_connected_cell_across_the_side_the_lowest_and_refuse_others(

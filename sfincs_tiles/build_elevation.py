@@ -79,15 +79,16 @@ def build_combined_elevation(
     min_bathymetry_m: float = MIN_BATHYMETRY_M,
     max_ocean_elevation_m: float = MAX_OCEAN_ELEVATION_M,
     land_min_elevation_m: float = LAND_MIN_ELEVATION_M,
+    same_hop_surface_paths: list[Path] = (),
 ) -> tuple[np.ndarray, dict]:
     """Return the combined elevation (m, DEM datum) on dem.tif's grid plus diagnostics.
 
     dem.tif is int16 cm (DeltaDTM); mask.tif must be pixel-identical. The 2020 local MSL is
     production's (`flood_model.local_msl_grid` of `msl_stations`, `knn`, `idw_power`).
     GEBCO, relative to local MSL, is clipped to [min_bathymetry_m, max_ocean_elevation_m] and
-    lifted onto it. Lakes and rivers stand on production's surface for the tile
-    (`eikonal_runner.compute_tile_lake_river_surface` with `surface_settings`, config
-    simulation.flooding.lake_river_surface), so SFINCS and the flood models share it.
+    lifted onto it. Lakes and rivers stand on `eikonal_runner.compute_tile_lake_river_surface` with
+    `surface_settings` (config simulation.flooding.lake_river_surface) and the same-hop partners'
+    surfaces `same_hop_surface_paths`, as the calibration's flood models do.
     Raises ValueError on a grid mismatch or no ocean cells.
     """
     with retry_transient_io(rasterio.open, dem_path) as src:
@@ -125,7 +126,8 @@ def build_combined_elevation(
     gebco_corrected = np.clip(gebco_arr, min_bathymetry_m, max_ocean_elevation_m) + msl_m
 
     lake_river_elevation, _, surface_info = compute_tile_lake_river_surface(
-        dem_path, mask_path, msl_stations, k=knn, idw_power=idw_power, settings=surface_settings)
+        dem_path, mask_path, msl_stations, k=knn, idw_power=idw_power, settings=surface_settings,
+        same_hop_surface_paths=same_hop_surface_paths)
 
     land = mask == LAND_CODE
     land_floored = np.where(land, np.maximum(dem_m, land_min_elevation_m), dem_m)
@@ -162,7 +164,7 @@ def main() -> None:
     import argparse
 
     from boundaries import msl_stations, static_level_inputs
-    from calibration_paths import BASE_DIR_NAME
+    from calibration_paths import BASE_DIR_NAME, same_hop_surfaces
     from config_utils import catalog_source_path, load_config
 
     _repo_root = Path(__file__).resolve().parent.parent
@@ -180,9 +182,11 @@ def main() -> None:
     surface = flooding["lake_river_surface"]
 
     tile_dir = root / args.base_dir_name / args.tile_id / "inputs"
+    same_hop = same_hop_surfaces(tile_dir)
     combined, info = build_combined_elevation(
         tile_dir / "dem.tif", tile_dir / "mask.tif", catalog_source_path(config, "gebco"),
         msl_stations(static_level_inputs(config)), int(flooding["knn"]), float(flooding["idw_power"]), surface,
+        same_hop_surface_paths=same_hop,
     )
 
     print(f"Local MSL (DEM datum): {info['msl_m_min']:+.4f} to {info['msl_m_max']:+.4f} m")
@@ -191,6 +195,8 @@ def main() -> None:
     print(f"Ocean cells ceiled at MSL: {info['n_ceiled']}")
     print(f"Lake/river cells ({surface['method']}): {info['n_lake_river_cells']}, "
           f"at local MSL: {info['n_lake_river_at_msl']}")
+    print(f"Same-hop partner surfaces: {len(same_hop)}, entry cells taken from them: "
+          f"{info.get('n_lake_river_same_hop_entry_cells', 0)}")
     print(f"Land cells floored at {LAND_MIN_ELEVATION_M:.0f} m: {info['n_land_floored']}")
     print(f"Ocean cells within {GEBCO_COAST_CLIP_M:.0f} m of the coast: GEBCO discarded and "
           f"interpolated instead: {info['n_coastal_transition_cells']}")

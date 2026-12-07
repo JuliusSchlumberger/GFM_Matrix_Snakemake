@@ -90,9 +90,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   + 1 m; 0.4 km2 after iterating; iterated tiles match the one-domain solve, CSI 1.000, levels within
   6 cm); the Chao Phraya tiles flood 0.5-0.8 km2 more than one domain at + 1 m, where one domain floods
   183-238 km2 more beside the Bangkok gauge's higher static level (#85). Open:
-  - a channel reaching the sea only through a same-hop partner keeps the filled lake/river surface (1,174
-    hop-0 tiles on the overlapping grid, docs/findings/lake_river_surface.md, #25): needs a solve/update
-    pair for `compute_lake_river_surface` and a cross-batch step in the HPC preprocessing;
+  - in production, a channel reaching the sea only through a same-hop partner keeps the filled lake/river
+    surface (1,174 hop-0 tiles on the overlapping grid, docs/findings/lake_river_surface.md, #25); the SFINCS
+    calibration starts it on the partner's surface (`same_hop_surface_paths`, docs/methods_04a), so its
+    eikonal arm differs from production there. Production needs a solve/update pair for
+    `compute_lake_river_surface` and a cross-batch step in the HPC preprocessing;
   - one region through the pipeline (rules and HPC jobs) against its one-domain solve;
   - methods_01 §3's validation table: refresh after the HPC grid build (`full_rerun.yml` step `tile_grid`);
   - first solves stay next to the finals (`results/solve/`), doubling the tile results on disk: delete

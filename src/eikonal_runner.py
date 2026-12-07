@@ -267,14 +267,16 @@ def solve_tile(
 def compute_tile_lake_river_surface(
     dem_path: str | Path, mask_path: str | Path, msl_stations: tuple[np.ndarray, np.ndarray], *, k: int,
     idw_power: float, settings: dict[str, Any], partner_surface_paths: list[str | Path] = (),
+    same_hop_surface_paths: list[str | Path] = (),
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     """Compute a tile's lake/river ground and distance from the sea (float32 m, NaN elsewhere).
 
     From its dem.tif and mask.tif, on the local MSL and cell size `solve_tile` uses; `settings` is
     simulation.flooding.lake_river_surface (`lake_river_surface.lake_river_surface`).
     `partner_surface_paths` are the lower partners' lake_river_surface.tif: a channel crossing into
-    the tile from their sea-connected lakes/rivers starts on their surface. Returns (surface, sea
-    distance, diagnostics).
+    the tile from their sea-connected lakes/rivers starts on their surface. `same_hop_surface_paths`
+    are those of partners of equal hop: they start only channels that neither the sea nor a lower
+    partner reaches. Returns (surface, sea distance, diagnostics).
     """
     with retry_transient_io(rasterio.open, dem_path) as src:
         dem_cm = src.read(1)
@@ -288,10 +290,10 @@ def compute_tile_lake_river_surface(
     if mask.shape != dem_m.shape:
         raise ValueError(f"{mask_path} {mask.shape} is not on {dem_path}'s grid {dem_m.shape}")
     entry = {}
-    if partner_surface_paths:
-        entry_m, entry_sea_distance_m = read_lake_river_entry(partner_surface_paths, settings, transform=transform,
-                                                              shape=dem_m.shape, crs=crs)
-        entry = {"entry_m": entry_m, "entry_sea_distance_m": entry_sea_distance_m}
+    for prefix, paths in (("", partner_surface_paths), ("same_hop_", same_hop_surface_paths)):
+        if paths:
+            level, distance = read_lake_river_entry(paths, settings, transform=transform, shape=dem_m.shape, crs=crs)
+            entry |= {f"{prefix}entry_m": level, f"{prefix}entry_sea_distance_m": distance}
     msl_m = local_msl_grid(dem_m.shape, transform, *msl_stations, k=k, idw_power=idw_power, crs=crs)
     surface, sea_distance, info = lake_river_surface(dem_m, mask, msl_m, *grid_spacing_m(transform, crs, dem_m.shape[0]),
                                                      **settings, **entry)

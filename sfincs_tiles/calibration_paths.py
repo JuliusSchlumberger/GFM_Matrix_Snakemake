@@ -34,6 +34,9 @@ SUBGRID_NR_PIXELS = 4
 # = src/boundaries.BOUNDARIES_FILENAME, pinned by tests/metric_parity_validation: tile_steps.py needs
 # it at import, and importing src/boundaries would add seconds to each of its calls.
 BOUNDARIES_FILENAME = "boundaries.gpkg"
+LAKE_RIVER_SURFACE_NAME = "lake_river_surface.tif"  # production's per-tile lake/river ground
+# Under a tile's inputs/: its same-hop partners' production lake_river_surface.tif, "<partner id>_<name>".
+SAME_HOP_SURFACES_DIR = "same_hop"
 HYDROGRAPHS_NAME = "corrected_hydrographs.npz"  # per tile: elapsed_hr + one series (m) per forcing point
 # Full sweep grids of the calibration, 0.05-1.0 in steps of 0.05: land-cover friction_scale_factor
 # (per metre, x the subgrid cell size) and uniform attenuation (m/km), the latter up to the published
@@ -63,6 +66,11 @@ def shard(items: list, spec: str | None) -> list:
     if not 0 <= k < n:
         raise ValueError(f"shard {spec!r}: need 0 <= K < N")
     return list(items)[k::n]
+
+
+def same_hop_surfaces(inputs_dir: Path) -> list[Path]:
+    """Return the same-hop partners' lake/river surfaces linked into a tile's `inputs_dir`, sorted."""
+    return sorted((inputs_dir / SAME_HOP_SURFACES_DIR).glob(f"*_{LAKE_RIVER_SURFACE_NAME}"))
 
 
 

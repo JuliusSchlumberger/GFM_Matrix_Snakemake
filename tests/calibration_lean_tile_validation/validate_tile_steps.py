@@ -18,8 +18,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
 import tile_steps as ts  # noqa: E402
-from calibration_paths import HYDROGRAPHS_NAME, read_hydrograph_table, write_hydrograph_table  # noqa: E402
-from gfm_config import tile_inputs_root  # noqa: E402
+from calibration_paths import (  # noqa: E402
+    HYDROGRAPHS_NAME, read_hydrograph_table, same_hop_surfaces, write_hydrograph_table,
+)
+from gfm_config import tile_grid_path, tile_inputs_root  # noqa: E402
+from shapely.geometry import box  # noqa: E402
 
 UTM = Affine(30.0, 0, 500000.0, 0, -30.0, 6000000.0)
 
@@ -30,6 +33,7 @@ def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
                      "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production",
                      "production_run_root": "{root}/{production_run}",
                      "hydromt_data_catalog": "snakemake_workflow/config/data_catalog_gfm.yml"},
+           "tile_grid": {"path": "{processed_inputs_dir}/tiling/tile_grid.gpkg"},
            "simulation": {"model_outputs": "{root}/model_outputs", "preprocessing_inputs_dir": None,
                           "flooding": {"knn": 15, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,
                                        "lake_river_surface": {"method": "msl"}, **flooding}},
@@ -220,3 +224,49 @@ def test_the_result_step_stamps_only_the_runs_of_its_return_period(tmp_path) -> 
     inputs, _, _ = ts.step_spec("result", tile, config)
     assert [p.name for p in inputs if p.parent == outputs and p.suffix == ".tif"] == [
         "bathtub_waterdepth_RP10_SLR_0.tif"]
+
+
+def _partner_grid(config: Path) -> Path:
+    # Tile 1 (hop 0) with tiles 2 (hop 0) and 3 (hop 1) across its sides, 4 (hop 0) across one but in
+    # another component, 5 (hop 0) at a corner only; each with a production lake/river surface.
+    grid = gpd.GeoDataFrame({"tile_id": [1, 2, 3, 4, 5], "hop_distance": [0, 0, 1, 0, 0],
+                             "component_id": [0, 0, 0, 1, 0]},
+                            geometry=[box(0, 0, 1, 1), box(1, 0, 2, 1), box(0, 1, 1, 2), box(-1, 0, 0, 1),
+                                      box(1, 1, 2, 2)], crs="EPSG:4326")
+    tile_grid_path(config).parent.mkdir(parents=True)
+    grid.to_file(tile_grid_path(config))
+    production = tile_inputs_root(config)
+    for tile_id in grid["tile_id"]:
+        (production / str(tile_id) / "inputs").mkdir(parents=True)
+        (production / str(tile_id) / "inputs" / "lake_river_surface.tif").write_bytes(b"surface %d" % tile_id)
+    return production
+
+
+def test_only_the_same_hop_partners_surfaces_are_linked_and_stamped_and_other_links_removed(tmp_path, capsys) -> None:
+    config = _config(tmp_path)
+    production = _partner_grid(config)
+    tile = tmp_path / "root" / "sfincs_comparison" / "1"
+    stale = tile / "inputs" / "same_hop" / "9_lake_river_surface.tif"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"old partner")
+    ts.main(["link-same-hop", "--config", str(config), "--tile-id", "1", "--inputs-dir", str(tile / "inputs")])
+    assert capsys.readouterr().out.splitlines() == ["  9_lake_river_surface.tif: removed",
+                                                    "  2_lake_river_surface.tif: linked"]
+    link = tile / "inputs" / "same_hop" / "2_lake_river_surface.tif"
+    assert same_hop_surfaces(tile / "inputs") == [link]
+    assert os.path.samefile(link, production / "2" / "inputs" / "lake_river_surface.tif")
+    for step in ("build", "models", "sfincs_run"):
+        assert link in ts.step_spec(step, tile, config)[0]
+
+
+def test_a_partner_surface_missing_fails_and_a_production_run_without_surfaces_links_none(tmp_path) -> None:
+    config = _config(tmp_path)
+    production = _partner_grid(config)
+    inputs = tmp_path / "root" / "sfincs_comparison" / "1" / "inputs"
+    ts.link_same_hop_surfaces(config, 1, inputs)
+    (production / "2" / "inputs" / "lake_river_surface.tif").unlink()
+    with pytest.raises(FileNotFoundError, match="same-hop partners"):
+        ts.link_same_hop_surfaces(config, 1, inputs)
+    (production / "1" / "inputs" / "lake_river_surface.tif").unlink()
+    lines = ts.link_same_hop_surfaces(config, 1, inputs)
+    assert "no same-hop partner surfaces" in lines[0] and same_hop_surfaces(inputs) == []

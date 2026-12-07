@@ -4,8 +4,9 @@ Every tile runs the bathtubs, straight_line and eikonal_uniform over the uniform
 eikonal_landcover over the friction scale factors of the calibration's sweep grid
 (calibration_paths.sweep_grid of --config; src/flood_variants.py), each capped too.
 Seeds, coastline and solver settings are
-production's (flood_model, config simulation.flooding), water cells on production's ground (the local
-MSL, lakes and rivers on simulation.flooding.lake_river_surface, resampled nearest onto the subgrid);
+production's (flood_model, config simulation.flooding), water cells on SFINCS's ground (the local
+MSL, lakes and rivers on simulation.flooding.lake_river_surface with the same-hop partners' surfaces,
+resampled nearest onto the subgrid);
 the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
 The solves run in parallel, one per core of the job as far as its memory allows (SOLVE_BYTES_PER_CELL).
@@ -52,7 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
     BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, INPUT_BYTES_PER_CELL, RUNS_NAME, SOLVE_BYTES_PER_CELL,
     WATERLEVEL_NAME, SweepGrid, calibration_return_period, read_calibration_boundaries, read_hydrograph_table,
-    run_path, sweep_grid,
+    run_path, same_hop_surfaces, sweep_grid,
 )
 from subgrid_coast import (  # noqa: E402
     LAND_CODE, NODATA_CODE, OCEAN_CODE, native_mask_on_grid, subgrid_coastline_mask,
@@ -113,18 +114,19 @@ def solver_inputs(dem: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.nda
             np.where(nodata, np.int8(LAND_CODE), mask).astype(mask.dtype))
 
 
-def production_water_surface(
+def tile_water_surface(
     native_inputs: Path, transform, crs, mask: np.ndarray, msl: tuple[np.ndarray, np.ndarray], k: int,
     idw_power: float, settings: dict,
 ) -> np.ndarray:
-    """Return production's ground of non-land cells on the subgrid (float32 m).
+    """Return the ground of non-land cells on the subgrid (float32 m), as build_elevation.py sets SFINCS's.
 
-    The local MSL (`msl` stations, `k`, `idw_power`), lakes and rivers on the surface production
-    computes on the native grid (`compute_tile_lake_river_surface` with `settings`), resampled nearest
-    as `native_mask_on_grid` resamples the mask.
+    The local MSL (`msl` stations, `k`, `idw_power`), lakes and rivers on the native grid's surface
+    (`compute_tile_lake_river_surface` with `settings` and the same-hop partners' surfaces linked into
+    `native_inputs`), resampled nearest as `native_mask_on_grid` resamples the mask.
     """
     native, _, _ = compute_tile_lake_river_surface(native_inputs / "dem.tif", native_inputs / "mask.tif", msl, k=k,
-                                                   idw_power=idw_power, settings=settings)
+                                                   idw_power=idw_power, settings=settings,
+                                                   same_hop_surface_paths=same_hop_surfaces(native_inputs))
     with retry_transient_io(rasterio.open, native_inputs / "dem.tif") as src:
         native_transform, native_crs = src.transform, src.crs
     on_grid = np.full(mask.shape, np.nan, dtype=np.float32)
@@ -254,7 +256,7 @@ def main() -> None:
     if seeds is None:
         raise SystemExit(f"tile {args.tile_id}: no coastline cell on the subgrid - nothing to seed")
     seed_rows, seed_cols, seed_values = seeds
-    water_surface_m = production_water_surface(
+    water_surface_m = tile_water_surface(
         tile_dir / "inputs", transform, crs, mask, msl_stations(static_level_inputs(config)), int(flooding["knn"]),
         float(flooding["idw_power"]), flooding["lake_river_surface"])
     print(f"tile {args.tile_id}: {len(todo)} run(s), {len(seed_rows)} coastline seed cell(s), levels "
