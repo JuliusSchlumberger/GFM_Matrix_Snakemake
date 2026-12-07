@@ -2,8 +2,9 @@
 
 The SLR levels leave land motion out (`prepare_boundary_conditions`): the analysis reads each place
 at level + rate x (year - 2020), its land motion in global-mean SLR units (AR6 rate / climate
-fingerprint). Entry points: `ar6_land_motion_rate_mm_per_yr`, `binned_land_motion_mm_per_yr`,
-`eai_at_shifted_levels`.
+fingerprint). On the likely range (p17 / p83) the climate and land-motion deviations add in
+quadrature. Entry points: `ar6_land_motion_rate_mm_per_yr`, `binned_land_motion_mm_per_yr`,
+`shifted_levels_mm`, `eai_at_shifted_levels`.
 """
 
 from __future__ import annotations
@@ -19,8 +20,13 @@ from config_utils import retry_transient_io
 
 # SLR_0 and the SLR trajectories (extract_slr_trajectories.py) stand for 2020.
 REFERENCE_YEAR = 2020
-# Index level of EAI per country and land-motion class: the class's binned rate in global-mean SLR units.
+# Index levels of EAI per country and land-motion class, in global-mean SLR units: the class's binned
+# median rate and the binned half-width of its AR6 likely range.
 LAND_MOTION_COLUMN = "land_motion_mm_per_yr"
+LAND_MOTION_BAND_COLUMN = "land_motion_band_mm_per_yr"
+# AR6's likely range, the quantiles of the SLR trajectories' p17 / p83 columns.
+LIKELY_RANGE = (0.17, 0.83)
+PERCENTILE_BOUND = {"p17": -1, "p50": 0, "p83": 1}
 _AR6_GRID_LOCATION = 1_000_000_000  # AR6 location ids from here on are 1-degree grid points, below are tide gauges
 
 
@@ -74,9 +80,23 @@ def binned_land_motion_mm_per_yr(rate_mm_per_yr: np.ndarray, fingerprint_m_per_m
 
 
 def shifted_levels_mm(level_mm: float | np.ndarray, land_motion_mm_per_yr: float | np.ndarray,
-                      year: float | np.ndarray) -> np.ndarray:
-    """Return the global SLR level (mm) a place with this land motion stands at in `year`."""
-    return level_mm + np.asarray(land_motion_mm_per_yr, float) * (np.asarray(year, float) - REFERENCE_YEAR)
+                      year: float | np.ndarray, bound: int = 0, median_mm: float | np.ndarray | None = None,
+                      band_mm_per_yr: float | np.ndarray = 0.0) -> np.ndarray:
+    """Return the global SLR level (mm) a place with this land motion stands at in `year`.
+
+    bound 0: `level_mm` + land motion x (year - 2020). bound -1 / +1 (`PERCENTILE_BOUND`): `level_mm` is
+    the global p17 / p83 and `median_mm` the p50; the place stands at the median plus its land motion,
+    -/+ the climate deviation (level - median) and its land-motion deviation (band x years) added in
+    quadrature: independent, the land-motion range symmetric (AR6, within 0.02 mm/yr).
+    """
+    years = np.asarray(year, float) - REFERENCE_YEAR
+    rate = np.asarray(land_motion_mm_per_yr, float)
+    if bound == 0:
+        return level_mm + rate * years
+    if median_mm is None:
+        raise ValueError("shifted_levels_mm: a likely-range bound needs the median level")
+    deviation = np.hypot(np.asarray(level_mm, float) - median_mm, np.asarray(band_mm_per_yr, float) * years)
+    return median_mm + rate * years + bound * deviation
 
 
 def interp_rows(levels_mm: np.ndarray, values: np.ndarray, query_mm: np.ndarray) -> np.ndarray:
@@ -93,8 +113,8 @@ def eai_at_shifted_levels(eai_by_class: pd.DataFrame, slr_mm_values: list[float]
                           year: float) -> pd.Series:
     """Return per-country EAI with each land-motion class read at its shifted level, summed over classes.
 
-    `eai_by_class`: index (ISO, LAND_MOTION_COLUMN), one column per modelled level `slr_mm_values`.
-    Linear between levels and held at the lowest and highest; clipped to >= 0.
+    `eai_by_class`: index (ISO, LAND_MOTION_COLUMN, ...), one column per modelled level `slr_mm_values`;
+    the median land motion. Linear between levels and held at the lowest and highest; clipped to >= 0.
     """
     rate = eai_by_class.index.get_level_values(LAND_MOTION_COLUMN).to_numpy(dtype=float)
     query = shifted_levels_mm(level_mm, rate, year)

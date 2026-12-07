@@ -192,11 +192,12 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   per country and class, exposure_*_growth_matrix_land_motion.csv; the *_ssp.csv files, the pathway and
   tipping-point CSVs, the extended pathways, the SLR-vs-population split and the Bangkok time series read
   each class at its shifted level. File 1, File 2 and the static files stay on the levels without land
-  motion. Open: the deltas (add_slr_year_column.py, plot_delta_affected_fraction_timeseries.py) still map
+  motion. Decided: the p17 / p83 outputs (tipping points, SLR-vs-population) add AR6's land-motion likely
+  range (symmetric, linear in time; median coastal resident +-1.2 mm/yr) to the climate one in quadrature;
+  *_ssp.csv and the Bangkok series stay on the median. Open: the deltas (add_slr_year_column.py, plot_delta_affected_fraction_timeseries.py) still map
   level to year without land motion, each delta needs its own rate; the ember backgrounds and the
   tipping-point contour show the levels without land motion while their pathway markers carry it (label
-  or redraw); AR6 land-motion rate uncertainty (land_motion.ar6_quantile 0.17 / 0.83 runs) in the bands;
-  slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the population the end levels clamp (fingerprint
+  or redraw); slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the population the end levels clamp (fingerprint
   < 0.1 next to the ice sheets: 0.5 M people) once the rerun is in.
 
 ## Local-input validation

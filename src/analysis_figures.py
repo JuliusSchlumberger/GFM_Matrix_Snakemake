@@ -131,11 +131,11 @@ def load_growth_matrix_csv(
     """
     import re
 
-    from land_motion import LAND_MOTION_COLUMN
+    from land_motion import LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN
 
     raw = pd.read_csv(csv_path, index_col=0)
     if LAND_MOTION_COLUMN in raw.columns:
-        raw = raw.set_index(LAND_MOTION_COLUMN, append=True)
+        raw = raw.set_index([LAND_MOTION_COLUMN, LAND_MOTION_BAND_COLUMN], append=True)
     pattern = re.compile(r"^EAI_(SLR_-?\d+)_g(-?\d+)$")
     parsed: dict[tuple[float, float], str] = {}
     for col in raw.columns:

@@ -15,7 +15,7 @@ import compute_custom_pathways  # noqa: E402
 import compute_tipping_points_summary  # noqa: E402
 import plot_custom_pathways  # noqa: E402
 from _common import _growth_matrix_path  # noqa: E402
-from land_motion import LAND_MOTION_COLUMN  # noqa: E402
+from land_motion import LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN  # noqa: E402
 
 # Natural Earth names (population_growth._build_name_to_iso): NGA and EGY make Africa, THA Asia.
 POP_2020_M = {"Nigeria": 200.0, "Egypt": 100.0, "Thailand": 70.0}
@@ -75,6 +75,7 @@ def _write_inputs(root: Path) -> tuple[Path, Path]:
             {iso: [eai * residual * (mm / 1000) ** 2 * (1 + pct / 100) for mm in SLR_MM for pct in GROWTH_PCT]
              for iso, eai in EAI_AT_1M.items()}, orient="index", columns=columns)
         m.insert(0, LAND_MOTION_COLUMN, 0.0)
+        m.insert(1, LAND_MOTION_BAND_COLUMN, 0.0)
         return m.rename_axis("ISO")
 
     matrix(1.0).to_csv(_growth_matrix_path(exp_dir, "baseline", None))

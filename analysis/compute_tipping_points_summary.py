@@ -30,6 +30,7 @@ from _common import (  # noqa: E402
     _first_crossing, _growth_matrix_path, _growth_path,
     load_pathway_setup,
 )
+from land_motion import PERCENTILE_BOUND  # noqa: E402
 from pathways import CountryEAI, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from analysis_figures import CONTINENTS, iso_to_continent, load_growth_matrix_csv  # noqa: E402
@@ -54,8 +55,8 @@ def _country_eai_samples(
 ) -> list[float | None]:
     out = []
     for v in variants:
-        for p in ("p17", "p50", "p83"):
-            eai = interp.along(slr_paths[(ssp, p)], growth_paths[(ssp, v)], years)
+        for p, bound in PERCENTILE_BOUND.items():
+            eai = interp.along(slr_paths[(ssp, p)], growth_paths[(ssp, v)], years, bound, slr_paths[(ssp, "p50")])
             out.append(_first_crossing(eai, threshold, years))
     return out
 
@@ -130,10 +131,11 @@ def main() -> None:
             for ssp in ssps:
                 samples = []
                 for v in variants:
-                    for p in ("p17", "p50", "p83"):
+                    for p, bound in PERCENTILE_BOUND.items():
                         total = np.zeros(len(years))
                         for i in present:
-                            total += interps[i].along(slr_paths[(ssp, p)], growth_paths_by_iso[i][(ssp, v)], years)
+                            total += interps[i].along(slr_paths[(ssp, p)], growth_paths_by_iso[i][(ssp, v)], years,
+                                                      bound, slr_paths[(ssp, "p50")])
                         samples.append(_first_crossing(total, thr, years))
                 label, n_reached = _median_crossing(samples, to_year)
                 continent_rows.append({

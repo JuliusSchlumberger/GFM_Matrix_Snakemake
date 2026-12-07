@@ -33,7 +33,8 @@ from _common import (  # noqa: E402
 from boundaries import static_level_inputs, static_station_levels  # noqa: E402
 from config_utils import load_config, load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from land_motion import (  # noqa: E402
-    LAND_MOTION_COLUMN, ar6_component_path, ar6_land_motion_rate_mm_per_yr, binned_land_motion_mm_per_yr,
+    LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN, LIKELY_RANGE, ar6_component_path, ar6_land_motion_rate_mm_per_yr,
+    binned_land_motion_mm_per_yr,
     eai_at_shifted_levels, land_motion_matrix_name,
 )
 from output_paths import static_flood_fraction  # noqa: E402
@@ -91,7 +92,7 @@ def _slr_mm(slr_name: str) -> int:
 
 def _empty_by_class(slr_scenarios: list[str]) -> pd.DataFrame:
     return pd.DataFrame(columns=slr_scenarios, dtype="float64",
-                        index=pd.MultiIndex.from_tuples([], names=["ISO", LAND_MOTION_COLUMN]))
+                        index=pd.MultiIndex.from_tuples([], names=["ISO", LAND_MOTION_COLUMN, LAND_MOTION_BAND_COLUMN]))
 
 
 def _write_land_motion_matrix(matrix: pd.DataFrame, path: Path) -> None:
@@ -113,8 +114,8 @@ class ChunkData:
     ff: flood fraction 0-1 per (return_period, slr_scenario), STATIC_RETURN_PERIOD the static
     flood, zero-byte placeholders omitted; iso_index: `(iso_list, iso_idx, cell_idx)` from _build_iso_index.
     station_idx / design_rp: nearest COAST-RP station and design RP per cell, set only
-    under the water-level protection rule. land_motion_mm_per_yr: the nearest station's binned
-    land motion (`LandMotion`) per flooded cell, 0 elsewhere.
+    under the water-level protection rule. land_motion: the nearest station's binned land motion and
+    likely-range half-width (`LandMotion`) per flooded cell, (H, W, 2), 0 elsewhere.
     """
 
     pop: np.ndarray
@@ -123,7 +124,7 @@ class ChunkData:
     iso_index: tuple[list[str], np.ndarray, np.ndarray]
     station_idx: "np.ndarray | None" = None
     design_rp: "np.ndarray | None" = None
-    land_motion_mm_per_yr: "np.ndarray | None" = None
+    land_motion: "np.ndarray | None" = None
     exceed_cache: dict = field(default_factory=dict)
 
 
@@ -133,10 +134,12 @@ class LandMotion:
 
     AR6 land motion / climate fingerprint, binned to land_motion.class_width_mm_per_yr
     (`land_motion.binned_land_motion_mm_per_yr`): a sinking place stands at a higher level.
+    station_band_mm_per_yr: half-width of AR6's likely range of it, binned the same way.
     """
 
     station_lonlat: np.ndarray
     station_mm_per_yr: np.ndarray
+    station_band_mm_per_yr: np.ndarray
 
 
 def load_land_motion(cfg: dict, catalog, return_periods: list[int], slr_scenarios: list[str]) -> LandMotion:
@@ -160,9 +163,13 @@ def load_land_motion(cfg: dict, catalog, return_periods: list[int], slr_scenario
     fingerprint = (levels[top] - levels["SLR_0"]) / (_slr_mm(top) / 1000.0)
     vlm_path = ar6_component_path(catalog.get_source("ipcc_ar6_slr_projections").path, bc["confidence_level"],
                                   bc["slr_projection"], "verticallandmotion")
-    rate = ar6_land_motion_rate_mm_per_yr(vlm_path, lonlat, float(lm_cfg["ar6_quantile"]))
-    return LandMotion(station_lonlat=lonlat, station_mm_per_yr=binned_land_motion_mm_per_yr(
-        rate, fingerprint, float(lm_cfg["class_width_mm_per_yr"])))
+    width = float(lm_cfg["class_width_mm_per_yr"])
+    rate = ar6_land_motion_rate_mm_per_yr(vlm_path, lonlat, 0.5)
+    low, high = (ar6_land_motion_rate_mm_per_yr(vlm_path, lonlat, q) for q in LIKELY_RANGE)
+    if (high < low).any():
+        raise ValueError(f"{vlm_path}: land-motion quantile {LIKELY_RANGE[1]} below {LIKELY_RANGE[0]}")
+    return LandMotion(station_lonlat=lonlat, station_mm_per_yr=binned_land_motion_mm_per_yr(rate, fingerprint, width),
+                      station_band_mm_per_yr=binned_land_motion_mm_per_yr((high - low) / 2, np.abs(fingerprint), width))
 
 
 @dataclass
@@ -271,7 +278,8 @@ def _load_chunk(
             chunk.station_idx = station_idx
             chunk.design_rp = design_return_period_grid(geo, wlp.rp_applied, wlp.minimum_rp)
         if land_motion is not None:
-            chunk.land_motion_mm_per_yr = np.where(any_wet, land_motion.station_mm_per_yr[station_idx], 0.0)
+            per_station = np.column_stack([land_motion.station_mm_per_yr, land_motion.station_band_mm_per_yr])
+            chunk.land_motion = np.where(any_wet[..., None], per_station[station_idx], 0.0)
     return chunk
 
 
@@ -330,11 +338,11 @@ def _stream_eai(
         total = total.add(chunk_eai, fill_value=0.0)
         static = static.add(compute_country_static_exposure(grids, slr_scenarios, c.geo, iso_lookup, c.iso_index),
                             fill_value=0.0)
-        if c.land_motion_mm_per_yr is not None:
+        if c.land_motion is not None:
             iso_list, iso_idx, cell_idx = c.iso_index
             weights = {key: grid.ravel()[cell_idx] for key, grid in grids.items()}
             by_class = by_class.add(compute_class_eai_from_cells(
-                weights, rps, slr_scenarios, iso_list, iso_idx, c.land_motion_mm_per_yr.ravel()[cell_idx]),
+                weights, rps, slr_scenarios, iso_list, iso_idx, c.land_motion.reshape(-1, 2)[cell_idx]),
                 fill_value=0.0)
     return total, static, by_class
 
@@ -806,7 +814,7 @@ def pass2_all_tasks(
         c = _load_chunk(cid, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, wlp, land_motion)
         iso_list, iso_idx, cell_idx = c.iso_index
         pop_cells = c.pop.ravel()[cell_idx]
-        class_cells = c.land_motion_mm_per_yr.ravel()[cell_idx]
+        class_cells = c.land_motion.reshape(-1, 2)[cell_idx]
         ff_cells = {key: ff.ravel()[cell_idx] for key, ff in c.ff.items()}
         apf_cache: dict[str, np.ndarray] = {}
 

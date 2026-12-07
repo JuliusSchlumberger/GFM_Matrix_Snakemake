@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import LAST_SSP_YEAR, _first_crossing, _growth_matrix_path  # noqa: E402
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
+from land_motion import PERCENTILE_BOUND  # noqa: E402
 from pathways import CountryEAI, matrix_interpolator, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
@@ -127,8 +128,9 @@ def main() -> None:
             for ssp in ssps:
                 yrs = {}
                 for v in variants:
-                    for p in ("p17", "p50", "p83"):
-                        eai = evaluator.along(slr_paths[(ssp, p)], growth_paths[(ssp, v)], years)
+                    for p, bound in PERCENTILE_BOUND.items():
+                        eai = evaluator.along(slr_paths[(ssp, p)], growth_paths[(ssp, v)], years, bound,
+                                              slr_paths[(ssp, "p50")])
                         yrs[(v, p)] = _first_crossing(eai, thr, years)
                     rows.append({"ISO": iso, "threshold": thr, "strategy": strat, "design_intensity": design,
                                  "ssp": ssp, "population_after_2100": v,

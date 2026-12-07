@@ -17,7 +17,7 @@ from exposure_analysis import (  # noqa: E402
     eai_return_periods,
     interpolate_eai_linear,
 )
-from land_motion import LAND_MOTION_COLUMN  # noqa: E402
+from land_motion import LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN  # noqa: E402
 from pathways import CountryEAI, slr_pathway  # noqa: E402
 
 GEO_IDS = np.array([[1, 2], [3, 0]])  # 0: no geogunit
@@ -70,16 +70,17 @@ def test_eai_between_slr_levels_is_linear_and_never_negative() -> None:
         interpolate_eai_linear(eai, [1000.0, 0.0], np.array([500.0]))
 
 
-def _land_motion_grid(rows: dict[tuple[str, float], list[float]]) -> tuple[pd.DataFrame, list[float], list[float]]:
-    # Columns (SLR mm, growth): SLR 0 and 1000 mm, population change 0 and +1.
+def _land_motion_grid(rows: dict[tuple[str, float, float], list[float]]) -> tuple[pd.DataFrame, list[float], list[float]]:
+    # Rows (ISO, land motion, likely-range half-width); columns (SLR mm, growth): SLR 0 and 1000 mm,
+    # population change 0 and +1.
     slr, growth = [0.0, 1000.0], [0.0, 1.0]
     columns = pd.MultiIndex.from_product([slr, growth], names=["slr_mm", "growth_frac"])
-    index = pd.MultiIndex.from_tuples(rows, names=["ISO", LAND_MOTION_COLUMN])
+    index = pd.MultiIndex.from_tuples(rows, names=["ISO", LAND_MOTION_COLUMN, LAND_MOTION_BAND_COLUMN])
     return pd.DataFrame(list(rows.values()), index=index, columns=columns), slr, growth
 
 
 def test_pathway_eai_interpolates_the_matrix_and_extrapolates_linearly_in_population() -> None:
-    grid = _land_motion_grid({("AAA", 0.0): [1.0, 2.0, 3.0, 6.0]})
+    grid = _land_motion_grid({("AAA", 0.0, 0.0): [1.0, 2.0, 3.0, 6.0]})
     out = CountryEAI(grid, "AAA").along([0.0, 1000.0, 500.0, 0.0, 0.0], [0.0, 1.0, 0.5, 2.0, -5.0], [2050] * 5)
     assert out.tolist() == pytest.approx([1.0, 6.0, 3.0, 3.0, 0.0])  # nodes, centre, +200 %, clipped at 0
     assert CountryEAI(grid, "BBB").along([500.0], [0.0], [2050]).tolist() == [0.0]
@@ -87,11 +88,20 @@ def test_pathway_eai_interpolates_the_matrix_and_extrapolates_linearly_in_popula
 
 def test_pathway_eai_reads_each_land_motion_class_at_its_shifted_level() -> None:
     # Sinking 5 mm/yr and rising 5 mm/yr: in 2100 at 0.5 m global they stand at 0.9 m and 0.1 m.
-    grid = _land_motion_grid({("AAA", 5.0): [1.0, 1.0, 3.0, 3.0], ("AAA", -5.0): [1.0, 1.0, 3.0, 3.0]})
+    grid = _land_motion_grid({("AAA", 5.0, 0.0): [1.0, 1.0, 3.0, 3.0], ("AAA", -5.0, 0.0): [1.0, 1.0, 3.0, 3.0]})
     evaluator = CountryEAI(grid, "AAA")
     assert evaluator.along([500.0], [0.0], [2100]).tolist() == pytest.approx([2.8 + 1.2])
     assert evaluator.along([500.0], [0.0], [2020]).tolist() == pytest.approx([2 * 2.0])
     assert evaluator.along([900.0], [0.0], [2100]).tolist() == pytest.approx([3.0 + 2.0])  # 1.3 m held at 1.0 m
+
+
+def test_likely_range_adds_climate_and_land_motion_deviations_in_quadrature() -> None:
+    # Median 0.5 m in 2100; p83 0.8 m (+0.3 m) and a land-motion half-width of 5 mm/yr (+0.4 m by 2100)
+    # give +0.5 m; p17 0.2 m gives -0.5 m. EAI rises 1 -> 3 from 0 to 1 m.
+    evaluator = CountryEAI(_land_motion_grid({("AAA", 0.0, 5.0): [1.0, 1.0, 3.0, 3.0]}), "AAA")
+    assert evaluator.along([800.0], [0.0], [2100], 1, [500.0]).tolist() == pytest.approx([3.0])
+    assert evaluator.along([200.0], [0.0], [2100], -1, [500.0]).tolist() == pytest.approx([1.0])
+    assert evaluator.along([500.0], [0.0], [2100], 0, [500.0]).tolist() == pytest.approx([2.0])
 
 
 def test_slr_pathway_interpolates_the_trajectory_between_years() -> None:

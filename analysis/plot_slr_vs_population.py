@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import _people  # noqa: E402
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
-from land_motion import REFERENCE_YEAR, land_motion_matrix_name  # noqa: E402
+from land_motion import PERCENTILE_BOUND, REFERENCE_YEAR, land_motion_matrix_name  # noqa: E402
 from pathways import CountryEAI  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
@@ -57,13 +57,13 @@ def _decompose(evaluators, traj, ext, ssp, iso, year, variant) -> dict:
     t = traj.index.to_numpy(float)
     s = {p: float(np.interp(year, t, traj[f"{ssp}_{p}"].to_numpy(float))) for p in ("p17", "p50", "p83")}
 
-    def E(s_mm, yr=year):
-        return float(evaluators[iso].along([s_mm], [0.0], [yr])[0])
+    def E(p):
+        return float(evaluators[iso].along([s[p]], [0.0], [year], PERCENTILE_BOUND[p], [s["p50"]])[0])
 
     p1 = interpolate_growth_factor(ext[variant], ssp, iso, year, 1.0)
-    e0, e1 = E(0.0, REFERENCE_YEAR), E(s["p50"])
+    e0, e1 = float(evaluators[iso].along([0.0], [0.0], [REFERENCE_YEAR])[0]), E("p50")
     return {"slr_m": s["p50"] / 1000, "pop_factor": p1, "EAI_2020": e0, "EAI_end": e1 * p1,
-            "EAI_end_p17": E(s["p17"]) * p1, "EAI_end_p83": E(s["p83"]) * p1,
+            "EAI_end_p17": E("p17") * p1, "EAI_end_p83": E("p83") * p1,
             "slr_alone": e1 - e0, "pop_alone": (p1 - 1) * e0, "interaction": (e1 - e0) * (p1 - 1)}
 
 
@@ -257,16 +257,16 @@ def _scatter_figure(refs, names, continent, ssps, rcp, min_change, n_labels, out
 def _envelope_points(evaluators, traj, ext, iso, year, variant, ssps) -> list[tuple[float, float, float]]:
     t = traj.index.to_numpy(float)
 
-    def E(s_mm, yr=year):
-        return float(evaluators[iso].along([s_mm], [0.0], [yr])[0])
+    def E(s_mm, yr=year, bound=0, median_mm=None):
+        return float(evaluators[iso].along([s_mm], [0.0], [yr], bound, None if median_mm is None else [median_mm])[0])
 
     e0 = E(0.0, REFERENCE_YEAR)
     pts = []
     for ssp in ssps:
         s = {p: float(np.interp(year, t, traj[f"{ssp}_{p}"].to_numpy(float))) for p in ("p17", "p50", "p83")}
         p1 = interpolate_growth_factor(ext[variant], ssp, iso, year, 1.0)
-        for p in ("p17", "p50", "p83"):
-            e1 = E(s[p])
+        for p, bound in PERCENTILE_BOUND.items():
+            e1 = E(s[p], bound=bound, median_mm=s["p50"])
             slr_alone, pop_alone = e1 - e0, (p1 - 1) * e0
             interaction = (e1 - e0) * (p1 - 1)
             pts.append((slr_alone + interaction / 2, pop_alone + interaction / 2, e1 * p1))

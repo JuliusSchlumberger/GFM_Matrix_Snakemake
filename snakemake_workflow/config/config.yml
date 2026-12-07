@@ -464,8 +464,9 @@ population_growth: # Used by: analysis/compute_exposure_analysis.py
 land_motion: # Used by: analysis/compute_exposure_analysis.py (src/land_motion.py)
   # The SLR levels leave vertical land motion out; the SSP files and the pathway matrices read each
   # place at its level shifted by AR6 land motion (boundary_conditions' projection and confidence).
-  ar6_quantile: 0.5            # quantile of AR6 verticallandmotion (0.17 / 0.83: its 17-83 % range)
-  class_width_mm_per_yr: 0.25  # land-motion classes in global-mean SLR units (rate / climate fingerprint)
+  # The median and the half-width of AR6's likely range (p17-p83) are binned to this width, in global-mean
+  # SLR units (rate / climate fingerprint); p17 / p83 outputs add the range to the SLR one in quadrature.
+  class_width_mm_per_yr: 0.25
 
 analysis: # Used by: analysis/run_analysis.py
   compute_exposure:      true   # baseline / protect / retreat / avoid / protect_avoid EAI CSVs

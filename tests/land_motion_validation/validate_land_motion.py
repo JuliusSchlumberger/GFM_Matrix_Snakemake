@@ -11,6 +11,7 @@ import xarray as xr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from land_motion import (  # noqa: E402
     LAND_MOTION_COLUMN, ar6_land_motion_rate_mm_per_yr, binned_land_motion_mm_per_yr, eai_at_shifted_levels,
+    shifted_levels_mm,
 )
 
 
@@ -50,3 +51,12 @@ def test_each_class_is_read_at_its_shifted_level_and_held_at_the_end_levels() ->
     assert out["AAA"] == pytest.approx(12.0 + 24.0)
     assert out["BBB"] == pytest.approx(4.0)
     assert eai_at_shifted_levels(eai, levels, level_mm=500.0, year=2020)["AAA"] == pytest.approx(2 * 20.0)
+
+
+def test_likely_range_bounds_sit_the_quadrature_sum_away_from_the_median() -> None:
+    # 2100: climate +300 mm, land motion 5 mm/yr x 80 years = 400 mm -> 500 mm; a 2 mm/yr median adds 160.
+    assert shifted_levels_mm(800.0, 2.0, 2100, 1, 500.0, 5.0) == pytest.approx(500.0 + 160.0 + 500.0)
+    assert shifted_levels_mm(200.0, 2.0, 2100, -1, 500.0, 5.0) == pytest.approx(500.0 + 160.0 - 500.0)
+    assert shifted_levels_mm(500.0, 2.0, 2100) == pytest.approx(660.0)
+    with pytest.raises(ValueError, match="needs the median"):
+        shifted_levels_mm(800.0, 2.0, 2100, 1)

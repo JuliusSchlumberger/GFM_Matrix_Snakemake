@@ -381,21 +381,22 @@ def compute_class_eai_from_cells(
     slr_scenarios: list[str],
     iso_list: list[str],
     iso_idx: np.ndarray,
-    land_motion_mm_per_yr: np.ndarray,
+    land_motion: np.ndarray,
 ) -> pd.DataFrame:
-    """Compute `compute_country_eai_from_cells` per country and land-motion class (index ISO, rate).
+    """Compute `compute_country_eai_from_cells` per country and land-motion class (index ISO, rate, band).
 
-    `land_motion_mm_per_yr` (binned, `land_motion.binned_land_motion_mm_per_yr`) is parallel to `iso_idx`.
+    `land_motion` (cells x 2, parallel to `iso_idx`): binned median rate and likely-range half-width
+    (`land_motion.binned_land_motion_mm_per_yr`).
     """
-    from land_motion import LAND_MOTION_COLUMN
+    from land_motion import LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN
 
-    pairs = np.column_stack([np.asarray(iso_idx, "float64"), np.asarray(land_motion_mm_per_yr, "float64")])
-    groups, group_idx = np.unique(pairs, axis=0, return_inverse=True)
-    labels = [(iso_list[int(i)], float(rate)) for i, rate in groups]
+    keys = np.column_stack([np.asarray(iso_idx, "float64"), np.asarray(land_motion, "float64").reshape(-1, 2)])
+    groups, group_idx = np.unique(keys, axis=0, return_inverse=True)
+    labels = [(iso_list[int(i)], float(rate), float(band)) for i, rate, band in groups]
     eai = compute_country_eai_from_cells(weights_per_rp_slr, return_periods, slr_scenarios, labels,
                                          np.asarray(group_idx).ravel())
     eai = eai.reindex(index=labels, columns=slr_scenarios, fill_value=0.0)
-    eai.index = pd.MultiIndex.from_tuples(labels, names=["ISO", LAND_MOTION_COLUMN])
+    eai.index = pd.MultiIndex.from_tuples(labels, names=["ISO", LAND_MOTION_COLUMN, LAND_MOTION_BAND_COLUMN])
     return eai
 
 

@@ -504,9 +504,13 @@ representing a different amount of global-mean rise. The exposure analysis
 adds the land motion back at each pathway's year: it reads every place at the
 global level plus its land motion since 2020, AR6's 1° grid rate (bilinear)
 divided by the station's pattern value and binned to 0.25 mm/yr
-(`src/land_motion.py`). The levels below 0 and above 2.0 m hold the places
-that rising and sinking land shift below or above the global level; beyond
-them a place is read at the end level. The pattern is divided by its area-weighted global mean (cos
+(`src/land_motion.py`). The outputs with a likely range (p17 / p83: tipping
+points, the split of the EAI change) add AR6's likely range of land motion,
+symmetric and linear in time, to the climate one in quadrature, as independent:
+about 1.2 mm/yr for the median coastal resident, so ±35 mm by 2050 and ±95 mm
+by 2100. The levels below 0 and above 2.0 m hold the places that rising and
+sinking land shift below or above the global level; beyond them a place is
+read at the end level. The pattern is divided by its area-weighted global mean (cos
 latitude on the 1° AR6 grid; 0.556 m in 2100, AR6's global mean). Where no reliable regional projection is available near a station,
 the global-mean value is applied uniformly instead, so every station
 always has a usable estimate.

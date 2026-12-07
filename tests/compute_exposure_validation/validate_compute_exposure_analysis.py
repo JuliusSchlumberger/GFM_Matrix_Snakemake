@@ -50,7 +50,9 @@ GEOGUNITS = np.array([[-1, 1, 1, 2, 3, 4],
                       [-1, 2, 2, 3, 3, 4]], dtype=np.int32)
 WATERLEVEL_TEMPLATE = "COAST-RP_EWL_{return_period}_{waterlevel_name}"
 # AR6 land motion (mm/yr, + = sinking) = (lon - 20.5) x 8 on a 10-degree grid: the stations' climate
-# fingerprint is 1 (their levels rise 1 m per metre), so their binned land motion is -3.75 and +4.25.
+# fingerprint is 1 (their levels rise 1 m per metre), so their binned land motion is -3.75 and +4.25;
+# p17 / p83 lie half the median's size below / above it; the grid's half-width 0.5 |rate| interpolates to
+# 2.07 and 5.71 at the stations, binned 2.0 and 5.75.
 LAND_MOTION_MM_PER_YR = {"N10E020": -3.75, "N10E021": 4.25}
 LAND_MOTION_FILES = sorted(f"exposure_{s}_growth_matrix_land_motion.csv" for s in (
     "baseline", *(f"{kind}_{d}" for kind in ("protect", "retreat", "avoid", "protect_avoid") for d in ("SLR_500", "SLR_1000"))))
@@ -126,7 +128,8 @@ def _write_ar6_land_motion(root: Path) -> None:
     rate = (lon.ravel() - 20.5) * 8.0
     gauges = np.array([1e3, -1e3])  # tide gauges, not read
     change = np.concatenate([gauges, rate])
-    values = np.stack([np.stack([change * 15.0, change * 95.0]) * f for f in (0.5, 1.0, 1.5)])  # 2005 -> 2020, 2100
+    quantiles = [change + f * np.abs(change) for f in (-0.5, 0.0, 0.5)]
+    values = np.stack([np.stack([q * 15.0, q * 95.0]) for q in quantiles])  # since 2005: in 2020, 2100
     locations = np.concatenate([[1, 2], 1_000_000_000 + np.arange(rate.size)])
     path = root / "ar6" / "medium_confidence" / "ssp245" / "verticallandmotion_ssp245_medium_confidence_values.nc"
     path.parent.mkdir(parents=True)
@@ -253,7 +256,7 @@ EXPECTED_FILES = sorted(
 
 
 def _read(path: Path) -> pd.DataFrame:
-    index = [0, 1] if path.name.endswith("_land_motion.csv") else 0
+    index = [0, 1, 2] if path.name.endswith("_land_motion.csv") else 0
     return pd.read_csv(path, index_col=index)
 
 
@@ -404,6 +407,7 @@ def test_land_motion_matrix_splits_the_country_eai_by_each_chunks_land_motion(ru
     for scenario in BASE_SCENARIOS:
         by_class, base = _read(run["out"] / f"exposure_{scenario}_growth_matrix_land_motion.csv"), _csv(run["out"], f"{scenario}_base")
         assert set(by_class.index.get_level_values(1)) <= set(LAND_MOTION_MM_PER_YR.values()), scenario
+        assert set(by_class.index.get_level_values(2)) <= {2.0, 5.75}, scenario
         for slr in SLRS:
             for pct in GROWTH_PCT:
                 summed = by_class[f"EAI_{slr}_g{pct}"].groupby(level=0).sum()
@@ -418,8 +422,8 @@ def test_ssp_file_reads_rising_land_lower_and_sinking_land_higher(run: dict) -> 
     growth = {"VNM": 1.1, "SGP": 0.8}
     for iso in ("VNM", "SGP"):
         rows = by_class.loc[iso]
-        expected = sum(np.interp(800.0 + rate * 80.0, levels, rows.loc[rate, [f"EAI_{s}_g0" for s in SLRS]])
-                       for rate in rows.index) * growth[iso]
+        expected = sum(np.interp(800.0 + rate * 80.0, levels, row[[f"EAI_{s}_g0" for s in SLRS]])
+                       for (rate, _), row in rows.iterrows()) * growth[iso]
         assert ssp.loc[iso, "EAI_SSP2_2100"] == pytest.approx(expected, rel=1e-9), iso
         without_land_motion = np.interp(800.0, levels, base.loc[iso, SLRS]) * growth[iso]
         assert ssp.loc[iso, "EAI_SSP2_2100"] != pytest.approx(without_land_motion, rel=1e-3), iso
