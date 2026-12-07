@@ -108,7 +108,8 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   536 km2 extra even iterated). With it the tiles match one domain: one update leaves <= 114 km2 dry
   (Bangladesh RP1000 + 1 m, 45,263 km2), iterating 0.4 km2. Left: in Chao Phraya at + 1 m the tiles
   flood 82-147 km2 more than one domain, because the floor is post-solve in one domain but the
-  floored levels cross sides as seeds, and the static level is uneven (2.2-4.5 m there, #84). Exchanging
+  floored levels cross sides as seeds, and the static level is uneven (2.2-4.5 m there: the SLR
+  fingerprints stay AR6 ssp245 2100 totals, land motion included, at the nearest AR6 point). Exchanging
   the unfloored levels, with the static zone given per component and the floor applied last, removes it
   (Chao Phraya extra 0; Bangladesh one update 51 km2, iterated 0.08 km2; scratch test): decide before
   D8 (edge files carry unfloored levels; the event solve takes the static zone from the static flood).
@@ -164,24 +165,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#48** `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
 - [ ] **#79** `preparation/prepare_boundary_conditions.py:279` names the base variable `SLR_ssp245_2100`
   whatever the SSP (no reader uses the name); name it after the SSP.
-- [ ] **#84** The SLR fingerprints (`compute_slr_fingerprints`, preparation/prepare_boundary_conditions.py:218)
-  scale AR6 total relative SLR, vertical land motion included, by target / global mean, from the nearest
-  AR6 location within 1 deg (one of 1,030 tide gauges for a third of the 477,695 stations). For a 1 m
-  global rise they span -5.2 to 4.8 m (161,617 stations outside 0.5-1.5 m; steps up to 4.2 m between
-  neighbouring stations): Bangkok coast 3.44 m, Mongla 2.16 m. They enter the storm-tide seeds and the
-  static level alike; the MSL part (MDT + offset) is smooth. AR6 total minus its verticallandmotion
-  component: -3.7 to 1.3 m (high-latitude ice fingerprints), steps p99 0.02 m, Bangkok 1.02, Mongla 0.94
-  (gauges or grid alike). The ssp245 2100 total, land motion included, is scaled with the global rise (Bangkok
-  gauge: 1.11 m of its 1.68 m is land motion, 11.7 mm/yr; 2.03 of the 3.07 m per m of rise). Along ssp245
-  that tracks the land motion's timing (+8 % at 0.91 m in 2150; ssp585 reaches 0.98 m by 2120: +47 %); the
-  steps come from the nearest AR6 point being a gauge for some stations and a grid point for their
-  neighbours (Bangkok 3.07 vs 0.97 m per m). ssp126/ssp585 2100 patterns differ from ssp245 by a median
-  3 cm per m of rise without land motion (p95 17 cm), 5 cm with it (p95 30 cm); per extra SSP, 32 more
-  scenarios per tile. IDW between AR6 points (k 8, power 2, 2 deg) cuts the steps (p99 0.09 -> 0.03 m per m)
-  but spreads the Bangkok gauge's subsidence along ~100 km of coast (+0.3 m per m at 50 km, +0.1 at 100 km).
-  Decide the fingerprint; a change needs `run_preparation.py boundary_conditions` and the
-  forcing rebuilt. The fingerprint file on P: (2026-11-30) predates the area-weighted global mean (425a129,
-  0.488 -> 0.548 m): any rebuild lowers every fingerprint by 11 %.
 
 ## Local-input validation
 
