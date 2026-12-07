@@ -175,7 +175,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   gauge: 1.11 m of its 1.68 m is land motion, 11.7 mm/yr; 2.03 of the 3.07 m per m of rise). Along ssp245
   that tracks the land motion's timing (+8 % at 0.91 m in 2150; ssp585 reaches 0.98 m by 2120: +47 %); the
   steps come from the nearest AR6 point being a gauge for some stations and a grid point for their
-  neighbours (Bangkok 3.07 vs 0.97 m per m). Decide the fingerprint; a change needs `run_preparation.py boundary_conditions` and the
+  neighbours (Bangkok 3.07 vs 0.97 m per m). ssp126/ssp585 2100 patterns differ from ssp245 by a median
+  3 cm per m of rise without land motion (p95 17 cm), 5 cm with it (p95 30 cm); per extra SSP, 32 more
+  scenarios per tile. IDW between AR6 points (k 8, power 2, 2 deg) cuts the steps (p99 0.09 -> 0.03 m per m)
+  but spreads the Bangkok gauge's subsidence along ~100 km of coast (+0.3 m per m at 50 km, +0.1 at 100 km).
+  Decide the fingerprint; a change needs `run_preparation.py boundary_conditions` and the
   forcing rebuilt. The fingerprint file on P: (2026-11-30) predates the area-weighted global mean (425a129,
   0.488 -> 0.548 m): any rebuild lowers every fingerprint by 11 %.
 
