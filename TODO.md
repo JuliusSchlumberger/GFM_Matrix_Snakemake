@@ -96,8 +96,8 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   The grid without overlaps cannot run before the exchange exists: hop>=1 seeds come from the overlap.
   The builder also makes the grid itself without overlaps
   (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
-  instead of 3,354, 58.9 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
-  unreachable (110 now). Pads that cross +-180 deg still overlap 10 tiles on the other side.
+  instead of 3,354, 59.0 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
+  unreachable (110 now).
 - [ ] **#83** The IJsselmeer and Markermeer are ocean-coded (mask code 1) and 8-connected to the Wadden Sea
   and the North Sea in the production masks (tiles 1270 and 1272), so the eikonal seeds and SFINCS forces
   them with North Sea storm tides behind the Afsluitdijk (docs/findings/sfincs_coast_boundary.md, stage 0).
