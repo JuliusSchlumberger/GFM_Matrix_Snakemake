@@ -1,20 +1,26 @@
 """Write the simulation-wave jobs from the tile grid; entry point `generate()`.
 
-A hop_distance>=1 tile is seeded from a lower-hop neighbour's output for the same scenario, so
-wave N+1 (afterany) waits until every wave-N job has ended. Waves 0 and 1 are spread over
-batches; every tile of hop >= 2 (MERGED_HOP) goes into one job, which runs the hops in order
-(run_simulation_batch.py's fourth column). Within a wave, whole tiles are packed by size
-(tile grid `approx_cells_M`, largest first) over hpc.n_nodes batches, or over the matching
-hpc.wave_tiers entry. A scenario's hpc.wave_packing instead sizes every wave from its own solve
-count: ceil(solves x solve_minutes / (cpus_per_task x target_hours x 60)) jobs of site profile
-`profile`, at most one per tile. Each batch runs its tiles via run_simulation_batch.py,
-cpus_per_task at a time. After the last wave, one job checks that every waterdepth exists (else it
-fails: rerun with --resume), then generates and submits the postprocessing chain. Does not check
-that preprocessing is complete: the preprocess chain's dispatch job does that before calling this.
+A tile event runs in two stages: its first solve (from the coast at hop 0, else from its lower-hop
+partners' final depths), then its update from its same-hop partners' first solves, which writes its
+final depth. Every first solve of a hop must end before any of its updates starts, and every update
+before the next hop's first solves. Hops 0 and 1 are spread over several jobs, so each of their
+stages is a wave of its own, waiting (afterany) until every job of the wave before it has ended:
+wave0_batch_<id>_solve, wave0_batch_<id>_update, wave1_batch_<id>_solve, wave1_batch_<id>_update.
+Every tile of hop >= 2 (MERGED_HOP) goes into one job, wave2_batch_000, which runs the hops in
+order and both stages of each (run_simulation_batch.py). Within a wave, whole tiles are packed by
+size (tile grid `approx_cells_M`, largest first) over hpc.n_nodes batches, or over the
+hpc.wave_tiers entry of the hop, the same for both stages. A scenario's hpc.wave_packing instead
+sizes every wave from its own solve count: ceil(solves x solve_minutes / (cpus_per_task x
+target_hours x 60)) jobs of site profile `profile`, at most one per tile. Each batch runs its tiles
+via run_simulation_batch.py, cpus_per_task at a time. After the last wave, one job checks that
+every final depth exists (else it fails: rerun with --resume), then generates and submits the
+postprocessing chain. Does not check that preprocessing is complete: the preprocess chain's
+dispatch job does that before calling this.
 
-`resume` batches only the (tile, RP, SLR) items without a current output into resume_wave*.sbatch:
-missing, or for a hop>=1 tile older than one of its lower-hop neighbours' outputs. Cancel the
-original dispatch's still-running jobs first: in-flight work counts as missing.
+`resume` batches into resume_wave*.sbatch only the (tile, event, SLR, stage) items to run again:
+those whose output is not current as TileScenarioRunner.output_current judges it, and those that
+take an output the resume writes again. Cancel the original dispatch's still-running jobs first:
+in-flight work counts as missing.
 """
 
 import csv
@@ -32,7 +38,8 @@ from hpc_common import (  # noqa: E402
     JobChain, apply_profile_sets, lpt_pack, resolve_profile,
 )
 from output_paths import STATIC_EVENT, tile_event_output  # noqa: E402
-from tiles import load_tile_grid, lower_hop_neighbours  # noqa: E402
+from run_eikonal_cli import STAGES  # noqa: E402
+from tiles import hop_partners, load_tile_grid  # noqa: E402
 
 # Every tile of this hop and above runs in one job, hop by hop.
 MERGED_HOP = 2
@@ -81,19 +88,25 @@ def _pack_tiles(weights: dict[str, float], n: int) -> list[list[str]]:
     return [bucket for bucket in lpt_pack(weights, n) if bucket]
 
 
+def _job_waves(waves) -> list[tuple[int, tuple[str, ...]]]:
+    """Return (hop wave, stages its jobs run) in run order: one wave per stage below MERGED_HOP."""
+    return [(wave, stages) for wave in sorted(waves)
+            for stages in ([(stage,) for stage in STAGES] if wave < MERGED_HOP else [STAGES])]
+
+
 def _fresh_batches(hpc_waves: dict[int, list[str]], hpc_cfg: dict, return_periods: list[str],
                    waterlevel_names: list[str], cost: dict[str, float],
-                   hop_of: dict[str, int]) -> list[tuple[int, str, list[tuple[str, str, str, int]]]]:
-    """Whole tiles per batch, packed by size; a tile's full RP x SLR set stays on one node."""
+                   hop_of: dict[str, int]) -> list[tuple[int, tuple[str, ...], str, list[tuple]]]:
+    """Whole tiles per batch, packed by size; a tile's full event set of a stage stays on one node."""
     batches = []
-    for wave in sorted(hpc_waves):
+    for wave, stages in _job_waves(hpc_waves):
         tiles = hpc_waves[wave]
         n = _batch_count(wave, len(tiles) * len(return_periods) * len(waterlevel_names), len(tiles), hpc_cfg)
         for i, batch_tiles in enumerate(_pack_tiles({t: cost[t] for t in tiles}, n)):
-            # Tile by tile: run_simulation_batch.py solves each tile's scenarios in one process.
-            items = [(t, event, slr, hop_of[t]) for t in batch_tiles for event in (*return_periods, STATIC_EVENT)
-                     for slr in waterlevel_names]
-            batches.append((wave, f"{i:03d}", items))
+            # Tile by tile: run_simulation_batch.py runs each tile's events of a stage in one process.
+            items = [(t, event, slr, hop_of[t], stage) for stage in stages for t in batch_tiles
+                     for event in (*return_periods, STATIC_EVENT) for slr in waterlevel_names]
+            batches.append((wave, stages, f"{i:03d}", items))
     return batches
 
 
@@ -107,43 +120,68 @@ def _result_mtimes(results_dir: Path, events_by_name: dict[str, str]) -> dict[st
 
 def _resume_batches(hpc_waves: dict[int, list[str]], hpc_cfg: dict, model_outputs: Path,
                     return_periods: list[str], waterlevel_names: list[str], cost: dict[str, float],
-                    hop_of: dict[str, int], neighbours: dict[int, list]) -> list:
-    """Only the items without a current output, re-packed per wave over the full node budget.
+                    hop_of: dict[str, int], partners: tuple[dict[int, list[int]], dict[int, list[int]]]) -> list:
+    """Only the items to run again, re-packed per wave over the full node budget.
 
-    A hop>=1 output older than one of its lower-hop neighbours' outputs of the same scenario
-    was seeded from an outdated result: it is solved again (run_eikonal_cli.py does not skip it).
+    A first solve (results/solve/) is current when present and not older than its lower-hop
+    partners' final depths, a final depth (results/) when present and not older than its own first
+    solve and its same-hop partners' (`partners`: tiles.hop_partners); the files are listed, not
+    opened. An item that takes an output this resume writes again runs again too, so one resume
+    leaves every output current.
     """
     events = [(event, slr) for event in (*return_periods, STATIC_EVENT) for slr in waterlevel_names]
     scenarios = [f"{event}_{slr}" for event, slr in events]
     events_by_name = {tile_event_output("", "0", event, slr).name: f"{event}_{slr}" for event, slr in events}
-    mtimes: dict[str, dict[str, float]] = {}
+    lower, same = partners
+    mtimes: dict[tuple[str, str], dict[str, float]] = {}
 
-    def result_mtimes(tid: str) -> dict[str, float]:
-        if tid not in mtimes:
-            mtimes[tid] = _result_mtimes(model_outputs / tid / "results", events_by_name)
-        return mtimes[tid]
+    def stage_mtimes(tid: str, stage: str) -> dict[str, float]:
+        if (tid, stage) not in mtimes:
+            results = model_outputs / tid / "results"
+            mtimes[(tid, stage)] = _result_mtimes(results / "solve" if stage == "solve" else results, events_by_name)
+        return mtimes[(tid, stage)]
+
+    rerun: set[tuple[str, str, str]] = set()
+    to_run: dict[tuple[int, str], dict[str, list]] = {}
+    n_current = dict.fromkeys(STAGES, 0)
+    # Hop by hop, first solves before updates: every source of an item is decided before the item.
+    for hop in sorted(set(hop_of.values())):
+        hop_tiles = [t for wave in sorted(hpc_waves) for t in hpc_waves[wave] if hop_of[t] == hop]
+        for stage in STAGES:
+            for tid in hop_tiles:
+                if stage == "solve":
+                    sources = [(str(p), "update") for p in lower[int(tid)]]
+                else:
+                    sources = [(tid, "solve"), *((str(p), "solve") for p in same[int(tid)])]
+                own = stage_mtimes(tid, stage)
+                for scenario in scenarios:
+                    if scenario in own and not any(
+                            (src, src_stage, scenario) in rerun
+                            or stage_mtimes(src, src_stage).get(scenario, -math.inf) > own[scenario]
+                            for src, src_stage in sources):
+                        n_current[stage] += 1
+                        continue
+                    rerun.add((tid, stage, scenario))
+                    event, slr = scenario.split("_", 1)
+                    to_run.setdefault((min(hop, MERGED_HOP), stage), {}).setdefault(tid, []).append(
+                        (tid, event, slr, hop, stage))
 
     batches = []
-    n_done = n_total = 0
-    for wave in sorted(hpc_waves):
-        by_tile: dict[str, list] = {}
-        for tid in hpc_waves[wave]:
-            own = result_mtimes(tid)
-            seeds = [result_mtimes(str(int(n))) for n in neighbours.get(int(tid), [])]
-            for scenario in scenarios:
-                n_total += 1
-                if scenario in own and all(s.get(scenario, -math.inf) <= own[scenario] for s in seeds):
-                    n_done += 1
-                    continue
-                rp, slr = scenario.split("_", 1)
-                by_tile.setdefault(tid, []).append((tid, rp, slr, hop_of[tid]))
-        if not by_tile:
+    for wave, stages in _job_waves(hpc_waves):
+        per_stage = [to_run.get((wave, stage), {}) for stage in stages]
+        weights: dict[str, float] = {}
+        for by_tile in per_stage:
+            for tid, items in by_tile.items():
+                weights[tid] = weights.get(tid, 0.0) + cost[tid] * len(items)
+        if not weights:
             continue
-        n = _batch_count(wave, sum(len(v) for v in by_tile.values()), len(by_tile), hpc_cfg)
-        weights = {t: cost[t] * len(v) for t, v in by_tile.items()}
-        batches += [(wave, f"{i:03d}", [item for t in bucket for item in by_tile[t]])
+        n = _batch_count(wave, sum(len(v) for by_tile in per_stage for v in by_tile.values()), len(weights), hpc_cfg)
+        batches += [(wave, stages, f"{i:03d}", [item for by_tile in per_stage for t in bucket
+                                                for item in by_tile.get(t, [])])
                     for i, bucket in enumerate(_pack_tiles(weights, n))]
-    print(f"{n_done}/{n_total} scenario-jobs already done, {n_total - n_done} remaining.")
+    n_per_stage = len(hop_of) * len(scenarios)
+    print(f"{n_current['solve']}/{n_per_stage} first solves and {n_current['update']}/{n_per_stage} final depths "
+          f"current, {len(rerun)} item(s) to run.")
     return batches
 
 
@@ -177,7 +215,7 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
 
     if resume:
         batches = _resume_batches(hpc_waves, hpc_cfg, Path(local_config["simulation"]["model_outputs"]),
-                                  return_periods, waterlevel_names, cost, hop_of, lower_hop_neighbours(tile_gdf))
+                                  return_periods, waterlevel_names, cost, hop_of, hop_partners(tile_gdf))
         prefix, submit_name = "resume_", "submit_resume_waves.sh"
     else:
         batches = _fresh_batches(hpc_waves, hpc_cfg, return_periods, waterlevel_names, cost, hop_of)
@@ -187,11 +225,12 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
     prev_wave: list[str] = []
     this_wave: list[str] = []
     current = None
-    for wave, batch_id, items in batches:
-        if wave != current:
+    for wave, stages, batch_id, items in batches:
+        if (wave, stages) != current:
             prev_wave = this_wave or prev_wave
-            this_wave, current = [], wave
-        name = f"{prefix}wave{wave}_batch_{batch_id}"
+            this_wave, current = [], (wave, stages)
+        # A job of one stage is named after it; the MERGED_HOP job runs both.
+        name = f"{prefix}wave{wave}_batch_{batch_id}" + (f"_{stages[0]}" if len(stages) == 1 else "")
         with open(local_jobs_dir / f"{name}_triples.csv", "w", encoding="utf-8", newline="\n") as f:
             csv.writer(f).writerows(items)
         _, profile, resources = _wave_batches(wave, len(items), 1, hpc_cfg)
@@ -207,7 +246,7 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
             f'  --timeout-min {hpc_cfg["solve_timeout_min"]} \\',
             '  --fail-log "$FAIL_LOG"',
         ]
-        # Not -e: one failed (tile, rp, slr) must not abort the rest of this node's batch, so
+        # Not -e: one failed (tile, event, SLR, stage) must not abort the rest of this node's batch, so
         # each setup step exits explicitly on failure instead.
         chain.add(name, profile, body, after=prev_wave, resources=resources, errexit=False,
                   helpers=("stage_config", "stage_tile_grid"))
@@ -221,7 +260,7 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         f'cd "{code_root}"',
         # The staged config is what the postprocess generator embeds, so tile_grid.path is not staged.
         f'stage_configfile_locally "{linux_resolved_config}" LOCAL_CONFIGFILE || exit 1',
-        # The waves end afterany: a failed solve must stop the chain here, not be merged as a gap.
+        # The waves end afterany: a failed solve or update must stop the chain here, not be merged as a gap.
         'echo "=== Checking waterdepth outputs ==="',
         '"$GFM_PY" hpc/gfm_hpc.py check-run --waterdepths --config "$LOCAL_CONFIGFILE" || exit 1',
         'echo "=== Generating postprocessing + exposure dispatch ==="',

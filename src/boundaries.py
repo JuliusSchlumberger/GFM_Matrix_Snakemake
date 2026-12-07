@@ -12,6 +12,7 @@ import pyogrio
 import rasterio
 import rasterio.transform
 import xarray as xr
+from affine import Affine
 from rasterio.windows import Window, from_bounds
 from scipy import ndimage
 from shapely.geometry import box
@@ -414,7 +415,7 @@ def msl_stations(static_level_inputs: dict) -> tuple[np.ndarray, np.ndarray]:
             raise KeyError(f"{path}: {exc}") from exc
 
 
-def collect_neighbor_wave_seeds(
+def collect_edge_seeds(
     target_dem_path: str | Path,
     source_paths: list[tuple[str | Path, str | Path, str | Path, str | Path]],
     msl: tuple[np.ndarray, np.ndarray],
@@ -422,82 +423,91 @@ def collect_neighbor_wave_seeds(
     idw_power: float,
     lake_river_surface_settings: dict,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Collect direct eikonal seeds for a hop>=1 tile from lower-hop neighbour outputs.
+    """Collect a tile's seeds from its partners' wet cells along their shared sides.
 
-    `source_paths` holds `(dem, mask, lake_river_surface, waterdepth)` per already-simulated
-    neighbour (same scenario). Wet cells (depth > 0, not nodata) give absolute water level
+    `source_paths` holds `(dem, mask, lake_river_surface, waterdepth)` per partner (same scenario),
+    on the target's lattice. Their wet cells (depth > 0, not nodata) in the one-cell ring around
+    the target that a target cell borders (not the ring's corners) give the absolute water level
     `effective_dem(dem, mask, water surface) + depth` in metres, the water surface being the local
-    MSL and on lakes/rivers the neighbour's lake_river_surface.tif; the raw DEM would double-count
+    MSL and on lakes/rivers the partner's lake_river_surface.tif; the raw DEM would double-count
     terrain on non-land cells, since depth is `waterlevel - effective_dem`. `msl` (`msl_stations`),
-    `k`, `idw_power` and `lake_river_surface_settings` must be those the neighbours were solved with.
-    Cell centres snap to the target grid with floor; collisions keep the maximum. Seeds
-    are used directly, not IDW-interpolated. Returns `(rows, cols, values)`, empty if
-    nothing contributed. Raises ValueError if a source's mask/surface/waterdepth grid differs
-    from its DEM.
+    `k`, `idw_power` and `lake_river_surface_settings` must be those the partners were solved with.
+    Cell centres snap to the padded grid with floor. Returns `(rows, cols, values)` on the target
+    grid padded by one cell on every side (`eikonal_runner.ring_padded`), empty if no partner is
+    wet there; collisions keep the maximum. Raises ValueError if a partner's mask/surface/waterdepth
+    grid differs from its DEM.
     """
     with retry_transient_io(rasterio.open, target_dem_path) as target_src:
         target_transform = target_src.transform
-        target_shape = (target_src.height, target_src.width)
-        target_bounds = target_src.bounds
+        height, width = target_src.height, target_src.width
         target_crs = target_src.crs
-
-    seed_grid = np.full(target_shape, -np.inf, dtype=np.float32)
-
-    for source_dem_path, source_mask_path, source_surface_path, source_waterdepth_path in source_paths:
-        with retry_transient_io(rasterio.open, source_dem_path) as dem_src:
-            if dem_src.crs != target_crs:
-                raise ValueError(f"neighbour {source_dem_path} is in {dem_src.crs}, the tile {target_dem_path} in "
-                                 f"{target_crs}")
-            source_transform = dem_src.transform
-            raw_window = from_bounds(*target_bounds, transform=source_transform).round_offsets().round_lengths()
-            col_off = max(0, raw_window.col_off)
-            row_off = max(0, raw_window.row_off)
-            col_end = min(dem_src.width, raw_window.col_off + raw_window.width)
-            row_end = min(dem_src.height, raw_window.row_off + raw_window.height)
-            if col_end <= col_off or row_end <= row_off:
-                continue
-            window = Window(col_off, row_off, col_end - col_off, row_end - row_off)
-            source_dem = decode_dem_cm(dem_src.read(1, window=window))
-            source_win_transform = dem_src.window_transform(window)
-            source_shape = (dem_src.height, dem_src.width)
-
-        with retry_transient_io(rasterio.open, source_mask_path) as mask_src:
-            if (mask_src.height, mask_src.width) != source_shape:
-                raise ValueError(
-                    f"mask raster grid does not match its DEM's ({source_mask_path} vs {source_dem_path})"
-                )
-            source_mask = mask_src.read(1, window=window)
-        # The neighbour's whole grid, windowed: the surface its depth was solved on.
-        source_water_surface = water_surface(
-            local_msl_grid(source_shape, source_transform, *msl, k=k, idw_power=idw_power, crs=target_crs,
-                           window=(row_off, col_off, *source_mask.shape)),
-            source_mask,
-            read_lake_river_surface(source_surface_path, lake_river_surface_settings, transform=source_transform,
-                                    shape=source_shape, window=window))
-        source_effective_dem = effective_dem(source_dem, source_mask, source_water_surface)
-
-        with retry_transient_io(rasterio.open, source_waterdepth_path) as wd_src:
-            if wd_src.transform != source_transform or (wd_src.height, wd_src.width) != source_shape:
-                raise ValueError(
-                    f"waterdepth raster grid does not match its DEM's ({source_waterdepth_path} vs "
-                    f"{source_dem_path}) - rasters.save_waterdepth_raster's own contract requires them identical"
-                )
-            source_depth = decode_waterdepth_array(wd_src.read(1, window=window))
-
-        wet_rows, wet_cols = np.nonzero((source_depth != EIKONAL_NODATA) & (source_depth > 0))
-        if len(wet_rows) == 0:
+    padded_transform = target_transform * Affine.translation(-1, -1)
+    padded_bounds = rasterio.transform.array_bounds(height + 2, width + 2, padded_transform)
+    seed_grid = np.full((height + 2, width + 2), -np.inf, dtype=np.float32)
+    for source in source_paths:
+        xs, ys, water_levels = _wet_cell_levels(source, padded_bounds, target_crs, target_dem_path, msl, k, idw_power,
+                                                lake_river_surface_settings)
+        if not len(water_levels):
             continue
-
-        xs, ys = rasterio.transform.xy(source_win_transform, wet_rows, wet_cols)
-        water_levels = (source_effective_dem[wet_rows, wet_cols] + source_depth[wet_rows, wet_cols]).astype(np.float32)
-
-        t_rows, t_cols = rasterio.transform.rowcol(target_transform, xs, ys, op=math.floor)
-        t_rows, t_cols = np.asarray(t_rows), np.asarray(t_cols)
-        in_bounds = (t_rows >= 0) & (t_rows < target_shape[0]) & (t_cols >= 0) & (t_cols < target_shape[1])
-        if not in_bounds.any():
-            continue
-        np.maximum.at(seed_grid, (t_rows[in_bounds], t_cols[in_bounds]), water_levels[in_bounds])
-
+        rows, cols = rasterio.transform.rowcol(padded_transform, xs, ys, op=math.floor)
+        rows, cols = np.asarray(rows), np.asarray(cols)
+        side = (((rows == 0) | (rows == height + 1)) & (cols >= 1) & (cols <= width)) | (
+            ((cols == 0) | (cols == width + 1)) & (rows >= 1) & (rows <= height))
+        np.maximum.at(seed_grid, (rows[side], cols[side]), water_levels[side])
     seed_rows, seed_cols = np.nonzero(seed_grid > -np.inf)
-    seed_values = seed_grid[seed_rows, seed_cols].astype(np.float64)
-    return seed_rows, seed_cols, seed_values
+    return seed_rows, seed_cols, seed_grid[seed_rows, seed_cols].astype(np.float64)
+
+
+def _wet_cell_levels(
+    source: tuple[str | Path, str | Path, str | Path, str | Path], bounds, target_crs, target_dem_path: str | Path,
+    msl: tuple[np.ndarray, np.ndarray], k: int, idw_power: float, lake_river_surface_settings: dict,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    # Centre (x, y) and absolute water level of a source tile's wet cells within `bounds`.
+    source_dem_path, source_mask_path, source_surface_path, source_waterdepth_path = source
+    empty = (np.zeros(0), np.zeros(0), np.zeros(0, dtype=np.float32))
+    with retry_transient_io(rasterio.open, source_dem_path) as dem_src:
+        if dem_src.crs != target_crs:
+            raise ValueError(f"neighbour {source_dem_path} is in {dem_src.crs}, the tile {target_dem_path} in "
+                             f"{target_crs}")
+        source_transform = dem_src.transform
+        raw_window = from_bounds(*bounds, transform=source_transform).round_offsets().round_lengths()
+        col_off = max(0, raw_window.col_off)
+        row_off = max(0, raw_window.row_off)
+        col_end = min(dem_src.width, raw_window.col_off + raw_window.width)
+        row_end = min(dem_src.height, raw_window.row_off + raw_window.height)
+        if col_end <= col_off or row_end <= row_off:
+            return empty
+        window = Window(col_off, row_off, col_end - col_off, row_end - row_off)
+        source_dem = decode_dem_cm(dem_src.read(1, window=window))
+        source_win_transform = dem_src.window_transform(window)
+        source_shape = (dem_src.height, dem_src.width)
+
+    with retry_transient_io(rasterio.open, source_mask_path) as mask_src:
+        if (mask_src.height, mask_src.width) != source_shape:
+            raise ValueError(
+                f"mask raster grid does not match its DEM's ({source_mask_path} vs {source_dem_path})"
+            )
+        source_mask = mask_src.read(1, window=window)
+    # The neighbour's whole grid, windowed: the surface its depth was solved on.
+    source_water_surface = water_surface(
+        local_msl_grid(source_shape, source_transform, *msl, k=k, idw_power=idw_power, crs=target_crs,
+                       window=(row_off, col_off, *source_mask.shape)),
+        source_mask,
+        read_lake_river_surface(source_surface_path, lake_river_surface_settings, transform=source_transform,
+                                shape=source_shape, window=window))
+    source_effective_dem = effective_dem(source_dem, source_mask, source_water_surface)
+
+    with retry_transient_io(rasterio.open, source_waterdepth_path) as wd_src:
+        if wd_src.transform != source_transform or (wd_src.height, wd_src.width) != source_shape:
+            raise ValueError(
+                f"waterdepth raster grid does not match its DEM's ({source_waterdepth_path} vs "
+                f"{source_dem_path}) - rasters.save_waterdepth_raster's own contract requires them identical"
+            )
+        source_depth = decode_waterdepth_array(wd_src.read(1, window=window))
+
+    wet_rows, wet_cols = np.nonzero((source_depth != EIKONAL_NODATA) & (source_depth > 0))
+    if len(wet_rows) == 0:
+        return empty
+    xs, ys = rasterio.transform.xy(source_win_transform, wet_rows, wet_cols)
+    levels = (source_effective_dem[wet_rows, wet_cols] + source_depth[wet_rows, wet_cols]).astype(np.float32)
+    return np.asarray(xs), np.asarray(ys), levels

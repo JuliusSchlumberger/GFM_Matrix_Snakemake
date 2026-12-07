@@ -32,6 +32,7 @@ A run writes below its run root `paths.run_root` = `<data_root>/<paths.run>`:
 ```
 <run_root>/
 ├── model_outputs/<tid>/results/     simulation.model_outputs; run_timings/, skipped_tiles/, oom_tiles/
+├── model_outputs/<tid>/results/solve/  first solves, before the update from the tile's partners
 ├── model_outputs/<tid>/inputs/      runs that build their own inputs (simulation.preprocessing_inputs_dir: null)
 ├── merged_results/                  postprocessing.merged_outputs: chunks/, exposure/flood_totals/, local_native/, plots/
 ├── validation/                      validation.output_dir

@@ -11,7 +11,7 @@ from affine import Affine
 from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from boundaries import collect_neighbor_wave_seeds, select_stations_for_tile, station_search_bounds  # noqa: E402
+from boundaries import collect_edge_seeds, select_stations_for_tile, station_search_bounds  # noqa: E402
 from flood_model import cell_lonlat, idw_seed_values_at, static_level_grid  # noqa: E402
 from rasters import check_vertical_datum, tag_vertical_datum  # noqa: E402
 from tiles import load_tile_grid  # noqa: E402
@@ -63,9 +63,8 @@ def test_neighbour_in_another_crs_raises(tmp_path) -> None:
     target = _raster(tmp_path / "t.tif", "EPSG:27700")
     other = _raster(tmp_path / "n.tif", "EPSG:26910")
     with pytest.raises(ValueError, match="EPSG:26910"):
-        collect_neighbor_wave_seeds(target, [(other, other, other, other)], (np.zeros((1, 2)), np.zeros(1)), 1, 3.0,
-                                    {"method": "msl", "bank_search_px": 200, "smooth_window_m": 500.0,
-                                     "mouth_efold_m": 2000.0})
+        collect_edge_seeds(target, [(other, other, other, other)], (np.zeros((1, 2)), np.zeros(1)), 1, 3.0,
+                           {"method": "msl", "bank_search_px": 200, "smooth_window_m": 500.0, "mouth_efold_m": 2000.0})
 
 
 def test_datum_tag_contradicting_the_levels_raises(tmp_path) -> None:

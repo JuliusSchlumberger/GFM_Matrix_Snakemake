@@ -1,8 +1,8 @@
 """Report every tile/scenario that did not produce a simulated waterdepth on HPC.
 
-job_error rows (from {jobs_dir}/logs/[resume_]wave*_batch_*_failures.txt) and out_of_memory rows
-(oom_tiles/*.txt) need re-running; skipped_tiles/*.txt rows (no stations, no upstream flooding)
-are deliberate results, listed for visibility only.
+job_error rows (from {jobs_dir}/logs/[resume_]wave*_batch_*_failures.txt, the stage that failed in
+`detail`) and out_of_memory rows (oom_tiles/*.txt) need re-running; skipped_tiles/*.txt rows (no
+stations, no upstream flooding) are deliberate results, listed for visibility only.
 
 Usage:
     python collect_hpc_failures.py [--config path/to/config.yml] [--out report.csv]
@@ -16,21 +16,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from config_utils import load_config  # noqa: E402
-
-_NO_STATIONS_MARKER = "no water level boundary stations"
-_NO_UPSTREAM_MARKER = "no non-zero water level found"
+from eikonal_runner import NO_STATIONS_REASON, NO_UPSTREAM_FLOODING_REASON  # noqa: E402
 
 
 def _classify_skip_reason(reason: str) -> str:
-    if _NO_STATIONS_MARKER in reason:
+    if NO_STATIONS_REASON in reason:
         return "no_boundary_stations"
-    if _NO_UPSTREAM_MARKER in reason:
+    if NO_UPSTREAM_FLOODING_REASON in reason:
         return "no_upstream_flooding"
     return "skipped_other"
 
 
 def collect_job_errors(jobs_dir: Path) -> list[dict]:
-    """Collect the failed (tile, RP, SLR) lines of the wave jobs (run_simulation_batch.py --fail-log)."""
+    """Collect the failed (tile, event, SLR, stage) lines of the wave jobs (run_simulation_batch.py --fail-log)."""
     rows = []
     logs_dir = jobs_dir / "logs"
     for fail_file in sorted(logs_dir.glob("*wave*_batch_*_failures.txt")):
@@ -39,16 +37,16 @@ def collect_job_errors(jobs_dir: Path) -> list[dict]:
             if not line:
                 continue
             parts = line.split()
-            if len(parts) != 3:
+            if len(parts) != 4:
                 print(f"WARNING: unparsable line in {fail_file.name}: {line!r}", file=sys.stderr)
                 continue
-            tile_id, return_period, waterlevel_name = parts
+            tile_id, return_period, waterlevel_name, stage = parts
             rows.append({
                 "category": "job_error",
                 "tile_id": tile_id,
                 "return_period": return_period,
                 "waterlevel_name": waterlevel_name,
-                "detail": "non-zero exit from run_eikonal_cli.py",
+                "detail": f"non-zero exit from run_eikonal_cli.py --stage {stage}",
                 "source": str(fail_file.relative_to(jobs_dir)),
             })
     return rows

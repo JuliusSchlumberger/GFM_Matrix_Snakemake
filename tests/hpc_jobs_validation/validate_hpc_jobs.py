@@ -79,10 +79,12 @@ def test_preprocess_only_and_fuse(tmp_path) -> None:
         "preprocess_batch_000", "preprocess_batch_001", "preprocess_lake_river_surfaces"]
     with pytest.raises(ValueError, match="hop_distance"):
         pre.generate(cfg, fuse=True)
-    cfg = fx.make_fixture(tmp_path / "b", all_hop0=True)
-    submit = pre.generate(cfg, fuse=True)
+    # All hop 0 over two batches: partners 2-5 and 3-4 would each be split between them.
+    with pytest.raises(ValueError, match="partner"):
+        pre.generate(fx.make_fixture(tmp_path / "b", all_hop0=True), fuse=True)
+    submit = pre.generate(fx.make_fixture(tmp_path / "c", all_hop0=True, n_nodes=1), fuse=True)
     assert submit.endswith("/submit_fused_batches.sh")
-    assert "SIMULATE_TARGETS" in (tmp_path / "b" / "root" / JOBS_DIR / "preprocess_batch_000.sbatch").read_text()
+    assert "SIMULATE_TARGETS" in (tmp_path / "c" / "root" / JOBS_DIR / "preprocess_batch_000.sbatch").read_text()
 
 
 def _triples(path: Path) -> list[tuple[str, ...]]:
@@ -90,30 +92,42 @@ def _triples(path: Path) -> list[tuple[str, ...]]:
 
 
 def _write_grid(tmp_path: Path, tiles: list[tuple[int, int, float, tuple]]) -> None:
-    # (tile_id, hop_distance, approx_cells_M, bbox) in place of the fixture's tile grid.
+    # (tile_id, hop_distance, approx_cells_M, bbox) in place of the fixture's tile grid, one component.
     import geopandas as gpd
     from shapely.geometry import box
 
     gpd.GeoDataFrame({"tile_id": [t[0] for t in tiles], "hop_distance": [t[1] for t in tiles],
-                      "approx_cells_M": [t[2] for t in tiles]}, geometry=[box(*t[3]) for t in tiles],
+                      "approx_cells_M": [t[2] for t in tiles], "component_id": [1] * len(tiles)},
+                     geometry=[box(*t[3]) for t in tiles],
                      crs="EPSG:4326").to_file(tmp_path / "root" / fx.TILE_GRID, driver="GPKG")
+
+
+def _items(tmp_path: Path, jobs: dict[str, dict], prefix: str) -> list[tuple[str, ...]]:
+    # Every (tile, event, SLR, hop, stage) item of the jobs named `prefix`..., in job order.
+    return [i for n in jobs if n.startswith(prefix) for i in _triples(tmp_path / "root" / JOBS_DIR / f"{n}_triples.csv")]
 
 
 def test_simulation_waves_keep_whole_tiles_together(tmp_path) -> None:
     jobs = _chain(tmp_path, sim.generate(fx.make_fixture(tmp_path)))
     d = tmp_path / "root" / JOBS_DIR
     tiles = {n: [r[0] for r in _triples(d / f"{n}_triples.csv")] for n in jobs if n.startswith("wave")}
-    assert tiles == {"wave0_batch_000": ["1"] * 4 + ["3"] * 4, "wave0_batch_001": ["2"] * 4,
-                     "wave1_batch_000": ["4"] * 4, "wave1_batch_001": ["5"] * 4}
-    assert _triples(d / "wave1_batch_000_triples.csv") == [  # each RP event, then the static flood
-        ("4", "RP100", "SLR_0", "1"), ("4", "RP100", "SLR_500", "1"),
-        ("4", "static", "SLR_0", "1"), ("4", "static", "SLR_500", "1")]
-    assert {r[3] for r in _triples(d / "wave1_batch_000_triples.csv")} == {"1"}  # the hop column
-    assert jobs["wave0_batch_000"]["after"] == []
-    assert jobs["wave1_batch_000"]["after"] == ["wave0_batch_000", "wave0_batch_001"]
+    assert tiles == {f"wave{w}_batch_{b}_{stage}": ids for stage in ("solve", "update") for w, b, ids in (
+        (0, "000", ["1"] * 4 + ["3"] * 4), (0, "001", ["2"] * 4), (1, "000", ["4"] * 4), (1, "001", ["5"] * 4))}
+    assert _triples(d / "wave1_batch_000_update_triples.csv") == [  # each RP event, then the static flood
+        ("4", "RP100", "SLR_0", "1", "update"), ("4", "RP100", "SLR_500", "1", "update"),
+        ("4", "static", "SLR_0", "1", "update"), ("4", "static", "SLR_500", "1", "update")]
+    assert {r[3:] for r in _triples(d / "wave1_batch_000_solve_triples.csv")} == {("1", "solve")}  # hop, stage
     assert jobs["gfm_generate_postprocess_and_dispatch"]["after"] == [n for n in jobs if n.startswith("wave")]
-    wave = (d / "wave0_batch_000.sbatch").read_text()
+    wave = (d / "wave0_batch_000_solve.sbatch").read_text()
     assert "--workers" not in wave and THREAD_ENV in wave  # run_simulation_batch.py reads the job's cores
+
+
+def test_a_hops_updates_wait_for_all_its_first_solves_and_the_next_hop_for_its_updates(tmp_path) -> None:
+    jobs = _chain(tmp_path, sim.generate(fx.make_fixture(tmp_path)))
+    waves = [[f"wave{w}_batch_{b}_{stage}" for b in ("000", "001")] for w in (0, 1) for stage in ("solve", "update")]
+    assert [n for n in jobs if n.startswith("wave")] == [n for wave in waves for n in wave]
+    for before, wave in zip([[], *waves], waves):
+        assert all(jobs[n]["after"] == before for n in wave)
 
 
 def test_nothing_is_merged_before_every_waterdepth_exists(tmp_path) -> None:
@@ -139,65 +153,99 @@ def test_simulation_waves_do_not_need_the_previous_to_succeed(tmp_path) -> None:
 
 def test_resume_with_nothing_missing_still_checks_and_merges(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
-    mo = tmp_path / "root" / fx.RUN_ROOT / "model_outputs"
-    for t in range(1, 6):
-        (mo / str(t) / "results").mkdir(parents=True, exist_ok=True)
-        for n in ("SLR_0", "SLR_500"):
-            (mo / str(t) / "results" / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
-            (mo / str(t) / "results" / f"static_waterdepth_{n}.tif").write_bytes(b"x")
+    for tid, hop, _, _ in fx.TILES:
+        fx.add_tile_outputs(tmp_path, tid, hop, ["SLR_0", "SLR_500"])
     assert list(_chain(tmp_path, sim.generate(cfg, resume=True))) == ["gfm_generate_postprocess_and_dispatch"]
 
 
 def test_simulation_resume_and_tiers(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path, tiers=True)
-    fx.add_sim_results(tmp_path)
+    fx.add_sim_results(tmp_path)  # tiles 1 and 4 done, tile 2 for SLR_0 only
     jobs = _chain(tmp_path, sim.generate(cfg, resume=True))
     d = tmp_path / "root" / JOBS_DIR
     items = {n: _triples(d / f"{n}_triples.csv") for n in jobs if n.startswith("resume_wave")}
-    assert sorted(i for v in items.values() for i in v) == [
-        ("2", "RP100", "SLR_500", "0"), ("2", "static", "SLR_500", "0"),
-        ("3", "RP100", "SLR_0", "0"), ("3", "RP100", "SLR_500", "0"), ("3", "static", "SLR_0", "0"),
-        ("3", "static", "SLR_500", "0"), ("5", "RP100", "SLR_0", "1"), ("5", "RP100", "SLR_500", "1"),
-        ("5", "static", "SLR_0", "1"), ("5", "static", "SLR_500", "1")]
-    assert jobs["resume_wave0_batch_000"]["partition"] == "24vcpu"
-    assert items["resume_wave1_batch_000"] == [("5", "RP100", "SLR_0", "1"), ("5", "RP100", "SLR_500", "1"),
-                                               ("5", "static", "SLR_0", "1"), ("5", "static", "SLR_500", "1")]
-    assert jobs["resume_wave1_batch_000"]["after"] == ["resume_wave0_batch_000", "resume_wave0_batch_001"]
+    every = [(event, slr) for event in ("RP100", "static") for slr in ("SLR_0", "SLR_500")]
+    slr500 = [(event, slr) for event, slr in every if slr == "SLR_500"]
+
+    def expected(tid: str, hop: str, stage: str, events: list) -> list[tuple[str, ...]]:
+        return [(tid, event, slr, hop, stage) for event, slr in events]
+
+    assert sorted(i for v in items.values() for i in v) == sorted(
+        expected("2", "0", "solve", slr500) + expected("3", "0", "solve", every)
+        # tile 1 updates from tile 2's SLR_500 first solves; tile 4 is first solved from tile 3's finals.
+        + expected("1", "0", "update", slr500) + expected("2", "0", "update", slr500)
+        + expected("3", "0", "update", every)
+        + [i for tid in ("4", "5") for stage in ("solve", "update") for i in expected(tid, "1", stage, every)])
+    assert jobs["resume_wave0_batch_000_solve"]["partition"] == "24vcpu"
+    assert items["resume_wave1_batch_000_solve"] == expected("4", "1", "solve", every)
+    assert jobs["resume_wave1_batch_000_solve"]["after"] == ["resume_wave0_batch_000_update",
+                                                            "resume_wave0_batch_001_update"]
 
 
 def test_hops_from_two_up_share_one_job_and_large_tiles_start_first(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path, n_nodes=1)
     _write_grid(tmp_path, [(1, 0, 5.0, (0.0, 0.0, 1.0, 1.0)), (2, 0, 50.0, (5.0, 5.0, 6.0, 6.0)),
-                           (4, 1, 9.0, (0.9, 0.0, 1.9, 1.0)), (5, 2, 9.0, (1.8, 0.0, 2.8, 1.0)),
-                           (6, 3, 9.0, (2.7, 0.0, 3.7, 1.0))])
+                           (4, 1, 9.0, (1.0, 0.0, 2.0, 1.0)), (5, 2, 9.0, (2.0, 0.0, 3.0, 1.0)),
+                           (6, 3, 9.0, (3.0, 0.0, 4.0, 1.0))])
     jobs = _chain(tmp_path, sim.generate(cfg))
     d = tmp_path / "root" / JOBS_DIR
-    assert [n for n in jobs if n.startswith("wave")] == ["wave0_batch_000", "wave1_batch_000", "wave2_batch_000"]
-    assert [r[0] for r in _triples(d / "wave0_batch_000_triples.csv")][::4] == ["2", "1"]
-    assert [(r[0], r[3]) for r in _triples(d / "wave2_batch_000_triples.csv")][::4] == [("5", "2"), ("6", "3")]
-    assert jobs["wave2_batch_000"]["after"] == ["wave1_batch_000"]
+    assert [n for n in jobs if n.startswith("wave")] == [
+        "wave0_batch_000_solve", "wave0_batch_000_update", "wave1_batch_000_solve", "wave1_batch_000_update",
+        "wave2_batch_000"]
+    assert [r[0] for r in _triples(d / "wave0_batch_000_solve_triples.csv")][::4] == ["2", "1"]
+    # Both stages of hops 2 and 3 in one job; run_simulation_batch.py orders them by hop, then stage.
+    assert [(r[0], r[3], r[4]) for r in _triples(d / "wave2_batch_000_triples.csv")][::4] == [
+        ("5", "2", "solve"), ("6", "3", "solve"), ("5", "2", "update"), ("6", "3", "update")]
+    assert jobs["wave2_batch_000"]["after"] == ["wave1_batch_000_update"]
 
 
-def test_resume_redoes_a_hop1_output_older_than_its_neighbours(tmp_path) -> None:
+def test_resume_solves_again_a_hop1_tile_seeded_from_an_older_lower_hop_final(tmp_path) -> None:
     import os
 
     cfg = fx.make_fixture(tmp_path)
-    _write_grid(tmp_path, [(1, 0, 1.0, (0.0, 0.0, 1.0, 1.0)), (4, 1, 1.0, (0.9, 0.0, 1.9, 1.0))])
-    mo = tmp_path / "root" / fx.RUN_ROOT / "model_outputs"
-    for tid, mtime in ((1, 1_000_000.0), (4, 1_000_005.0)):  # tile 4 solved after tile 1
-        (mo / str(tid) / "results").mkdir(parents=True, exist_ok=True)
-        for n in ("SLR_0", "SLR_500"):
-            for name in (f"waterdepth_RP100_{n}.tif", f"static_waterdepth_{n}.tif"):
-                path = mo / str(tid) / "results" / name
-                path.write_bytes(b"x")
-                os.utime(path, (mtime, mtime))
-    # Tile 1's RP100 SLR_0 and static SLR_500 written again afterwards: tile 4's were seeded from the old ones.
-    os.utime(mo / "1" / "results" / "waterdepth_RP100_SLR_0.tif", (1_000_010.0, 1_000_010.0))
-    os.utime(mo / "1" / "results" / "static_waterdepth_SLR_500.tif", (1_000_010.0, 1_000_010.0))
+    _write_grid(tmp_path, [(1, 0, 1.0, (0.0, 0.0, 1.0, 1.0)), (4, 1, 1.0, (1.0, 0.0, 2.0, 1.0))])
+    fx.add_tile_outputs(tmp_path, 1, 0, ["SLR_0", "SLR_500"])
+    fx.add_tile_outputs(tmp_path, 4, 1, ["SLR_0", "SLR_500"])
+    # Tile 1's RP100 SLR_0 and static SLR_500 finals written again afterwards: tile 4's were seeded from the old ones.
+    newer = (fx.STAGE_MTIMES[(1, "update")] + 1,) * 2
+    os.utime(tmp_path / "root" / fx.RUN_ROOT / "model_outputs" / "1" / "results" / "waterdepth_RP100_SLR_0.tif", newer)
+    os.utime(tmp_path / "root" / fx.RUN_ROOT / "model_outputs" / "1" / "results" / "static_waterdepth_SLR_500.tif", newer)
     jobs = _chain(tmp_path, sim.generate(cfg, resume=True))
-    items = [i for n in jobs if n.startswith("resume_wave")
-             for i in _triples(tmp_path / "root" / JOBS_DIR / f"{n}_triples.csv")]
-    assert items == [("4", "RP100", "SLR_0", "1"), ("4", "static", "SLR_500", "1")]
+    assert [n for n in jobs if n.startswith("resume_wave")] == ["resume_wave1_batch_000_solve",
+                                                                "resume_wave1_batch_000_update"]
+    assert _items(tmp_path, jobs, "resume_wave") == [
+        ("4", "RP100", "SLR_0", "1", "solve"), ("4", "static", "SLR_500", "1", "solve"),
+        ("4", "RP100", "SLR_0", "1", "update"), ("4", "static", "SLR_500", "1", "update")]
+
+
+def test_resume_updates_again_the_same_hop_partners_of_a_newer_first_solve(tmp_path) -> None:
+    import os
+
+    cfg = fx.make_fixture(tmp_path)
+    for tid, hop, _, _ in fx.TILES:
+        fx.add_tile_outputs(tmp_path, tid, hop, ["SLR_0", "SLR_500"])
+    # Tile 2's first solve written after the hop-0 updates: tiles 1 and 2 update again, so tile 5
+    # (one hop up from 2) is solved and updated again; tiles 3 and 4 are untouched.
+    newer = (fx.STAGE_MTIMES[(1, "update")] + 1,) * 2
+    os.utime(tmp_path / "root" / fx.RUN_ROOT / "model_outputs" / "2" / "results" / "solve" / "waterdepth_RP100_SLR_0.tif",
+             newer)
+    jobs = _chain(tmp_path, sim.generate(cfg, resume=True))
+    assert _items(tmp_path, jobs, "resume_wave") == [
+        ("1", "RP100", "SLR_0", "0", "update"), ("2", "RP100", "SLR_0", "0", "update"),
+        ("5", "RP100", "SLR_0", "1", "solve"), ("5", "RP100", "SLR_0", "1", "update")]
+    assert jobs["resume_wave1_batch_000_solve"]["after"] == ["resume_wave0_batch_000_update",
+                                                            "resume_wave0_batch_001_update"]
+
+
+def test_resume_runs_only_the_update_of_an_event_whose_first_solve_is_current(tmp_path) -> None:
+    cfg = fx.make_fixture(tmp_path)
+    for tid, hop, _, _ in fx.TILES:
+        fx.add_tile_outputs(tmp_path, tid, hop, ["SLR_0", "SLR_500"])
+    (tmp_path / "root" / fx.RUN_ROOT / "model_outputs" / "3" / "results" / "static_waterdepth_SLR_0.tif").unlink()
+    jobs = _chain(tmp_path, sim.generate(cfg, resume=True))
+    assert _items(tmp_path, jobs, "resume_wave") == [  # and tile 4, one hop up, from its new final depth
+        ("3", "static", "SLR_0", "0", "update"), ("4", "static", "SLR_0", "1", "solve"),
+        ("4", "static", "SLR_0", "1", "update")]
 
 
 def test_a_packed_profile_without_cores_takes_the_default_profiles() -> None:
@@ -221,9 +269,9 @@ def test_simulation_wave_packing_overrides_tiers(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path, tiers=True, overrides={"hpc": {"wave_packing": packing}})
     jobs = _chain(tmp_path, sim.generate(cfg))
     waves = {n: j for n, j in jobs.items() if n.startswith("wave")}
-    # wave 0: 3 tiles x 2 solves x 2 h / (4 cores x 1 h) -> 3 jobs; wave 1: 2 tiles -> 2 jobs
-    assert sorted(waves) == ["wave0_batch_000", "wave0_batch_001", "wave0_batch_002",
-                             "wave1_batch_000", "wave1_batch_001"]
+    # wave 0: 3 tiles x 2 solves x 2 h / (4 cores x 1 h) -> 3 jobs per stage; wave 1: 2 tiles -> 2 jobs per stage
+    assert sorted(waves) == sorted(f"wave{w}_batch_{b:03d}_{stage}" for w, n in ((0, 3), (1, 2)) for b in range(n)
+                                   for stage in ("solve", "update"))
     assert {(j["partition"], j["cpus_per_task"], j["mem"], j["time"]) for j in waves.values()} == {
         ("4vcpu", 4, "30G", "0-08:00:00")}
 
@@ -284,9 +332,9 @@ def test_postprocess_batches_may_not_rebuild_tile_results(tmp_path) -> None:
 
 def test_simulation_solve_timeout_from_config(tmp_path) -> None:
     sim.generate(fx.make_fixture(tmp_path / "a"))
-    assert "--timeout-min 20 " in (tmp_path / "a" / "root" / JOBS_DIR / "wave0_batch_000.sbatch").read_text()
+    assert "--timeout-min 20 " in (tmp_path / "a" / "root" / JOBS_DIR / "wave0_batch_000_solve.sbatch").read_text()
     sim.generate(fx.make_fixture(tmp_path / "b", overrides={"hpc": {"solve_timeout_min": 120}}))
-    assert "--timeout-min 120 " in (tmp_path / "b" / "root" / JOBS_DIR / "wave0_batch_000.sbatch").read_text()
+    assert "--timeout-min 120 " in (tmp_path / "b" / "root" / JOBS_DIR / "wave0_batch_000_update.sbatch").read_text()
 
 
 def test_exposure_standalone(tmp_path) -> None:

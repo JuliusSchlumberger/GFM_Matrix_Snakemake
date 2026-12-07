@@ -1,9 +1,9 @@
 """Run the global-deltas flood hazard maps locally (ssp126 / ssp245, RP100, 400 tiles).
 
 Stages per scenario: boundary_conditions, preprocess, simulate, postprocess, with
-GFM_CONFIG_PATH = deltas_{scenario}_materialized.yml. simulate runs in ascending
-hop_distance waves: a hop>=1 tile whose lower-hop neighbours are not yet done
-fails without output. A failing stage stops its scenario.
+GFM_CONFIG_PATH = deltas_{scenario}_materialized.yml. simulate builds the final
+depths in ascending hop_distance waves (each tile's first solve, then its update
+from its same-hop partners, as the rules order them). A failing stage stops its scenario.
 
 Usage:
     python case_studies/global_deltas/run_delta_floodmaps.py                       # both scenarios, all stages
@@ -82,7 +82,7 @@ def run_simulate_stage(
                        "--rerun-incomplete", *chunk], env=env)
             if not ok:
                 print(f"  Stopping simulate - wave hop_distance={wave} failed; "
-                      f"later waves would read incomplete neighbour outputs.")
+                      f"later waves would read incomplete partner outputs.")
                 return False
     return True
 

@@ -30,6 +30,12 @@ def tile_event_output(model_outputs: str | Path, tile_id: int | str, event: str,
     return tile_waterdepth(model_outputs, tile_id, event, waterlevel_name)
 
 
+def tile_event_solve_output(model_outputs: str | Path, tile_id: int | str, event: str, waterlevel_name: str) -> Path:
+    """Return a tile's first solve of one event, before its update from its same-hop partners."""
+    final = tile_event_output(model_outputs, tile_id, event, waterlevel_name)
+    return final.parent / "solve" / final.name
+
+
 def merged_waterdepth(merged_outputs: str | Path, chunk_id: str, return_period: str, waterlevel_name: str) -> Path:
     """Return one chunk's merged water depth for one (RP, SLR) event."""
     return Path(merged_outputs) / "chunks" / f"waterdepth_{chunk_id}_{return_period}_{waterlevel_name}.tif"

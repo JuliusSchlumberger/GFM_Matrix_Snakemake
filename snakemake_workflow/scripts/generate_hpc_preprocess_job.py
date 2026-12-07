@@ -1,7 +1,7 @@
 """Write the HPC preprocessing jobs: node batches, then the simulation dispatch; entry point `generate()`.
 
 Tile targets are split into independent `snakemake --nolock` batches. A hop>=1 tile's lake/river
-surface needs its lower-hop neighbours', so with several batches those surfaces are built by one
+surface needs its lower partners', so with several batches those surfaces are built by one
 afterany job after them (Snakemake orders the hops). One afterany job then checks every target
 exists, generates and submits the simulation waves.
 The submit script first builds every shared, tile-independent output (geoid-offset raster,
@@ -9,8 +9,9 @@ GOCO06s absolute geoid when a local DEM bridges through it, cached station GeoPa
 synchronously on the machine that runs it: --nolock is only safe once those exist.
 Target paths mirror preprocessing.smk's templates.
 
-fuse: when EVERY tile is hop_distance==0, each batch preprocesses then simulates its own tiles
-(no cross-node dependency); writes submit_fused_batches.sh instead.
+fuse: when every tile is hop 0 and its partners (`tiles.hop_partners`) are in its own batch, each
+batch preprocesses then simulates its own tiles (no cross-node dependency); writes
+submit_fused_batches.sh instead.
 preprocess_only: no dispatch job; writes submit_preprocess_batches.sh.
 """
 
@@ -31,7 +32,7 @@ from hpc_common import (  # noqa: E402
     stage_configfile_lines,
 )
 from output_paths import tile_static_waterdepth, tile_waterdepth  # noqa: E402
-from tiles import load_tile_grid  # noqa: E402
+from tiles import hop_partners, load_tile_grid  # noqa: E402
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
 
 SUBMIT_NAMES = {"fuse": "submit_fused_batches.sh", "preprocess_only": "submit_preprocess_batches.sh",
@@ -120,6 +121,16 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
     # SLURM queue wait (hours) dominates minutes of compute.
     n_batches = 1 if hpc_cfg["single_preprocess_job"] else hpc_cfg["n_nodes"]
     batches = [(f"{i:03d}", tiles) for i, tiles in enumerate(even_split(all_tiles, n_batches))]
+    if fuse:
+        _, same = hop_partners(tile_gdf)
+        batch_of = {int(t): batch_id for batch_id, tiles in batches for t in tiles}
+        split_pairs = sorted((t, p) for t, ps in same.items() for p in ps if t < p and batch_of[t] != batch_of[p])
+        if split_pairs:
+            raise ValueError(
+                f"fuse requires partner tiles in one batch (a tile's update reads its partners' first solves, "
+                f"and a fused batch simulates only its own tiles) - {len(split_pairs)} partner pair(s) span two "
+                f"batches, e.g. {split_pairs[:10]}. Set hpc.single_preprocess_job or use the two-phase dispatch."
+            )
     hop = dict(zip(tile_gdf["tile_id"].astype(int).astype(str), tile_gdf["hop_distance"].astype(int)))
     # One batch: its own Snakemake run orders the hops; several: hop>=1 surfaces wait for all.
     later_surface_tiles = [] if len(batches) == 1 else sorted(

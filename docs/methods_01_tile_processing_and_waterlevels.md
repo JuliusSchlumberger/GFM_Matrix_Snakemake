@@ -115,14 +115,13 @@ crosses a corner). A coastline is what the solver seeds from: sea reaching
 the domain's edge next to land, lake or river, on the coarse mask with the
 cells outside DeltaDTM resolved as the tile masks are (sea where GEBCO lies
 below zero and connects them to mapped sea, land elsewhere); a water body
-coded as sea but enclosed by land is none. Domains are then simulated in that order: ocean-fronting
-(hop 0) domains first, using the water levels described in section 4;
-inland ("hinterland") domains afterward, each seeded with the flood levels
-already computed for its lower-hop neighbour(s) wherever the domains
-overlap (see section 4's final paragraph) - this lets
-flooding propagate inland from the coast through a sequence of domain-
-level simulations without one single simulation spanning the whole domain
-chain at once. A domain with no path at all back to an ocean-fronting
+coded as sea but enclosed by land is none. Domains are then simulated in that order, one hop at a
+time: ocean-fronting (hop 0) domains first, using the water levels described in section 4;
+inland ("hinterland") domains afterward, each seeded with the final flood levels of its
+partners one hop lower along their shared sides; within a hop, every domain is solved on its
+own first and then updated once from its same-hop partners (see section 4's final paragraph).
+This lets flooding propagate inland from the coast through a sequence of domain-level
+simulations without one single simulation spanning the whole domain chain at once. A domain with no path at all back to an ocean-fronting
 domain within its own component - i.e. one that could never receive
 boundary forcing of any kind - is dropped from the final domain set.
 
@@ -143,8 +142,8 @@ extent survives, since domains are rectangles, not per-pixel masks), but
 not an *explicit* minimum-ocean-margin guarantee - this pad restores that
 guarantee specifically for hop-0 domains, the ones self-forced directly
 from the open coast, where a headland cutting too close to the domain edge
-would otherwise matter. Hinterland (hop >= 1) domains are forced from an
-already-simulated neighbour's wave rather than from direct coastline
+would otherwise matter. Hinterland (hop >= 1) domains are forced from their
+partners' flood levels along shared sides rather than from direct coastline
 geometry, so they have no analogous need and are left untouched.
 
 **Validation.** The method is tested on two structurally different
@@ -533,14 +532,19 @@ coast) is not dropped from the simulation set - it is instead assigned an
 explicitly empty boundary forcing, which is a known limitation for the
 small number of domains this affects.
 
-**Hinterland domains.** Domains with no ocean edge of their own take no
-storm-tide levels from the stations (they still interpolate the stations'
-local mean sea level and static sea level). Instead, once every domain of
-lower hop distance that overlaps them, of any connected component, has been
-simulated for a given scenario, every wet cell those neighbours produced inside their overlap
-with the next domain inland seeds it at that cell's water level (the neighbour's
-ground plus depth, the ground being the water surface on ocean, lake and river cells;
-the highest where several fall on one cell), for that same
-scenario. This lets a storm surge or
-sea-level-rise signal propagate progressively further inland, one domain
-at a time, following the "distance from ocean" simulation order.
+**Exchange between domains.** Water passes between two domains of one component only
+across a side they share; a corner carries none. Domains with no ocean edge of their own
+take no storm-tide levels from the stations (they still interpolate the stations' local
+mean sea level and static sea level). Per scenario and hop, every domain is first solved
+on its own: a hop-0 domain from its coast, a hinterland domain from the final levels of its
+partners one hop lower. Each wet partner cell along a shared side seeds the domain's cell
+next to it at that cell's water level (the partner's ground plus depth, the ground being the
+water surface on ocean, lake and river cells; the highest where several fall on one cell).
+Once every domain of the hop is solved, each is updated once from its same-hop partners'
+solves, seeded only where their level stands more than
+`simulation.flooding.exchange_tolerance_m` (1 cm) above its own level next to that cell;
+its final depth is the higher of its first solve and the update. The next hop starts from
+these final depths. This lets a storm surge or sea-level-rise signal propagate
+progressively further inland, one domain at a time, following the "distance from ocean"
+simulation order; water that would need a second crossing within one hop (from a partner
+back into the domain it came from, or on to a third domain of the same hop) is not passed on.

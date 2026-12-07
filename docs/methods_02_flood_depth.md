@@ -123,7 +123,7 @@ balance starts dry. Water depths are counted above the effective elevation the s
 (§4.1): the DEM on land, and on lakes and rivers their filled surface, which never lies below the
 local mean sea level; the water already standing in a channel is thus no room for the surge. The
 water inside is at rest: its surface is, at each cell, the higher of the modelled level and the
-level of the nearest source cell (a coastline seed, a cell of §2.3's new sea at its solved level, or a hop seed),
+level of the nearest source cell (a coastline seed or a cell of §2.3's new sea at its solved level),
 lowered by one common amount $\delta \ge 0$; with $d_i$ the depth of cell $i$ below the
 undisturbed surface and $A$ the cell area, it stores $V(\delta) = A \sum_i \max(0, d_i - \delta)$.
 A resting surface has the lowest coastal level for a given volume, hence lets the most water in
@@ -137,8 +137,9 @@ stays between 0 and the patch's resting volume at the peak. A
 patch holding more keeps the cells its water reaches first (highest modelled level first; for the
 connected bathtub, fewest steps from the coast), at their full depth: the surface is not lowered.
 One surface per patch assumes the
-whole patch exchanges water at once. The SFINCS calibration (methods_04a) applies the cap in the
-same way.
+whole patch exchanges water at once. The cap bounds only a hop-0 tile's solve from its coast: the
+water a tile takes from its partners across shared sides (methods_01 §4) was bounded where it came
+ashore. The SFINCS calibration (methods_04a) applies the cap in the same way.
 Implementation: `event_volume.VolumeCap`.
 
 ### 2.5 Illustrative comparison of the flood-model variants
@@ -263,13 +264,13 @@ fill the patch's whole storage and nothing is capped - see that constant's own c
   and its minimum over a 500 m window, then fitted by least squares so it
   never falls going upstream along channels connected to the sea, with the
   mouth at the local mean sea level. A channel of a `hop_distance >= 1` tile
-  connects to the sea through its lower-hop neighbours: where it crosses into the
-  tile from their sea-connected lakes/rivers it starts on their surface, and is
-  fitted by the tile itself from there (the neighbour's fit near its own tile
-  edge lacks the banks beyond it). A
+  connects to the sea through its partners one hop lower: where it crosses a
+  shared side from their sea-connected lakes/rivers it starts on their surface,
+  and is fitted by the tile itself from there. A
   storm tide thus runs up a channel only as far as the channel surface stays
   below it. Lakes and rivers connected to the sea neither within the tile nor
-  through a lower-hop neighbour keep the interpolated surface.
+  through a lower-hop partner keep the interpolated surface, also where they
+  reach the sea only through a partner of the same hop.
 - **Coastline seed set** $\Gamma$: the open-sea cells (8-connected ocean that
   touches the tile edge) adjacent (8-neighbour) to any land, lake or river cell
   — i.e. the immediate offshore fringe from which inland propagation is seeded. Lakes

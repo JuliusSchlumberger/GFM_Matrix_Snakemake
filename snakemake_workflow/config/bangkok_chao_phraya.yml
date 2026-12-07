@@ -1,7 +1,6 @@
 # Bangkok / Chao Phraya basin case study: the production tiles covering the case polygon
-# ({run_root}/bangkok_chao_phraya_domain.gpkg, layer `bangkok_tile`) plus their lower-hop seeding
-# neighbours (preparation/select_country_tiles.py --footprint). Full RP x SLR grid; hop 0 must
-# finish before hop 1 (dependency not in the Snakemake DAG, see run_eikonal_cli.collect_neighbor_wave_seeds).
+# ({run_root}/bangkok_chao_phraya_domain.gpkg, layer `bangkok_tile`) plus the partners their final
+# depths need (preparation/select_country_tiles.py --footprint, tiles.exchange_closure). Full RP x SLR grid.
 # Scenario override layer on config.yml + config_local.yml (config_utils.materialize_config).
 
 paths:

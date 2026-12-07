@@ -636,6 +636,48 @@ def test_preprocess_monitor_counts_one_boundaries_file_per_tile(tmp_path) -> Non
     assert report["n_tiles"] == 3 and report["counts"]["dem.tif"] == 2 and report["counts"]["boundaries.gpkg"] == 1
 
 
+def test_simulation_monitor_counts_first_solves_and_finals_per_hop(tmp_path) -> None:
+    sys.path.insert(0, str(fx.REPO / "hpc" / "monitor"))
+    import check_simulation_progress as monitor
+
+    fx.make_fixture(tmp_path)
+    fx.add_sim_results(tmp_path)  # both stages: tiles 1 and 4 every event, tile 2 its two SLR_0 events
+    fx.add_tile_outputs(tmp_path, 3, 0, ["SLR_0"], stages=("solve",))  # first solves, not yet updated
+    mo = tmp_path / "root" / fx.RUN_ROOT / "model_outputs"
+    (mo / "1" / "results" / "stray.tif").write_bytes(b"x")
+    (mo / "oom_tiles").mkdir()
+    (mo / "oom_tiles" / "5.txt").write_text("MemoryError")
+    files = {f"{prefix}{slr}.tif" for prefix in ("waterdepth_RP100_", "static_waterdepth_") for slr in ("SLR_0", "SLR_500")}
+    report = monitor._count_progress(mo, {0: [1, 2, 3], 1: [4, 5]}, files)
+    assert report[0] == {"n_tiles": 3, "n_tiles_complete": 1, "n_solves": 8, "n_finals": 6, "n_expected": 12, "n_oom": 0}
+    assert report[1] == {"n_tiles": 2, "n_tiles_complete": 1, "n_solves": 4, "n_finals": 4, "n_expected": 8, "n_oom": 1}
+
+
+def test_failure_report_reads_every_wave_jobs_failed_items_with_their_stage(tmp_path, capsys, monkeypatch) -> None:
+    import csv
+
+    import collect_hpc_failures as failures
+    from eikonal_runner import NO_UPSTREAM_FLOODING_REASON
+
+    cfg = fx.make_fixture(tmp_path)
+    run_root = tmp_path / "root" / fx.RUN_ROOT
+    logs, skipped = run_root / "hpc_jobs" / "logs", run_root / "model_outputs" / "skipped_tiles"
+    logs.mkdir(parents=True)
+    skipped.mkdir(parents=True)
+    (logs / "wave0_batch_001_update_failures.txt").write_text("3 RP100 SLR_0 update\n")
+    (logs / "resume_wave2_batch_000_failures.txt").write_text("6 static SLR_500 solve\n")
+    (skipped / "4_RP100_SLR_0.txt").write_text(NO_UPSTREAM_FLOODING_REASON)
+    out = tmp_path / "report.csv"
+    monkeypatch.setattr(sys, "argv", ["collect_hpc_failures.py", "--config", str(cfg), "--out", str(out)])
+    failures.main()
+    rows = {(r["category"], r["tile_id"], r["return_period"], r["waterlevel_name"], r["detail"])
+            for r in csv.DictReader(out.open())}
+    assert rows == {("job_error", "3", "RP100", "SLR_0", "non-zero exit from run_eikonal_cli.py --stage update"),
+                    ("job_error", "6", "static", "SLR_500", "non-zero exit from run_eikonal_cli.py --stage solve"),
+                    ("no_upstream_flooding", "4", "RP100", "SLR_0", NO_UPSTREAM_FLOODING_REASON)}
+    assert "WARNING" not in capsys.readouterr().err
+
+
 def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
     from config_utils import load_config
     from flood_variants import variant_config
@@ -705,6 +747,22 @@ def test_check_run_needs_every_output_and_no_oom(tmp_path, capsys) -> None:
         gfm_hpc.main(["check-run", "--config", str(cfg)])
     assert oom.value.code == gfm_hpc.RUN_INCOMPLETE
     assert "1 tile(s) out of memory" in capsys.readouterr().err
+
+
+def test_check_run_counts_a_first_solve_without_its_update_as_a_gap(tmp_path, capsys) -> None:
+    cfg = fx.make_fixture(tmp_path, merge_only=True)
+    for tid, hop, _, _ in fx.TILES:
+        fx.add_tile_outputs(tmp_path, tid, hop, ["SLR_0", "SLR_500"])
+    gfm_hpc.main(["check-run", "--waterdepths", "--config", str(cfg)])
+    results = tmp_path / "root" / fx.RUN_ROOT / "model_outputs" / "5" / "results"
+    (results / "waterdepth_RP100_SLR_500.tif").unlink()
+    (results / "static_waterdepth_SLR_0.tif").unlink()
+    assert (results / "solve" / "waterdepth_RP100_SLR_500.tif").exists()
+    with pytest.raises(SystemExit) as incomplete:
+        gfm_hpc.main(["check-run", "--waterdepths", "--config", str(cfg)])
+    assert incomplete.value.code == gfm_hpc.RUN_INCOMPLETE
+    err = capsys.readouterr().err
+    assert "1 of 10 waterdepth output(s) missing" in err and "1 of 10 static flood output(s) missing" in err
 
 
 def test_a_calibration_keeps_the_return_period_it_started_with(tmp_path, submitted) -> None:

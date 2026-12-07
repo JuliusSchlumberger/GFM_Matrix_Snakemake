@@ -1,8 +1,9 @@
-"""Synthetic HPC site: five tiles over two hop waves and four chunks, a config dir with local + site layers."""
+"""Synthetic HPC site: five touching tiles over hops 0 and 1 and four chunks, a config dir with local + site layers."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -21,13 +22,18 @@ GFM_PY = "/envs/gfm/bin/python"
 SFINCS_PY = "/envs/sfincs/bin/python"
 JOB_ENV = ["unset PROJ_LIB PROJ_DATA GDAL_DATA", "export HDF5_USE_FILE_LOCKING=FALSE"]
 
-TILES = [  # tile_id, hop_distance, bbox (EPSG:4326)
-    (1, 0, (0.1, 0.1, 0.9, 0.9)),
-    (2, 0, (1.0, 1.0, 2.0, 2.0)),
-    (3, 0, (6.0, 1.0, 7.0, 2.0)),
-    (4, 1, (11.0, 1.0, 11.5, 1.5)),
-    (5, 1, (1.0, 6.0, 2.0, 7.0)),
+# Hop-0 tiles 1 and 2 share a side; hop-1 tile 5 borders 2 and hop-1 tile 4 borders 3, in another
+# component. They cover the 5-degree chunks N00E000, N00E005, N00E010 and N05E000.
+TILES = [  # tile_id, hop_distance, component_id, bbox (EPSG:4326)
+    (1, 0, 1, (0.0, 1.0, 1.0, 2.0)),
+    (2, 0, 1, (1.0, 1.0, 2.0, 2.0)),
+    (3, 0, 2, (6.0, 1.0, 7.0, 2.0)),
+    (4, 1, 2, (7.0, 1.0, 11.5, 1.5)),
+    (5, 1, 1, (1.0, 2.0, 2.0, 7.0)),
 ]
+# The mtime of every output of a stage of a hop: stages in run order, each later than the one before.
+STAGE_MTIMES = {(hop, stage): 1_000_000.0 + 10.0 * (2 * hop + i) for hop in range(4)
+                for i, stage in enumerate(("solve", "update"))}
 TIERS = [
     {"hops": [0], "n_nodes": 2, "partition": "24vcpu", "cpus_per_task": 24, "mem": "168G", "time": "0-16:00:00"},
     {"hops": None, "n_nodes": None, "partition": "1vcpu", "cpus_per_task": 1, "mem": "7G", "time": "0-01:00:00"},
@@ -82,20 +88,31 @@ def make_fixture(base: Path, *, n_nodes: int = 2, all_hop0: bool = False, tiers:
                                             encoding="utf-8")
     (root / TILE_GRID).parent.mkdir(parents=True)
     gpd.GeoDataFrame(
-        {"tile_id": [t for t, _, _ in TILES], "hop_distance": [0 if all_hop0 else h for _, h, _ in TILES]},
-        geometry=[box(*b) for _, _, b in TILES], crs="EPSG:4326",
+        {"tile_id": [t for t, *_ in TILES], "hop_distance": [0 if all_hop0 else h for _, h, _, _ in TILES],
+         "component_id": [c for _, _, c, _ in TILES]},
+        geometry=[box(*b) for *_, b in TILES], crs="EPSG:4326",
     ).to_file(root / TILE_GRID, driver="GPKG")
     return cfg_dir / "config.yml"
 
 
-def add_sim_results(base: Path) -> None:
-    """Tiles 1 and 4 done, tile 2 half done."""
-    for tid, names in ((1, ["SLR_0", "SLR_500"]), (4, ["SLR_0", "SLR_500"]), (2, ["SLR_0"])):
-        d = base / "root" / RUN_ROOT / "model_outputs" / str(tid) / "results"
+def add_tile_outputs(base: Path, tile_id: int, hop: int, waterlevel_names: list[str],
+                     stages: tuple[str, ...] = ("solve", "update")) -> None:
+    """Write a tile's RP100 and static outputs of each stage, the first solves under results/solve/."""
+    results = base / "root" / RUN_ROOT / "model_outputs" / str(tile_id) / "results"
+    for stage in stages:
+        d = results / "solve" if stage == "solve" else results
         d.mkdir(parents=True, exist_ok=True)
-        for n in names:
-            (d / f"waterdepth_RP100_{n}.tif").write_bytes(b"x")
-            (d / f"static_waterdepth_{n}.tif").write_bytes(b"x")
+        for n in waterlevel_names:
+            for name in (f"waterdepth_RP100_{n}.tif", f"static_waterdepth_{n}.tif"):
+                (d / name).write_bytes(b"x")
+                os.utime(d / name, (STAGE_MTIMES[(hop, stage)],) * 2)
+
+
+def add_sim_results(base: Path) -> None:
+    """Tiles 1 and 4 done, tile 2 half done, both stages."""
+    hops = {t: h for t, h, _, _ in TILES}
+    for tid, names in ((1, ["SLR_0", "SLR_500"]), (4, ["SLR_0", "SLR_500"]), (2, ["SLR_0"])):
+        add_tile_outputs(base, tid, hops[tid], names)
 
 
 def add_sfincs_calibration(base: Path, base_dir_name: str = "sfincs_comparison") -> Path:

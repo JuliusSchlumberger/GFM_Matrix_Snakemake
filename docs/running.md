@@ -59,7 +59,7 @@ A scenario writes its outputs below its run root `<data_root>/<paths.run>` and i
 | Target | Runs |
 |---|---|
 | `preprocess` | per-tile DEM, mask, friction and boundary inputs |
-| `simulate` | the eikonal solve per (tile, return period, SLR scenario) |
+| `simulate` | the flood solve per (tile, return period, SLR scenario) and per (tile, SLR scenario) static flood |
 | `postprocess` | merge to chunks, exposure grid, flood fractions, plots |
 | `all` | all three |
 
@@ -74,26 +74,19 @@ A tile that runs out of memory fails the run and is listed in `<model_outputs>/o
 
 ### Scenario names
 
-The solve writes `<model_outputs>/<tile_id>/results/waterdepth_<return_period>_<waterlevel_name>.tif`.
+A tile event's final depth is `<model_outputs>/<tile_id>/results/waterdepth_<return_period>_<waterlevel_name>.tif`, its first solve the same name under `results/solve/`.
 `return_period` is `RP<years>` for each entry of `boundary_conditions.return_periods` (default `RP2` ... `RP1000`).
 `waterlevel_name` is `SLR_<mm>` for each entry of `boundary_conditions.waterlevel_names` plus `adaptation.slr_intensities` (default `SLR_0`, `SLR_500`, `SLR_1000`, `SLR_1500`, `SLR_2000`).
 
-### Hop ordering
+### Tile order
 
-A tile with `hop_distance >= 1` is seeded from the outputs of its lower-hop neighbours for the same scenario, and that dependency is not in the DAG.
-All hop-0 tiles must finish before hop-1 tiles start, and so on.
-A multi-hop `snakemake simulate` can start a hop-1 job too early; that job fails without output, Snakemake then starts no new jobs (unless `--keep-going`), and rerunning `simulate` completes it.
-
-To run one hop at a time, request its output files as targets instead of `simulate`, and wait for each call to finish (`case_studies/global_deltas/run_delta_floodmaps.py` does this per `hop_distance`).
-Each tile's `hop_distance` is a column of the tile grid (`tile_grid.path`):
+Tiles exchange water with their partners: the tiles of their component sharing a side with them (`tiles.hop_partners`).
+Each tile event runs in two jobs: `solve_eikonal` solves it on its own, a hop-0 tile from its coast and a hop-1 tile from its hop-0 partners' final depths, and so on; `run_eikonal` updates that first solve once from its same-hop partners' first solves and writes the final depth (`solve_static_inundation` and `run_static_inundation` do the same for the static flood).
+These dependencies are in the DAG, so `simulate` runs the hops in order.
+To run some tiles only, request their final depths as targets:
 
 ```
 snakemake --cores <N> <model_outputs>/{<tile_id>,...}/results/waterdepth_RP{<years>,...}_SLR_{<mm>,...}.tif
-```
-```
-MO=<data_root>/case_studies/bangkok/chao_phraya/global_input/model_outputs
-snakemake --cores 3 $MO/{730,752,796,898,899,903}/results/waterdepth_RP{2,5,10,25,50,100,250,500,1000}_SLR_{0,500,1000,1500,2000}.tif
-snakemake --cores 3 $MO/{3024,3027,3037}/results/waterdepth_RP{2,5,10,25,50,100,250,500,1000}_SLR_{0,500,1000,1500,2000}.tif
 ```
 
 ### Dry runs
@@ -117,7 +110,7 @@ python sfincs_tiles/check_calibration_progress.py [--list-failed] [--watch SECON
 
 ## 4. Bangkok / Chao Phraya case study
 
-Nine tiles on the current grid: core tiles 730, 752, 899 (hop 0) and 3024, 3027, 3037 (hop 1), plus hop-0 seeding neighbours 796, 898, 903; 9 return periods x 5 SLR levels each.
+The tiles covering the case polygon and the partner tiles their final depths need; 9 return periods x 5 SLR levels each.
 Outputs go to its run root `<run_root>` = `<data_root>/case_studies/bangkok/chao_phraya/global_input` (`python hpc/gfm_hpc.py config bangkok_chao_phraya --key paths.run_root`), figures to `<data_root>/figures/case_studies/bangkok/chao_phraya/global_input`.
 Runtime, memory and disk figures for this case are not documented; ask the project maintainers (`<issue_tracker>`, see [data.md](data.md)).
 
@@ -125,7 +118,7 @@ Runtime, memory and disk figures for this case are not documented; ask the proje
    ```
    python preparation/run_preparation.py
    ```
-2. Build the tile subset from the global tile grid (`tile_grid.path` of `config.yml` + `config_local.yml`): the tiles covering the case polygon plus their lower-hop seeding neighbours, written to the `tile_grid.path` that `bangkok_chao_phraya.yml` sets:
+2. Build the tile subset from the global tile grid (`tile_grid.path` of `config.yml` + `config_local.yml`): the tiles covering the case polygon plus the partners their final depths need (`tiles.exchange_closure`), written to the `tile_grid.path` that `bangkok_chao_phraya.yml` sets:
    ```
    python preparation/select_country_tiles.py --footprint <run_root>/bangkok_chao_phraya_domain.gpkg --out <data_root>/processed_inputs/tiling/subsets/bangkok_chao_phraya.gpkg
    ```
@@ -135,8 +128,11 @@ Runtime, memory and disk figures for this case are not documented; ask the proje
    export GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialized.yml
    snakemake preprocess --cores 3 --resources mem_mb=8000
    ```
-4. Simulate hop 0, then hop 1, with the two target commands under [Hop ordering](#hop-ordering) (or rerun `snakemake simulate --cores 3` until it completes).
-   `python hpc/monitor/check_simulation_progress.py --config $GFM_CONFIG_PATH` then reports all 405 waterdepth files.
+4. Simulate:
+   ```
+   snakemake simulate --cores 3 --resources mem_mb=8000
+   ```
+   `python hpc/monitor/check_simulation_progress.py --config $GFM_CONFIG_PATH` then reports every tile's 50 first solves and final depths (45 events, 5 static floods).
 5. Postprocess, case-polygon exposure and plots:
    ```
    snakemake postprocess --cores 3

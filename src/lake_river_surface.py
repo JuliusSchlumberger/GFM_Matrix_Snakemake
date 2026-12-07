@@ -59,16 +59,16 @@ def lake_river_surface(
     it flat at the lowest interpolated level on its lake/river rim), then the minimum over a
     `smooth_window_m` square, so no bank peak blocks propagation.
     carved and monotone change the filled surface of lakes and rivers connected to the sea: 8-connected
-    to a cell touching ocean, or to an entry, an outermost cell of the grid where `entry_m` (lower-hop
-    neighbour tiles' sea-connected surface on this grid, `entry_sea_distance_m` their distance from the
-    sea) is finite: there a channel crosses into the tile from theirs. Inner cells are not anchored:
-    a neighbour fitted them on its own banks only, cut at its tile edge.
+    to a cell touching ocean, or to an entry, an outermost cell of the grid where `entry_m` (the
+    sea-connected surface of the lower partner tiles across that side, `entry_sea_distance_m` its
+    distance from the sea; `rasters.read_lake_river_entry`) is finite: there a channel crosses into
+    the tile from theirs.
     Upstream is farther from those cells along the channel (shortest path in metres).
     carved: the minimum over everything upstream. monotone: the least-squares fit that never falls
     going upstream (isotonic regression on the shortest-path tree). Both then pull each channel's
-    root, a mouth or an entry, to its anchor, the local MSL or the neighbour's surface, by an offset
+    root, a mouth or an entry, to its anchor, the local MSL or the partner's surface, by an offset
     decaying upstream with e-folding length `mouth_efold_m`; a channel never falls below its entry's
-    anchor, so an entry equals the neighbour's surface. Other lakes and rivers keep the filled surface.
+    anchor, so an entry equals the partner's surface. Other lakes and rivers keep the filled surface.
     """
     if method not in LAKE_RIVER_SURFACES:
         raise ValueError(f"lake/river surface method {method!r} not in {LAKE_RIVER_SURFACES}")

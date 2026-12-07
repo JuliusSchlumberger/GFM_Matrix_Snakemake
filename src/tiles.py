@@ -50,21 +50,6 @@ def fine_tiling_paths(processed_inputs_dir: str | Path, case: str, domain: str) 
     return tiling / "tile_grid.gpkg", tiling / "dem_source_manifest.csv"
 
 
-def lower_hop_neighbours(tile_grid: gpd.GeoDataFrame) -> dict[int, list[int]]:
-    """Map every tile_id to the sorted ids of the tiles of lower hop_distance intersecting it.
-
-    A hop>=1 tile is seeded from their water depths and roots its channels on their lake/river surface.
-    """
-    tiles = tile_grid[["tile_id", "hop_distance", "geometry"]].copy()
-    tiles["tile_id"] = tiles["tile_id"].astype(int)
-    pairs = gpd.sjoin(tiles, tiles, predicate="intersects", lsuffix="tile", rsuffix="neighbour")
-    pairs = pairs[pairs["hop_distance_neighbour"] < pairs["hop_distance_tile"]]
-    neighbours = {int(t): [] for t in tiles["tile_id"]}
-    for tile_id, neighbour_id in sorted(zip(pairs["tile_id_tile"].astype(int), pairs["tile_id_neighbour"].astype(int))):
-        neighbours[tile_id].append(neighbour_id)
-    return neighbours
-
-
 def edge_partners(tile_grid: gpd.GeoDataFrame, tol_deg: float = 1e-9) -> dict[int, list[int]]:
     """Map every tile_id to the sorted ids of the tiles of its component sharing a side with it.
 

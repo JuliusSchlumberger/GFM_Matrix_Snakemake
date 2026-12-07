@@ -132,23 +132,23 @@ rule compute_friction:
         "../scripts/compute_friction.py"
 
 
-def _neighbour_surfaces(wildcards):
+def _lower_partner_surfaces(wildcards):
     return expand(rules.compute_lake_river_surface.output.lake_river_surface,
-                  tile_id=LOWER_HOP_NEIGHBOURS[int(wildcards.tile_id)])
+                  tile_id=LOWER_PARTNERS[int(wildcards.tile_id)])
 
 
 rule compute_lake_river_surface:
     """Compute the ground of a tile's lake and river cells (simulation.flooding.lake_river_surface).
 
     On the DEM grid and the local MSL the solver uses (knn, idw_power, the MDT station file);
-    every scenario of the tile and its hop>=1 neighbours read it. A hop>=1 tile's channels are
-    rooted on its lower-hop neighbours' surfaces, so those are built first.
+    every scenario of the tile and its partners read it. A hop>=1 tile's channels are rooted on
+    its lower partners' surfaces, so those are built first.
     """
     input:
         dem=rules.extract_dem.output.dem,
         mask=rules.extract_dem_mask.output.mask,
         mdt=static_level_inputs(config)["mdt_path"],
-        neighbour_surfaces=_neighbour_surfaces,
+        lower_partner_surfaces=_lower_partner_surfaces,
     output:
         lake_river_surface=os.path.join(_preprocessing_inputs_dir, "{tile_id}", "inputs", "lake_river_surface.tif"),
     params:

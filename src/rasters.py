@@ -799,21 +799,26 @@ def read_lake_river_surface(
 def read_lake_river_entry(
     paths: list[str | Path], settings: dict[str, Any], *, transform: Affine, shape: tuple[int, int], crs,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return neighbour tiles' sea-connected lake/river ground and sea distance (float32 m) on a tile grid.
+    """Return partner tiles' sea-connected lake/river ground and sea distance (float32 m) on a tile's edge.
 
-    `paths` are the neighbours' lake_river_surface.tif; NaN where none has a sea-connected cell. Cell
-    centres snap to the grid with floor, as in `boundaries.collect_neighbor_wave_seeds`; where
-    neighbours overlap the lowest ground and the shortest distance count.
+    `paths` are the partners' lake_river_surface.tif, on the tile's lattice. A partner cell in the
+    one-cell ring around the tile beside a side (not a corner) gives its ground to the outermost
+    tile cell it borders, and its sea distance plus the cell step across; NaN elsewhere. Cell centres
+    snap to the padded grid with floor, as in `boundaries.collect_edge_seeds`; where partners meet,
+    the lowest ground and the shortest distance count.
     """
+    height, width = shape
+    padded_transform = transform * Affine.translation(-1, -1)
+    padded_bounds = rasterio.transform.array_bounds(height + 2, width + 2, padded_transform)
+    dx_m, dy_m = grid_spacing_m(transform, crs, height)
     level = np.full(shape, np.nan, dtype=np.float32)
     distance = np.full(shape, np.nan, dtype=np.float32)
-    bounds = rasterio.transform.array_bounds(*shape, transform)
     for path in paths:
         with retry_transient_io(rasterio.open, path) as src:
             if src.crs != crs:
-                raise ValueError(f"neighbour {path} is in {src.crs}, the tile in {crs}")
+                raise ValueError(f"partner {path} is in {src.crs}, the tile in {crs}")
             _check_surface_file(src, path, settings)
-            raw = from_bounds(*bounds, transform=src.transform).round_offsets().round_lengths()
+            raw = from_bounds(*padded_bounds, transform=src.transform).round_offsets().round_lengths()
             col_off, row_off = max(0, raw.col_off), max(0, raw.row_off)
             col_end = min(src.width, raw.col_off + raw.width)
             row_end = min(src.height, raw.row_off + raw.height)
@@ -826,12 +831,15 @@ def read_lake_river_entry(
         if rows.size == 0:
             continue
         xs, ys = rasterio.transform.xy(window_transform, rows, cols)
-        t_rows, t_cols = rasterio.transform.rowcol(transform, xs, ys, op=math.floor)
-        t_rows, t_cols = np.asarray(t_rows), np.asarray(t_cols)
-        inside = (t_rows >= 0) & (t_rows < shape[0]) & (t_cols >= 0) & (t_cols < shape[1])
-        target = (t_rows[inside], t_cols[inside])
-        np.fmin.at(level, target, surface[rows[inside], cols[inside]])
-        np.fmin.at(distance, target, sea_distance[rows[inside], cols[inside]])
+        p_rows, p_cols = rasterio.transform.rowcol(padded_transform, xs, ys, op=math.floor)
+        p_rows, p_cols = np.asarray(p_rows), np.asarray(p_cols)
+        across_rows = ((p_rows == 0) | (p_rows == height + 1)) & (p_cols >= 1) & (p_cols <= width)
+        across_cols = ((p_cols == 0) | (p_cols == width + 1)) & (p_rows >= 1) & (p_rows <= height)
+        side = across_rows | across_cols
+        target = (np.clip(p_rows[side] - 1, 0, height - 1), np.clip(p_cols[side] - 1, 0, width - 1))
+        step_m = np.where(across_rows[side], dy_m, dx_m)
+        np.fmin.at(level, target, surface[rows[side], cols[side]])
+        np.fmin.at(distance, target, sea_distance[rows[side], cols[side]] + step_m)
     return level, distance
 
 

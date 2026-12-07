@@ -23,9 +23,12 @@ def _relative(path: Path) -> str:
     return path.relative_to("ROOT").as_posix()
 
 
-def test_tile_waterdepth_matches_run_eikonal_output() -> None:
-    path = op.tile_waterdepth("ROOT", "{tile_id}", "{return_period}", "{waterlevel_name}")
-    assert _relative(path) in _rule_patterns("simulation.smk", "model_outputs")
+def test_tile_event_paths_match_simulation_outputs() -> None:
+    patterns = _rule_patterns("simulation.smk", "model_outputs")
+    for event in ("{return_period}", op.STATIC_EVENT):
+        for output in (op.tile_event_output, op.tile_event_solve_output):
+            path = _relative(output("ROOT", "{tile_id}", event, "{waterlevel_name}"))
+            assert path in patterns, path
 
 
 def test_chunk_paths_match_postprocessing_outputs() -> None:

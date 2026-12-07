@@ -82,14 +82,14 @@ python hpc/gfm_hpc.py run preprocess --scenario production --submit
 
 runs the whole pipeline as one self-continuing chain:
 
-1. The submit script builds the shared inputs on the login node (geoid offset raster, the GOCO06s absolute geoid when a local DEM source bridges through it, one station cache per return period and SLR level unless `boundary_conditions.stations_cache_prebuilt`), then queues the preprocessing batches: tiles split evenly, in tile-id order, over `hpc.n_nodes` (`hpc.single_preprocess_job`: one). A `hop_distance >= 1` tile's channels are rooted on its lower-hop neighbours' lake/river surface, so with several batches one more job (afterany on every batch) builds those tiles' `lake_river_surface.tif`, hop by hop.
+1. The submit script builds the shared inputs on the login node (geoid offset raster, the GOCO06s absolute geoid when a local DEM source bridges through it, one station cache per return period and SLR level unless `boundary_conditions.stations_cache_prebuilt`), then queues the preprocessing batches: tiles split evenly, in tile-id order, over `hpc.n_nodes` (`hpc.single_preprocess_job`: one). A `hop_distance >= 1` tile's channels are rooted on its lower partners' lake/river surface, so with several batches one more job (afterany on every batch) builds those tiles' `lake_river_surface.tif`, hop by hop.
 2. A dispatch job (afterany on every preprocessing job) checks that every batch target exists and stops the chain with the count and the first missing paths otherwise; it then writes and submits the simulation waves.
-3. A tile with `hop_distance >= 1` is seeded from its lower-hop neighbours' output for the same scenario, so wave `N+1` waits (afterany) until every wave-`N` job has ended; every tile from hop 2 up runs in one job, which solves the hops in order. A wave's tiles are packed by size (the tile grid's `approx_cells_M`, largest first) over `hpc.n_nodes`, the matching `hpc.wave_tiers` entry, or, for a scenario with `hpc.wave_packing`, as many jobs of its profile as the wave's solves need (see [Resource profiles](#resource-profiles)); a tile's return periods and SLR levels stay in one job and are solved in one process.
+3. Each tile event is first solved, then updated from its same-hop partners' first solves, and a `hop_distance >= 1` tile's first solve takes its lower-hop partners' final depths ([methods_01](methods_01_tile_processing_and_waterlevels.md) §4): so waves 0 and 1 each run as a solve wave and then an update wave, every wave waiting (afterany) until each job of the one before has ended; every tile from hop 2 up runs in one job, which runs the hops in order, first solves before updates. A wave's tiles are packed by size (the tile grid's `approx_cells_M`, largest first) over `hpc.n_nodes`, the matching `hpc.wave_tiers` entry, or, for a scenario with `hpc.wave_packing`, as many jobs of its profile as the wave's solves need (see [Resource profiles](#resource-profiles)); a tile's return periods and SLR levels stay in one job and are solved in one process.
 4. After the last wave, one job writes and submits the postprocessing chain: `merge_chunk` -> `prepare_exposure_grid_chunk` -> `compute_flood_fraction_chunk` (whole chunks per job, longest-first by tile count, when there are at least as many chunks as nodes; otherwise three phases, each waiting for the previous), then the exposure analysis (pass 1 -> shares -> pass 2 -> write) and the flood-totals + plots job.
 
 `afterany` (not `afterok`) lets a failed job fail only what reads its output, which a `--resume` dispatch picks up.
 A scenario with `postprocessing.merge_only` (the local-input validation scenarios) gets the merges only: `merge_chunk`, or, with a `simulation.dem_source_manifest` (tiles in the local DEM's projected CRS, never reprojected), per return period and SLR level `postprocessing.native_merge_jobs` `preparation/merge_england_local_tiles.py` jobs over square `postprocessing.native_chunk_m` chunks in that CRS, then one job writing `<merged_outputs>/local_native/waterdepth_<RP>_<SLR>.vrt` over them, which the local scorers read.
-`--preprocess-only` stops after step 1 (inputs for the SFINCS calibration); `--fuse` (every tile at hop 0) preprocesses and simulates each batch in one job.
+`--preprocess-only` stops after step 1 (inputs for the SFINCS calibration); `--fuse` (every tile at hop 0, partner tiles in one batch, e.g. with `hpc.single_preprocess_job`) preprocesses and simulates each batch in one job.
 
 ## Resource profiles
 
@@ -110,39 +110,40 @@ Size `mem` for the processes' resident memory with a margin; SLURM's figure also
 
 `--profile-set PROFILE.FIELD=VALUE` (repeatable) overrides one value for a run; it is written into the chain's `resolved_config.yml`, so jobs submitted later by the chain keep it.
 One simulation solve peaks at about `base_mb + bytes_per_pixel x DEM pixels` (`simulation.eikonal_mem_estimate`), so give a simulation job at least `cpus_per_task` times that for its largest tile.
-`hpc.wave_tiers` is a list of tiers with `hops`, `n_nodes`, `partition`, `cpus_per_task`, `mem`, `time`; the first tier whose `hops` contains the wave number wins, `n_nodes: null` means one job per tile, and the last tier must be the catch-all `hops: null`. Waves 0 and 1 are the tiles of `hop_distance` 0 and 1; every tile from hop 2 up is in wave 2, one job whatever the tier's `n_nodes`.
-A scenario's `hpc.wave_packing` (`solve_minutes`, `target_hours`, `profile`) replaces the tiers for that scenario: each wave gets ceil(solves x `solve_minutes` / (`cpus_per_task` x `target_hours` x 60)) jobs of `profile`, at most one per tile.
-Every solve writes its wall-clock time to `<model_outputs>/run_timings/<tile>_<rp>_<slr>.json`; `python analysis/summarize_run_timings.py --timings-dir <model_outputs>/run_timings` prints the run counts, compute hours and seconds per run and per tile to refit `solve_minutes` and the tiers' `time` (run it on the cluster: a production run leaves ~200k small files).
+`hpc.wave_tiers` is a list of tiers with `hops`, `n_nodes`, `partition`, `cpus_per_task`, `mem`, `time`; the first tier whose `hops` contains the wave number wins, `n_nodes: null` means one job per tile, and the last tier must be the catch-all `hops: null`. Waves 0 and 1 are the tiles of `hop_distance` 0 and 1, the same tier for their solve and update waves; every tile from hop 2 up is in wave 2, one job whatever the tier's `n_nodes`.
+A scenario's `hpc.wave_packing` (`solve_minutes`, `target_hours`, `profile`) replaces the tiers for that scenario: each solve or update wave gets ceil(solves x `solve_minutes` / (`cpus_per_task` x `target_hours` x 60)) jobs of `profile`, at most one per tile.
+Every first solve writes its wall-clock time to `<model_outputs>/run_timings/<tile>_<rp>_<slr>.json`, every update to `run_timings/update/`; `python analysis/summarize_run_timings.py --timings-dir <model_outputs>/run_timings` (or `run_timings/update`) prints the run counts, compute hours and seconds per run and per tile to refit `solve_minutes` and the tiers' `time` (run it on the cluster: a production run leaves ~200k small files).
 
 A tile's process in a simulation job is stopped after `hpc.solve_timeout_min` (default 20) per scenario and its unfinished scenarios are logged as failed, so a hung shared-mount read cannot hold the job; raise it for scenarios whose largest tiles solve slower.
 
 ## Logs, failures and resume
 
 A job named `<name>` logs to `<jobs_dir>/logs/<name>_%j.out` / `.err` (the exposure jobs under `<jobs_dir>/exposure/logs/`).
-A failed `(tile, return_period, waterlevel_name)` does not abort its batch; it is appended to `<jobs_dir>/logs/<job>_failures.txt` and its job ends FAILED.
-A tile that runs out of memory is repeated after the other tiles of its hop, alone; only a second failure counts.
-Later waves still run (a tile whose neighbour is missing fails), but nothing is merged until every waterdepth exists: the job after the last wave checks it (`check-run --waterdepths`) and fails otherwise. Postprocessing and exposure jobs start only after the phase before them succeeded (`afterok`, cancelled when it did not).
+A failed `(tile, event, waterlevel_name, stage)` does not abort its batch; it is appended to `<jobs_dir>/logs/<job>_failures.txt` and its job ends FAILED.
+A tile that runs out of memory is repeated after the other tiles of its hop and stage, alone; only a second failure counts.
+Later waves still run (a tile whose partner output is missing fails), but nothing is merged until every waterdepth exists: the job after the last wave checks it (`check-run --waterdepths`) and fails otherwise. Postprocessing and exposure jobs start only after the phase before them succeeded (`afterok`, cancelled when it did not).
 Valid `return_period` and `waterlevel_name` values: [running.md](running.md#scenario-names).
-A hop-1 job whose neighbour output is missing fails without writing output; a neighbour without flooding in the overlap gives a real all-zero result.
+A first solve or update whose partner output is missing fails without writing output; partners without water along the shared sides give a real all-zero first solve (hop >= 1) or leave the first solve as the final depth.
 
 ```
 python hpc/gfm_hpc.py failures --scenario NAME        # <jobs_dir>/failure_report.csv
 ```
 
 `job_error` and `out_of_memory` rows need a rerun; `no_boundary_stations` and `no_upstream_flooding` rows are deliberate results.
-`run simulate --resume` batches only the outputs that are missing or, for a `hop_distance >= 1` tile, older than a lower-hop neighbour's output of the same scenario (`resume_wave*`); `run postprocess --resume` and `run exposure --resume` batch the missing outputs per phase and per exposure batch.
-Cancel the original dispatch's remaining jobs first (named after their batch, `wave{H}_batch_{id}`):
+`run simulate --resume` batches only the outputs that are missing or older than an output they are computed from (a first solve than its lower-hop partners' final depths, a final depth than its own first solve and its same-hop partners'), and every output computed from one the resume writes again (`resume_wave*`); `run postprocess --resume` and `run exposure --resume` batch the missing outputs per phase and per exposure batch.
+Cancel the original dispatch's remaining jobs first (named after their batch and stage, `wave{H}_batch_{id}_{solve|update}`, the hop >= 2 job `wave2_batch_000`):
 
 ```
 squeue -u $USER -h -o "%i %j" | awk '$2 ~ /^wave[0-9]+_batch_/ {print $1}' | xargs -r scancel
 ```
 
-Or rerun one item by hand:
+Or rerun one item by hand, its first solve and then, once its same-hop partners' first solves exist, its update:
 
 ```
 "$GFM_PY" <code_root>/snakemake_workflow/scripts/run_eikonal_cli.py \
     --config <jobs_dir>/resolved_config.yml \
-    --tile-id <id> --events <RP>_<SLR> [<RP>_<SLR> ...]
+    --tile-id <id> --stage solve --events <RP>_<SLR> [<RP>_<SLR> ...]
+# then the same with --stage update
 ```
 
 Monitor with `squeue` / `sacct` and `gfm_hpc.py progress` (the monitors of [running.md](running.md#progress-monitors)).
@@ -166,7 +167,7 @@ For a small run, or after a resume you want to control, run postprocessing on an
 snakemake postprocess --cores N
 ```
 
-The HPC results sit at the paths `run_eikonal` writes, so Snakemake treats the simulation as up to date.
+The HPC results sit at the paths `solve_eikonal` and `run_eikonal` (and their static twins) write, so Snakemake treats the simulation as up to date.
 
 ## SFINCS calibration
 

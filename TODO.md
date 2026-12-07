@@ -74,47 +74,32 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   After the full rerun: check whether floods reach the outer edge of the overlap at forced cuts above ~55 deg;
   if they do, convert it per axis with the next tile-grid rebuild (changing the builder alone desyncs code
   and grid).
-- [ ] **#78** Tiles as a partition with edge exchange instead of overlaps. Mock
-  (`studies/tile_partition/build_partition_mock.py`, from the build's split pieces): forced cuts split at the
-  middle, a merged tile owns only its pieces, a 1 km sea margin instead of the 20 km pad. Its rectangles hold
-  91.7 instead of 145.9 G native cells (-37 %), it solves 73.1 G (-50 %); 27 tiles lie inside others; 4,719
-  edges (880,000 km) join tiles of one component, 3,611 of them between equal-hop tiles that exchange nothing
-  today; 688 tiles have none. Needs: halo seeds across every edge both ways (`collect_neighbor_wave_seeds`
-  on a one-cell ring), a warm-start solve so a revisit costs only the cells that rise, the same exchange for
-  the static flood and the lake/river surfaces (settles the 1,174 hop-0 tiles whose lake/river water reaches
-  the sea only through an equal-hop tile, docs/findings/lake_river_surface.md, and #25), edge files per
-  scenario, a mosaic merge, and calibration domains with a land halo (SFINCS has no pass-through land edge:
-  a wall by default, msk 3 drains, msk 6 acts as a wall). First: three test regions solved as one domain vs
-  partitioned. Decide: D1 partition of the current tiling or 1-degree blocks; D2 sea margin; D3 warm start;
-  D4 exchange tolerance; D5 calibration halo or the current tiles for calibration; D6 keep round 0 too;
-  D7 after the full rerun; D8 the order (decided): hop layers with one update each, no iteration, seeds
-  carrying the neighbour's water level (not volume). Solve
-  hop 0 from the coast and record each tile's wet shared sides; update once every tile with a wet side from
-  its equal-hop neighbours' edge levels (both ways); then hop 1 from the updated edges, its equal-hop update
-  (not back into hop 0), and so on. Levels only rise, so an update cannot flow back; one update misses a
-  flood crossing a whole tile to a third one and water a hop>=1 tile passes into another hop-0 tile (measure
-  in the three-region test). Warm start without a solver change: seed a one-cell halo of the neighbour's
-  edge cells where they stand higher by more than D4 and solve on max(ground, current level), cost ~ newly
-  flooded area. Edge files per side and scenario carry the levels and the wet sides (also for the SFINCS
-  comparison). Grid without overlaps: 2,477 shared sides within components, 1,930 between hop-0 tiles.
-  It cannot run before the exchange exists: hop>=1 seeds come from the overlap. Three-region test
-  (`studies/tile_exchange/run_exchange_test.py`: Bangladesh, Mekong, Chao Phraya at 3", one set of inputs):
-  one update leaves 0-0.6 % of the flood dry that iterating floods (RP100 present day <= 72 of 21,630 km2;
-  RP1000 + 1 m with attenuated SLR <= 241 of 40,511 km2) and iterated tiles match the one-domain solve
-  (CSI 1.000, levels within 6 cm) after 1-8 further rounds (Bangladesh: most of it in the first, 3.3-3.8x
-  the solve time of one update). Two-component propagation now seeds from the coastline only (the
-  static zone is crossed at the water rate and floored at the static level after the solve); the
-  nearest-coast seeding it replaced did not pass sides (Bangladesh RP1000 + 1 m: 3,936 km2 missed and
-  536 km2 extra even iterated). With it the tiles match one domain: one update leaves <= 114 km2 dry
-  (Bangladesh RP1000 + 1 m, 45,263 km2), iterating 0.4 km2. The static zone starts at the static level
-  inside every solve (decided), so its water flows on in one domain as across tile edges, and tiles pass
-  their actual edge levels: the Chao Phraya tiles match one domain too (+ 1 m: 0.5-0.8 km2 extra, one
-  update leaves <= 0.7 km2 dry), where one domain floods 183-238 km2 more beside the Bangkok gauge's
-  higher static level (#85); Bangladesh and the Mekong are unchanged.
-  The builder also makes the grid itself without overlaps
-  (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
-  instead of 3,354, 59.0 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
-  unreachable (110 now).
+- [ ] **#78** Tiles touch instead of overlapping and exchange water across the sides they share within a
+  component (`tiles.hop_partners`). The builder makes 2,371 tiles at `coastal_buffer_km: 1` (2,153 hop 0,
+  the solver's coastline with GEBCO-resolved gaps; 111 merged domains unreachable) instead of 3,354, 59.0
+  instead of 114.6 G native cells. Per hop, every tile event is first solved (hop 0 from the coast under the
+  volume cap, hop >= 1 from its lower partners' final depths), then updated once from its same-hop partners'
+  first solves where they stand more than `exchange_tolerance_m` (1 cm) above its own side (decided as D8:
+  hop layers, one update each, no iteration, seeds carrying the partner's water level); the static flood
+  and the lake/river entries cross the same sides. Snakemake: `solve_eikonal` -> `run_eikonal`
+  (`solve_static_inundation` -> `run_static_inundation`); HPC: a solve wave and an update wave each for
+  hops 0 and 1, both stages hop by hop in the one hop >= 2 job (update waves sized like solve waves:
+  refit with #9 once `run_timings/update/` has data).
+  Three-region test (`studies/tile_exchange/run_exchange_test.py`: Bangladesh, Mekong, Chao Phraya at 3",
+  one set of inputs): one update leaves <= 114 of 45,263 km2 dry that iterating floods (Bangladesh RP1000
+  + 1 m; 0.4 km2 after iterating; iterated tiles match the one-domain solve, CSI 1.000, levels within
+  6 cm); the Chao Phraya tiles flood 0.5-0.8 km2 more than one domain at + 1 m, where one domain floods
+  183-238 km2 more beside the Bangkok gauge's higher static level (#85). Open:
+  - a channel reaching the sea only through a same-hop partner keeps the filled lake/river surface (1,174
+    hop-0 tiles on the overlapping grid, docs/findings/lake_river_surface.md, #25): needs a solve/update
+    pair for `compute_lake_river_surface` and a cross-batch step in the HPC preprocessing;
+  - one region through the pipeline (rules and HPC jobs) against its one-domain solve;
+  - methods_01 §3's validation table: refresh after the HPC grid build (`full_rerun.yml` step `tile_grid`);
+  - first solves stay next to the finals (`results/solve/`), doubling the tile results on disk: delete
+    them after a run, or mark them temp();
+  - no edge files: partners read each other's rasters; a SFINCS comparison of shared sides would need them;
+  - `gfm_hpc check-run` checks that the final depths exist, not that they are newer than the first solves
+    they come from; only `run simulate --resume` compares them.
 - [ ] **#83** The IJsselmeer and Markermeer are ocean-coded (mask code 1) and 8-connected to the Wadden Sea
   and the North Sea in the production masks (tiles 1270 and 1272), so the eikonal seeds and SFINCS forces
   them with North Sea storm tides behind the Afsluitdijk (docs/findings/sfincs_coast_boundary.md, stage 0).

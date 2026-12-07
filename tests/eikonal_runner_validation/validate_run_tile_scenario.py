@@ -1,9 +1,9 @@
-"""Cover every outcome of eikonal_runner.run_tile_scenario on synthetic tiles.
+"""Cover every outcome of eikonal_runner's first solve and update on synthetic touching tiles.
 
-Outcomes: hop-0 solve, no stations, hop-1 seeded from wave 0, hop-1 with a
-missing neighbour output (fails, nothing written) or an all-dry one (zero
-raster), OOM pre-marked, MemoryError during the solve; also staged-boundaries
-cleanup.
+Outcomes: hop-0 solve, no stations, an update raised by a higher partner or left unchanged,
+hop-1 seeded across the shared side, hop-1 with a missing partner output (fails, nothing
+written) or an all-dry one (zero raster), OOM pre-marked, MemoryError during the solve; also
+staged-boundaries cleanup.
 """
 
 import os
@@ -29,15 +29,16 @@ from eikonal_runner import (  # noqa: E402
     TileScenarioRunner,
     compute_tile_lake_river_surface,
     mark_tile_oom,
-    run_tile_scenario,
+    run_tile_event,
 )
+from output_paths import STATIC_EVENT  # noqa: E402
 from rasters import decode_dem_cm, decode_waterdepth_cm, encode_dem_cm, encode_friction_int16, save_lake_river_surface  # noqa: E402
 
 D, M, N = 0.0003, 10, 12
 SCN, SLR = "RP100_SLR_0", "SLR_0"
 FLOODING = {"knn": 5, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,
             "friction_scale_factor": 1.0, "model": "eikonal", "friction_source": "landcover",
-            "uniform_attenuation_m_per_km": 0.2, "water_friction": 0.0002,
+            "uniform_attenuation_m_per_km": 0.2, "water_friction": 0.0002, "exchange_tolerance_m": 0.01,
             "slr_propagation": "attenuated",
             "volume_cap": {"enabled": False},
             "lake_river_surface": {"method": "monotone", "bank_search_px": 200, "smooth_window_m": 500.0,
@@ -63,10 +64,10 @@ def _write_boundaries(d: Path, lonlat: list[tuple[float, float]], levels: dict[s
     ), d / BOUNDARIES_FILENAME)
 
 
-def _write_tile(root: Path, tid: int, x0: float, dem_m, mask, stations) -> box:
+def _write_tile(root: Path, tid: int, x0: float, dem_m, mask, stations, y1: float = 50.0) -> box:
     d = root / "inputs" / str(tid) / "inputs"
     d.mkdir(parents=True, exist_ok=True)
-    tr = Affine(D, 0, x0, 0, -D, 50.0)
+    tr = Affine(D, 0, x0, 0, -D, y1)
     for name, arr in (("dem.tif", encode_dem_cm(dem_m)), ("mask.tif", mask),
                       ("friction.tif", encode_friction_int16(np.full((M, N), 0.0005)))):
         with rasterio.open(d / name, "w", driver="GTiff", dtype="int16", count=1, height=M, width=N,
@@ -74,23 +75,25 @@ def _write_tile(root: Path, tid: int, x0: float, dem_m, mask, stations) -> box:
             dst.write(np.asarray(arr).astype(np.int16), 1)
     _write_surface(d)
     _write_boundaries(d, [(s[0], s[1]) for s in stations], {SCN: [s[2] for s in stations]})
-    return box(x0, 50.0 - M * D, x0 + N * D, 50.0)
+    return box(x0, y1 - M * D, x0 + N * D, y1)
 
 
 def _setup(root: Path) -> None:
-    ramp = np.tile(np.linspace(0.3, 3.0, N), (M, 1))
+    # One component: hop-0 tiles 1 and 5 (5 south of 1, its coast 1 m higher) and hop-1 tile 3 east
+    # of 1, all touching; tiles 2 (no stations) and 4 are components of their own.
+    ramp = np.tile(np.linspace(0.3, 1.5, N), (M, 1))
     mask = np.zeros((M, N), np.uint8)
     mask[:, :3] = 1
     dem = np.where(mask == 1, 0.0, ramp)
     geoms = {
         1: _write_tile(root, 1, 10.0, dem, mask, [(10.0002, 49.9985, 2.5)]),
         2: _write_tile(root, 2, 20.0, dem, mask, []),
-        3: _write_tile(root, 3, 10.0 + 6 * D, np.tile(np.linspace(0.6, 3.0, N), (M, 1)),
-                       np.zeros((M, N), np.uint8), []),
+        3: _write_tile(root, 3, 10.0 + N * D, np.tile(np.linspace(1.6, 3.0, N), (M, 1)), np.zeros((M, N), np.uint8), []),
         4: _write_tile(root, 4, 40.0, dem, mask, [(40.0002, 49.9985, 2.5)]),
+        5: _write_tile(root, 5, 10.0, dem, mask, [(10.0002, 49.9985 - M * D, 3.5)], y1=50.0 - M * D),
     }
-    gpd.GeoDataFrame({"tile_id": list(geoms), "hop_distance": [0, 0, 1, 0]}, geometry=list(geoms.values()),
-                     crs="EPSG:4326").to_file(root / "tile_grid.gpkg", driver="GPKG")
+    gpd.GeoDataFrame({"tile_id": list(geoms), "hop_distance": [0, 0, 1, 0, 0], "component_id": [0, 1, 0, 2, 0]},
+                     geometry=list(geoms.values()), crs="EPSG:4326").to_file(root / "tile_grid.gpkg", driver="GPKG")
 
 
 def _runner_kwargs(root: Path, tid: int, model_outputs: str = "mo", **kw) -> dict:
@@ -110,17 +113,25 @@ def _runner_kwargs(root: Path, tid: int, model_outputs: str = "mo", **kw) -> dic
     )
 
 
-def _output(root: Path, tid: int, scenario: str = SCN, model_outputs: str = "mo") -> Path:
-    out = root / model_outputs / str(tid) / "results" / f"waterdepth_{scenario}.tif"
+def _output(root: Path, tid: int, scenario: str = SCN, model_outputs: str = "mo", first_solve: bool = False) -> Path:
+    results = root / model_outputs / str(tid) / "results"
+    out = (results / "solve" if first_solve else results) / f"waterdepth_{scenario}.tif"
     out.parent.mkdir(parents=True, exist_ok=True)
     return out
 
 
-def _run(root: Path, tid: int, **kw) -> tuple[dict, np.ndarray]:
-    out = _output(root, tid)
-    res = run_tile_scenario(str(tid), "RP100", SLR, output_path=str(out), **_runner_kwargs(root, tid, **kw))
+def _run(root: Path, tid: int, stage: str = "solve", **kw) -> tuple[dict, np.ndarray]:
+    first = _output(root, tid, first_solve=True)
+    out = first if stage == "solve" else _output(root, tid)
+    res = run_tile_event(str(tid), "RP100", SLR, stage=stage, output_path=str(out), solve_path=str(first),
+                         **_runner_kwargs(root, tid, **kw))
     with rasterio.open(out) as src:
         return res, src.read(1)
+
+
+def _solve_and_update(root: Path, tid: int, **kw) -> np.ndarray:
+    _run(root, tid, "solve", **kw)
+    return _run(root, tid, "update", **kw)[1]
 
 
 def test_all_outcomes() -> None:
@@ -131,87 +142,84 @@ def test_all_outcomes() -> None:
         old_tmpdir = os.environ.get("TMPDIR")
         os.environ["TMPDIR"] = str(scratch)  # _stage_file_locally copies into $TMPDIR
         try:
-            res, arr = _run(root, 1, stage_boundaries=True)
+            res, solved1 = _run(root, 1, stage_boundaries=True)
         finally:
             if old_tmpdir is None:
                 os.environ.pop("TMPDIR", None)
             else:
                 os.environ["TMPDIR"] = old_tmpdir
         assert res["outcome"] == "solved" and "diagnostics" in res and res["solve_elapsed_s"] >= 0, res
-        assert (arr > 0).sum() > 0
+        assert (solved1 > 0).sum() > 0
+        assert (solved1[:, -1] > 0).all(), "tile 1 floods up to its side with tile 3"
         assert not any(p.is_file() for p in scratch.rglob("*")), "staged boundaries copy not removed"
-        print("PASS: hop-0 tile with a station solves; staged boundaries copy is removed")
 
         res, arr = _run(root, 2)
         assert res == {"outcome": "skip_no_inundation", "skip_reason": NO_STATIONS_REASON}, res
         assert (arr == 0).all()
-        print("PASS: hop-0 tile without stations -> zero raster + skip reason")
+
+        _, solved5 = _run(root, 5)
+        res, final1 = _run(root, 1, "update")
+        assert res["outcome"] == "updated", res
+        assert (final1 >= solved1).all() and (final1[-1] > solved1[-1]).any(), "tile 5's higher water enters tile 1"
+        res, final5 = _run(root, 5, "update")
+        assert res == {"outcome": "unchanged"} and np.array_equal(final5, solved5), "tile 1 stands lower than tile 5"
 
         res, arr = _run(root, 3)
         assert res["outcome"] == "solved", res
-        assert (arr > 0).sum() > 0, "hop-1 tile should be seeded from tile 1's flooding"
-        print("PASS: hop-1 tile is seeded from the overlapping wave-0 tile's result")
+        assert (arr[:, 0] > 0).all() and (arr[:, 0] > arr[:, -1]).all(), "hop-1 tile seeded across its side with tile 1"
 
-        out1 = root / "mo" / "1" / "results" / f"waterdepth_{SCN}.tif"
-        out3 = root / "mo" / "3" / "results" / f"waterdepth_{SCN}.tif"
+        out1, out3 = _output(root, 1), _output(root, 3, first_solve=True)
         with rasterio.open(out1) as src:
             profile, wet1 = src.profile, src.read(1)
         out1.unlink()
         out3.unlink()
-        try:
+        with pytest.raises(FileNotFoundError) as exc:
             _run(root, 3)
-        except FileNotFoundError as exc:
-            assert repr(str(out1)) in str(exc), exc  # the message lists the missing paths
-        else:
-            raise AssertionError("missing lower-hop neighbour output must fail the triple")
-        assert not out3.exists(), "a failed hop-1 triple must not write output"
+        assert repr(str(out1)) in str(exc.value)  # the message lists the missing paths
+        assert not out3.exists(), "a failed hop-1 solve must not write output"
         assert not (root / "mo" / "skipped_tiles" / f"3_{SCN}.txt").exists()
-        print("PASS: hop-1 tile with a missing neighbour output fails without writing output")
 
         with rasterio.open(out1, "w", **profile) as dst:
             dst.write(np.zeros_like(wet1), 1)
         res, arr = _run(root, 3)
         assert res == {"outcome": "skip_no_inundation", "skip_reason": NO_UPSTREAM_FLOODING_REASON}, res
         assert (arr == 0).all()
-        print("PASS: hop-1 tile whose neighbour exists but is all dry -> zero raster + skip reason")
 
         mark_tile_oom(root / "mo" / "oom_tiles", "2", reason="test")
-        out2 = root / "mo" / "2" / "results" / f"waterdepth_{SCN}.tif"
+        out2 = _output(root, 2, first_solve=True)
         out2.unlink(missing_ok=True)
-        try:
+        with pytest.raises(TileOutOfMemoryError):
             _run(root, 2)
-        except TileOutOfMemoryError:
-            pass
-        else:
-            raise AssertionError("an OOM-marked tile must raise")
         assert not out2.exists(), "an OOM-marked tile must not write output"
-        print("PASS: OOM-marked tile raises without writing output")
 
-        original = eikonal_runner.run_eikonal_python
+        original = eikonal_runner.solve_tile
+
         def _oom(*a, **k):
             raise MemoryError
-        eikonal_runner.run_eikonal_python = _oom
-        out4 = root / "mo" / "4" / "results" / f"waterdepth_{SCN}.tif"
+
+        eikonal_runner.solve_tile = _oom
+        out4 = _output(root, 4, first_solve=True)
         try:
-            _run(root, 4)
-        except TileOutOfMemoryError:
-            pass
-        else:
-            raise AssertionError("a MemoryError in the solve must raise")
+            with pytest.raises(TileOutOfMemoryError):
+                _run(root, 4)
         finally:
-            eikonal_runner.run_eikonal_python = original
+            eikonal_runner.solve_tile = original
         assert not out4.exists(), "an out-of-memory solve must not write output"
         assert (root / "mo" / "oom_tiles" / "4.txt").exists(), "MemoryError must mark the tile OOM"
-        print("PASS: MemoryError during the solve -> tile marked OOM, raises, no output")
 
 
-def main() -> None:
-    test_all_outcomes()
-    print("\nAll run_tile_scenario checks passed.")
-
-
-if __name__ == "__main__":
-    main()
+def test_the_volume_cap_applies_only_to_a_hop0_solve_from_the_coast(tmp_path, monkeypatch) -> None:
+    _setup(tmp_path)
+    calls = []
+    monkeypatch.setattr(eikonal_runner, "build_volume_cap", lambda *a, **k: calls.append(a) or None)
+    kw = dict(flooding_config={**FLOODING, "volume_cap": {"enabled": True, "velocity_m_s": 1.0}},
+              hydrograph_path="hydrographs.nc")
+    _run(tmp_path, 1, **kw)
+    _run(tmp_path, 5, **kw)
+    assert len(calls) == 2
+    _run(tmp_path, 1, "update", **kw)
+    _run(tmp_path, 3, **kw)
+    assert len(calls) == 2
 
 
 def test_surface_computed_with_other_settings_is_refused(tmp_path) -> None:
@@ -271,7 +279,8 @@ def test_projected_tile_is_seeded_at_the_nearest_station_level(tmp_path) -> None
     _write_surface(d)
     lon, lat = warp_transform("EPSG:26910", "EPSG:4326", [560010.0, 630000.0], [4149950.0, 4210000.0])
     _write_boundaries(d, list(zip(lon, lat)), {SCN: [2.5, 9.0]})
-    gpd.GeoDataFrame({"tile_id": [1], "hop_distance": [0]}, geometry=[box(560000.0, 4149900.0, 560120.0, 4150000.0)],
+    gpd.GeoDataFrame({"tile_id": [1], "hop_distance": [0], "component_id": [0]},
+                     geometry=[box(560000.0, 4149900.0, 560120.0, 4150000.0)],
                      crs="EPSG:26910").to_file(tmp_path / "tile_grid.gpkg", driver="GPKG")
     _, depth = _run(tmp_path, 1)
     level_cm = np.where(depth > 0, depth, 0)[:, 3:].max() + int(round(dem[0, 3] * 100))
@@ -286,27 +295,36 @@ def test_one_runner_writes_what_separate_runs_write(tmp_path) -> None:
     with TileScenarioRunner("1", **_runner_kwargs(tmp_path, 1, model_outputs="shared")) as runner:
         for scenario in scenarios:
             rp, slr = scenario.split("_", 1)
-            runner.run(rp, slr, str(_output(tmp_path, 1, scenario, "shared")))
+            runner.solve(rp, slr, str(_output(tmp_path, 1, scenario, "shared", first_solve=True)))
     for scenario in scenarios:
         rp, slr = scenario.split("_", 1)
-        out = _output(tmp_path, 1, scenario, "alone")
-        run_tile_scenario("1", rp, slr, output_path=str(out), **_runner_kwargs(tmp_path, 1, model_outputs="alone"))
-        with rasterio.open(out) as alone, rasterio.open(_output(tmp_path, 1, scenario, "shared")) as shared:
-            assert np.array_equal(alone.read(), shared.read()) and alone.profile == shared.profile, scenario
+        out = _output(tmp_path, 1, scenario, "alone", first_solve=True)
+        run_tile_event("1", rp, slr, stage="solve", output_path=str(out),
+                       **_runner_kwargs(tmp_path, 1, model_outputs="alone"))
+        shared = _output(tmp_path, 1, scenario, "shared", first_solve=True)
+        with rasterio.open(out) as alone, rasterio.open(shared) as both:
+            assert np.array_equal(alone.read(), both.read()) and alone.profile == both.profile, scenario
 
 
-def test_hop1_output_older_than_its_neighbours_output_is_not_current(tmp_path) -> None:
+def test_an_output_older_than_what_it_was_solved_from_is_not_current(tmp_path) -> None:
     _setup(tmp_path)
-    _run(tmp_path, 1)
+    for tid in (1, 5):
+        _run(tmp_path, tid)
+    _run(tmp_path, 1, "update")
     _run(tmp_path, 3)
-    out1, out3 = _output(tmp_path, 1), _output(tmp_path, 3)
+    first1, final1, first5, first3 = (_output(tmp_path, 1, first_solve=True), _output(tmp_path, 1),
+                                      _output(tmp_path, 5, first_solve=True), _output(tmp_path, 3, first_solve=True))
+    newer = first3.stat().st_mtime + 10.0
     with TileScenarioRunner("3", **_runner_kwargs(tmp_path, 3)) as runner:
-        assert runner.output_current(out3, "RP100", SLR)
-        newer = out3.stat().st_mtime + 10.0
-        os.utime(out1, (newer, newer))
-        assert not runner.output_current(out3, "RP100", SLR)
+        assert runner.output_current(first3, "RP100", SLR, update=False)
+        os.utime(final1, (newer, newer))
+        assert not runner.output_current(first3, "RP100", SLR, update=False)  # a lower-hop final is newer
     with TileScenarioRunner("1", **_runner_kwargs(tmp_path, 1)) as runner:
-        assert runner.output_current(out1, "RP100", SLR)  # hop 0: no seeds to be older than
+        assert runner.output_current(first1, "RP100", SLR, update=False)  # hop 0: solved from its coast
+        os.utime(final1, (newer, newer))
+        assert runner.output_current(final1, "RP100", SLR, update=True)
+        os.utime(first5, (newer + 10, newer + 10))
+        assert not runner.output_current(final1, "RP100", SLR, update=True)  # a same-hop first solve is newer
 
 
 def test_a_truncated_output_is_unreadable_and_any_other_error_raises(tmp_path, monkeypatch) -> None:
@@ -348,39 +366,46 @@ def test_static_flood_is_the_coast_connected_land_below_the_static_level_and_nes
     root = tmp_path
     _setup(root)
     _write_boundaries(root / "inputs" / "1" / "inputs", [(10.0002, 49.9985)], {SCN: [2.5], "RP100_SLR_1000": [3.5]})
-    static_inputs = _static_inputs(root, slr_m=2.2)  # reaches tile 3's overlap
+    _write_boundaries(root / "inputs" / "5" / "inputs", [(10.0002, 49.9985 - M * D)], {SCN: [3.5], "RP100_SLR_1000": [4.5]})
+    static_inputs = _static_inputs(root, slr_m=2.2)  # reaches tile 1's side with tile 3
     flooding = {**FLOODING, "slr_propagation": "two_component"}
     kw = dict(flooding_config=flooding, static_level_inputs=static_inputs)
+    first = root / "mo" / "1" / "results" / "solve" / "static_waterdepth_SLR_1000.tif"
     out = root / "mo" / "1" / "results" / "static_waterdepth_SLR_1000.tif"
-    out.parent.mkdir(parents=True, exist_ok=True)
+    first.parent.mkdir(parents=True, exist_ok=True)
+    first5 = root / "mo" / "5" / "results" / "solve" / "static_waterdepth_SLR_1000.tif"
+    first5.parent.mkdir(parents=True, exist_ok=True)
+    with TileScenarioRunner("5", **_runner_kwargs(root, 5, **kw)) as runner:
+        runner.solve(STATIC_EVENT, "SLR_1000", str(first5), "RP100")
     with TileScenarioRunner("1", **_runner_kwargs(root, 1, **kw)) as runner:
-        res = runner.run_static("SLR_1000", str(out), "RP100")
-        event = _output(root, 1, "RP100_SLR_1000")
-        runner.run("RP100", "SLR_1000", str(event))
+        res = runner.solve(STATIC_EVENT, "SLR_1000", str(first), "RP100")
+        runner.update(STATIC_EVENT, "SLR_1000", str(first), str(out), "RP100")
+        event = _output(root, 1, "RP100_SLR_1000", first_solve=True)
+        runner.solve("RP100", "SLR_1000", str(event))
     with rasterio.open(root / "inputs" / "1" / "inputs" / "dem.tif") as src:
         dem = decode_dem_cm(src.read(1))
     static, flood = _read(out), _read(event)
     land = np.zeros((M, N), bool)
     land[:, 3:] = True
     expected = land & (dem < 2.2)  # static level: MSL 0 + offset 0 + fingerprint 2.2 m
-    assert res["outcome"] == "solved" and res["n_static_wet_cells"] == int(expected.sum()) > 0
+    assert res["outcome"] == "solved" and res["diagnostics"]["n_static_wet_cells"] == int(expected.sum()) > 0
     assert np.allclose(static[expected], 2.2 - dem[expected], atol=0.01) and (static[~expected] == 0).all()
     assert (flood[expected] >= static[expected] - 0.01).all()  # every event holds the static flood
 
-    hop1 = root / "mo" / "3" / "results" / "static_waterdepth_SLR_1000.tif"
+    hop1 = root / "mo" / "3" / "results" / "solve" / "static_waterdepth_SLR_1000.tif"
     hop1.parent.mkdir(parents=True, exist_ok=True)
     with TileScenarioRunner("3", **_runner_kwargs(root, 3, **kw)) as runner:
-        assert runner.run_static("SLR_1000", str(hop1), "RP100")["outcome"] == "solved"
-    assert (_read(hop1) > 0).any()  # seeded from tile 1's static flood across the overlap
+        assert runner.solve(STATIC_EVENT, "SLR_1000", str(hop1), "RP100")["outcome"] == "solved"
+    assert (_read(hop1)[:, 0] > 0).all()  # seeded from tile 1's static flood across their side
 
 
-def test_static_flood_of_a_hop1_tile_needs_its_neighbours_static_output(tmp_path) -> None:
+def test_static_flood_of_a_hop1_tile_needs_its_partners_static_output(tmp_path) -> None:
     _setup(tmp_path)
     kw = dict(flooding_config={**FLOODING, "slr_propagation": "two_component"},
               static_level_inputs=_static_inputs(tmp_path, slr_m=1.5))
-    out = tmp_path / "mo" / "3" / "results" / "static_waterdepth_SLR_1000.tif"
+    out = tmp_path / "mo" / "3" / "results" / "solve" / "static_waterdepth_SLR_1000.tif"
     out.parent.mkdir(parents=True, exist_ok=True)
     with TileScenarioRunner("3", **_runner_kwargs(tmp_path, 3, **kw)) as runner:
         with pytest.raises(FileNotFoundError, match="static_SLR_1000"):
-            runner.run_static("SLR_1000", str(out), "RP100")
+            runner.solve(STATIC_EVENT, "SLR_1000", str(out), "RP100")
     assert not out.exists()

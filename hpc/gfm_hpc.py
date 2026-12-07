@@ -346,8 +346,8 @@ def cmd_check_targets(args) -> None:
 def run_gaps(config: dict, *, merged: bool = True) -> list[str]:
     """Return what a finished simulate + merge-only run of `config` still lacks (empty: complete).
 
-    Every (tile, RP, SLR) waterdepth and (tile, SLR) static flood, no out-of-memory marker on any of
-    the tiles, and, unless
+    Every (tile, RP, SLR) waterdepth and (tile, SLR) static flood as a final depth (a first solve
+    without its update does not count), no out-of-memory marker on any of the tiles, and, unless
     `merged` is False, the merged outputs: the local-native VRT per event, or every EPSG:4326 merge chunk.
     """
     from config_utils import merged_waterlevel_names

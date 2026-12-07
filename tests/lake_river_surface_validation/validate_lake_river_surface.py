@@ -24,7 +24,6 @@ from pipeline_plots import plot_lake_river_surface_quicklook  # noqa: E402
 from rasters import (  # noqa: E402
     decode_dem_cm, grid_spacing_m, read_lake_river_entry, read_lake_river_surface, save_lake_river_surface,
 )
-from tiles import lower_hop_neighbours  # noqa: E402
 
 LAND, OCEAN, LAKE, RIVER = 0, 1, 2, 3
 CELL_M = 30.0
@@ -272,11 +271,11 @@ def _write_on(path: Path, arr: np.ndarray, dtype: str, nodata, transform: Affine
 
 
 def _split_ridge_tiles(tmp_path: Path, settings: dict) -> tuple[Path, Path, np.ndarray]:
-    # The ridge tile cut into a hop-0 tile (columns 0-79, with the sea) and a hop-1 tile (60-139,
-    # no sea) overlapping it by 20 columns; returns the hop-0 surface file, the hop-1 directory, its mask.
+    # The ridge tile cut into a hop-0 tile (columns 0-59, with the sea) and a hop-1 tile (60-139,
+    # no sea) touching it; returns the hop-0 surface file, the hop-1 directory, its mask.
     dem, mask, _ = _ridge_tile()
     paths = []
-    for name, cols in (("hop0", slice(0, 80)), ("hop1", slice(60, 140))):
+    for name, cols in (("hop0", slice(0, 60)), ("hop1", slice(60, 140))):
         d = tmp_path / name
         d.mkdir()
         transform = TRANSFORM * Affine.translation(cols.start, 0)
@@ -290,59 +289,50 @@ def _split_ridge_tiles(tmp_path: Path, settings: dict) -> tuple[Path, Path, np.n
     return paths[0] / "lake_river_surface.tif", paths[1], mask[:, 60:140]
 
 
-def test_hop1_tile_channel_continues_the_hop0_neighbours_surface_and_distance(tmp_path: Path) -> None:
+def test_hop1_tile_channel_continues_the_hop0_partners_surface_and_distance(tmp_path: Path) -> None:
     settings = {**SETTINGS, "method": "monotone"}
-    neighbour, d, mask = _split_ridge_tiles(tmp_path, settings)
+    partner, d, mask = _split_ridge_tiles(tmp_path, settings)
     alone, alone_distance, _ = compute_tile_lake_river_surface(d / "dem.tif", d / "mask.tif", MSL_STATIONS, k=2,
                                                                idw_power=3.0, settings=settings)
     surface, distance, info = compute_tile_lake_river_surface(d / "dem.tif", d / "mask.tif", MSL_STATIONS, k=2,
                                                               idw_power=3.0, settings=settings,
-                                                              neighbour_surface_paths=[neighbour])
-    with rasterio.open(neighbour) as src:
-        neighbour_surface, neighbour_distance = src.read(1), src.read(2)
+                                                              partner_surface_paths=[partner])
+    with rasterio.open(partner) as src:
+        partner_surface, partner_distance = src.read(1), src.read(2)
     assert np.isnan(alone_distance).all() and np.diff(alone[20, :70]).min() < -1.0
     assert info["n_lake_river_entry_cells"] == 1
-    assert np.isclose(surface[20, 0], neighbour_surface[20, 60]) and np.diff(surface[20, :70]).min() >= -1e-6
-    steps = np.diff(np.concatenate([neighbour_distance[20, 10:61], distance[20, 1:70]]))
+    assert np.isclose(surface[20, 0], partner_surface[20, 59]) and np.diff(surface[20, :70]).min() >= -1e-6
+    steps = np.diff(np.concatenate([partner_distance[20, 10:60], distance[20, 0:70]]))
     np.testing.assert_allclose(steps, steps[0], rtol=1e-4)
     np.testing.assert_array_equal(surface[mask == LAKE], alone[mask == LAKE])
 
 
-def test_neighbour_entries_keep_only_sea_connected_cells_the_lowest_where_they_overlap_and_refuse_others(
+def test_partner_entries_take_the_sea_connected_cell_across_the_side_the_lowest_and_refuse_others(
         tmp_path: Path) -> None:
     settings = {**SETTINGS, "method": "monotone"}
-    neighbour, d, mask = _split_ridge_tiles(tmp_path, settings)
+    partner, d, mask = _split_ridge_tiles(tmp_path, settings)
     with rasterio.open(d / "dem.tif") as src:
         grid = {"transform": src.transform, "shape": (src.height, src.width), "crs": src.crs}
-    with rasterio.open(neighbour) as src:
+    with rasterio.open(partner) as src:
         profile, surface, distance, tags = src.profile, src.read(1), src.read(2), src.tags()
     lowered = tmp_path / "lowered.tif"
     with rasterio.open(lowered, "w", **profile) as dst:
         dst.write(surface - 0.25, 1)
         dst.write(distance, 2)
         dst.update_tags(**tags)
-    level, sea_distance = read_lake_river_entry([neighbour, lowered], settings, **grid)
-    overlap = (20, slice(0, 20))
-    np.testing.assert_allclose(level[overlap], surface[20, 60:80] - 0.25, atol=1e-6)
-    np.testing.assert_array_equal(sea_distance[overlap], distance[20, 60:80])
-    assert np.isfinite(level).sum() == 20 and np.isnan(level[:, 20:]).all()
+    level, sea_distance = read_lake_river_entry([partner, lowered], settings, **grid)
+    dx_m, _ = grid_spacing_m(grid["transform"], grid["crs"], grid["shape"][0])
+    assert np.isfinite(level).sum() == 1
+    assert np.isclose(level[20, 0], surface[20, 59] - 0.25, atol=1e-6)
+    assert np.isclose(sea_distance[20, 0], distance[20, 59] + dx_m, rtol=1e-6)
     with pytest.raises(ValueError, match="rerun compute_lake_river_surface"):
-        read_lake_river_entry([neighbour], {**settings, "method": "carved"}, **grid)
+        read_lake_river_entry([partner], {**settings, "method": "carved"}, **grid)
     single_band = tmp_path / "single_band.tif"
     with rasterio.open(single_band, "w", **{**profile, "count": 1}) as dst:
         dst.write(surface, 1)
         dst.update_tags(**tags)
     with pytest.raises(ValueError, match="rerun compute_lake_river_surface"):
         read_lake_river_entry([single_band], settings, **grid)
-
-
-def test_lower_hop_neighbours_are_the_intersecting_tiles_of_strictly_lower_hop() -> None:
-    import geopandas as gpd
-    from shapely.geometry import box
-    grid = gpd.GeoDataFrame({"tile_id": ["1", "2", "3", "4"], "hop_distance": [0, 1, 1, 2]},
-                            geometry=[box(0, 0, 2, 2), box(1.5, 0, 3.5, 2), box(3, 0, 5, 2), box(4.5, 0, 6, 2)],
-                            crs="EPSG:4326")
-    assert lower_hop_neighbours(grid) == {1: [], 2: [1], 3: [], 4: [3]}
 
 
 def test_storm_tide_stops_where_the_river_surface_rises_above_it() -> None:

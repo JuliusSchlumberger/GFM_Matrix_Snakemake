@@ -194,8 +194,8 @@ boundary_conditions:
   nc_filename_template: "COAST-RP_EWL_{return_period}_{waterlevel_name}.nc"
   nc_variable_template: "COAST-RP_EWL_{return_period}_{waterlevel_name}"
 
-  # hop>=1 tiles take no stations: boundaries.collect_neighbor_wave_seeds seeds them from their
-  # lower-hop neighbours' wet cells in the overlap, once those neighbours have run.
+  # hop>=1 tiles take no stations: boundaries.collect_edge_seeds seeds them from their lower-hop
+  # partners' wet cells along the shared sides, once those partners have their final depths.
 
 # ── STORM-TIDE PRODUCT (storm_tide_source: gfm_product) ───────────────────────
 # Used by: preparation/prepare_storm_tide_product.py. The raw inputs come from the data catalog
@@ -273,8 +273,8 @@ simulation: # Used by: preprocessing rules
     # compute_lake_river_surface; ocean cells stand on the local MSL. msl: flat at the local MSL.
     # filled: land elevation interpolated into the water, then its minimum over smooth_window_m.
     # monotone: filled, made by least squares never to fall going upstream along channels
-    # connected to the sea, mouth at the local MSL; a hop>=1 tile's channel crossing into it from a
-    # lower-hop neighbour's sea-connected one starts on that neighbour's surface. Other lakes/rivers
+    # connected to the sea, mouth at the local MSL; a hop>=1 tile's channel crossing a shared side
+    # from a lower-hop partner's sea-connected one starts on that partner's surface. Other lakes/rivers
     # stay filled.
     # carved: as monotone, but the minimum over everything upstream. 8 delta tiles: monotone keeps
     # sea-connected channels 0.4-1.0 m (median) above the local MSL, removes every sill; carved
@@ -302,6 +302,10 @@ simulation: # Used by: preprocessing rules
     # friction_source uniform crosses it at the uniform rate.
     water_friction: 0.0002
 
+    # A tile's update takes its same-hop partners' cells along a shared side that stand more than this
+    # (m) over its own level at the cell they border (eikonal_runner.TileScenarioRunner.update).
+    exchange_tolerance_m: 0.01
+
     # Correction C (event_volume.VolumeCap); every model but the unconnected bathtub.
     # Each coast-connected flood patch holds at most the largest volume it stores at any time of
     # the storm-tide hydrograph (of storm_tide_source, peak at the nearest seed level): water enters
@@ -313,15 +317,16 @@ simulation: # Used by: preprocessing rules
       enabled: false
       velocity_m_s: 1.0
 
-  # Peak-memory estimate for run_eikonal's `resources: mem_mb` (eikonal_runner.estimate_eikonal_mem_mb).
+  # Peak-memory estimate for the eikonal rules' `resources: mem_mb` (eikonal_runner.estimate_eikonal_mem_mb).
   # 105: a 59 M cell, 84 % wet 1 m tile with the volume cap peaks at 7.0 GB; retune from production telemetry.
   eikonal_mem_estimate:
     base_mb: 1000
     bytes_per_pixel: 105
 
 # ── HPC DISPATCH ────────────────────────────────────────────────────────────────
-# Used by: hpc/gfm_hpc.py and the job generators it calls. A hop_distance>=1 tile is seeded from a
-# lower-hop neighbour's output, so tiles are grouped by wave, then split into node batches;
+# Used by: hpc/gfm_hpc.py and the job generators it calls. A tile event is first solved, then updated
+# from its same-hop partners' first solves, and a hop_distance>=1 tile's first solve takes its lower
+# partners' final depths, so tiles are grouped by wave and stage, then split into node batches;
 # submit_waves.sh submits each wave with a SLURM `--dependency=afterany` barrier on the prior
 # wave. See docs/hpc.md.
 hpc:
