@@ -24,9 +24,10 @@ Flood depth rasters store int16 centimetres (nodata 32767, band scale 0.01, so G
 in code, read them in metres with `merge.open_depth`.
 
 Scenarios: return periods 2, 5, 10, 25, 50, 100, 250, 500 and 1000 years; sea-level-rise levels
-0, 0.5, 1.0, 1.5 and 2.0 m on top of present-day storm tide (`boundary_conditions.storm_tide_source`:
+-1.0, 0, 0.5, 1.0, 1.5, 2.0 and 2.5 m on top of present-day storm tide (`boundary_conditions.storm_tide_source`:
 the gauge-corrected GTSM-ERA5 + FES product, or COAST-RP), with spatial fingerprints
-from the IPCC AR6 projections (`boundary_conditions.slr_projection`, default SSP2-4.5).
+from the IPCC AR6 projections (`boundary_conditions.slr_projection`, default SSP2-4.5) without
+vertical land motion. The analysis adds AR6 land motion at each SSP pathway's year (`land_motion`).
 Population change follows the SSP projections to 2100.
 
 ## Quick start

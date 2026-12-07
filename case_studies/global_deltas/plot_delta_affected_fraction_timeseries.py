@@ -4,10 +4,10 @@ Reads pct_flooded_of_modeled_area from compute_delta_flood_extent.py's CSV: RP10
 hazard only (depth > 0, no protection standards), as % of the tile-covered delta area.
 
 pct_flooded(year) chains two interpolations without extrapolation: year -> SLR (mm)
-on the AR6 median trajectory (2020-2150), then SLR -> pct_flooded on each delta's
-simulated SLR_0..2000 points (medians stay below ~870 mm by 2150). pct_flooded per SLR
-is SSP-independent; only the year differs, so x and y axes are shared to show the rate
-difference. 48 deltas: thin per-delta lines plus a bold median, not 48 hues.
+on the AR6 median trajectory (2020-2150) plus the delta's land motion (land_motion_mm_per_yr,
+compute_delta_flood_extent.py), then SLR -> pct_flooded on each delta's simulated SLR_0..2000
+points (every delta stays within them by 2150). pct_flooded per SLR is SSP-independent; only
+the year differs, so x and y axes are shared to show the rate difference. 48 deltas: thin per-delta lines plus a bold median, not 48 hues.
 
 Usage:
     python plot_delta_affected_fraction_timeseries.py
@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from delta_paths import delta_study_dirs  # noqa: E402
 from config_utils import load_config  # noqa: E402
+from land_motion import LAND_MOTION_COLUMN, shifted_levels_mm  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 TRAJECTORY_START_YEAR = 2020
@@ -76,7 +77,8 @@ def plot_affected_fraction_timeseries(
         pct_curves = []
         for delta_id, grp in sub.groupby("delta_id"):
             grp = grp.sort_values("slr_mm")
-            pct_of_year = np.interp(slr_mm_of_year, grp["slr_mm"].to_numpy(), grp["pct_flooded_of_modeled_area"].to_numpy())
+            level = shifted_levels_mm(slr_mm_of_year, grp[LAND_MOTION_COLUMN].iloc[0], year_grid)
+            pct_of_year = np.interp(level, grp["slr_mm"].to_numpy(), grp["pct_flooded_of_modeled_area"].to_numpy())
             ax.plot(year_grid, pct_of_year, color=color, alpha=0.18, linewidth=1.0, zorder=2)
             pct_curves.append(pct_of_year)
 

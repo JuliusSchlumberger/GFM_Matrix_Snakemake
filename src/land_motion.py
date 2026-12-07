@@ -4,11 +4,12 @@ The SLR levels leave land motion out (`prepare_boundary_conditions`): the analys
 at level + rate x (year - 2020), its land motion in global-mean SLR units (AR6 rate / climate
 fingerprint). On the likely range (p17 / p83) the climate and land-motion deviations add in
 quadrature. Entry points: `ar6_land_motion_rate_mm_per_yr`, `binned_land_motion_mm_per_yr`,
-`shifted_levels_mm`, `eai_at_shifted_levels`.
+`shifted_levels_mm`, `eai_at_shifted_levels`, `load_land_motion`.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -99,6 +100,24 @@ def shifted_levels_mm(level_mm: float | np.ndarray, land_motion_mm_per_yr: float
     return median_mm + rate * years + bound * deviation
 
 
+def year_level_reached(years: np.ndarray, level_mm: np.ndarray, target_mm: float,
+                       land_motion_mm_per_yr: float = 0.0) -> float:
+    """Return the first year a place stands at `target_mm`, or NaN if not by the trajectory's last year.
+
+    The place's level is the global trajectory (`years`, `level_mm`, linear between them) plus its land
+    motion since 2020, piecewise linear: the crossing between two trajectory years is exact.
+    """
+    years = np.asarray(years, float)
+    place = shifted_levels_mm(np.asarray(level_mm, float), land_motion_mm_per_yr, years)
+    reached = np.nonzero(place >= target_mm)[0]
+    if not len(reached):
+        return float("nan")
+    k = int(reached[0])
+    if k == 0:
+        return float(years[0])
+    return float(years[k - 1] + (target_mm - place[k - 1]) / (place[k] - place[k - 1]) * (years[k] - years[k - 1]))
+
+
 def interp_rows(levels_mm: np.ndarray, values: np.ndarray, query_mm: np.ndarray) -> np.ndarray:
     """Interpolate each row of `values` (rows x levels) linearly at its own query; held at the end levels."""
     x = np.asarray(levels_mm, float)
@@ -120,3 +139,60 @@ def eai_at_shifted_levels(eai_by_class: pd.DataFrame, slr_mm_values: list[float]
     query = shifted_levels_mm(level_mm, rate, year)
     values = np.clip(interp_rows(np.asarray(slr_mm_values, float), eai_by_class.to_numpy(float), query), 0.0, None)
     return pd.Series(values, index=eai_by_class.index).groupby(level=0).sum()
+
+
+@dataclass
+class LandMotion:
+    """Hold each COAST-RP station's land motion in global-mean SLR units (mm/yr, + = sinking).
+
+    AR6 land motion / climate fingerprint, binned to land_motion.class_width_mm_per_yr
+    (`land_motion.binned_land_motion_mm_per_yr`): a sinking place stands at a higher level.
+    station_band_mm_per_yr: half-width of AR6's likely range of it, binned the same way.
+    """
+
+    station_lonlat: np.ndarray
+    station_mm_per_yr: np.ndarray
+    station_band_mm_per_yr: np.ndarray
+
+
+def load_land_motion(cfg: dict, catalog, return_periods: list[int], slr_scenarios: list[str]) -> LandMotion:
+    """Read the stations' climate fingerprint and AR6 land motion into their binned land motion.
+
+    The fingerprint (m per m of global-mean SLR) is the difference of a station's water levels at the
+    highest level and SLR_0 per metre; the land motion is AR6's (`land_motion` config, the
+    boundary_conditions' projection and confidence).
+    """
+    bc, lm_cfg = cfg["boundary_conditions"], cfg["land_motion"]
+    top = max(slr_scenarios, key=_level_mm)
+    if "SLR_0" not in slr_scenarios or _level_mm(top) <= 0:
+        raise ValueError(f"land motion needs SLR_0 and a positive level among {slr_scenarios}")
+    levels, lonlat = {}, None
+    for slr in ("SLR_0", top):
+        fmt = {"return_period": f"RP{return_periods[0]}", "waterlevel_name": slr}
+        path = Path(bc["waterlevel_nc_dir"]) / bc["nc_filename_template"].format(**fmt)
+        with retry_transient_io(xr.open_dataset, path) as ds:
+            levels[slr] = ds[bc["nc_variable_template"].format(**fmt)].values.astype("float64")
+            lonlat = np.column_stack([ds["station_x_coordinate"].values, ds["station_y_coordinate"].values])
+    fingerprint = (levels[top] - levels["SLR_0"]) / (_level_mm(top) / 1000.0)
+    vlm_path = ar6_component_path(catalog.get_source("ipcc_ar6_slr_projections").path, bc["confidence_level"],
+                                  bc["slr_projection"], "verticallandmotion")
+    width = float(lm_cfg["class_width_mm_per_yr"])
+    rate = ar6_land_motion_rate_mm_per_yr(vlm_path, lonlat, 0.5)
+    low, high = (ar6_land_motion_rate_mm_per_yr(vlm_path, lonlat, q) for q in LIKELY_RANGE)
+    if (high < low).any():
+        raise ValueError(f"{vlm_path}: land-motion quantile {LIKELY_RANGE[1]} below {LIKELY_RANGE[0]}")
+    return LandMotion(station_lonlat=lonlat, station_mm_per_yr=binned_land_motion_mm_per_yr(rate, fingerprint, width),
+                      station_band_mm_per_yr=binned_land_motion_mm_per_yr((high - low) / 2, np.abs(fingerprint), width))
+
+
+def _level_mm(waterlevel_name: str) -> int:
+    return int(waterlevel_name.split("_")[1])
+
+
+def nearest_land_motion(land_motion: LandMotion, lon: float, lat: float) -> tuple[float, float]:
+    """Return (land motion, likely-range half-width) of the station nearest (lon, lat), great-circle."""
+    lat1, lon1 = np.radians(lat), np.radians(lon)
+    lat2, lon2 = np.radians(land_motion.station_lonlat[:, 1]), np.radians(land_motion.station_lonlat[:, 0])
+    hav = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    k = int(np.argmin(hav))
+    return float(land_motion.station_mm_per_yr[k]), float(land_motion.station_band_mm_per_yr[k])

@@ -197,11 +197,16 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   each class at its shifted level. File 1, File 2 and the static files stay on the levels without land
   motion. Decided: the p17 / p83 outputs (tipping points, SLR-vs-population) add AR6's land-motion likely
   range (symmetric, linear in time; median coastal resident +-1.2 mm/yr) to the climate one in quadrature;
-  *_ssp.csv and the Bangkok series stay on the median. Open: the deltas (add_slr_year_column.py, plot_delta_affected_fraction_timeseries.py) still map
-  level to year without land motion, each delta needs its own rate; the ember backgrounds and the
-  tipping-point contour show the levels without land motion while their pathway markers carry it (label
-  or redraw); slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the population the end levels clamp (fingerprint
-  < 0.1 next to the ice sheets: 0.5 M people) once the rerun is in.
+  *_ssp.csv and the Bangkok series stay on the median. The deltas take the station nearest each delta's
+  centroid (land_motion_mm_per_yr in delta_flood_extent.csv; all 49 stay within 0-2.0 m on the medians to
+  2150). Adaptation designs are levels on the same axis: land motion counts against them (methods_01).
+  A resumed boundary_conditions run is refused over water levels from another AR6 component
+  (slr_component.txt). Bangkok tile 1026, first solves at SLR_-1000 / 0 / 2500 (scratch run): RP100 wet
+  cells 0.70 / 1.64 / 3.74 M, static 59 / 2,542 / 3.09 M, every cell monotonic in the level. Open: the
+  ember backgrounds and the tipping-point contour show the levels without land motion while their pathway
+  markers carry it (label or redraw); slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the
+  population the end levels clamp (fingerprint < 0.1 next to the ice sheets: 0.5 M people) once the rerun
+  is in; data_catalog_gfm.yml:89 comment names only the total_* file (protected).
 
 ## Local-input validation
 

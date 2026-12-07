@@ -89,9 +89,14 @@ budget is exceeded, the method next searches for a genuine internal gap: a
 contiguous band of entirely non-floodable cells running fully across the
 component's extent, and splits there. Only when a component is
 large and continuously floodable that no such gap exists anywhere
-does the method fall back to a forced geometric cut along the component's
-longer axis - the one case a synthetic domain boundary is introduced
-through real floodable content. The two pieces share the cut line.
+does the method fall back to a forced geometric cut through the middle of the
+component's longer axis - the one case a synthetic domain boundary is introduced
+through real floodable content. Where that cut would leave one piece without
+coast (land beside the sea on the coarse grid) while a cut through the shorter
+axis leaves coast in both, the shorter axis is cut instead, as long as the
+pieces stay within 4:1 in length to width (`max_cut_aspect`): a domain then
+reaches inland from its own coast and is solved from it, instead of waiting for
+a coastal neighbour's flood. The two pieces share the cut line.
 Domains never overlap; they only touch. The splitting works on a grid of whole coarse cells
 per degree (223 at 500 m), so every coarse cell lies in one base tile, and a
 domain is also cut (`component_cut`) where its box would reach over another
@@ -99,12 +104,14 @@ component's base tiles.
 Each domain's record of which of these cases produced it, or `merged`
 (below), is kept alongside it (`split_reason`), so the provenance of every
 domain boundary is traceable.
-Undersized domains (below 20 M cells) are subsequently merged, smallest first,
-to keep the total number of domains manageable: with the nearest
-same-component domain (by bounding-box gap) whose union stays within 30 M
-cells, or, where there is none, with the one giving the smallest union within
-the 100 M-cell hard ceiling, in both cases only if the union covers no other
-domain. Merging only ever happens within one connected component, never across one.
+Undersized domains (below 30 M cells; the split target is 37.5 M) are subsequently
+merged, smallest first, to keep the total number of domains manageable: with the
+nearest same-component domain (by bounding-box gap) whose union stays within 45 M
+cells - for a domain without coast, a touching one with coast first, so that the
+union reaches inland from the coast - or, where there is none, with the one giving
+the smallest union within the 100 M-cell hard ceiling, in both cases only if the
+union covers no other domain. Merging only ever happens within one connected
+component, never across one.
 
 **Simulation order and boundary forcing.** Once domains are finalised,
 each is assigned a "distance from the ocean" in terms of the number of
@@ -508,9 +515,12 @@ divided by the station's pattern value and binned to 0.25 mm/yr
 points, the split of the EAI change) add AR6's likely range of land motion,
 symmetric and linear in time, to the climate one in quadrature, as independent:
 about 1.2 mm/yr for the median coastal resident, so ±35 mm by 2050 and ±95 mm
-by 2100. The levels below 0 and above 2.0 m hold the places that rising and
-sinking land shift below or above the global level; beyond them a place is
-read at the end level. The pattern is divided by its area-weighted global mean (cos
+by 2100. Adaptation designs (`adaptation.slr_intensities`) are levels on the
+same axis: a place's protection holds until its own level, land motion
+included, passes the design, so sinking land reaches a design earlier and
+rising land later. The levels below 0 and above 2.0 m hold the places that
+rising and sinking land shift below or above the global level; beyond them a
+place is read at the end level. The pattern is divided by its area-weighted global mean (cos
 latitude on the 1° AR6 grid; 0.556 m in 2100, AR6's global mean). Where no reliable regional projection is available near a station,
 the global-mean value is applied uniformly instead, so every station
 always has a usable estimate.

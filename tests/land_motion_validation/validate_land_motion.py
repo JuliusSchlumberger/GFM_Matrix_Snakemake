@@ -10,8 +10,8 @@ import xarray as xr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from land_motion import (  # noqa: E402
-    LAND_MOTION_COLUMN, ar6_land_motion_rate_mm_per_yr, binned_land_motion_mm_per_yr, eai_at_shifted_levels,
-    shifted_levels_mm,
+    LAND_MOTION_COLUMN, LandMotion, ar6_land_motion_rate_mm_per_yr, binned_land_motion_mm_per_yr,
+    eai_at_shifted_levels, nearest_land_motion, shifted_levels_mm, year_level_reached,
 )
 
 
@@ -60,3 +60,18 @@ def test_likely_range_bounds_sit_the_quadrature_sum_away_from_the_median() -> No
     assert shifted_levels_mm(500.0, 2.0, 2100) == pytest.approx(660.0)
     with pytest.raises(ValueError, match="needs the median"):
         shifted_levels_mm(800.0, 2.0, 2100, 1)
+
+
+def test_year_a_level_is_reached_follows_the_trajectory_plus_land_motion() -> None:
+    years, level = np.array([2020.0, 2050.0, 2100.0]), np.array([0.0, 150.0, 500.0])
+    assert year_level_reached(years, level, 300.0) == pytest.approx(np.interp(300.0, level, years))
+    # sinking 2 mm/yr: 2050 stands at 210 mm, 2100 at 660 mm -> 300 mm in 2050 + 90 / 450 x 50 years
+    assert year_level_reached(years, level, 300.0, 2.0) == pytest.approx(2060.0)
+    assert year_level_reached(years, level, 0.0, -5.0) == 2020.0
+    assert np.isnan(year_level_reached(years, level, 300.0, -5.0))  # rising 5 mm/yr: 100 mm by 2100
+
+
+def test_nearest_land_motion_is_great_circle_across_the_dateline() -> None:
+    stations = LandMotion(station_lonlat=np.array([[179.5, 60.0], [170.0, 60.0], [-170.0, 60.0]]),
+                          station_mm_per_yr=np.array([1.0, 2.0, 3.0]), station_band_mm_per_yr=np.array([0.5, 0.5, 0.5]))
+    assert nearest_land_motion(stations, -179.9, 60.0) == (1.0, 0.5)

@@ -76,7 +76,7 @@ A tile that runs out of memory fails the run and is listed in `<model_outputs>/o
 
 A tile event's final depth is `<model_outputs>/<tile_id>/results/waterdepth_<return_period>_<waterlevel_name>.tif`, its first solve the same name under `results/solve/`.
 `return_period` is `RP<years>` for each entry of `boundary_conditions.return_periods` (default `RP2` ... `RP1000`).
-`waterlevel_name` is `SLR_<mm>` for each entry of `boundary_conditions.waterlevel_names` plus `adaptation.slr_intensities` (default `SLR_0`, `SLR_500`, `SLR_1000`, `SLR_1500`, `SLR_2000`).
+`waterlevel_name` is `SLR_<mm>` for each entry of `boundary_conditions.waterlevel_names` plus `adaptation.slr_intensities` (default `SLR_-1000`, `SLR_0`, `SLR_500`, `SLR_1000`, `SLR_1500`, `SLR_2000`, `SLR_2500`).
 
 ### Tile order
 
@@ -110,7 +110,7 @@ python sfincs_tiles/check_calibration_progress.py [--list-failed] [--watch SECON
 
 ## 4. Bangkok / Chao Phraya case study
 
-The tiles covering the case polygon and the partner tiles their final depths need; 9 return periods x 5 SLR levels each.
+The tiles covering the case polygon and the partner tiles their final depths need; 9 return periods x 7 SLR levels each.
 Outputs go to its run root `<run_root>` = `<data_root>/case_studies/bangkok/chao_phraya/global_input` (`python hpc/gfm_hpc.py config bangkok_chao_phraya --key paths.run_root`), figures to `<data_root>/figures/case_studies/bangkok/chao_phraya/global_input`.
 Runtime, memory and disk figures for this case are not documented; ask the project maintainers (`<issue_tracker>`, see [data.md](data.md)).
 
@@ -206,7 +206,7 @@ The runs' roots are `<data_root>/case_studies/global_deltas/ssp126` and `.../ssp
 
 | Script | Writes |
 |---|---|
-| `compute_delta_flood_extent.py` | `<data_root>/case_studies/global_deltas/delta_flood_extent.csv`: `flooded_area_km2` (merged depth > 0 inside the delta polygon) and `pct_flooded_of_modeled_area` (of the tile-covered part of the polygon, `delta_area_km2_modeled`) |
-| `add_slr_year_column.py` | adds `year_slr_reached_median` to the CSV in place (NaN beyond 2150) |
-| `plot_delta_affected_fraction_timeseries.py` | `delta_affected_fraction_timeseries.png`: % flooded over time on the median AR6 SLR trajectory |
+| `compute_delta_flood_extent.py` | `<data_root>/case_studies/global_deltas/delta_flood_extent.csv`: `flooded_area_km2` (merged depth > 0 inside the delta polygon) and `pct_flooded_of_modeled_area` (of the tile-covered part of the polygon, `delta_area_km2_modeled`); `land_motion_mm_per_yr`, the AR6 land motion at the delta in global-mean SLR units |
+| `add_slr_year_column.py` | adds `year_slr_reached_median` to the CSV in place: the median AR6 trajectory plus the delta's land motion (NaN beyond 2150) |
+| `plot_delta_affected_fraction_timeseries.py` | `delta_affected_fraction_timeseries.png`: % flooded over time on the median AR6 SLR trajectory plus each delta's land motion |
 | `plot_delta_flood_map.py` | `delta_flood_pct_<ssp>.png`: world maps of % flooded per SLR level |

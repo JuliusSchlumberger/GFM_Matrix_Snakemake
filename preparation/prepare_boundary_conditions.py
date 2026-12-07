@@ -50,6 +50,8 @@ logger = logging.getLogger(__name__)
 # Recorded in the fingerprints file; a cache built with another global mean or AR6 component is rebuilt.
 GLOBAL_MEAN_METHOD = "area_weighted"
 SLR_COMPONENT = "total_minus_verticallandmotion"
+# Beside the scenario files: the AR6 component their fingerprints were built from.
+SLR_COMPONENT_MARKER = "slr_component.txt"
 
 
 def _slr_names_to_metres(names: list[str]) -> list[float]:
@@ -376,6 +378,19 @@ def combine_scenarios(
     logger.info("Step 4 complete: %d new scenario files written to %s", n_written, out_dir)
 
 
+def check_slr_component(out_dir: Path, nc_filename_template: str) -> None:
+    """Refuse to resume over scenario files whose fingerprints came from another AR6 component.
+
+    A resume skips existing scenario files, so they would stay beside the new levels; files without
+    the marker predate it and were built from the AR6 total.
+    """
+    marker = out_dir / SLR_COMPONENT_MARKER
+    built = marker.read_text().strip() if marker.exists() else "total (no marker)"
+    if built != SLR_COMPONENT and any(out_dir.glob(nc_filename_template.format(return_period="*", waterlevel_name="*"))):
+        raise RuntimeError(f"{out_dir} holds levels built from the AR6 {built} fingerprint, the code builds "
+                           f"{SLR_COMPONENT}: rerun without --skip-existing")
+
+
 def run(config: dict, force: bool = True) -> None:
     """Write per-(return_period, SLR) water-level NetCDFs plus cached intermediates.
 
@@ -422,6 +437,8 @@ def run(config: dict, force: bool = True) -> None:
                            "rerun without --skip-existing")
     if not force and marker.exists():
         check_scenario_mdt(out_dir, mdt_converted(config))
+    if not force:
+        check_slr_component(out_dir, wl_cfg["nc_filename_template"])
     preprocessed_path = proc_dir / ("COAST-RP_preprocessed.nc" if source == "coast_rp"
                                     else "GFM_storm_tide_levels_preprocessed.nc")
     _maybe_delete(preprocessed_path)
@@ -473,6 +490,7 @@ def run(config: dict, force: bool = True) -> None:
             logger.info("  Deleted %s (force=True)", f.name)
     retry_transient_io(marker.write_text, source)
     retry_transient_io((out_dir / MDT_CONVENTION_MARKER).write_text, "converted" if convert else "as_released")
+    retry_transient_io((out_dir / SLR_COMPONENT_MARKER).write_text, SLR_COMPONENT)
     combine_scenarios(
         ds_coastrp, ds_slr, out_dir, return_periods, target_slr_m,
         nc_filename_template, nc_variable_template, mdt_arr=mdt_arr, baseline_offset_arr=baseline_offset_arr,

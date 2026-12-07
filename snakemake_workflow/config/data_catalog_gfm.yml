@@ -86,7 +86,8 @@ coast_hg:
 ipcc_ar6_slr_projections:
   data_type: GeoDataset
   driver: netcdf
-  # Directory root: files are {confidence}_confidence/{scenario}/total_{scenario}_{confidence}_confidence_values.nc
+  # Directory root: files are {confidence}_confidence/{scenario}/{component}_{scenario}_{confidence}_confidence_values.nc,
+  # component total (relative sea-level change) and verticallandmotion (src/land_motion.py)
   path: inputs/SLR/ar6-regional-confidence/regional/confidence_output_files
   crs: 4326
   filesystem: local
@@ -96,14 +97,17 @@ ipcc_ar6_slr_projections:
       IPCC AR6 regional sea-level projections (FACTS), from ar6-regional-confidence.zip:
       quantiles of sea-level change (mm, relative to 1995-2014) at tide gauges and
       on a 1x1 deg grid, per SSP and decade to 2150. prepare_boundary_conditions.py
-      derives the spatial SLR fingerprints added to COAST-RP levels.
+      derives the spatial SLR fingerprints added to COAST-RP levels from total minus
+      verticallandmotion; the exposure analysis adds the verticallandmotion rate (1x1 deg
+      grid) at each SSP pathway's year.
     source_author: G.G. Garner, T. Hermans, R.E. Kopp, A.B.A. Slangen et al. / IPCC AR6 WG1
     source_url: https://zenodo.org/records/5914710
     source_access: open download
     source_notes: >
       Download `ar6-regional-confidence.zip` from the record and unzip it in `inputs/SLR/`. The
-      pipeline reads `<confidence_level>_confidence/<slr_projection>/` (`boundary_conditions.*`,
-      default medium and ssp245; the deltas scenarios also use ssp126).
+      pipeline reads the `total_*` and `verticallandmotion_*` files of
+      `<confidence_level>_confidence/<slr_projection>/` (`boundary_conditions.*`, default medium
+      and ssp245; the deltas scenarios also use ssp126).
     source_version: "20210809"
     source_license: CC-BY-4.0
     paper_ref: Garner et al. (2021), IPCC AR6 Sea Level Projections, Version 20210809;

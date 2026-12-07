@@ -1,10 +1,10 @@
 """Add the year each row's SLR magnitude is reached to the delta flood-extent CSV.
 
 Year = first year the `ssp_scenario` median AR6 trajectory (mm, relative to 2020;
-from extract_slr_trajectories.py) reaches the row's `waterlevel_name`. Inverted with
-np.interp, valid because median trajectories increase monotonically. Targets beyond
-the 2150 end of the data are NaN, not clamped (ssp126/ssp245 medians top out at
-632/870 mm, so their SLR_1000+ rows are NaN).
+from extract_slr_trajectories.py) plus the delta's land motion (`land_motion_mm_per_yr`,
+compute_delta_flood_extent.py) reaches the row's `waterlevel_name`
+(`land_motion.year_level_reached`). Targets not reached by the 2150 end of the data are NaN,
+not clamped (the ssp126/ssp245 medians alone top out at 632/870 mm).
 
 Usage:
     python add_slr_year_column.py
@@ -17,19 +17,20 @@ import argparse
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from delta_paths import delta_study_dirs  # noqa: E402
 from config_utils import load_config, retry_transient_io  # noqa: E402
+from land_motion import LAND_MOTION_COLUMN, year_level_reached  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def year_for_slr(traj_df: pd.DataFrame, ssp_scenario: str, target_mm: float, ssp_rcp_codes: dict[str, int]) -> float:
-    """Return the year the median trajectory reaches `target_mm` (mm, rel. 2020), or NaN."""
+def year_for_slr(traj_df: pd.DataFrame, ssp_scenario: str, target_mm: float, ssp_rcp_codes: dict[str, int],
+                 land_motion_mm_per_yr: float = 0.0) -> float:
+    """Return the year the median trajectory plus land motion reaches `target_mm` (mm, rel. 2020), or NaN."""
     code = int(ssp_scenario.replace("ssp", ""))
     matches = [label for label, c in ssp_rcp_codes.items() if c == code]
     if not matches:
@@ -37,20 +38,19 @@ def year_for_slr(traj_df: pd.DataFrame, ssp_scenario: str, target_mm: float, ssp
     col = f"{matches[0]}_p50"
     if col not in traj_df.columns:
         return float("nan")
-    traj_years = traj_df.index.to_numpy(dtype=float)
-    traj_mm = traj_df[col].to_numpy(dtype=float)
-    if target_mm > traj_mm.max():
-        return float("nan")
-    return float(np.interp(target_mm, traj_mm, traj_years))
+    return year_level_reached(traj_df.index.to_numpy(dtype=float), traj_df[col].to_numpy(dtype=float), target_mm,
+                              land_motion_mm_per_yr)
 
 
 def add_year_column(df: pd.DataFrame, traj_df: pd.DataFrame, ssp_rcp_codes: dict[str, int]) -> pd.DataFrame:
     """Return a copy of `df` with a `year_slr_reached_median` column."""
+    if LAND_MOTION_COLUMN not in df.columns:
+        raise ValueError(f"no {LAND_MOTION_COLUMN} column: rerun compute_delta_flood_extent.py")
     df = df.copy()
     target_mm = df["waterlevel_name"].str.split("_").str[1].astype(float)
     df["year_slr_reached_median"] = [
-        year_for_slr(traj_df, ssp, mm, ssp_rcp_codes)
-        for ssp, mm in zip(df["ssp_scenario"], target_mm)
+        year_for_slr(traj_df, ssp, mm, ssp_rcp_codes, rate)
+        for ssp, mm, rate in zip(df["ssp_scenario"], target_mm, df[LAND_MOTION_COLUMN])
     ]
     return df
 

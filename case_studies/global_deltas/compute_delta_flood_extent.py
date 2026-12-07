@@ -5,7 +5,9 @@ wherever the merged RP100 depth is > 0 inside the delta polygon. Tiles are merge
 memory by per-cell maximum on the delta's bbox grid (as merge.py does for chunks), and
 the percentage is relative to the tile-covered part of the polygon
 (delta_area_km2_modeled), not the shapefile Area, so partial tile coverage does not
-read as low flooding (see pct_delta_covered_by_model).
+read as low flooding (see pct_delta_covered_by_model). land_motion_mm_per_yr: the AR6 land motion
+of the station nearest the delta's centroid in global-mean SLR units (+ = sinking, src/land_motion.py),
+which add_slr_year_column.py and the time series add to the SLR trajectory.
 
 Usage:
     python compute_delta_flood_extent.py
@@ -28,7 +30,8 @@ from rasterio.windows import Window
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from delta_paths import delta_study_dirs  # noqa: E402
-from config_utils import load_config, path_ready, retry_transient_io  # noqa: E402
+from config_utils import load_config, load_data_catalog, path_ready, retry_transient_io  # noqa: E402
+from land_motion import LAND_MOTION_COLUMN, load_land_motion, nearest_land_motion  # noqa: E402
 from merge import EIKONAL_NODATA, _make_chunk_transform, _open_overlapping_tiles, _tile_id_from_path  # noqa: E402
 from output_paths import tile_waterdepth  # noqa: E402
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
@@ -203,6 +206,8 @@ def main() -> None:
         cfg = load_config(CONFIG_DIR / f"deltas_{slr_projection}_materialized.yml")
         model_outputs = Path(cfg["simulation"]["model_outputs"])
         waterlevel_names = cfg["boundary_conditions"]["waterlevel_names"]
+        land_motion = load_land_motion(cfg, load_data_catalog(cfg), cfg["boundary_conditions"]["return_periods"],
+                                       waterlevel_names)
         print(f"\n=== {slr_projection} (model_outputs={model_outputs}) ===", flush=True)
 
         for i, (_, delta_row) in enumerate(deltas.iterrows(), start=1):
@@ -221,6 +226,7 @@ def main() -> None:
                   f"({result['pct_delta_covered_by_model']:.1f}% covered) - {elapsed:.1f}s "
                   f"[{(time.time() - t_start) / 60:.1f}min elapsed]", flush=True)
 
+            rate, _ = nearest_land_motion(land_motion, delta_row["centroid_lon"], delta_row["centroid_lat"])
             for slr in waterlevel_names:
                 flooded_km2 = result["flooded_km2_by_slr"][slr]
                 # vs the tile-covered outline, not the shapefile Area (see pct_delta_covered_by_model)
@@ -231,6 +237,7 @@ def main() -> None:
                     "centroid_lon": round(float(delta_row["centroid_lon"]), 4),
                     "centroid_lat": round(float(delta_row["centroid_lat"]), 4),
                     "ssp_scenario": slr_projection,
+                    LAND_MOTION_COLUMN: rate,
                     "waterlevel_name": slr,
                     "return_period": RETURN_PERIOD,
                     "n_tiles": result["n_tiles"],

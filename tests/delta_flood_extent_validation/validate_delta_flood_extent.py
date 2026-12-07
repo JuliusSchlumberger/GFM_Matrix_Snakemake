@@ -1,4 +1,4 @@
-"""compute_delta_flood_extent refuses to score a delta whose tile lacks one SLR's result."""
+"""Delta flood extent: a tile without one SLR result is refused; the SLR year carries land motion."""
 
 import sys
 from pathlib import Path
@@ -9,7 +9,9 @@ import rasterio
 from affine import Affine
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "case_studies" / "global_deltas"))
+import add_slr_year_column  # noqa: E402
 import compute_delta_flood_extent as cdfe  # noqa: E402
+import pandas as pd  # noqa: E402
 
 
 def _depth_tile(model_outputs: Path, tile_id: int, slr: str) -> None:
@@ -30,3 +32,13 @@ def test_a_tile_without_one_slr_result_raises_instead_of_dropping_out(tmp_path: 
     assert np.allclose(cdfe.merge_in_memory(tmp_path, "SLR_0", 8, 4, geometry), 0.5)
     with pytest.raises(FileNotFoundError, match="tile 2"):
         cdfe.merge_in_memory(tmp_path, "SLR_500", 8, 4, geometry)
+
+
+def test_slr_year_adds_each_deltas_land_motion_and_needs_the_column() -> None:
+    traj = pd.DataFrame({"SSP2_p50": [0.0, 150.0, 500.0]}, index=pd.Index([2020, 2050, 2100], name="year"))
+    rows = pd.DataFrame({"delta_id": [1, 2], "ssp_scenario": ["ssp245", "ssp245"],
+                         "waterlevel_name": ["SLR_300", "SLR_300"], "land_motion_mm_per_yr": [0.0, 2.0]})
+    years = add_slr_year_column.add_year_column(rows, traj, {"SSP2": 245})["year_slr_reached_median"]
+    assert years.tolist() == pytest.approx([2050.0 + 150.0 / 350.0 * 50.0, 2060.0])  # sinking: 11 years earlier
+    with pytest.raises(ValueError, match="rerun compute_delta_flood_extent"):
+        add_slr_year_column.add_year_column(rows.drop(columns="land_motion_mm_per_yr"), traj, {"SSP2": 245})

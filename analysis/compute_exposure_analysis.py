@@ -33,9 +33,8 @@ from _common import (  # noqa: E402
 from boundaries import static_level_inputs, static_station_levels  # noqa: E402
 from config_utils import load_config, load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
 from land_motion import (  # noqa: E402
-    LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN, LIKELY_RANGE, ar6_component_path, ar6_land_motion_rate_mm_per_yr,
-    binned_land_motion_mm_per_yr,
-    eai_at_shifted_levels, land_motion_matrix_name,
+    LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN, LandMotion, eai_at_shifted_levels, land_motion_matrix_name,
+    load_land_motion,
 )
 from output_paths import static_flood_fraction  # noqa: E402
 from population_growth import load_ssp_growth_factors, interpolate_growth_factor, isos_without_growth_factor  # noqa: E402
@@ -126,50 +125,6 @@ class ChunkData:
     design_rp: "np.ndarray | None" = None
     land_motion: "np.ndarray | None" = None
     exceed_cache: dict = field(default_factory=dict)
-
-
-@dataclass
-class LandMotion:
-    """Hold each COAST-RP station's land motion in global-mean SLR units (mm/yr, + = sinking).
-
-    AR6 land motion / climate fingerprint, binned to land_motion.class_width_mm_per_yr
-    (`land_motion.binned_land_motion_mm_per_yr`): a sinking place stands at a higher level.
-    station_band_mm_per_yr: half-width of AR6's likely range of it, binned the same way.
-    """
-
-    station_lonlat: np.ndarray
-    station_mm_per_yr: np.ndarray
-    station_band_mm_per_yr: np.ndarray
-
-
-def load_land_motion(cfg: dict, catalog, return_periods: list[int], slr_scenarios: list[str]) -> LandMotion:
-    """Read the stations' climate fingerprint and AR6 land motion into their binned land motion.
-
-    The fingerprint (m per m of global-mean SLR) is the difference of a station's water levels at the
-    highest level and SLR_0 per metre; the land motion is AR6's (`land_motion` config, the
-    boundary_conditions' projection and confidence).
-    """
-    bc, lm_cfg = cfg["boundary_conditions"], cfg["land_motion"]
-    top = max(slr_scenarios, key=_slr_mm)
-    if "SLR_0" not in slr_scenarios or _slr_mm(top) <= 0:
-        raise ValueError(f"land motion needs SLR_0 and a positive level among {slr_scenarios}")
-    levels, lonlat = {}, None
-    for slr in ("SLR_0", top):
-        fmt = {"return_period": f"RP{return_periods[0]}", "waterlevel_name": slr}
-        path = Path(bc["waterlevel_nc_dir"]) / bc["nc_filename_template"].format(**fmt)
-        with retry_transient_io(xr.open_dataset, path) as ds:
-            levels[slr] = ds[bc["nc_variable_template"].format(**fmt)].values.astype("float64")
-            lonlat = np.column_stack([ds["station_x_coordinate"].values, ds["station_y_coordinate"].values])
-    fingerprint = (levels[top] - levels["SLR_0"]) / (_slr_mm(top) / 1000.0)
-    vlm_path = ar6_component_path(catalog.get_source("ipcc_ar6_slr_projections").path, bc["confidence_level"],
-                                  bc["slr_projection"], "verticallandmotion")
-    width = float(lm_cfg["class_width_mm_per_yr"])
-    rate = ar6_land_motion_rate_mm_per_yr(vlm_path, lonlat, 0.5)
-    low, high = (ar6_land_motion_rate_mm_per_yr(vlm_path, lonlat, q) for q in LIKELY_RANGE)
-    if (high < low).any():
-        raise ValueError(f"{vlm_path}: land-motion quantile {LIKELY_RANGE[1]} below {LIKELY_RANGE[0]}")
-    return LandMotion(station_lonlat=lonlat, station_mm_per_yr=binned_land_motion_mm_per_yr(rate, fingerprint, width),
-                      station_band_mm_per_yr=binned_land_motion_mm_per_yr((high - low) / 2, np.abs(fingerprint), width))
 
 
 @dataclass

@@ -17,15 +17,12 @@ from pathlib import Path
 
 import geopandas as gpd
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-from compute_exposure_analysis import load_land_motion  # noqa: E402
 from config_utils import load_config, load_data_catalog, merged_waterlevel_names, return_period_years  # noqa: E402
 from exposure_analysis import STATIC_RETURN_PERIOD, _trapezoid_eai, eai_return_periods, resolve_ssp_scenario_eai  # noqa: E402
-from land_motion import LAND_MOTION_COLUMN  # noqa: E402
+from land_motion import LAND_MOTION_COLUMN, load_land_motion, nearest_land_motion  # noqa: E402
 from output_paths import STATIC_EVENT  # noqa: E402
 from population_growth import load_ssp_growth_factors  # noqa: E402
 from analysis_figures import load_slr_trajectories, ssp_rcp_label  # noqa: E402
@@ -83,8 +80,7 @@ def main() -> None:
     # The AR6 grid is 1 degree: one land motion for the case polygon.
     land_motion = load_land_motion(cfg, catalog, return_periods, waterlevel_names)
     centroid = gpd.read_file(args.case_polygon_gpkg, layer=args.case_polygon_layer).to_crs(4326).unary_union.centroid
-    nearest = int(np.argmin(np.hypot(*(land_motion.station_lonlat - [centroid.x, centroid.y]).T)))
-    rate = float(land_motion.station_mm_per_yr[nearest])
+    rate, _ = nearest_land_motion(land_motion, centroid.x, centroid.y)
     print(f"Land motion of the case: {rate:+.2f} mm/yr of global-mean SLR (+ = sinking)")
     eai_by_class = eai_df.set_axis(pd.MultiIndex.from_tuples([(_CASE_ISO, rate)], names=["ISO", LAND_MOTION_COLUMN]))
     resolved = resolve_ssp_scenario_eai(eai_by_class, slr_mm_values, growth_df, ssps, years, slr_traj, [_CASE_ISO])

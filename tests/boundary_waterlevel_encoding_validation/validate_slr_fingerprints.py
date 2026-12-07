@@ -97,3 +97,15 @@ def test_negative_level_lowers_total_and_static_level_below_slr_0(tmp_path: Path
     xr.Dataset({"MDT": ("stations", mdt), "SLR_baseline_offset": ("stations", offset)}, coords=coords).to_netcdf(mdt_path)
     _, static = bnd.static_station_levels(tmp_path, FILE_T, VAR_T, mdt_path, "RP100", "SLR_-1000")
     np.testing.assert_allclose(static, mdt + offset - fp)
+
+
+def test_a_resume_over_levels_from_another_fingerprint_is_refused(tmp_path: Path) -> None:
+    pbc.check_slr_component(tmp_path, FILE_T)  # nothing there yet
+    (tmp_path / "wl_RP100_SLR_500.nc").touch()
+    with pytest.raises(RuntimeError, match="AR6 total \(no marker\) fingerprint"):
+        pbc.check_slr_component(tmp_path, FILE_T)
+    (tmp_path / pbc.SLR_COMPONENT_MARKER).write_text("total")
+    with pytest.raises(RuntimeError, match="rerun without --skip-existing"):
+        pbc.check_slr_component(tmp_path, FILE_T)
+    (tmp_path / pbc.SLR_COMPONENT_MARKER).write_text(pbc.SLR_COMPONENT)
+    pbc.check_slr_component(tmp_path, FILE_T)
