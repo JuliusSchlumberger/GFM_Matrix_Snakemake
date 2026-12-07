@@ -219,7 +219,8 @@ def solve_window(region: Region, forcing: Forcing, settings: dict, window: tuple
         dem, mask, region.friction[sl], region.transform * Affine.translation(c0, r0),
         cell_dx_m=region.cell_dx_m, cell_dy_m=region.cell_dy_m, k=settings["k"], idw_power=settings["idw_power"],
         variable=forcing.variable, ocean_code=OCEAN_CODE, waterlevel_epsilon_m=settings["waterlevel_epsilon_m"],
-        static_level=None if forcing.static_level is None else forcing.static_level[sl], model="eikonal", crs=CRS,
+        static_level=None if forcing.static_level is None else forcing.static_level[sl],
+        water_friction_m_per_m=settings["water_friction_m_per_m"], model="eikonal", crs=CRS,
         water_surface_m=surface_m, **forcing_kwargs)
     return np.where(depth > 0, effective_dem(dem, mask, surface_m) + depth, -np.inf).astype(np.float32)
 
@@ -432,7 +433,8 @@ def build_region(name: str, grid: gpd.GeoDataFrame, current: gpd.GeoDataFrame, i
     read = sorted(int(t) for t in current.loc[current.intersects(box(*footprint)), "tile_id"])
     flooding = config["simulation"]["flooding"]
     settings = {"k": int(flooding["knn"]), "idw_power": float(flooding["idw_power"]),
-                "waterlevel_epsilon_m": float(flooding["waterlevel_epsilon_m"])}
+                "waterlevel_epsilon_m": float(flooding["waterlevel_epsilon_m"]),
+                "water_friction_m_per_m": float(flooding["water_friction"]) * float(flooding["friction_scale_factor"])}
     dem, mask, friction = sample_tile_inputs(read, inputs_dir, transform, shape, float(flooding["friction_scale_factor"]))
     part = partition(tiles, transform, shape, mask)
     n_walled = wall_off(dem, mask, friction, part.owner)

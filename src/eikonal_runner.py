@@ -76,6 +76,7 @@ def flooding_solve_settings(flooding_config: dict[str, Any]) -> dict[str, Any]:
         "model": flooding_config["model"],
         "friction_source": flooding_config["friction_source"],
         "uniform_attenuation_m_per_km": flooding_config["uniform_attenuation_m_per_km"],
+        "water_friction": flooding_config["water_friction"],
         "lake_river_surface_settings": flooding_config["lake_river_surface"],
     }
 
@@ -160,6 +161,7 @@ def solve_tile(
     model: str = "eikonal",
     friction_source: str = "landcover",
     uniform_attenuation_m_per_km: float | None = None,
+    water_friction: float | None = None,
     tile_inputs: TileInputs | None = None,
     volume_caps: dict | None = None,
 ) -> tuple[np.ndarray, dict]:
@@ -177,7 +179,9 @@ def solve_tile(
     Lake and river cells stand on the tile's `lake_river_surface_path` (rule
     compute_lake_river_surface), which must have been computed with `lake_river_surface_settings`.
     `static_stations` = (lonlat, level) from `boundaries.static_station_levels`
-    switches on two-component SLR propagation; `volume_cap_config` (`simulation.flooding.volume_cap`)
+    switches on two-component SLR propagation, which crosses the land below the static level at
+    `water_friction` (n / 100 per metre, `simulation.flooding.water_friction`) times
+    `friction_scale_factor`, or at the uniform rate; `volume_cap_config` (`simulation.flooding.volume_cap`)
     with `enabled` switches on correction C (not "bathtub"), which needs `hydrograph_path`
     (`boundaries.storm_tide_hydrograph_path`); `return_period` (years) picks its hydrograph when
     the file holds one per RP.
@@ -202,10 +206,16 @@ def solve_tile(
         boundaries = boundaries.to_crs("EPSG:4326")
         boundaries[variable] = decode_waterlevel_cm(boundaries[variable].to_numpy())
 
-    static_level = None
+    static_level = water_friction_m_per_m = None
     if static_stations is not None:
         static_level = static_level_grid(t.dem.shape, t.transform, *static_stations, k=k, idw_power=idw_power,
                                          crs=t.crs)
+        if friction_source == "uniform":
+            water_friction_m_per_m = uniform_m_per_m
+        elif water_friction is None:
+            raise ValueError("solve_tile: two-component SLR propagation needs water_friction")
+        else:
+            water_friction_m_per_m = water_friction * friction_scale_factor
 
     volume_cap = None
     if model != "bathtub" and volume_cap_config is not None and volume_cap_config["enabled"]:
@@ -227,6 +237,7 @@ def solve_tile(
         ocean_code=ocean_code,
         waterlevel_epsilon_m=waterlevel_epsilon_m,
         static_level=static_level,
+        water_friction_m_per_m=water_friction_m_per_m,
         volume_cap=volume_cap,
         model=model,
         attenuation_m_per_m=uniform_m_per_m,
@@ -560,9 +571,10 @@ class TileScenarioRunner:
     def run_static(self, waterlevel_name: str, output_path: str, return_period: str) -> dict[str, Any]:
         """Write the tile's static flood depth (m) for one SLR scenario: its permanent inundation.
 
-        The static seeds of the two-component solve: land, lake and river cells below the static level
-        (`static_inundation`) connected to the coastline (hop 0) or to the lower-hop neighbours' static
-        flood (hop>=1), so every return period's flood holds it. Depth is the static level above the
+        The permanently inundated cells of the two-component solve: land, lake and river cells below the
+        static level (`static_inundation`) connected to the coastline (hop 0) or to the lower-hop
+        neighbours' static flood (hop>=1); every return period's flood holds it, as the solve keeps
+        them at least at the static level. Depth is the static level above the
         solved surface. The SLR fingerprint is read from `return_period`'s scenario files. A hop-0 tile
         without stations, or a hop>=1 tile whose neighbours have no static flood, writes zeros.
         """

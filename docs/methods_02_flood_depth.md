@@ -90,22 +90,27 @@ reported for comparable land cover by Vafeidis et al. (2019).
 
 `simulation.flooding.slr_propagation: two_component` (default). A static sea level
 $S$ = MDT + 2020 offset + SLR fingerprint (the 2020 local mean sea level plus the scenario's
-regional rise; no tide) is not attenuated: every land, lake and
+regional rise; no tide) is permanent: every land, lake and
 river cell below $S$ that connects to the coastline (or the hop>=1 seeds) through
-such cells is permanently inundated and becomes part of the sea. Lakes and rivers
+such cells is permanently inundated, a new shallow sea. Lakes and rivers
 are compared on their surface (§4.1), which rises upstream from the local mean
 sea level at a mouth, so $S$ runs up a channel as far as that surface stays below
-it, and from there over the land below $S$ beside it. Each such cell gets the
-seed value max($S$, level of its nearest original coastline seed), so only the
-storm tide on top of $S$ attenuates inland of the new shoreline, and a coast
-keeps its own storm tide instead of spreading the highest coastal level over the
-new sea. For the eikonal solve the new sea is sea whatever its land cover: like
-the open sea it passes no water between seeds, and its shoreline cells cost as
-their roughest neighbour inland. Flood depth is still reported there, so the
+it, and from there over the land below $S$ beside it. The storm tide still starts
+at the present coastline seeds. It crosses the new sea at the rate of the
+land-cover table's water classes, whatever the land cover there:
+`simulation.flooding.water_friction` (Manning's $n$ 0.02 as $n/100$ per metre)
+times `friction_scale_factor`, 7 cm/km, or the uniform rate under
+`friction_source: uniform`. After the solve the new sea keeps at least $S$, since
+an event's peak cannot fall below the permanent water; a small storm tide loses its
+surplus over $S$ within a few tens of km of a wide new sea (RP2 in Bangladesh: 1.7-2.8 m
+at the coast, gone after 24-40 km). The floor reaches no other cell, as every cell next
+to the new sea stands above $S$. Flood depth is reported there, so the
 exposure analysis counts it over the original land use. `attenuated` attenuates the total level
-(storm tide + MDT + 2020 offset + SLR fingerprint) from the present coastline, as Aqueduct.
-Implementation: `flood_model.static_inundation`, `flood_depth_dense(static_level=)`,
-station values from `boundaries.static_station_levels`.
+(storm tide + MDT + 2020 offset + SLR fingerprint) from the present coastline at the
+land-cover rate everywhere, as Aqueduct.
+Implementation: `flood_model.static_inundation`,
+`flood_depth_dense(static_level=, water_friction_m_per_m=)`, station values from
+`boundaries.static_station_levels`.
 
 ### 2.4 Storm-volume cap
 
@@ -115,7 +120,7 @@ balance starts dry. Water depths are counted above the effective elevation the s
 (§4.1): the DEM on land, and on lakes and rivers their filled surface, which never lies below the
 local mean sea level; the water already standing in a channel is thus no room for the surge. The
 water inside is at rest: its surface is, at each cell, the higher of the modelled level and the
-level of the nearest source cell (a coastline seed, a cell of §2.3's new sea or a hop seed),
+level of the nearest source cell (a coastline seed, a cell of §2.3's new sea at its solved level, or a hop seed),
 lowered by one common amount $\delta \ge 0$; with $d_i$ the depth of cell $i$ below the
 undisturbed surface and $A$ the cell area, it stores $V(\delta) = A \sum_i \max(0, d_i - \delta)$.
 A resting surface has the lowest coastal level for a given volume, hence lets the most water in

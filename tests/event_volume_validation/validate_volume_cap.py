@@ -230,3 +230,15 @@ def test_capping_a_finished_run_equals_capping_inside_the_solve(model: str) -> N
                                       cap, TRANSFORM, CELL, CELL, model, water_surface_m=0.0)
     assert d_inside["n_volume_capped_patches"] == 1 and np.array_equal(inside, after)
     assert d_after["volume_cap_removed_m3"] == d_inside["volume_cap_removed_m3"]
+
+
+def test_the_cap_leaves_the_permanent_water_of_two_component_propagation() -> None:
+    # Behind the inlet a strip below the 0.8 m static level, then flat land above it.
+    dem, mask, friction, common = _inlet_tile()
+    dem[:, 6:] = 1.0
+    kw = dict(static_level=np.full(mask.shape, 0.8), water_friction_m_per_m=1e-5, **common)
+    base, _ = flood_depth_dense(dem, mask, friction, TRANSFORM, **kw)
+    capped, diag = flood_depth_dense(dem, mask, friction, TRANSFORM,
+                                     volume_cap=_cap(_hydrograph(0.5), velocity_m_s=0.01), **kw)
+    assert diag["n_volume_capped_patches"] == 1 and capped[:, 6:].sum() < base[:, 6:].sum()
+    assert (capped[:, 2:6] >= 0.8 - 1e-6).all()

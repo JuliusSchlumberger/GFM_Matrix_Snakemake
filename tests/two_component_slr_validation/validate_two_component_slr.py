@@ -1,4 +1,5 @@
-"""Test two-component SLR propagation (static level unattenuated, storm tide attenuated).
+"""Test two-component SLR propagation (storm tide from the coast at the water rate across the land
+below the static level, which keeps at least that level).
 
 Synthetic 24 km transect: ocean in the first two columns, forcing seeded there.
 Friction 0.005 m per 30 m step (~0.17 m/km, inside the 0.08-0.48 m/km range).
@@ -8,6 +9,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 from affine import Affine
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -18,8 +20,10 @@ from flood_model import flood_depth_dense, static_inundation, static_level_grid 
 
 N_ROWS, N_COLS = 40, 800
 FRICTION = 0.005  # per 1 m cell (CELLS)
+WATER = FRICTION / 50  # the water rate across the land below the static level
 CELLS = {"cell_dx_m": 1.0, "cell_dy_m": 1.0}
 TRANSFORM = Affine(0.00027, 0.0, 100.0, 0.0, -0.00027, 10.0)
+LAND_COLS = np.arange(2, N_COLS)
 
 
 def _transect(dem_land: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -29,7 +33,7 @@ def _transect(dem_land: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return dem, mask
 
 
-def _solve(dem, mask, total_level: float, static: float | None, seed_cols=(0, 1)):
+def _solve(dem, mask, total_level: float, static: float | None, seed_cols=(0, 1), water: float = WATER):
     rows, cols = np.meshgrid(np.arange(N_ROWS), np.array(seed_cols), indexing="ij")
     rows, cols = rows.ravel(), cols.ravel()
     friction = np.full(dem.shape, FRICTION, dtype=np.float32)
@@ -37,7 +41,7 @@ def _solve(dem, mask, total_level: float, static: float | None, seed_cols=(0, 1)
     depth, diag = flood_depth_dense(
         dem, mask, friction, TRANSFORM,
         seed_rows=rows, seed_cols=cols, seed_values=np.full(rows.size, total_level),
-        **CELLS, static_level=static_level,
+        **CELLS, static_level=static_level, water_friction_m_per_m=water,
     )
     return depth, diag
 
@@ -50,7 +54,25 @@ def test_plain_below_new_sea_level_floods_beyond_attenuation_reach() -> None:
     assert reach_attenuated < 400, reach_attenuated          # ~10 km of 24 km
     assert (two_comp[:, 2:] > 0).all()                       # whole plain flooded
     assert diag["n_static_wet_cells"] == N_ROWS * (N_COLS - 2)
-    assert np.allclose(two_comp[:, 2:], 1.7, atol=0.01)      # surge carried over the new sea
+
+
+def test_the_storm_tide_crosses_the_new_sea_at_the_water_rate() -> None:
+    dem, mask = _transect(np.full(N_COLS, 0.3))
+    depth, _ = _solve(dem, mask, total_level=2.0, static=1.0)
+    level = depth + dem
+    assert np.allclose(level[:, 2:], 2.0 - WATER * (LAND_COLS - 1), atol=1e-3)
+
+
+def test_the_new_sea_keeps_the_static_level_where_the_storm_tide_falls_below_it() -> None:
+    land = np.full(N_COLS, 0.3)
+    land[700:] = 1.05                                        # above the static level
+    dem, mask = _transect(land)
+    steep = 0.002                                            # the storm tide reaches 1.0 m 100 cells in
+    depth, _ = _solve(dem, mask, total_level=1.2, static=1.0, water=steep)
+    level = depth + dem
+    storm = 1.2 - steep * (LAND_COLS - 1)
+    assert np.allclose(level[:, 2:700], np.maximum(storm[:698], 1.0), atol=1e-3)
+    assert not (depth[:, 700:] > 0).any()                    # the floor does not spread
 
 
 def test_identical_when_no_land_is_below_static_level() -> None:
@@ -59,6 +81,12 @@ def test_identical_when_no_land_is_below_static_level() -> None:
     two_comp, diag = _solve(dem, mask, total_level=2.0, static=1.0)
     assert diag["n_static_wet_cells"] == 0
     assert np.array_equal(attenuated, two_comp)
+
+
+def test_the_eikonal_refuses_two_component_propagation_without_a_water_rate() -> None:
+    dem, mask = _transect(np.full(N_COLS, 0.3))
+    with pytest.raises(ValueError, match="water_friction"):
+        _solve(dem, mask, total_level=2.0, static=1.0, water=None)
 
 
 def test_enclosed_depression_behind_ridge_is_not_statically_inundated() -> None:
@@ -142,7 +170,7 @@ def test_split_tile_seeded_from_neighbour_matches_single_solve() -> None:
         dem[:, r0:], np.zeros((N_ROWS, N_COLS - r0), dtype=np.int8), friction, TRANSFORM,
         seed_rows=rows, seed_cols=cols, seed_values=level_left[rows, cols + r0].astype(np.float64),
         **CELLS,
-        static_level=np.full((N_ROWS, N_COLS - r0), 1.0),
+        static_level=np.full((N_ROWS, N_COLS - r0), 1.0), water_friction_m_per_m=WATER,
     )
     assert np.allclose(right, full[:, r0:], atol=0.01)
 
@@ -157,18 +185,17 @@ def _two_coasts(plain_friction: float) -> tuple[np.ndarray, np.ndarray]:
     friction[:, 2:-2] = plain_friction
     depth, _ = flood_depth_dense(
         dem, mask, friction, TRANSFORM, seed_rows=rows, seed_cols=cols, seed_values=np.where(cols < 2, 2.0, 4.0),
-        **CELLS, static_level=np.full(dem.shape, 1.0),
+        **CELLS, static_level=np.full(dem.shape, 1.0), water_friction_m_per_m=WATER,
     )
     return depth, dem
 
 
-def test_storm_tide_stays_local_across_the_new_sea() -> None:
-    # Each side keeps its own coast's level up to the midpoint: the new sea passes no water
-    # between seeds, so the high coast does not cover it.
+def test_the_higher_coasts_storm_tide_crosses_the_new_sea_at_the_water_rate() -> None:
+    # The new sea passes water like any water body: the 4.0 m coast stays above the 2.0 m one across it.
     depth, dem = _two_coasts(FRICTION)
     level = depth + dem
-    half = N_COLS // 2
-    assert np.allclose(level[:, 2:half - 1], 2.0) and np.allclose(level[:, half + 1:-2], 4.0)
+    plain = np.arange(2, N_COLS - 2)
+    assert np.allclose(level[:, 2:-2], 4.0 - WATER * (N_COLS - 2 - plain), atol=1e-3)
 
 
 def test_the_new_seas_land_cover_does_not_change_the_flood_and_its_depth_is_reported() -> None:
@@ -184,16 +211,3 @@ def test_static_level_grid_reproduces_station_field() -> None:
     grid = static_level_grid((N_ROWS, N_COLS), TRANSFORM, lonlat, values, k=5, idw_power=2.0)
     assert grid.shape == (N_ROWS, N_COLS)
     assert np.allclose(grid, 1.0)
-
-
-def test_static_seeds_do_not_depend_on_the_chunk_size(monkeypatch) -> None:
-    rng = np.random.default_rng(4)
-    wet, level = rng.random((60, 70)) < 0.6, rng.random((60, 70))
-    rows, cols, initial = np.arange(60), np.zeros(60, dtype=np.int64), rng.random(60)
-    whole = flood_model._with_static_seeds(wet, level, rows, cols, initial)
-    monkeypatch.setattr(flood_model, "STATIC_SEED_CHUNK", 101)
-    for a, b in zip(whole, flood_model._with_static_seeds(wet, level, rows, cols, initial)):
-        assert np.array_equal(a, b)
-    r, c, v = whole
-    assert r.dtype == c.dtype == np.int32 and len(v) == 60 + wet.sum()
-    assert (v[60:] >= level[r[60:], c[60:]]).all()

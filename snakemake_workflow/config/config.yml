@@ -289,12 +289,17 @@ simulation: # Used by: preprocessing rules
       # The mouth's offset to the local MSL decays upstream with this e-folding length (m).
       mouth_efold_m: 2000.0
 
-    # SLR propagation (flood_model.flood_depth_dense). two_component: the static level MDT + 2020
-    # offset + SLR fingerprint (no tide) spreads over coast-connected land, lakes and rivers below it without
-    # attenuation and acts as sea, whatever its land cover; only the storm tide on top attenuates
-    # inland of that new shore. Depths there are still written (exposure keeps the land use).
-    # attenuated: the total level (storm tide + MDT + 2020 offset + SLR) attenuates from the coastline.
+    # SLR propagation (flood_model.flood_depth_dense). two_component: coast-connected land, lakes and
+    # rivers below the static level MDT + 2020 offset + SLR fingerprint (no tide) are permanently
+    # inundated; the storm tide from the coastline crosses them at water_friction, whatever their land
+    # cover, and they keep at least the static level. Depths there are still written (exposure keeps
+    # the land use). attenuated: the total level (storm tide + MDT + 2020 offset + SLR) attenuates
+    # from the coastline at the land-cover rate everywhere.
     slr_propagation: "two_component"
+    # Rate (n / 100 per metre, times friction_scale_factor like friction.tif) of that permanently
+    # inundated land: the land-cover table's water classes (permanent water, open sea: n 0.02).
+    # friction_source uniform crosses it at the uniform rate.
+    water_friction: 0.0002
 
     # Correction C (event_volume.VolumeCap); every model but the unconnected bathtub.
     # Each coast-connected flood patch holds at most the largest volume it stores at any time of

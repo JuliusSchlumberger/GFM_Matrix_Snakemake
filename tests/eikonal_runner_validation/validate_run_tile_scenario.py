@@ -37,7 +37,7 @@ D, M, N = 0.0003, 10, 12
 SCN, SLR = "RP100_SLR_0", "SLR_0"
 FLOODING = {"knn": 5, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,
             "friction_scale_factor": 1.0, "model": "eikonal", "friction_source": "landcover",
-            "uniform_attenuation_m_per_km": 0.2,
+            "uniform_attenuation_m_per_km": 0.2, "water_friction": 0.0002,
             "slr_propagation": "attenuated",
             "volume_cap": {"enabled": False},
             "lake_river_surface": {"method": "monotone", "bank_search_px": 200, "smooth_window_m": 500.0,

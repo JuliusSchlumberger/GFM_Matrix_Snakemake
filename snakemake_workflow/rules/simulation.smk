@@ -94,7 +94,7 @@ rule run_eikonal:
 rule run_static_inundation:
     """Write a tile's static flood depth for one SLR scenario: its permanent inundation (p = 1 of the EAI).
 
-    The static seeds of the two-component solve (eikonal_runner.TileScenarioRunner.run_static): cells
+    The permanently inundated cells of the two-component solve (eikonal_runner.TileScenarioRunner.run_static): cells
     below MDT + 2020 offset + SLR fingerprint, connected to the coastline (hop 0) or to the lower-hop
     neighbours' static flood (hop >= 1). Zeros where a hop-0 tile has no stations.
     """
