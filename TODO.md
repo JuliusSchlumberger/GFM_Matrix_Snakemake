@@ -87,7 +87,8 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   a wall by default, msk 3 drains, msk 6 acts as a wall). First: three test regions solved as one domain vs
   partitioned. Decide: D1 partition of the current tiling or 1-degree blocks; D2 sea margin; D3 warm start;
   D4 exchange tolerance; D5 calibration halo or the current tiles for calibration; D6 keep round 0 too;
-  D7 after the full rerun; D8 the order (proposed): hop layers with one update each, no iteration. Solve
+  D7 after the full rerun; D8 the order (decided): hop layers with one update each, no iteration, seeds
+  carrying the neighbour's water level (not volume). Solve
   hop 0 from the coast and record each tile's wet shared sides; update once every tile with a wet side from
   its equal-hop neighbours' edge levels (both ways); then hop 1 from the updated edges, its equal-hop update
   (not back into hop 0), and so on. Levels only rise, so an update cannot flow back; one update misses a
