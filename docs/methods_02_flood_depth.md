@@ -105,7 +105,7 @@ cannot fall below the permanent water; a small storm tide loses its surplus over
 within a few tens of km of a wide new sea (RP2 in Bangladesh: 1.7-2.8 m at the coast,
 gone after 24-40 km). Its cells start the solve at $S$, so their water flows on like the
 storm tide wherever $S$ stands above the land beside them: $S$ varies between stations,
-as the SLR fingerprints carry each AR6 point's land motion. The permanent inundation
+as the SLR fingerprints and the MDT do. The permanent inundation
 (rule `run_static_inundation`, p = 1 of the EAI) is the same solve without the storm tide,
 the sea standing at $S$ along the coastline. Flood depth is reported there, so the
 exposure analysis counts it over the original land use. `attenuated` attenuates the total level

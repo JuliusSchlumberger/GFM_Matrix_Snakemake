@@ -68,7 +68,7 @@ From each entry's `source_notes`; paths are relative to the Path column's root.
 
 - `coast_rp`: Download `COAST-RP.nc` from the record into `inputs/COAST-RP_dataset/`.
 - `coast_hg`: Download the record's zip and extract `COAST-HG_RP100.nc` into `inputs/COAST_HG/`. Needed only with `storm_tide_source: coast_rp`.
-- `ipcc_ar6_slr_projections`: Download `ar6-regional-confidence.zip` from the record and unzip it in `inputs/SLR/`. The pipeline reads `<confidence_level>_confidence/<slr_projection>/` (`boundary_conditions.*`, default medium and ssp245; the deltas scenarios also use ssp126).
+- `ipcc_ar6_slr_projections`: Download `ar6-regional-confidence.zip` from the record and unzip it in `inputs/SLR/`. The pipeline reads the `total_*` and `verticallandmotion_*` files of `<confidence_level>_confidence/<slr_projection>/` (`boundary_conditions.*`, default medium and ssp245; the deltas scenarios also use ssp126).
 - `ipcc_ar6_slr_wg1_csv`: No script in the repo writes these files; obtain them from the project maintainers (`<issue_tracker>`). Each `SLR_<code>_wg1.csv` (codes 126, 245, 370, 585 from visualization.ssp_rcp_codes) has a `years` index column and columns 0.17, 0.5, 0.83 (global-mean SLR in m). Read by the analysis only.
 - `deltadtm`: `python preparation/run_preparation.py sync_deltadtm` downloads every continent's tile zip and extracts the tiles here; `build_deltadtm_vrt` then writes the VRT. There is no regional download: the tile grid is built from the global mosaic.
 - `deltadtm_mask`: Downloaded (`mask_tiles.zip`) and extracted by sync_deltadtm; fix_ocean_mask edits the tiles in place before build_deltadtm_vrt writes the VRT.

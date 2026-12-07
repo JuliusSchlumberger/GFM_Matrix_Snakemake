@@ -9,7 +9,8 @@ baseline_offset lifts MSL from the MDT epoch to 2020 (boundary_conditions.slr_ba
 regionalised like the fingerprints), so SLR_0 is the 2020 sea level that the analysis SLR axis
 starts from.
 Antarctic stations (lat < coastrp_min_lat) are dropped. SLR fingerprints are
-scaled from IPCC AR6 regional projections (DOI: 10.5281/zenodo.5914710).
+scaled from IPCC AR6 regional projections without vertical land motion
+(DOI: 10.5281/zenodo.5914710), so the levels stay independent of the year they are reached.
 
 MDT (AVISO mdt_cnes_cls22) re-references COAST-RP from local MSL to the
 geoid, matching the DEM's EGM2008 -> XGM2019e correction. It is ADDED:
@@ -46,8 +47,9 @@ from mdt_conventions import mdt_convention_shift, mdt_reference_potential  # noq
 
 logger = logging.getLogger(__name__)
 
-# Recorded in the fingerprints file; a cache built with another global mean is rebuilt.
+# Recorded in the fingerprints file; a cache built with another global mean or AR6 component is rebuilt.
 GLOBAL_MEAN_METHOD = "area_weighted"
+SLR_COMPONENT = "total_minus_verticallandmotion"
 
 
 def _slr_names_to_metres(names: list[str]) -> list[float]:
@@ -55,15 +57,23 @@ def _slr_names_to_metres(names: list[str]) -> list[float]:
     return [int(name.split("_")[1]) / 1000.0 for name in names]
 
 
-def _load_slr_dataset(
+def _load_climate_slr_2100(
     slr_dir: Path, scenario: str, confidence: str
 ) -> tuple[xr.Dataset, xr.Dataset]:
-    """Load the IPCC AR6 regional SLR dataset; return (gauge, grid) subsets.
+    """Load AR6 regional 2100 median SLR (mm) without vertical land motion; return (gauge, grid).
 
+    total - verticallandmotion of the medians (AR6 gives no quantiles of the difference).
     Location index < 1e9 is a tide gauge, >= 1e9 a grid cell.
     """
-    path = slr_dir / scenario / f"total_{scenario}_{confidence}_confidence_values.nc"
-    ds = retry_transient_io(xr.open_dataset, path)
+    def median_2100(component: str) -> xr.Dataset:
+        path = slr_dir / scenario / f"{component}_{scenario}_{confidence}_confidence_values.nc"
+        with retry_transient_io(xr.open_dataset, path) as ds:
+            return ds.sel(years=2100, quantiles=0.5, drop=True).load()
+
+    total, vlm = median_2100("total"), median_2100("verticallandmotion")
+    if not np.array_equal(total.locations.values, vlm.locations.values):
+        raise ValueError(f"AR6 {scenario} {confidence}: the total and verticallandmotion files hold different locations")
+    ds = total.assign(sea_level_change=total.sea_level_change - vlm.sea_level_change)
     gauge = ds.sel(locations=ds.locations[ds.locations < 1e9])
     grid  = ds.sel(locations=ds.locations[ds.locations >= 1e9])
     return gauge, grid
@@ -190,8 +200,8 @@ def compute_mdt_correction(
 def area_mean(values: np.ndarray, lat_deg: np.ndarray) -> float:
     """Area-weighted mean over the points of a regular lon/lat grid (weights cos(lat)); NaNs skipped.
 
-    On the AR6 1-degree grid (SSP2-4.5, 2100, median) this gives 0.548 m against AR6's global
-    mean 0.556 m; the rest is vertical land motion, which the regional (relative) field contains.
+    On the AR6 1-degree grid (SSP2-4.5, 2100, median) without vertical land motion this gives
+    0.556 m, AR6's global mean; with it (the relative field), 0.548 m.
     """
     ok = np.isfinite(values) & np.isfinite(lat_deg)
     return float(np.average(values[ok], weights=np.cos(np.radians(lat_deg[ok]))))
@@ -227,9 +237,10 @@ def compute_slr_fingerprints(
 ) -> xr.Dataset:
     """Scale IPCC AR6 SLR fingerprints to each target global-mean SLR level [m].
 
-    base(station) = nearest sea_level_change (mm -> m; year 2100, median) from the
-    combined gauge + gridded AR6 data; fingerprint = base / global_mean_2100 * T, with
-    global_mean_2100 the area-weighted mean of the AR6 grid (`area_mean`).
+    base(station) = nearest AR6 sea_level_change without vertical land motion (mm -> m; year
+    2100, median; `_load_climate_slr_2100`) from the combined gauge + gridded AR6 data;
+    fingerprint = base / global_mean_2100 * T, with global_mean_2100 the area-weighted mean of
+    the AR6 grid (`area_mean`). Negative T lowers the sea below 2020.
     Stations with no valid SLR within +/-1 deg get the uniform global mean, so
     the output is NaN-free. `SLR_baseline_offset` is the same scaling for
     baseline_offset_m (global-mean rise from the MDT epoch to 2020).
@@ -238,26 +249,23 @@ def compute_slr_fingerprints(
         cached = retry_transient_io(xr.open_dataset, fingerprints_path)
         required_keys = {f"SLR_{round(t * 1000)}mm" for t in target_slr_m} | {"SLR_baseline_offset"}
         if (required_keys.issubset(set(cached.data_vars)) and cached.attrs.get("baseline_offset_m") == baseline_offset_m
-                and cached.attrs.get("global_mean") == GLOBAL_MEAN_METHOD):
+                and cached.attrs.get("global_mean") == GLOBAL_MEAN_METHOD
+                and cached.attrs.get("slr_component") == SLR_COMPONENT):
             logger.info("SLR fingerprints already exist — loading.")
             return cached
         cached.close()
-        logger.info(
-            "SLR fingerprints cache is stale (missing keys for new scenarios) — regenerating."
-        )
+        logger.info("SLR fingerprints cache is stale (levels, offset, global mean or AR6 component) — regenerating.")
 
     n_stations = int(ds_coastrp.dims["stations"])
     logger.info("Step 3: Computing SLR fingerprints for %d stations…", n_stations)
 
-    ds_gauge, ds_grid = _load_slr_dataset(slr_dir, scenario, confidence)
-    ds_gauge = ds_gauge.sel(years=2100, quantiles=0.5, drop=True)
-    ds_grid  = ds_grid.sel(years=2100, quantiles=0.5, drop=True)
+    ds_gauge, ds_grid = _load_climate_slr_2100(slr_dir, scenario, confidence)
     ds_grid  = ds_grid.where(ds_grid.sea_level_change.notnull(), drop=True)
     ds_combined = ds_gauge.merge(ds_grid)
 
     mean_ori_m = area_mean(ds_grid.sea_level_change.values.astype(float), ds_grid.lat.values) / 1000.0  # mm → m
     logger.info(
-        "  Global mean SLR 2100 (%s, %s confidence): %.3f m",
+        "  Global mean SLR 2100 without vertical land motion (%s, %s confidence): %.3f m",
         scenario, confidence, mean_ori_m,
     )
 
@@ -304,7 +312,7 @@ def compute_slr_fingerprints(
             "station_y_coordinate": ds_coastrp.station_y_coordinate,
         },
         attrs={**ds_base.attrs, "baseline_offset_m": baseline_offset_m, "global_mean": GLOBAL_MEAN_METHOD,
-               "global_mean_2100_m": mean_ori_m},
+               "slr_component": SLR_COMPONENT, "global_mean_2100_m": mean_ori_m},
     )
     retry_transient_io(ds_fp.to_netcdf, fingerprints_path)
     logger.info("  SLR fingerprints saved → %s", fingerprints_path)

@@ -178,12 +178,16 @@ boundary_conditions:
     - 500
     - 1000
 
-  waterlevel_names: # SLR levels "SLR_<mm>" = the waterlevel_name wildcard values
+  # SLR levels "SLR_<mm>" = the waterlevel_name wildcard values. The fingerprints leave out vertical
+  # land motion; SLR_-1000 and SLR_2500 hold the levels that rising and sinking land shift a place to.
+  waterlevel_names:
+    - "SLR_-1000"
     - "SLR_0"
     - "SLR_500"
     - "SLR_1000"
     - "SLR_1500"
     - "SLR_2000"
+    - "SLR_2500"
 
   station_search_buffer_deg: 1.0 # buffer (deg) around a tile's bbox to search for COAST-RP stations
   station_search_min_size_deg: 2.0 # min search-box width/height (deg), centred on the tile; the box
@@ -489,7 +493,7 @@ visualization:
 
   slr_interp: # SLR axis interpolated between the modelled levels to smooth the curves
     min_mm:   0
-    max_mm: 2000   # highest modelled SLR level (boundary_conditions.waterlevel_names)
+    max_mm: 2000   # top of the interpolated axis, within boundary_conditions.waterlevel_names
     n_points: 133  # ~15 mm spacing
 
   ember_display: # plot_burning_ember.py: window of the growth matrix shown in the ember figures

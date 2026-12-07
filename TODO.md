@@ -156,6 +156,41 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   rise, 0.97 m at the neighbouring grid point), and the permanent water, which starts at that level, floods
   the land beside it. Lowering the DEM by the land motion (AR6 verticallandmotion or a subsidence map, to the
   year each SLR level stands for) would keep the sea level smooth. The fingerprints stay as they are for now.
+  AR6 verticallandmotion (Kopp et al. 2014 background rate, + = sinking) is the same in every SSP and linear
+  from 2005 (within 2 mm to 2300): only the year a level is reached depends on the SSP. The fingerprint
+  scales it as if 1 m took 173 years; the pathways (SSP1-5, p17-p83) reach 0.5 m in 2073-2126, 1.0 m in
+  2103-2137, 1.5 m in 2131-2144, 2.0 m not by 2150, so at 1 / 1.5 / 2 m the land motion is off by > 5 cm
+  for 23 / 45 / 69 % of the population within 25 km of a station (WorldPop 2020; SSP5 median 2150: 91 years
+  too many). Proposal: climate-only fingerprint (total - VLM; neighbour steps p99 2 cm per m, larger ones
+  at |lat| > 55) plus the AR6 1-degree grid's VLM rate (AR6's own interpolation of the gauges, bilinear)
+  times (year of the level - 2020), one year per level (2095 / 2125 / 2140 / 2150): > 5 cm off along the
+  SSP medians for <= 6 % of that population to 2150 (SSP1 2150: 9 %), below AR6's own VLM uncertainty
+  (17-83 % half range 11 cm in 2100, population median); per-SSP runs not needed. The grid rate changes
+  < 3 cm across 30 km by 2125 for 95 % of that population, so it can stay in the water level; lowering the
+  DEM matters only for a local subsidence map. The grid drops single-gauge rates (Bangkok 11.7 -> -0.4
+  mm/yr, Osaka 5.2 -> -0.5; Manila 5.3, Houston 4.7, Stockholm -5.1 kept): Bangkok's subsidence needs a
+  local product (Nicholls et al. 2021, Zenodo 4621313; Ohenhen et al. 2026, 40 deltas, 75 m InSAR; the
+  model Aqueduct Floods used). Decided: the AR6 1-degree grid field. For SSP2 and SSP5, one year per level
+  (2091 / 2125 / 2135 / 2150) is > 5 cm off for <= 4 % of that population along both medians to 2120
+  and 4-7 % in 2150, <= 10 % on the p17-p83 bands. Level pairs on each SSP's median years (0.5 m: 2099 /
+  2083; 1.0 m: 2168 / 2126) make the medians exact but the p83 bands worse (12 % in 2150), for 2-4 more
+  levels per tile. Several land-motion years per level (SSP2/SSP5 p17-p83, horizon 2150; 1.5 m and 2.0 m
+  are reached or bracketed only by the upper paths): 5 = the six paths' crossing years (SSP5 p50 and SSP2
+  p83 cross within a year of each other) -> 126 solves per tile (x2.8, x4.2 untrimmed); 3 -> x2.0; 2 -> x1.6;
+  interpolating between nodes at one level spans 7 / 12 / 24 cm of water level (coastal population p95)
+  against 50 cm along the SLR axis, and the analysis has to change either way. Decided: production runs
+  the climate-only fingerprint (year-agnostic), and the analysis adds land motion at each pathway's own year
+  by reading every exposure pixel at its shifted level (per country and land-motion class). Rising land
+  takes the local sea below 2020 for 8.0 M people (0.39 %) on some SSP2/SSP5 p17-p83 path by 2150 (6.65 M
+  on the Swedish/Finnish/Baltic coast; up to ~1 m below, climate fingerprint ~1 there): decided, add
+  SLR_-1000, and SLR_2500 for sinking land above 2.0 m (4.6 % of the population on SSP5 p83 in 2150);
+  Bangkok inherits both (dry run 2078 jobs). Production side done (climate-only fingerprint, 7 levels);
+  needs `run_preparation.py boundary_conditions` and the full rerun. Still to build, the analysis side
+  (compute_exposure_analysis.py): AR6 1-degree VLM rate per exposure pixel (bilinear, divided by the local
+  climate fingerprint), exposure per country and rate class (0.25 mm/yr bins), each pathway year read at
+  the class's shifted level; the same shift in the case studies that map level to year (Bangkok time
+  series, deltas). Open: ember matrix on climate-only levels; AR6 land-motion rate uncertainty (p17/p83)
+  in the pathway bands; slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm.
 
 ## Local-input validation
 

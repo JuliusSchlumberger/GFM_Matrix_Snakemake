@@ -204,9 +204,9 @@ over stations and nodes in the same ocean component. Leave-one-out at 22,670 sta
   total(RP, SLR) = storm tide(RP) + MDT + 2020 offset + SLR fingerprint, where MDT (AVISO
   CNES-CLS22) re-references local MSL to the geoid of the DEM, the 2020 offset is the AR6
   global-mean rise from the MDT epoch to 2020 (0.049 m, regionalised) and the fingerprint is the
-  AR6 regional pattern scaled to the target global-mean SLR. Both divide the station's AR6 2100
-  value by the area-weighted (cos latitude) mean of the AR6 grid, 0.548 m for SSP2-4.5 (AR6
-  global mean 0.556 m; the rest is vertical land motion in the relative field).
+  AR6 regional pattern without vertical land motion scaled to the target global-mean SLR. Both
+  divide the station's AR6 2100 value (total - verticallandmotion) by the area-weighted (cos
+  latitude) mean of the AR6 grid, 0.556 m for SSP2-4.5 (AR6's global mean).
 - **Volume cap** (correction C): each coast-connected flood patch holds at most what it can store
   during the nearest station's hydrograph at that RP (docs/methods_02 §2.4).
 - **SFINCS** (`sfincs_tiles/build_coast_forcing.py`, docs/methods_04a): every waterlevel-boundary

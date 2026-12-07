@@ -492,15 +492,18 @@ Seeger & Minderhoud (2026) Nature 652, 667-674, addendum Nature 657, E8-E14; Woo
 
 **Sea-level rise.** Regional sea-level-rise projections (IPCC AR6,
 SSP2-4.5 scenario, medium confidence, median estimate for the year 2100)
-provide a spatial pattern of expected relative sea-level change that
-varies by location, reflecting regional differences from ocean dynamics,
-ice-sheet gravitational effects, and vertical land motion. This spatial
-pattern is scaled to a set of prescribed global-mean sea-level-rise
-levels (0, 0.5, 1.0, 1.5 and 2.0m), so each scenario keeps the same
-regional pattern while representing a different amount of global-mean
-rise. The pattern is divided by its area-weighted global mean (cos
-latitude on the 1° AR6 grid; 0.548 m in 2100 against AR6's global mean
-of 0.556 m, the rest being vertical land motion). Where no reliable regional projection is available near a station,
+provide a spatial pattern of expected sea-level change that varies by
+location, reflecting regional differences from ocean dynamics and
+ice-sheet gravitational effects. AR6's vertical land motion (`verticallandmotion`,
+the same in every SSP and linear in time) is subtracted from its total: land
+motion depends on the year a level is reached, which differs between SSPs,
+while the levels do not. This spatial pattern is scaled to a set of
+prescribed global-mean sea-level-rise levels (-1.0, 0, 0.5, 1.0, 1.5, 2.0
+and 2.5 m), so each scenario keeps the same regional pattern while
+representing a different amount of global-mean rise. The levels below 0 and
+above 2.0 m hold the places that rising and sinking land shift below or
+above the global level. The pattern is divided by its area-weighted global mean (cos
+latitude on the 1° AR6 grid; 0.556 m in 2100, AR6's global mean). Where no reliable regional projection is available near a station,
 the global-mean value is applied uniformly instead, so every station
 always has a usable estimate.
 
@@ -511,7 +514,9 @@ and the sea-level-rise increment for that scenario. The rise to 2020 is
 AR6's global-mean rise from its 1995-2014 baseline to 2020 (0.049 m,
 `boundary_conditions.slr_baseline_offset_m`), regionalised with the same
 pattern, so the 0 m scenario is the sea level of 2020, where the analysis's
-sea-level-rise axis starts.
+sea-level-rise axis starts. Land motion before 2020 is not added: over the
+17 years from the MDT epoch it is about 3 cm or less for 95 % of the
+population within 25 km of a station.
 
 **Assigning stations to a domain.** For each ocean-fronting simulation
 domain, candidate stations are drawn from within the domain's own
