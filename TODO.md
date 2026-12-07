@@ -87,7 +87,14 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   a wall by default, msk 3 drains, msk 6 acts as a wall). First: three test regions solved as one domain vs
   partitioned. Decide: D1 partition of the current tiling or 1-degree blocks; D2 sea margin; D3 warm start;
   D4 exchange tolerance; D5 calibration halo or the current tiles for calibration; D6 keep round 0 too;
-  D7 after the full rerun. The builder also makes the grid itself without overlaps
+  D7 after the full rerun; D8 the order: with exchange both ways the hop number is no longer a forcing
+  category (today it picks ocean vs neighbour seeds in `run_eikonal`/`TileScenarioRunner`, the HPC waves in
+  `generate_hpc_simulation_jobs.py` and the build's reachability drop), only an order. Levels only rise, so
+  any order converges to the one-domain answer; proposed: synchronous rounds, round 0 every tile from its own
+  coast, then each round re-solves in parallel the tiles whose incoming edges rose beyond D4 (rounds ~ the
+  longest edge chain a flood crosses; 11 in the mock); reachability over shared edges stays as a shortcut.
+  The grid without overlaps cannot run before the exchange exists: hop>=1 seeds come from the overlap.
+  The builder also makes the grid itself without overlaps
   (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
   instead of 3,354, 58.9 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
   unreachable (110 now). Pads that cross +-180 deg still overlap 10 tiles on the other side.
