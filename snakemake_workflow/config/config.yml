@@ -87,14 +87,17 @@ tile_generation:
   strip_width_deg: 0.02 # ~2 km strip width on each side of a shared edge
 
   # --- Phase 3 (split_component_to_budget) ---
-  budget_cells: 25_000_000 # split target in native (~30 m) cells; tuned so most domains land in
-  # the 20-30M band. Not hard_ceiling_cells, which bounds the later merge
+  budget_cells: 37_500_000 # split target in native (~30 m) cells; tuned so most domains land in
+  # the 30-45M band. Not hard_ceiling_cells, which bounds the later merge
   min_split_gap_coarse_cells: 10 # min width (coarse cells, ~5 km at 500 m) of an all-non-floodable
   # band to split on as a natural gap instead of a forced geometric cut
+  max_cut_aspect: 4 # a forced cut runs across the shorter side when only that keeps coast in both
+  # halves (tiles reach inland), if the halves stay within this length:width (km)
 
   # --- Phase 4 (merge_small_domains_tiered): merges never cross a component boundary ---
-  merge_trigger_cells: 20_000_000 # domains below this are merge candidates
-  preferred_ceiling_cells: 30_000_000 # tier 1: nearest same-component neighbour whose merge stays under this
+  merge_trigger_cells: 30_000_000 # domains below this are merge candidates; each joins a touching
+  # one of the other kind first (with coast for one without, and the reverse)
+  preferred_ceiling_cells: 45_000_000 # tier 1: nearest same-component neighbour whose merge stays under this
   hard_ceiling_cells: 100_000_000 # tier 2 / cap of a merge; the Phase 6 pad may take a hop-0 domain past it
 
   # --- Phase 6 (pad_hop0_domains_bbox): coastal buffer, hop=0 domains only ---

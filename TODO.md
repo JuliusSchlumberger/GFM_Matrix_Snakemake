@@ -75,9 +75,10 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   if they do, convert it per axis with the next tile-grid rebuild (changing the builder alone desyncs code
   and grid).
 - [ ] **#78** Tiles touch instead of overlapping and exchange water across the sides they share within a
-  component (`tiles.hop_partners`). The builder makes 2,371 tiles at `coastal_buffer_km: 1` (2,153 hop 0,
-  the solver's coastline with GEBCO-resolved gaps; 111 merged domains unreachable) instead of 3,354, 59.0
-  instead of 114.6 G native cells. Per hop, every tile event is first solved (hop 0 from the coast under the
+  component (`tiles.hop_partners`). The builder makes 1,930 tiles at `coastal_buffer_km: 1` (cut to 37.5 M
+  cells and merged under 30 M up to 45 M, from the coast inland; 1,825 hop 0, the solver's coastline with
+  GEBCO-resolved gaps; 100 merged domains unreachable; scratch build) instead of 3,354, 61.4 instead of
+  114.6 G native cells. Per hop, every tile event is first solved (hop 0 from the coast under the
   volume cap, hop >= 1 from its lower partners' final depths), then updated once from its same-hop partners'
   first solves where they stand more than `exchange_tolerance_m` (1 cm) above its own side (decided as D8:
   hop layers, one update each, no iteration, seeds carrying the partner's water level); the static flood

@@ -24,6 +24,7 @@ from affine import Affine
 from rasterio.enums import Resampling
 from rasterio.windows import Window, from_bounds
 from rasterio.windows import bounds as window_bounds
+from scipy.ndimage import binary_dilation
 from shapely.geometry import box
 
 from config_utils import retry_transient_io
@@ -51,10 +52,11 @@ class ConnectivityConfig:
     coarse_resolution_m: float = 500.0          # Phase 3's own gap-finding/trim resolution
     strip_resolution_m: float = 500.0           # Phase 1's edge-connectivity check resolution
     strip_width_deg: float = 0.02               # ~2km - cheap, bounded-cost edge check
-    budget_cells: float = 25_000_000.0          # split target, native (~30m) cells per domain
+    budget_cells: float = 37_500_000.0          # split target, native (~30m) cells per domain
     min_split_gap_coarse_cells: int = 10        # min width of a natural gap to split on (coarse cells)
-    merge_trigger_cells: float = 20_000_000.0   # below this, a domain is a merge candidate
-    preferred_ceiling_cells: float = 30_000_000.0  # tier-1 merge target
+    max_cut_aspect: float = 4.0                 # length:width (km) a cut across the shorter side may leave
+    merge_trigger_cells: float = 30_000_000.0   # below this, a domain is a merge candidate
+    preferred_ceiling_cells: float = 45_000_000.0  # tier-1 merge target
     hard_ceiling_cells: float = 100_000_000.0   # tier-2 merge cap (a Phase 6 pad may exceed it)
     coastal_buffer_km: float = 1.0              # Phase 6 pad width for hop=0 domains only
     water_codes: tuple[int, ...] = field(default_factory=lambda: ())  # populated from ocean_code in __post_init__
@@ -314,6 +316,7 @@ class Domain:
     split_reason: str
     approx_native_cells: float
     component_id: int = -1
+    has_coast: bool = False  # floodable coarse cells beside the ocean (Phase 3); a merge's if either part's
 
 
 def _native_pixel_size_deg(lat_row: int, mask_index: dict, cache: dict[int, tuple[float, float]]) -> tuple[float, float]:
@@ -368,9 +371,9 @@ def split_component_to_budget(
 
     Trims to content (a coarse cell is dropped only if all samples are nodata or
     `cfg.water_codes`, never for elevation alone), then prefers an interior gap of
-    >= `cfg.min_split_gap_coarse_cells` over a forced cut. Always pass `member_coords` in
-    production (see `_mosaic_nearest_coarse`). A domain is also cut until it covers none of
-    `other_coords`, the 1 deg tiles of other components.
+    >= `cfg.min_split_gap_coarse_cells` over a forced cut (`_forced_cut_between_rows`). Always
+    pass `member_coords` in production (see `_mosaic_nearest_coarse`). A domain is also cut until
+    it covers none of `other_coords`, the 1 deg tiles of other components.
     """
     if native_px_cache is None:
         native_px_cache = {}
@@ -387,11 +390,12 @@ def split_component_to_budget(
     is_water = np.isin(mask_samples, cfg.water_codes)
     is_nodata_or_water = is_water | ~dem_valid
     keep = ~is_nodata_or_water
+    coast = keep & binary_dilation(mask_samples == cfg.ocean_code, structure=np.ones((3, 3), dtype=bool))
     forbidden = _tiles_mask(other_coords, transform, keep.shape) if other_coords else None
 
     return _split_window(
         keep, transform, 0, keep.shape[0] - 1, 0, keep.shape[1] - 1, cfg, depth, max_depth,
-        mask_index, native_px_cache, forbidden=forbidden,
+        mask_index, native_px_cache, forbidden=forbidden, coast=coast,
     )
 
 
@@ -428,10 +432,35 @@ def _component_cut(forbidden: np.ndarray) -> tuple[int, int]:
     return order[0], max(1, forbidden.shape[order[0]] // 2)
 
 
+def _forced_cut_between_rows(coast: np.ndarray, transform, lat_deg: float, max_aspect: float) -> bool:
+    """Return whether a forced cut through a window's middle runs between rows, else between columns.
+
+    Across the longer side, unless that leaves a half without coast while a cut across the shorter
+    side leaves coast in both, with halves no longer than `max_aspect` times their width (km): a
+    tile then reaches inland from its own coast. Halves as `_split_window` cuts: [0, n // 2], the rest.
+    """
+    height, width = coast.shape
+    longer = height >= width
+
+    def both_halves_have_coast(between_rows: bool) -> bool:
+        profile = coast.any(axis=1) if between_rows else coast.any(axis=0)
+        mid = len(profile) // 2
+        return bool(profile[:mid + 1].any() and profile[mid + 1:].any())
+
+    if min(height, width) < 2 or both_halves_have_coast(longer):
+        return longer
+    rows_km = (height / 2 if not longer else height) * abs(transform.e) * KM_PER_DEG
+    cols_km = (width if not longer else width / 2) * transform.a * KM_PER_DEG * math.cos(math.radians(lat_deg))
+    if both_halves_have_coast(not longer) and max(rows_km, cols_km) <= max_aspect * min(rows_km, cols_km):
+        return not longer
+    return longer
+
+
 def _split_window(
     keep: np.ndarray, transform, row0: int, row1: int, col0: int, col1: int,
     cfg: ConnectivityConfig, depth: int, max_depth: int,
     mask_index: dict, native_px_cache: dict[int, tuple[float, float]], forbidden: np.ndarray | None = None,
+    coast: np.ndarray | None = None,
 ) -> list[Domain]:
     sub = keep[row0:row1 + 1, col0:col1 + 1]
     if not sub.any():
@@ -448,7 +477,8 @@ def _split_window(
 
     if (native_cells <= cfg.budget_cells and not blocked) or depth >= max_depth:
         leaf_reason = "no_split_needed" if depth == 0 else "n/a_leaf"  # overwritten by the parent call below
-        return [Domain(bbox=bbox, split_reason=leaf_reason, approx_native_cells=native_cells)]
+        has_coast = coast is not None and bool(coast[r0:r1 + 1, c0:c1 + 1].any())
+        return [Domain(bbox=bbox, split_reason=leaf_reason, approx_native_cells=native_cells, has_coast=has_coast)]
 
     if blocked:
         axis, k = _component_cut(forbidden[r0:r1 + 1, c0:c1 + 1])
@@ -458,7 +488,7 @@ def _split_window(
             parts = [(r0, r1, c0, c0 + k - 1), (r0, r1, c0 + k, c1)]
         pieces = [d for a0, a1, b0, b1 in parts for d in _split_window(
             keep, transform, a0, a1, b0, b1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
-            forbidden=forbidden)]
+            forbidden=forbidden, coast=coast)]
         for d in pieces:
             if d.split_reason == "n/a_leaf":
                 d.split_reason = "component_cut"
@@ -469,10 +499,10 @@ def _split_window(
     if row_gap is not None:
         mid = r0 + (row_gap[0] + row_gap[1]) // 2
         top = _split_window(keep, transform, r0, mid, c0, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
-                            forbidden=forbidden)
+                            forbidden=forbidden, coast=coast)
         bottom = _split_window(
             keep, transform, mid + 1, r1, c0, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
-            forbidden=forbidden,
+            forbidden=forbidden, coast=coast,
         )
         for d in top + bottom:
             if d.split_reason == "n/a_leaf":
@@ -483,10 +513,10 @@ def _split_window(
     if col_gap is not None:
         mid = c0 + (col_gap[0] + col_gap[1]) // 2
         left = _split_window(keep, transform, r0, r1, c0, mid, cfg, depth + 1, max_depth, mask_index, native_px_cache,
-                             forbidden=forbidden)
+                             forbidden=forbidden, coast=coast)
         right = _split_window(
             keep, transform, r0, r1, mid + 1, c1, cfg, depth + 1, max_depth, mask_index, native_px_cache,
-            forbidden=forbidden,
+            forbidden=forbidden, coast=coast,
         )
         for d in left + right:
             if d.split_reason == "n/a_leaf":
@@ -494,26 +524,31 @@ def _split_window(
         return left + right
 
     height, width = r1 - r0 + 1, c1 - c0 + 1
-    if height >= width:
+    if coast is None:
+        between_rows = height >= width
+    else:
+        lat_deg = transform.f + transform.e * (r0 + r1 + 1) / 2
+        between_rows = _forced_cut_between_rows(coast[r0:r1 + 1, c0:c1 + 1], transform, lat_deg, cfg.max_cut_aspect)
+    if between_rows:
         mid = r0 + height // 2
         top = _split_window(
             keep, transform, r0, mid, c0, c1, cfg, depth + 1, max_depth,
-            mask_index, native_px_cache, forbidden=forbidden,
+            mask_index, native_px_cache, forbidden=forbidden, coast=coast,
         )
         bottom = _split_window(
             keep, transform, mid + 1, r1, c0, c1, cfg, depth + 1, max_depth,
-            mask_index, native_px_cache, forbidden=forbidden,
+            mask_index, native_px_cache, forbidden=forbidden, coast=coast,
         )
         pieces = top + bottom
     else:
         mid = c0 + width // 2
         left = _split_window(
             keep, transform, r0, r1, c0, mid, cfg, depth + 1, max_depth,
-            mask_index, native_px_cache, forbidden=forbidden,
+            mask_index, native_px_cache, forbidden=forbidden, coast=coast,
         )
         right = _split_window(
             keep, transform, r0, r1, mid + 1, c1, cfg, depth + 1, max_depth,
-            mask_index, native_px_cache, forbidden=forbidden,
+            mask_index, native_px_cache, forbidden=forbidden, coast=coast,
         )
         pieces = left + right
     for d in pieces:
@@ -578,6 +613,10 @@ def _merge_small_domains_tiered_one_component(
         # Tier 1: the nearest partner under the preferred ceiling; tier 2: the smallest union under the
         # hard one. Stable sorts keep the lowest index among ties.
         by_distance = sorted(others, key=lambda k: _bbox_distance(working[i].bbox, working[k].bbox))
+        # A touching piece of the other kind first, with coast for a piece without and the reverse: the
+        # tile then reaches inland from its coast, and no inland piece is left to join another inland one.
+        by_distance.sort(key=lambda k: not (working[k].has_coast != working[i].has_coast
+                                            and _bbox_distance(working[i].bbox, working[k].bbox) == 0))
         j = next((k for k in by_distance if cells_with(k) <= preferred_ceiling and overlap_free(i, k, inside)), None)
         if j is None:
             j = next((k for k in sorted(others, key=cells_with)
@@ -590,7 +629,7 @@ def _merge_small_domains_tiered_one_component(
         new_domain = Domain(
             bbox=merged_bbox, split_reason="merged",
             approx_native_cells=_native_cells(merged_bbox, mask_index, native_px_cache),
-            component_id=working[i].component_id,
+            component_id=working[i].component_id, has_coast=working[i].has_coast or working[j].has_coast,
         )
         keep_idx = [k for k in range(len(working)) if k not in (i, j)]
         working = [working[k] for k in keep_idx] + [new_domain]
@@ -778,7 +817,8 @@ def pad_hop0_domains_bbox(
         buffer_x_deg = buffer_deg / math.cos(math.radians(poleward_deg))
         bbox = (max(minx - buffer_x_deg, -180.0), miny - buffer_deg, min(maxx + buffer_x_deg, 180.0), maxy + buffer_deg)
         padded.append(Domain(bbox=bbox, split_reason=d.split_reason, component_id=d.component_id,
-                             approx_native_cells=_native_cells(bbox, mask_index, native_px_cache)))
+                             approx_native_cells=_native_cells(bbox, mask_index, native_px_cache),
+                             has_coast=d.has_coast))
     return _clip_pads(domains, padded, mask_index, native_px_cache)
 
 
@@ -813,7 +853,7 @@ def _clip_pads(domains: list[Domain], padded: list[Domain], mask_index: dict,
         boxes[first][hi] = min(boxes[first][hi], cut)
         boxes[second][lo] = max(boxes[second][lo], cut)
     return [Domain(bbox=tuple(b), split_reason=p.split_reason, component_id=p.component_id,
-                   approx_native_cells=_native_cells(tuple(b), mask_index, native_px_cache))
+                   approx_native_cells=_native_cells(tuple(b), mask_index, native_px_cache), has_coast=p.has_coast)
             if tuple(b) != p.bbox else p for b, p in zip(boxes, padded)]
 
 

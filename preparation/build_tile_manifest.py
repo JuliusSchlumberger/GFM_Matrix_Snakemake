@@ -72,9 +72,12 @@ def _load_checkpoint(checkpoint_path: Path) -> tuple[list[Domain], set[int]]:
         done_ids.add(rec["component_id"])
         if rec.get("marker") == "component_done":
             continue
+        if "has_coast" not in rec:
+            raise ValueError(f"{checkpoint_path} was written without coast flags: delete it to rebuild Phase 3")
         domains.append(Domain(
             bbox=tuple(rec["bbox"]), split_reason=rec["split_reason"],
             approx_native_cells=rec["approx_native_cells"], component_id=rec["component_id"],
+            has_coast=rec["has_coast"],
         ))
     return domains, done_ids
 
@@ -84,7 +87,7 @@ def _append_checkpoint(checkpoint_path: Path, domains: list[Domain], component_i
         for d in domains:
             f.write(json.dumps({
                 "bbox": list(d.bbox), "split_reason": d.split_reason,
-                "approx_native_cells": d.approx_native_cells, "component_id": component_id,
+                "approx_native_cells": d.approx_native_cells, "component_id": component_id, "has_coast": d.has_coast,
             }) + "\n")
         f.write(json.dumps({"marker": "component_done", "component_id": component_id}) + "\n")
 
@@ -143,6 +146,7 @@ def run(config: dict) -> None:
         strip_width_deg=tg_cfg["strip_width_deg"],
         budget_cells=tg_cfg["budget_cells"],
         min_split_gap_coarse_cells=tg_cfg["min_split_gap_coarse_cells"],
+        max_cut_aspect=tg_cfg["max_cut_aspect"],
         merge_trigger_cells=tg_cfg["merge_trigger_cells"],
         preferred_ceiling_cells=tg_cfg["preferred_ceiling_cells"],
         hard_ceiling_cells=tg_cfg["hard_ceiling_cells"],

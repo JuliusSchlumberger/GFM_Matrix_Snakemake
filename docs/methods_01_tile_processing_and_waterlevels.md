@@ -107,8 +107,9 @@ domain boundary is traceable.
 Undersized domains (below 30 M cells; the split target is 37.5 M) are subsequently
 merged, smallest first, to keep the total number of domains manageable: with the
 nearest same-component domain (by bounding-box gap) whose union stays within 45 M
-cells - for a domain without coast, a touching one with coast first, so that the
-union reaches inland from the coast - or, where there is none, with the one giving
+cells - a touching one of the other kind first, with coast for a domain without
+and the reverse, so that the union reaches inland from the coast and no inland
+domain is left to merge with another - or, where there is none, with the one giving
 the smallest union within the 100 M-cell hard ceiling, in both cases only if the
 union covers no other domain. Merging only ever happens within one connected
 component, never across one.

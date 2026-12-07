@@ -16,8 +16,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from connectivity_tiling import (  # noqa: E402
-    ConnectivityConfig, Domain, _native_cells, build_connectivity_graph, connected_components, load_raw_tile_index,
-    merge_small_domains_tiered, pad_hop0_domains_bbox, split_component_to_budget,
+    ConnectivityConfig, Domain, _forced_cut_between_rows, _native_cells, build_connectivity_graph,
+    connected_components, load_raw_tile_index, merge_small_domains_tiered, pad_hop0_domains_bbox,
+    split_component_to_budget,
 )
 from earth import KM_PER_DEG, M_PER_DEG  # noqa: E402
 from tiles import _scan_mask_dir  # noqa: E402
@@ -217,3 +218,37 @@ def test_a_hop0_domain_is_padded_however_large() -> None:
     [padded] = pad_hop0_domains_bbox([domain], [0], 20.0, {})
     assert padded.bbox[0] < 0.0 and padded.bbox[1] < 0.0 and padded.bbox[2] > 3.0 and padded.bbox[3] > 3.0
     assert padded.approx_native_cells > domain.approx_native_cells
+
+
+def _coast_window(height: int, width: int, side: str) -> np.ndarray:
+    coast = np.zeros((height, width), dtype=bool)
+    {"bottom": lambda: coast.__setitem__((-1, slice(None)), True),
+     "left": lambda: coast.__setitem__((slice(None), 0), True),
+     "top_and_bottom": lambda: coast.__setitem__(([0, -1], slice(None)), True)}[side]()
+    return coast
+
+
+@pytest.mark.parametrize("height, width, side, lat, between_rows", [
+    (40, 20, "bottom", 0.0, False),  # across the longer side the north half has no coast: cut north-south
+    (60, 20, "bottom", 0.0, True),  # north-south halves would be 6:1, over max_cut_aspect: the longer side
+    (40, 20, "top_and_bottom", 0.0, True),  # coast on both halves either way: the longer side
+    (20, 40, "left", 0.0, True),  # a coast running north-south is cut east-west
+    (20, 60, "left", 60.0, True),  # 10 x 60 cells halves: 6:1 in degrees, 3:1 in km at 60 deg
+])
+def test_a_forced_cut_runs_inland_from_the_coast_within_the_aspect_limit(
+        height: int, width: int, side: str, lat: float, between_rows: bool) -> None:
+    transform = Affine(COARSE_DEG, 0, 0.0, 0, -COARSE_DEG, lat + height * COARSE_DEG / 2)
+    assert _forced_cut_between_rows(_coast_window(height, width, side), transform, lat, 4.0) is between_rows
+
+
+@pytest.mark.parametrize("a_has_coast", [False, True])
+def test_a_piece_merges_first_into_a_touching_piece_of_the_other_kind(tiling: dict, a_has_coast: bool) -> None:
+    # In a row c, smaller a, b; b has coast where a has none and the reverse, c is like a. a merges first and
+    # takes b, not the lower-index c: the merged tile reaches inland from its coast, and no inland piece is
+    # left to merge with another.
+    c = Domain((25.0, 10.0, 25.2, 10.2), "forced", 0.04 * NATIVE_PER_DEG ** 2, 0, has_coast=a_has_coast)
+    a = Domain((25.2, 10.0, 25.3, 10.2), "forced", 0.02 * NATIVE_PER_DEG ** 2, 0, has_coast=a_has_coast)
+    b = Domain((25.3, 10.0, 25.5, 10.2), "forced", 0.04 * NATIVE_PER_DEG ** 2, 0, has_coast=not a_has_coast)
+    merged = merge_small_domains_tiered([c, a, b], 0.03 * NATIVE_PER_DEG ** 2, CFG.preferred_ceiling_cells,
+                                        CFG.hard_ceiling_cells, tiling["mask_index"], native_px_cache={})
+    assert [d.bbox for d in merged] == [c.bbox, (25.2, 10.0, 25.5, 10.2)] and merged[1].has_coast
