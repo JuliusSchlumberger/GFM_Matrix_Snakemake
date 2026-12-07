@@ -106,13 +106,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   static zone is crossed at the water rate and floored at the static level after the solve); the
   nearest-coast seeding it replaced did not pass sides (Bangladesh RP1000 + 1 m: 3,936 km2 missed and
   536 km2 extra even iterated). With it the tiles match one domain: one update leaves <= 114 km2 dry
-  (Bangladesh RP1000 + 1 m, 45,263 km2), iterating 0.4 km2. Left: in Chao Phraya at + 1 m the tiles
-  flood 82-147 km2 more than one domain, because the floor is post-solve in one domain but the
-  floored levels cross sides as seeds, and the static level is uneven (2.2-4.5 m there: the SLR
-  fingerprints stay AR6 ssp245 2100 totals, land motion included, at the nearest AR6 point). Exchanging
-  the unfloored levels, with the static zone given per component and the floor applied last, removes it
-  (Chao Phraya extra 0; Bangladesh one update 51 km2, iterated 0.08 km2; scratch test): decide before
-  D8 (edge files carry unfloored levels; the event solve takes the static zone from the static flood).
+  (Bangladesh RP1000 + 1 m, 45,263 km2), iterating 0.4 km2. The static zone starts at the static level
+  inside every solve (decided), so its water flows on in one domain as across tile edges, and tiles pass
+  their actual edge levels: the Chao Phraya tiles match one domain too (+ 1 m: 0.5-0.8 km2 extra, one
+  update leaves <= 0.7 km2 dry), where one domain floods 183-238 km2 more beside the Bangkok gauge's
+  higher static level (#85); Bangladesh and the Mekong are unchanged.
   The builder also makes the grid itself without overlaps
   (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
   instead of 3,354, 59.0 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
@@ -165,6 +163,12 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#48** `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
 - [ ] **#79** `preparation/prepare_boundary_conditions.py:279` names the base variable `SLR_ssp245_2100`
   whatever the SSP (no reader uses the name); name it after the SSP.
+- [ ] **#85** Land subsidence is added to the water level (the SLR fingerprints are AR6 totals,
+  `compute_slr_fingerprints`, preparation/prepare_boundary_conditions.py:218) instead of lowering the DEM.
+  So the static level steps where a station takes a sinking tide gauge (Bangkok coast 3.07 m per m of global
+  rise, 0.97 m at the neighbouring grid point), and the permanent water, which starts at that level, floods
+  the land beside it. Lowering the DEM by the land motion (AR6 verticallandmotion or a subsidence map, to the
+  year each SLR level stands for) would keep the sea level smooth. The fingerprints stay as they are for now.
 
 ## Local-input validation
 
