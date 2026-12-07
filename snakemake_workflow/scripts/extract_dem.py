@@ -4,13 +4,16 @@ import json
 import sys
 from pathlib import Path
 
+import geopandas as gpd
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from config_utils import get_data_catalog  # noqa: E402
+from config_utils import get_data_catalog, retry_transient_io  # noqa: E402
 from rasters import extract_dem, save_raster, tag_vertical_datum  # noqa: E402
 
 with open(snakemake.input.model_bbox) as f:  # noqa: F821
     bbox = json.load(f)
+tile = retry_transient_io(gpd.read_file, snakemake.input.tile_geometry)  # noqa: F821
 
 data_catalog = get_data_catalog(snakemake.params.data_catalog, root=snakemake.params.data_catalog_root)  # noqa: F821
 
@@ -37,6 +40,7 @@ dem = extract_dem(
     goco06s_absolute_raster=goco06s_inputs[0] if goco06s_inputs else None,
     derive_mask_from_dem=(dem_source != "deltadtm"),
     flat_fill_value=snakemake.params.flat_fill_value,  # noqa: F821
+    clip_geom=None if tile.crs.is_geographic else tile,
 )
 
 save_raster(dem, snakemake.output.dem, snakemake.params.raster_config, dtype="int16")  # noqa: F821

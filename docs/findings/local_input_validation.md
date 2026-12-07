@@ -24,12 +24,13 @@ grid replaces them.
 - Fine tiles, not production tiles ("D2"): a production tile (sized for 30 m DeltaDTM, ~25M cells)
   is 50-190 GB at 1 m (`extract_dem` on tile 1750: `ArrayMemoryError`, 68.7 GiB) and 1-1.6 billion
   solver cells. `preparation/build_england_fine_tiles.py` (and `build_wales_fine_tiles.py`,
-  `build_sf_bay_fine_tiles.py`) tiles 5 km cores, padded by 1 km on every side (~7 km, ~49M cells at
-  1 m). England's cores are the EA's own 5 km squares; Wales and SF Bay use a uniform 5 km grid over
-  the region's bbox. Hop distances come from `connectivity_tiling.compute_hop_distances`, unmodified,
-  against the global DeltaDTM mask; all tiles form one component; no budget split or merge; uniform
-  padding. Looping per production tile would solve 74 % of England's cores 2-6 times (production
-  tiles overlap by up to ~14,000 km2); one pass over all cores gives each core one tile.
+  `build_sf_bay_fine_tiles.py`) tiles 5 km cores as touching squares in the DEM's own CRS
+  (EPSG:27700; SF Bay EPSG:26910), each cut exactly from the DEM (`extract_dem`), so neighbouring
+  tiles share the DEM's lattice and exchange water across their sides as production tiles do.
+  England's cores are the EA's own 5 km squares; Wales and SF Bay use a uniform 5 km grid over the
+  region's bbox. A square holding the DeltaDTM coastline is hop 0 and hop distances pass across
+  shared sides; all tiles form one component; no budget split or merge. One pass over all of
+  England's cores gives each core one tile.
 - An elevation pre-filter drops cores whose exact minimum elevation (GDAL `ComputeStatistics(0)`;
   approximate statistics under-sample small low spots: -4.17 vs -5.25 m on one tile) lies above the
   highest level of the scored RPs: England and Wales the EA t250 maximum 9.12 m (upper bound 9.54 m)

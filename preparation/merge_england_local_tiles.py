@@ -23,6 +23,7 @@ from config_utils import load_config, retry_transient_io  # noqa: E402
 from hpc_common import lpt_pack  # noqa: E402
 from merge import merge_native_chunk, native_chunk_plan, native_tile_bounds  # noqa: E402
 from output_paths import tile_waterdepth  # noqa: E402
+from tiles import load_tile_grid  # noqa: E402
 
 
 def chunk_path(native_dir: Path, kind: str, event: str, chunk_id: str) -> Path:
@@ -33,8 +34,10 @@ def vrt_path(native_dir: Path, event: str) -> Path:
     return native_dir / f"waterdepth_{event}.vrt"
 
 
-def _tile_rasters(model_outputs: Path, return_period: str, waterlevel_name: str) -> list[Path]:
-    tile_ids = sorted(int(p.name) for p in model_outputs.iterdir() if p.name.isdigit())
+def _tile_rasters(config: dict, return_period: str, waterlevel_name: str) -> list[Path]:
+    # The grid's tiles, not every tile folder: a rebuilt grid leaves the old grid's folders behind.
+    model_outputs = Path(config["simulation"]["model_outputs"])
+    tile_ids = sorted(load_tile_grid(config["tile_grid"]["path"])["tile_id"].astype(int))
     rasters = [tile_waterdepth(model_outputs, tid, return_period, waterlevel_name) for tid in tile_ids]
     missing = [p for p in rasters if not p.exists()]
     if missing:
@@ -66,13 +69,12 @@ def build_vrt(chunk_files: list[Path], out_path: Path) -> None:
 def run(config: dict, return_period: str, waterlevel_name: str, batch: int = 0, n_batches: int = 1,
         vrt: bool = False) -> list[Path]:
     """Merge one batch of an event's native chunks, or with `vrt` the VRT over all; return the files."""
-    model_outputs = Path(config["simulation"]["model_outputs"])
     post = config["postprocessing"]
     native_dir = Path(post["merged_outputs"]) / "local_native"
     retry_transient_io((native_dir / "chunks").mkdir, parents=True, exist_ok=True)
 
     event = f"{return_period}_{waterlevel_name}"
-    plan = native_chunk_plan(native_tile_bounds(_tile_rasters(model_outputs, return_period, waterlevel_name)),
+    plan = native_chunk_plan(native_tile_bounds(_tile_rasters(config, return_period, waterlevel_name)),
                              float(post["native_chunk_m"]))
     if vrt:
         chunks = [chunk_path(native_dir, "waterdepth", event, cid) for cid in plan]

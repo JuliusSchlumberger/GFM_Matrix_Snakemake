@@ -13,8 +13,7 @@ Otherwise follows build_wales_fine_tiles.py exactly: a uniform 5km candidate gri
 that script's own docstring for why 5km, not coarser), a per-cell real-coverage + exact-
 min-elevation filter against the DEM (the catalog's `sf_bay_lidar_dem` entry, EPSG:26910 -
 no reprojection needed between the benchmark's own CRS and the DEM's, unlike Wales's
-BNG<->4326 step), then the same hop-distance/tile-assignment pipeline from
-connectivity_tiling.py, unchanged.
+BNG<->4326 step), then writes them as touching squares like build_wales_fine_tiles.py.
 
 `_MAX_WATERLEVEL_M` here is derived from COAST-RP (not a local design-levels product - SF
 Bay's boundary stays global, datasource.txt): max storm_tide_rp_0250 among COAST-RP stations
@@ -39,7 +38,7 @@ from logs import configure_logging  # noqa: E402
 from tiles import fine_tiling_paths  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fine_tiles import _floodable_cells, _padded_domain, _write_fine_tiling  # noqa: E402
+from _fine_tiles import _floodable_cells, _write_fine_tiling  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SF_BAY_CRS = "EPSG:26910"
@@ -76,10 +75,9 @@ def run(config: dict, region: str) -> None:
     cells = _floodable_cells(dem_path, region_bbox, _MAX_WATERLEVEL_M)
     if not cells:
         raise ValueError(f"no real LIDAR coverage/floodable cells found for region {region!r}")
-    domains = [_padded_domain(cell, _SF_BAY_CRS, "sf_bay_5km_cell_plus_overlap") for cell in cells]
 
     tiles_out, manifest_path = output_paths(config, region)
-    _write_fine_tiling(config, catalog, domains, [f"cell at {cell}" for cell in cells],
+    _write_fine_tiling(config, catalog, cells, _SF_BAY_CRS, [f"cell at {cell}" for cell in cells],
                        tiles_out, manifest_path, "sf_bay_lidar_dem")
 
 

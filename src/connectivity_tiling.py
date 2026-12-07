@@ -653,22 +653,33 @@ def _read_coarse(path: Path, transform: Affine, shape: tuple[int, int], open_cac
             src.close()
 
 
-def _domain_has_coastline(
+def coastline_cells_lonlat(
     bbox: tuple[float, float, float, float], mask_index: dict, gebco_path: Path, cfg: ConnectivityConfig,
     open_cache: dict | None = None,
-) -> bool:
-    # The solver's coastline (coastline_mask) on a tile mask as extract_dem_mask builds it: a cell
-    # outside DeltaDTM is sea only where GEBCO puts it below zero, connected to mapped sea
-    # (resolve_offshore_mask_gaps_via_gebco); then sea reaching the box edge next to land, lake or
-    # river. A water body coded as sea but enclosed by land is no coastline.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the centres (lon, lat degrees) of the solver's coastline cells on the coarse mask over `bbox`.
+
+    The mask as extract_dem_mask builds a tile's: a cell outside DeltaDTM is sea only where GEBCO
+    at `gebco_path` puts it below zero, connected to mapped sea (resolve_offshore_mask_gaps_via_gebco);
+    a coastline cell is sea reaching the box edge next to land, lake or river (`coastline_mask`),
+    so a water body coded as sea but enclosed by land has none.
+    """
     result = _mosaic_nearest_coarse(bbox, mask_index, None, cfg.coarse_resolution_m, open_cache=open_cache)
     if result is None:
-        return False
+        return np.zeros(0), np.zeros(0)
     mask, _dem, transform = result
     gebco, gebco_nodata = _read_coarse(gebco_path, transform, mask.shape, open_cache)
     mask, _ = resolve_offshore_mask_gaps_via_gebco(mask, MASK_NODATA_CODE, gebco, gebco_nodata, cfg.ocean_code,
                                                    LAND_CODE)
-    return bool(coastline_mask(mask, cfg.ocean_code).any())
+    rows, cols = np.nonzero(coastline_mask(mask, cfg.ocean_code))
+    return transform * (cols + 0.5, rows + 0.5)
+
+
+def _domain_has_coastline(
+    bbox: tuple[float, float, float, float], mask_index: dict, gebco_path: Path, cfg: ConnectivityConfig,
+    open_cache: dict | None = None,
+) -> bool:
+    return coastline_cells_lonlat(bbox, mask_index, gebco_path, cfg, open_cache)[0].size > 0
 
 
 def _bbox_shares_edge(a: tuple[float, float, float, float], b: tuple[float, float, float, float],

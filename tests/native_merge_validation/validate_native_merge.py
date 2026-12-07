@@ -3,10 +3,12 @@
 import sys
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
 from affine import Affine
+from shapely.geometry import box
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
@@ -40,11 +42,15 @@ def _write_tiles(root: Path) -> dict[int, tuple[Affine, np.ndarray]]:
         depth = _depth(tid, rows, cols)
         save_waterdepth_raster(d / "inputs" / "dem.tif", depth, d / "results" / "waterdepth_RP100_SLR_0.tif")
         out[tid] = (transform, depth)
+    gpd.GeoDataFrame({"tile_id": list(TILES)}, geometry=[box(x0, y1 - rows * PX, x0 + cols * PX, y1)
+                                                          for x0, y1, cols, rows in TILES.values()],
+                     crs=CRS).to_file(root / "tiles.gpkg", driver="GPKG")
     return out
 
 
 def _config(root: Path, chunk_m: float) -> dict:
-    return {"simulation": {"model_outputs": str(root / "mo")}, "raster_format": RASTER,
+    return {"simulation": {"model_outputs": str(root / "mo")}, "tile_grid": {"path": str(root / "tiles.gpkg")},
+            "raster_format": RASTER,
             "postprocessing": {"merged_outputs": str(root / "merged"), "native_chunk_m": chunk_m, "block_size": 64,
                                "write_provenance": False}}
 
@@ -103,6 +109,12 @@ def test_vrt_fails_on_a_chunk_gdal_cannot_open(tmp_path) -> None:
     with pytest.raises(RuntimeError):
         driver.build_vrt([good, broken], tmp_path / "w.vrt")
     assert not (tmp_path / "w.vrt").exists()
+
+
+def test_a_tile_folder_outside_the_grid_is_not_merged(tmp_path) -> None:
+    _write_tiles(tmp_path)
+    (tmp_path / "mo" / "4" / "results").mkdir(parents=True)  # a tile of an earlier grid, without output
+    assert driver.run(_config(tmp_path, 2000.0), "RP100", "SLR_0")
 
 
 def test_missing_tile_output_fails(tmp_path) -> None:

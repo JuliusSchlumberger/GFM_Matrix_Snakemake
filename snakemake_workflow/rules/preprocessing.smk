@@ -69,10 +69,12 @@ rule extract_dem:
     `dem_source` is `deltadtm` (native_datum egm2008) for every tile unless
     `simulation.dem_source_manifest` names it otherwise - see Snakefile's
     `_dem_source_for_tile`/`_dem_source_meta_for_tile` (local-input
-    validation, docs/findings/local_input_validation.md).
+    validation, docs/findings/local_input_validation.md). A tile of a projected
+    fine tiling is cut to its exact square instead of the model bbox.
     """
     input:
         model_bbox=rules.compute_model_bbox.output.model_bbox,
+        tile_geometry=rules.extract_tile_geometry.output.tile_geometry,
         geoid_offset_raster=rules.compute_geoid_offset_raster.output.offset_raster,
         gebco=_data_catalog.get_source("gebco").path,
         # Only the ODN/NAVD88 bridges need GOCO06s's absolute geoid (vertical_datum.py).

@@ -91,9 +91,11 @@ _chunk_bounds_dict = {
     for _, row in _chunk_grid.iterrows()
 }
 
+# Chunks are degree squares; a fine tiling's squares are in their DEM's projected CRS.
+_tile_lonlat = _tile_gdf.to_crs("EPSG:4326")
 _chunk_tile_lookup = {
-    row["chunk_id"]: _tile_gdf.loc[
-        _tile_gdf.geometry.intersects(row["geometry"]), "tile_id"
+    row["chunk_id"]: _tile_lonlat.loc[
+        _tile_lonlat.geometry.intersects(row["geometry"]), "tile_id"
     ].tolist()
     for _, row in _chunk_grid.iterrows()
 }

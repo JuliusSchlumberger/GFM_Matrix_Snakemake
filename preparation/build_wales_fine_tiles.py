@@ -5,8 +5,8 @@ index baked in by England's own WCS download step, `ea_coastal_dtm.py`) -
 `wales_dtm_32bit_cog.tif` is one pre-built 45GB COG with no tile index at all. This
 script instead tiles a uniform 5km candidate grid directly over one named benchmark
 region (`wales` for the whole country, `severn_estuary` or `menai_strait`:
-`wales_nrw_floodzone_seas`'s own `regions` meta), then runs the same per-cell padding/hop-distance/tile-assignment pipeline as
-`build_england_fine_tiles.py`, reusing `connectivity_tiling.py`'s primitives UNCHANGED.
+`wales_nrw_floodzone_seas`'s own `regions` meta), then writes them as touching squares like
+`build_england_fine_tiles.py`.
 
 5km cells (not coarser) matter here: the elevation filter (`_fine_tiles._floodable_cells`) keys
 off each candidate's MIN elevation, not its mean - a coarser cell spanning both a low floodable
@@ -36,7 +36,7 @@ from tiles import fine_tiling_paths  # noqa: E402
 import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fine_tiles import _BNG, _floodable_cells, _padded_domain, _write_fine_tiling  # noqa: E402
+from _fine_tiles import _BNG, _floodable_cells, _write_fine_tiling  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _REGION_BUFFER_M = 5000.0  # margin added around the named region's own bbox before gridding
@@ -79,11 +79,9 @@ def run(config: dict, region: str) -> None:
     )
     if not cells:
         raise ValueError(f"no real LIDAR coverage/floodable cells found for region {region!r}")
-    domains = [_padded_domain(cell, _BNG, "wales_5km_cell_plus_overlap") for cell in cells]
-
     catalog = load_data_catalog(config)
     tiles_out, manifest_path = output_paths(config, region)
-    _write_fine_tiling(config, catalog, domains, [f"cell at {cell}" for cell in cells],
+    _write_fine_tiling(config, catalog, cells, _BNG, [f"cell at {cell}" for cell in cells],
                        tiles_out, manifest_path, "wales_lidar_dem")
 
 

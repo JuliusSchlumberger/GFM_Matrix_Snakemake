@@ -1,22 +1,31 @@
-"""Fine tile grids of the local-input validations, shared by build_{england,wales,sf_bay}_fine_tiles.py."""
+"""Fine tile grids of the local-input validations, shared by build_{england,wales,sf_bay}_fine_tiles.py.
+
+A fine tiling is a set of touching squares in the local DEM's projected CRS; extract_dem cuts the
+DEM to each square, so neighbouring tiles share the DEM's lattice and exchange water across their
+sides as production tiles do (`tiles.hop_partners`).
+"""
 
 import math
 import sys
+from collections import deque
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
+import rasterio
 from osgeo import gdal
+from pyproj import Transformer
+from rasterio.warp import transform_bounds
 from shapely.geometry import box as shapely_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import atomic_write, retry_transient_io  # noqa: E402
-from connectivity_tiling import ConnectivityConfig, Domain, assign_tile_id, compute_hop_distances  # noqa: E402
-from tiles import _scan_mask_dir  # noqa: E402
+from connectivity_tiling import ConnectivityConfig, coastline_cells_lonlat  # noqa: E402
+from tiles import _scan_mask_dir, edge_partners  # noqa: E402
 
 _BNG = "EPSG:27700"
 # England's EA cores are 5 km squares; Wales and SF Bay grid their candidate cells to match.
 _CELL_SIZE_M = 5000.0
-_OVERLAP_M = 1000.0  # padding on every side of a 5 km core: ~7 km domains, ~49M cells at 1 m
 
 
 def _candidate_grid_cells(
@@ -79,41 +88,83 @@ def _floodable_cells(
     return kept
 
 
-def _padded_domain(core_bounds: tuple[float, float, float, float], crs: str, split_reason: str) -> Domain:
-    """Return the tile domain of a core cell padded by `_OVERLAP_M`, its bbox in EPSG:4326."""
-    minx, miny, maxx, maxy = core_bounds
-    padded = shapely_box(minx - _OVERLAP_M, miny - _OVERLAP_M, maxx + _OVERLAP_M, maxy + _OVERLAP_M)
-    padded_bounds_deg = gpd.GeoSeries([padded], crs=crs).to_crs("EPSG:4326").total_bounds
-    return Domain(
-        bbox=tuple(padded_bounds_deg), split_reason=split_reason,
-        approx_native_cells=(maxx - minx + 2 * _OVERLAP_M) * (maxy - miny + 2 * _OVERLAP_M),
-        component_id=0,
-    )
+def _square_has_coastline(bounds: tuple[float, float, float, float], crs: str, mask_index: dict, gebco_path: Path,
+                          cfg: ConnectivityConfig, open_cache: dict) -> bool:
+    # The coastline cells of the coarse mask over the square's lon/lat box that lie inside the square.
+    lon, lat = coastline_cells_lonlat(transform_bounds(crs, "EPSG:4326", *bounds, densify_pts=21), mask_index,
+                                      gebco_path, cfg, open_cache)
+    x, y = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(lon, lat)
+    minx, miny, maxx, maxy = bounds
+    return bool(np.any((x >= minx) & (x < maxx) & (y >= miny) & (y < maxy)))
+
+
+def off_pixel_lattice(squares: list[tuple[float, float, float, float]], transform) -> list[int]:
+    """Return the indices of the squares whose sides do not lie on `transform`'s pixel edges."""
+    edges = np.array(squares, dtype=np.float64).reshape(-1, 4)
+    cols = (edges[:, [0, 2]] - transform.c) / transform.a
+    rows = (edges[:, [1, 3]] - transform.f) / transform.e
+    steps = np.hstack([cols, rows])
+    return np.flatnonzero(~np.isclose(steps, np.round(steps), rtol=0, atol=1e-6).all(axis=1)).tolist()
+
+
+def hops_over_shared_sides(squares: gpd.GeoDataFrame, coastal: list[bool]) -> list[int | None]:
+    """Return each square's hop distance: 0 if `coastal`, else one more than its nearest neighbour's.
+
+    Neighbours share a side (`tiles.edge_partners`); None where no chain of them reaches a coastal square.
+    """
+    grid = gpd.GeoDataFrame({"tile_id": range(len(squares)), "component_id": 0}, geometry=squares.geometry.values,
+                            crs=squares.crs)
+    partners = edge_partners(grid)
+    hop: list[int | None] = [0 if c else None for c in coastal]
+    queue = deque(i for i, c in enumerate(coastal) if c)
+    while queue:
+        i = queue.popleft()
+        for j in partners[i]:
+            if hop[j] is None:
+                hop[j] = hop[i] + 1
+                queue.append(j)
+    return hop
 
 
 def _write_fine_tiling(
-    config: dict, catalog, domains: list[Domain], domain_labels: list[str],
+    config: dict, catalog, squares: list[tuple[float, float, float, float]], crs: str, labels: list[str],
     tiles_out: Path, manifest_path: Path, dem_source: str,
 ) -> None:
-    """Write the tile grid of `domains` and its manifest putting every tile on `dem_source`.
+    """Write the tile grid of `squares` (bounds in `crs`) and its manifest putting every tile on `dem_source`.
 
-    Hop distances come from the DeltaDTM mask (connectivity_tiling.compute_hop_distances);
-    domains with no path to the ocean are dropped and logged by their `domain_labels`.
+    A square holding the solver's coastline (`coastline_cells_lonlat` on the DeltaDTM mask) is hop 0;
+    all squares form one component. Squares with no path to the sea are dropped and logged by their
+    `labels`. `approx_cells_M` counts `dem_source`'s pixels per square. Raises ValueError if a square's
+    sides do not lie on `dem_source`'s pixel edges: neighbouring tiles would not share its lattice.
     """
     mask_index = _scan_mask_dir(Path(catalog["deltadtm_mask"].path).parent)
     tg_cfg = config["tile_generation"]
     conn_cfg = ConnectivityConfig(elev_threshold_m=tg_cfg["elev_threshold_m"], ocean_code=tg_cfg["ocean_code"])
+    gebco_path = Path(catalog["gebco"].path)
+    with rasterio.open(catalog[dem_source].path) as src:
+        transform = src.transform
+    pixel_area_m2 = abs(transform.a * transform.e)
+    off_lattice = off_pixel_lattice(squares, transform)
+    if off_lattice:
+        raise ValueError(f"{len(off_lattice)} square(s) off {dem_source}'s pixel lattice, e.g. "
+                         f"{[labels[i] for i in off_lattice[:5]]}")
 
-    hop, unreachable = compute_hop_distances(domains, mask_index, conn_cfg, Path(catalog["gebco"].path))
-    n_hop0 = sum(1 for h in hop if h == 0)
-    print(f"hop distances: hop=0 {n_hop0}/{len(domains)}, unreachable (dropped) {len(unreachable)}")
-    for i in unreachable:
-        print(f"  dropped (no path to ocean): {domain_labels[i]}")
+    open_cache: dict = {}
+    coastal = [_square_has_coastline(b, crs, mask_index, gebco_path, conn_cfg, open_cache) for b in squares]
+    grid = gpd.GeoDataFrame({"label": labels}, geometry=[shapely_box(*b) for b in squares], crs=crs)
+    grid["hop_distance"] = hops_over_shared_sides(grid, coastal)
+    unreachable = grid["hop_distance"].isna()
+    print(f"hop distances: hop=0 {sum(coastal)}/{len(grid)}, unreachable (dropped) {int(unreachable.sum())}")
+    for label in grid.loc[unreachable, "label"]:
+        print(f"  dropped (no path to the sea): {label}")
 
-    unreachable_set = set(unreachable)
-    final_domains = [d for i, d in enumerate(domains) if i not in unreachable_set]
-    final_hop = [h for i, h in enumerate(hop) if i not in unreachable_set]
-    final_gdf = assign_tile_id(final_domains, final_hop)
+    final_gdf = grid[~unreachable].sort_values("hop_distance", kind="stable").reset_index(drop=True)
+    final_gdf["hop_distance"] = final_gdf["hop_distance"].astype(int)
+    final_gdf["tile_id"] = final_gdf.index
+    final_gdf["split_reason"] = "local_square"
+    final_gdf["component_id"] = 0
+    final_gdf["approx_cells_M"] = (final_gdf.geometry.area / pixel_area_m2 / 1e6).round(2)
+    final_gdf = final_gdf[["tile_id", "hop_distance", "split_reason", "component_id", "approx_cells_M", "geometry"]]
 
     retry_transient_io(tiles_out.parent.mkdir, parents=True, exist_ok=True)
     retry_transient_io(final_gdf.to_file, tiles_out, driver="GPKG")

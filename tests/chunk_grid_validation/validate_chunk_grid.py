@@ -34,6 +34,16 @@ def test_cells_align_to_chunk_size_and_bounds_match_geometry():
     print("PASS: cells snap to multiples of chunk_size_deg; bounds == geometry box")
 
 
+def test_a_projected_tile_grid_gets_the_degree_chunks_of_its_lonlat_footprint():
+    # Two touching 5 km squares in British National Grid either side of its central meridian, 2 W.
+    bng = gpd.GeoDataFrame({"tile_id": [0, 1]}, geometry=[box(395000, 400000, 400000, 405000),
+                                                         box(400000, 400000, 405000, 405000)], crs="EPSG:27700")
+    grid = build_chunk_grid(bng, 1)
+    assert grid.crs.to_epsg() == 4326
+    assert grid["chunk_id"].tolist() == build_chunk_grid(bng.to_crs("EPSG:4326"), 1)["chunk_id"].tolist()
+    assert grid["chunk_id"].tolist() == ["N53W003", "N53W002"]
+
+
 def test_cells_without_tiles_are_skipped():
     grid = build_chunk_grid(_tiles((0.5, 0.5, 1.0, 1.0), (20.5, 0.5, 21.0, 1.0)), 5)
     assert grid["chunk_id"].tolist() == ["N00E000", "N00E020"], grid["chunk_id"].tolist()

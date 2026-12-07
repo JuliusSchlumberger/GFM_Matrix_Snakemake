@@ -103,7 +103,8 @@ steps:
       "$PY" preparation/cache_local_waterlevel_stations.py --config "$ENGLAND"
       "$PY" preparation/cache_local_waterlevel_stations.py --config "$WALES" --local-dem-key wales_lidar_dem
 
-  # Every Wales 5 km cell is read at 1 m from the 45 GB COG; single-threaded.
+  # The fine tilings: touching 5 km squares in each local DEM's CRS. Every Wales 5 km cell is read
+  # at 1 m from the 45 GB COG and every on-disk EA core in full (exact minimum); single-threaded.
   - id: wales_tiles
     after: [materialize]
     job: {profile: default}
@@ -111,10 +112,23 @@ steps:
       WALES=$(gfm_hpc config wales_local_input --hpc)
       "$PY" preparation/build_wales_fine_tiles.py --config "$WALES" --region wales
 
+  - id: england_tiles
+    after: [materialize]
+    job: {profile: default}
+    run: |
+      ENGLAND=$(gfm_hpc config england_local_input --hpc)
+      "$PY" preparation/build_england_fine_tiles.py --config "$ENGLAND"
+
+  - id: sf_bay_tiles
+    after: [materialize]
+    run: |
+      SF_BAY=$(gfm_hpc config sf_bay_local_input --hpc)
+      "$PY" preparation/build_sf_bay_fine_tiles.py --config "$SF_BAY" --region alameda
+
   # The production tiles under each local scenario's fine tiles, closed over hop seeding, written
   # where the global-input scenario reads them.
   - id: global_tiles
-    after: [materialize, wales_tiles]
+    after: [materialize, wales_tiles, england_tiles, sf_bay_tiles]
     run: |
       PRODUCTION=$(gfm_hpc config production --hpc)
       for c in england wales sf_bay; do
@@ -125,7 +139,7 @@ steps:
 
   # ── base runs: preprocess -> check-targets -> simulate waves -> merge, one chain each ──
   - id: run_england_local
-    after: [local_station_caches, reset_local]
+    after: [local_station_caches, reset_local, england_tiles]
     run: gfm_hpc run preprocess --scenario england_local_input --submit
     resume: gfm_hpc run preprocess --scenario england_local_input --submit
 
@@ -135,7 +149,7 @@ steps:
     resume: gfm_hpc run preprocess --scenario wales_local_input --submit
 
   - id: run_sf_bay_local
-    after: [reset_local]
+    after: [reset_local, sf_bay_tiles]
     run: gfm_hpc run preprocess --scenario sf_bay_local_input --submit
     resume: gfm_hpc run preprocess --scenario sf_bay_local_input --submit
 

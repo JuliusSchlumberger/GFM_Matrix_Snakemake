@@ -485,6 +485,20 @@ def extract_local_dem_mask(
     return dem.copy(data=mask_vals.reshape(dem.shape))
 
 
+def read_dem_square(data_catalog: hydromt.DataCatalog, dem_source: str, square: gpd.GeoDataFrame) -> xr.DataArray:
+    """Read `dem_source` cut exactly to a fine tiling's `square`.
+
+    Raises ValueError unless the DEM covers the square and its sides lie on the DEM's pixel edges:
+    otherwise neighbouring squares would not share the DEM's lattice.
+    """
+    da = data_catalog.get_rasterdataset(dem_source, geom=square)
+    bounds = square.to_crs(da.raster.crs).total_bounds
+    if not np.allclose(da.raster.bounds, bounds, rtol=0, atol=1e-6 * abs(da.raster.res[0])):
+        raise ValueError(f"{dem_source} does not cover the tile square {list(bounds)} on its pixel lattice "
+                         f"(clipped to {list(da.raster.bounds)})")
+    return da
+
+
 def extract_dem(
     data_catalog: hydromt.DataCatalog,
     dem_source: str,
@@ -501,6 +515,7 @@ def extract_dem(
     goco06s_absolute_raster: str | Path | None = None,
     derive_mask_from_dem: bool = False,
     flat_fill_value: float | None = None,
+    clip_geom: gpd.GeoDataFrame | None = None,
 ) -> xr.DataArray:
     """Clip the DEM to `bbox`, geoid-correct it and fill every missing cell.
 
@@ -529,8 +544,11 @@ def extract_dem(
     `flat_fill_value` is passed through to `derive_local_water_mask` for
     sources (e.g. USGS 3DEP) that fill open water with a flat elevation
     instead of leaving it nodata; ignored unless `derive_mask_from_dem=True`.
+    `clip_geom` (a fine tiling's square) replaces `bbox` for the DEM itself, which is
+    then cut exactly to the square (`read_dem_square`).
     """
-    da = data_catalog.get_rasterdataset(dem_source, bbox=bbox)
+    da = (data_catalog.get_rasterdataset(dem_source, bbox=bbox) if clip_geom is None
+          else read_dem_square(data_catalog, dem_source, clip_geom))
     min_hard_fill_component_size, interp_max_search_distance = _gap_fill_thresholds(
         da.raster.transform, da.raster.crs, da.raster.height,
         min_hard_fill_component_size_m2, interp_max_search_distance_m,

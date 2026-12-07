@@ -1,40 +1,15 @@
-"""Build a fine-grained, overlapping tile grid for England's local-input validation.
+"""Build the fine tile grid of England's local-input validation from EA's 5 km LIDAR cores.
 
-Production's `tile_grid` is sized for DeltaDTM's 30m global data (~25M cells/tile,
-tile_generation.budget_cells) - reusing it unmodified for England's 1m LIDAR DEM
-would need ~50-200GB per tile just to read the DEM, and ~1-2 billion solver cells
-per tile, neither of which is feasible (docs/findings/local_input_validation.md,
-D2). This script instead tiles EA's own real-LIDAR 5km OS-grid cores
-directly, pads each by `_OVERLAP_M` on every side (~7km domains, ~49M cells at 1m
-- the same per-tile budget philosophy as production, just at 1m instead of 30m),
-and computes hop_distance by reusing `connectivity_tiling.compute_hop_distances`
-UNMODIFIED against the existing global DeltaDTM mask.
+Production's `tile_grid` is sized for DeltaDTM's 30 m data (tile_generation.budget_cells); at
+England's LIDAR resolution its tiles would hold far too many cells (docs/findings/local_input_validation.md,
+D2). This script tiles EA's real-LIDAR 5 km OS-grid cores instead: touching squares in EPSG:27700,
+one component, hop distances from the DeltaDTM coastline across shared sides
+(`_fine_tiles._write_fine_tiling`). The cores are not split or merged.
 
-`--production-tile-id` (optional) scopes the cores to one selected production
-tile's footprint, for a small, cheap first test (the Isles of Scilly test, e.g.
---production-tile-id 3263 - docs/findings/local_input_validation.md). Omit it to run every real EA core across
-all of England in ONE pass - not per-production-tile: production's own tiles
-overlap each other substantially by design (confirmed geometrically: 74% of EA
-cores fall inside 2+ of the 28 production tiles of a per-production-tile closure),
-so looping this script once per production tile would solve most of England 2-3x
-over. Running every core together instead gives each one exactly one fine tile
-(no deduplication step needed) and lets hop_distance come out >=1 wherever
-England's coastline actually needs it (e.g. an estuary), rather than the
-single-production-tile test's every-tile-hop=0 result.
-
-Simplifications vs. production's full pipeline (`connectivity_tiling.py`), each
-a deliberate scope cut, not a behavioural change to anything reused:
-  - No Phase 1/2 floodable-land connectivity graph across these new tiles - every
-    tile gets the same `component_id` (0). `compute_hop_distances`'s own adjacency
-    test (`_bbox_touches`) still runs unmodified; two tiles that only touch via
-    the 1km overlap padding (not real floodable land) could in principle be
-    treated as hydraulically connected when they are not - low risk for coastal/
-    tidal LIDAR tiles (all directly sea-exposed, unlike inland river networks),
-    but not a guarantee.
-  - No Phase 3/4 budget-splitting or merging - tile cores are EA's own existing
-    5km squares, not recursively split/merged.
-  - No Phase 6 hop=0-only coastal pad - every tile is padded uniformly instead
-    (the user's own overlap requirement), not just hop=0 ones.
+`--production-tile-id` (optional) scopes the cores to one production tile's footprint, for a
+small, cheap first test (the Isles of Scilly, docs/findings/local_input_validation.md). Omit it to
+tile every real EA core of England in one pass, so that hop distances pass along England's whole
+coast (e.g. up an estuary).
 
 Usage:
     python build_england_fine_tiles.py --config <config.yml>                       # all England
@@ -54,7 +29,7 @@ from logs import configure_logging  # noqa: E402
 from tiles import fine_tiling_paths, load_tile_grid  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fine_tiles import _BNG, _padded_domain, _write_fine_tiling  # noqa: E402
+from _fine_tiles import _BNG, _write_fine_tiling  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -131,11 +106,12 @@ def run(config: dict, production_tile_id: int | None) -> None:
         cores = real_tiles
         print(f"all England: {len(cores)} real EA 5km tile(s)")
 
-    domains = [_padded_domain(row.geometry.bounds, _BNG, "ea_5km_core_plus_overlap") for _, row in cores.iterrows()]
+    squares = [tuple(row.geometry.bounds) for _, row in cores.iterrows()]
 
     catalog = load_data_catalog(config)
     tiles_out, manifest_path = output_paths(config, production_tile_id)
-    _write_fine_tiling(config, catalog, domains, list(cores["tile"]), tiles_out, manifest_path, "england_lidar_dem")
+    _write_fine_tiling(config, catalog, squares, _BNG, list(cores["tile"]), tiles_out, manifest_path,
+                       "england_lidar_dem")
 
 
 def main() -> None:

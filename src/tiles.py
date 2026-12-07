@@ -50,11 +50,12 @@ def fine_tiling_paths(processed_inputs_dir: str | Path, case: str, domain: str) 
     return tiling / "tile_grid.gpkg", tiling / "dem_source_manifest.csv"
 
 
-def edge_partners(tile_grid: gpd.GeoDataFrame, tol_deg: float = 1e-9) -> dict[int, list[int]]:
+def edge_partners(tile_grid: gpd.GeoDataFrame, tol: float = 1e-9) -> dict[int, list[int]]:
     """Map every tile_id to the sorted ids of the tiles of its component sharing a side with it.
 
     Water passes between tiles only there: a corner carries none, and different components are
-    never hydraulically connected. Tiles overlapping in area count as partners too.
+    never hydraulically connected. Tiles overlapping in area count as partners too. `tol` is in the
+    grid's own units (degrees, or metres for a projected fine tiling).
     """
     if "component_id" not in tile_grid.columns:
         raise KeyError("tile grid has no component_id: water is exchanged only within a component")
@@ -66,7 +67,7 @@ def edge_partners(tile_grid: gpd.GeoDataFrame, tol_deg: float = 1e-9) -> dict[in
     a, b = bounds.loc[pairs["tile_id_a"]].to_numpy(), bounds.loc[pairs["tile_id_b"]].to_numpy()
     ix = np.minimum(a[:, 2], b[:, 2]) - np.maximum(a[:, 0], b[:, 0])
     iy = np.minimum(a[:, 3], b[:, 3]) - np.maximum(a[:, 1], b[:, 1])
-    side = ((ix > tol_deg) & (iy > -tol_deg)) | ((iy > tol_deg) & (ix > -tol_deg))
+    side = ((ix > tol) & (iy > -tol)) | ((iy > tol) & (ix > -tol))
     partners = {int(t): [] for t in tiles["tile_id"]}
     for tile_id, partner_id in sorted(zip(pairs["tile_id_a"].to_numpy()[side], pairs["tile_id_b"].to_numpy()[side])):
         partners[int(tile_id)].append(int(partner_id))
@@ -135,12 +136,13 @@ def chunk_id_from_corner(lon_deg: int, lat_deg: int) -> str:
 
 
 def build_chunk_grid(tile_gdf: gpd.GeoDataFrame, chunk_size_deg: float) -> gpd.GeoDataFrame:
-    """Build the postprocessing chunk grid covering the tile grid.
+    """Build the postprocessing chunk grid (EPSG:4326) covering the tile grid.
 
     Single definition shared by the Snakefile, HPC job generator and progress
     monitor. Cells are degree squares aligned to multiples of `chunk_size_deg`,
     kept only if they intersect a tile; ordered by x, then y.
     """
+    tile_gdf = tile_gdf.to_crs("EPSG:4326")
     minx, miny, maxx, maxy = tile_gdf.total_bounds
     sz = chunk_size_deg
     xs = np.arange(np.floor(minx / sz) * sz, np.ceil(maxx / sz) * sz, sz)
