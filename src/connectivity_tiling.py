@@ -1,8 +1,8 @@
 """Build connectivity-first flood-simulation domains from the DeltaDTM tile index.
 
 Method: docs/methods_01_tile_processing_and_waterlevels.md section 3; orchestrated by
-preparation/build_tile_manifest.py. Domain boundaries fall only where no floodable land
-connectivity crosses, or where a forced cut adds a bounded explicit overlap. Phases:
+preparation/build_tile_manifest.py. Domains do not overlap; their boundaries fall where no
+floodable land connectivity crosses, at a forced cut, or at another component's tiles. Phases:
 0 tile index, 1 floodable-land adjacency graph (ocean is never a connector: coastal
 exposure is handled by each domain's own boundary forcing), 2 connected components,
 3 budget-aware splitting, 4 tiered merging, 5 hop-distance BFS, 6 hop=0 coastal pad.
@@ -27,7 +27,9 @@ from rasterio.windows import bounds as window_bounds
 from shapely.geometry import box
 
 from config_utils import retry_transient_io
+from flood_model import coastline_mask
 from lake_river_surface import LAND_CODE, MASK_NODATA_CODE
+from rasters import resolve_offshore_mask_gaps_via_gebco
 from tiles import _clamp_window, _coord_str, _degree_tiles_for_bbox, _open_mask_tile
 from earth import KM_PER_DEG, M_PER_DEG
 
@@ -51,16 +53,10 @@ class ConnectivityConfig:
     strip_width_deg: float = 0.02               # ~2km - cheap, bounded-cost edge check
     budget_cells: float = 25_000_000.0          # split target, native (~30m) cells per domain
     min_split_gap_coarse_cells: int = 10        # min width of a natural gap to split on (coarse cells)
-    overlap_target_km: float = 20.0             # bounded overlap width for a FORCED split (no natural gap)
     merge_trigger_cells: float = 20_000_000.0   # below this, a domain is a merge candidate
     preferred_ceiling_cells: float = 30_000_000.0  # tier-1 merge target
     hard_ceiling_cells: float = 100_000_000.0   # tier-2 merge cap (a Phase 6 pad may exceed it)
-    coastal_buffer_km: float = 20.0             # Phase 6 pad width for hop=0 domains only
-    # False: no two domains overlap. Phase 3 runs on a coarse grid of whole cells per degree, so that
-    # every cell lies in one 1 deg tile; a forced cut leaves no overlap, a domain is cut where it would
-    # reach over another component's tiles, a merge must not reach over another domain and the
-    # coastal pad stops where it would reach into one.
-    allow_overlap: bool = True
+    coastal_buffer_km: float = 1.0              # Phase 6 pad width for hop=0 domains only
     water_codes: tuple[int, ...] = field(default_factory=lambda: ())  # populated from ocean_code in __post_init__
 
     def __post_init__(self):
@@ -372,18 +368,15 @@ def split_component_to_budget(
 
     Trims to content (a coarse cell is dropped only if all samples are nodata or
     `cfg.water_codes`, never for elevation alone), then prefers an interior gap of
-    >= `cfg.min_split_gap_coarse_cells` over a forced cut with `cfg.overlap_target_km`
-    overlap. Always pass `member_coords` in production (see `_mosaic_nearest_coarse`).
-    Without `cfg.allow_overlap`, a domain is also cut until it covers none of `other_coords`, the
-    1 deg tiles of other components.
+    >= `cfg.min_split_gap_coarse_cells` over a forced cut. Always pass `member_coords` in
+    production (see `_mosaic_nearest_coarse`). A domain is also cut until it covers none of
+    `other_coords`, the 1 deg tiles of other components.
     """
     if native_px_cache is None:
         native_px_cache = {}
-    resolution_m = cfg.coarse_resolution_m
-    if not cfg.allow_overlap:
-        # A cell across a tile edge would take one tile's land and the other tile's ownership; whole
-        # cells per degree, from the component's whole-degree bbox, put every component on one grid.
-        resolution_m = M_PER_DEG / max(1, round(M_PER_DEG / cfg.coarse_resolution_m))
+    # A cell across a tile edge would take one tile's land and the other tile's ownership; whole
+    # cells per degree, from the component's whole-degree bbox, put every component on one grid.
+    resolution_m = M_PER_DEG / max(1, round(M_PER_DEG / cfg.coarse_resolution_m))
     result = _mosaic_nearest_coarse(
         cluster_bbox, mask_index, dem_index, resolution_m, allowed_coords=member_coords,
     )
@@ -394,9 +387,7 @@ def split_component_to_budget(
     is_water = np.isin(mask_samples, cfg.water_codes)
     is_nodata_or_water = is_water | ~dem_valid
     keep = ~is_nodata_or_water
-    forbidden = None
-    if not cfg.allow_overlap and other_coords:
-        forbidden = _tiles_mask(other_coords, transform, keep.shape)
+    forbidden = _tiles_mask(other_coords, transform, keep.shape) if other_coords else None
 
     return _split_window(
         keep, transform, 0, keep.shape[0] - 1, 0, keep.shape[1] - 1, cfg, depth, max_depth,
@@ -503,32 +494,25 @@ def _split_window(
         return left + right
 
     height, width = r1 - r0 + 1, c1 - c0 + 1
-    if cfg.allow_overlap:
-        overlap_deg = cfg.overlap_target_km / KM_PER_DEG
-        coarse_deg = cfg.coarse_resolution_m / M_PER_DEG
-        ahead = behind = max(1, round(overlap_deg / coarse_deg))
-    else:
-        ahead, behind = 0, -1  # the second piece starts right after the cut row or column
-
     if height >= width:
         mid = r0 + height // 2
         top = _split_window(
-            keep, transform, r0, min(mid + ahead, r1), c0, c1, cfg, depth + 1, max_depth,
+            keep, transform, r0, mid, c0, c1, cfg, depth + 1, max_depth,
             mask_index, native_px_cache, forbidden=forbidden,
         )
         bottom = _split_window(
-            keep, transform, max(mid - behind, r0), r1, c0, c1, cfg, depth + 1, max_depth,
+            keep, transform, mid + 1, r1, c0, c1, cfg, depth + 1, max_depth,
             mask_index, native_px_cache, forbidden=forbidden,
         )
         pieces = top + bottom
     else:
         mid = c0 + width // 2
         left = _split_window(
-            keep, transform, r0, r1, c0, min(mid + ahead, c1), cfg, depth + 1, max_depth,
+            keep, transform, r0, r1, c0, mid, cfg, depth + 1, max_depth,
             mask_index, native_px_cache, forbidden=forbidden,
         )
         right = _split_window(
-            keep, transform, r0, r1, max(mid - behind, c0), c1, cfg, depth + 1, max_depth,
+            keep, transform, r0, r1, mid + 1, c1, cfg, depth + 1, max_depth,
             mask_index, native_px_cache, forbidden=forbidden,
         )
         pieces = left + right
@@ -561,17 +545,15 @@ def _bbox_distance(a, b):
 
 def _merge_small_domains_tiered_one_component(
     working: list[Domain], min_size_cells: float, preferred_ceiling: float, hard_ceiling: float,
-    mask_index: dict, native_px_cache: dict[int, tuple[float, float]], outside: np.ndarray | None = None,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]], outside: np.ndarray,
 ) -> list[Domain]:
     # `outside` (n, 4): other components' domains a merged bbox must not overlap, nor this component's
-    # others; None allows overlaps. A merge only adds constraints on the pairs it leaves, so a domain
-    # left without a partner is tried again only if the merged domain can be its partner.
+    # others. A merge only adds constraints on the pairs it leaves, so a domain left without a partner
+    # is tried again only if the merged domain can be its partner.
     def union_cells(a: Domain, b: Domain) -> float:
         return _native_cells(_union_bbox(a.bbox, b.bbox), mask_index, native_px_cache)
 
     def overlap_free(i: int, j: int, inside: np.ndarray) -> bool:
-        if outside is None:
-            return True
         union = _union_bbox(working[i].bbox, working[j].bbox)
         hit = _overlapping(union, inside)
         hit[[i, j]] = False
@@ -622,14 +604,14 @@ def _merge_small_domains_tiered_one_component(
 
 def merge_small_domains_tiered(
     domains: list[Domain], min_size_cells: float, preferred_ceiling: float, hard_ceiling: float,
-    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None, allow_overlap: bool = True,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None,
 ) -> list[Domain]:
     """Merge domains below `min_size_cells` within each component, two-tier by size.
 
     Tier 1: nearest neighbour whose union stays <= `preferred_ceiling`; tier 2: the
     neighbour giving the smallest union <= `hard_ceiling`. Merging per component
-    avoids an O(n^2) loop over all domains worldwide. Without `allow_overlap`, only
-    partners whose union overlaps no other domain, of any component, qualify.
+    avoids an O(n^2) loop over all domains worldwide. Only partners whose union overlaps
+    no other domain, of any component, qualify.
     """
     if native_px_cache is None:
         native_px_cache = {}
@@ -643,10 +625,8 @@ def merge_small_domains_tiered(
     current = {component_id: [d.bbox for d in group] for component_id, group in by_component.items()}
     for progress_i, (component_id, group) in enumerate(sorted(by_component.items(), key=lambda kv: -len(kv[1]))):
         n_before = len(group)
-        outside = None
-        if not allow_overlap:
-            outside = np.array([b for c, boxes in current.items() if c != component_id for b in boxes],
-                               dtype=float).reshape(-1, 4)
+        outside = np.array([b for c, boxes in current.items() if c != component_id for b in boxes],
+                           dtype=float).reshape(-1, 4)
         merged_group = _merge_small_domains_tiered_one_component(
             group, min_size_cells, preferred_ceiling, hard_ceiling, mask_index, native_px_cache, outside=outside,
         )
@@ -660,45 +640,67 @@ def merge_small_domains_tiered(
 
 # Phase 5 - hop-distance BFS within one component_id
 
-def _domain_touches_ocean(
-    bbox: tuple[float, float, float, float], mask_index: dict, cfg: ConnectivityConfig,
+def _read_coarse(path: Path, transform: Affine, shape: tuple[int, int], open_cache: dict | None) -> tuple[np.ndarray, float]:
+    # A raster sampled onto the coarse grid (nearest); (values, nodata).
+    src = _cached_open(path, open_cache)
+    try:
+        bounds = window_bounds(Window(0, 0, shape[1], shape[0]), transform)
+        values = retry_transient_io(src.read, 1, window=from_bounds(*bounds, src.transform), boundless=True,
+                                    fill_value=src.nodata, out_shape=shape, resampling=Resampling.nearest)
+        return values, src.nodata
+    finally:
+        if open_cache is None:
+            src.close()
+
+
+def _domain_has_coastline(
+    bbox: tuple[float, float, float, float], mask_index: dict, gebco_path: Path, cfg: ConnectivityConfig,
     open_cache: dict | None = None,
 ) -> bool:
-    # Only the mask decides ocean contact, so no DEM tiles are read (dem_index=None).
+    # The solver's coastline (coastline_mask) on a tile mask as extract_dem_mask builds it: a cell
+    # outside DeltaDTM is sea only where GEBCO puts it below zero, connected to mapped sea
+    # (resolve_offshore_mask_gaps_via_gebco); then sea reaching the box edge next to land, lake or
+    # river. A water body coded as sea but enclosed by land is no coastline.
     result = _mosaic_nearest_coarse(bbox, mask_index, None, cfg.coarse_resolution_m, open_cache=open_cache)
     if result is None:
         return False
-    mask_samples, _dem_samples, _transform = result
-    return bool((mask_samples == cfg.ocean_code).any())
+    mask, _dem, transform = result
+    gebco, gebco_nodata = _read_coarse(gebco_path, transform, mask.shape, open_cache)
+    mask, _ = resolve_offshore_mask_gaps_via_gebco(mask, MASK_NODATA_CODE, gebco, gebco_nodata, cfg.ocean_code,
+                                                   LAND_CODE)
+    return bool(coastline_mask(mask, cfg.ocean_code).any())
 
 
-def _bbox_touches(a: tuple[float, float, float, float], b: tuple[float, float, float, float], tol_deg: float = 1e-6) -> bool:
-    # tol_deg absorbs float error from coarse-cell boundary arithmetic.
-    ax0, ay0, ax1, ay1 = a
-    bx0, by0, bx1, by1 = b
-    return not (ax1 + tol_deg < bx0 or bx1 + tol_deg < ax0 or ay1 + tol_deg < by0 or by1 + tol_deg < ay0)
+def _bbox_shares_edge(a: tuple[float, float, float, float], b: tuple[float, float, float, float],
+                      tol_deg: float = 1e-6) -> bool:
+    # Contact along a side, not at a corner only: water crosses no corner point. tol_deg absorbs
+    # float error from coarse-cell boundary arithmetic.
+    ix = min(a[2], b[2]) - max(a[0], b[0])
+    iy = min(a[3], b[3]) - max(a[1], b[1])
+    return (ix > tol_deg and iy > -tol_deg) or (iy > tol_deg and ix > -tol_deg)
 
 
 def compute_hop_distances(
-    domains: list[Domain], mask_index: dict, cfg: ConnectivityConfig,
+    domains: list[Domain], mask_index: dict, cfg: ConnectivityConfig, gebco_path: Path,
 ) -> tuple[list[int | None], list[int]]:
-    """Compute each domain's BFS hop distance to the nearest ocean-touching domain.
+    """Compute each domain's BFS hop distance to the nearest domain with a coastline.
 
-    Ocean-touching domains are hop=0; adjacency (touching bboxes) only links domains
-    of the same component_id. Returns ``(hop, unreachable)``: `hop` is None for
-    domains with no path to ocean, which must be dropped before simulation.
+    Domains holding the solver's coastline (open sea next to land, on the coarse mask with
+    cells outside DeltaDTM resolved from GEBCO at `gebco_path`) are hop=0; domains sharing a
+    side link within one component_id. Returns ``(hop, unreachable)``: `hop` is None for
+    domains with no path to the sea, which must be dropped before simulation.
     """
     n = len(domains)
     logger.info("  compute_hop_distances: checking ocean adjacency for %d domain(s)...", n)
     t0 = time.time()
-    touches_ocean = []
+    has_coastline = []
     # Many nearby domains share the same underlying 1deg mask tile; keep handles open
     # across the loop instead of re-opening per domain (real cost on a networked
     # data_root) - the read+resample call itself is unchanged, so results are identical.
     open_cache: dict = {}
     try:
         for i, d in enumerate(domains):
-            touches_ocean.append(_domain_touches_ocean(d.bbox, mask_index, cfg, open_cache))
+            has_coastline.append(_domain_has_coastline(d.bbox, mask_index, gebco_path, cfg, open_cache))
             if (i + 1) % 250 == 0 or (i + 1) == n:
                 elapsed = time.time() - t0
                 rate = (i + 1) / elapsed if elapsed > 0 else 0
@@ -715,7 +717,7 @@ def compute_hop_distances(
         for j in range(i + 1, n):
             if domains[i].component_id != domains[j].component_id:
                 continue
-            if _bbox_touches(domains[i].bbox, domains[j].bbox):
+            if _bbox_shares_edge(domains[i].bbox, domains[j].bbox):
                 adjacency[i].append(j)
                 adjacency[j].append(i)
     logger.info("  domain-adjacency graph done, t=%.0fs", time.time() - t1)
@@ -723,7 +725,7 @@ def compute_hop_distances(
     hop: list[int | None] = [None] * n
     dq: deque[int] = deque()
     for i in range(n):
-        if touches_ocean[i]:
+        if has_coastline[i]:
             hop[i] = 0
             dq.append(i)
     while dq:
@@ -741,7 +743,7 @@ def compute_hop_distances(
 
 def pad_hop0_domains_bbox(
     domains: list[Domain], hop: list[int | None], buffer_km: float,
-    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None, allow_overlap: bool = True,
+    mask_index: dict, native_px_cache: dict[int, tuple[float, float]] | None = None,
 ) -> list[Domain]:
     """Pad hop=0 domains by `buffer_km` per side, within -180..180 deg longitude.
 
@@ -749,8 +751,8 @@ def pad_hop0_domains_bbox(
     an ocean margin, and padding cannot change hop distance. A padded domain may exceed the
     merge's hard ceiling. East-west the pad in degrees is widened by 1/cos of the padded box's
     most poleward latitude, so that it is at least `buffer_km` along the whole side. The tiles
-    are not linked across +-180 deg and hold no data beyond it, so a pad stops there. Without
-    `allow_overlap`, a pad also stops where it would reach into another domain (`_clip_pads`).
+    are not linked across +-180 deg and hold no data beyond it, so a pad stops there. A pad
+    also stops where it would reach into another domain (`_clip_pads`).
     """
     if native_px_cache is None:
         native_px_cache = {}
@@ -766,9 +768,7 @@ def pad_hop0_domains_bbox(
         bbox = (max(minx - buffer_x_deg, -180.0), miny - buffer_deg, min(maxx + buffer_x_deg, 180.0), maxy + buffer_deg)
         padded.append(Domain(bbox=bbox, split_reason=d.split_reason, component_id=d.component_id,
                              approx_native_cells=_native_cells(bbox, mask_index, native_px_cache)))
-    if not allow_overlap:
-        padded = _clip_pads(domains, padded, mask_index, native_px_cache)
-    return padded
+    return _clip_pads(domains, padded, mask_index, native_px_cache)
 
 
 def _clip_pads(domains: list[Domain], padded: list[Domain], mask_index: dict,

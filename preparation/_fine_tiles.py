@@ -104,7 +104,7 @@ def _write_fine_tiling(
     tg_cfg = config["tile_generation"]
     conn_cfg = ConnectivityConfig(elev_threshold_m=tg_cfg["elev_threshold_m"], ocean_code=tg_cfg["ocean_code"])
 
-    hop, unreachable = compute_hop_distances(domains, mask_index, conn_cfg)
+    hop, unreachable = compute_hop_distances(domains, mask_index, conn_cfg, Path(catalog["gebco"].path))
     n_hop0 = sum(1 for h in hop if h == 0)
     print(f"hop distances: hop=0 {n_hop0}/{len(domains)}, unreachable (dropped) {len(unreachable)}")
     for i in unreachable:

@@ -56,9 +56,9 @@ happens at this stage, it is simply the finest unit the rest of the method
 operates on. Base tiles south of 60° S and north of 80° N are left out
 (`tile_generation.lat_min_deg` / `lat_max_deg`): the land cover behind the
 friction stops at both limits, and the population grid holds no people
-beyond them. A connected lowland that crosses 80° N is cut there, with no
-overlap; only the coastal buffer of a hop-0 domain (below) reaches up to
-~0.18° beyond either limit.
+beyond them. A connected lowland that crosses 80° N is cut there; only the
+coastal buffer of a hop-0 domain (below) reaches up to ~0.01° beyond either
+limit.
 
 **Hydraulic-connectivity graph.** A graph is built with one node per base
 tile. An edge is added between two laterally adjacent tiles only if real,
@@ -91,24 +91,31 @@ component's extent, and splits there. Only when a component is
 large and continuously floodable that no such gap exists anywhere
 does the method fall back to a forced geometric cut along the component's
 longer axis - the one case a synthetic domain boundary is introduced
-through real floodable content, and it is compensated by a
-bounded overlap margin, so that flood connectivity which would, in
-reality, cross that line is still represented in both resulting domains.
-Each domain's record of which of these three cases produced it, or `merged`
+through real floodable content. The two pieces share the cut line.
+Domains never overlap; they only touch. The splitting works on a grid of whole coarse cells
+per degree (223 at 500 m), so every coarse cell lies in one base tile, and a
+domain is also cut (`component_cut`) where its box would reach over another
+component's base tiles.
+Each domain's record of which of these cases produced it, or `merged`
 (below), is kept alongside it (`split_reason`), so the provenance of every
 domain boundary is traceable.
 Undersized domains (below 20 M cells) are subsequently merged, smallest first,
 to keep the total number of domains manageable: with the nearest
 same-component domain (by bounding-box gap) whose union stays within 30 M
 cells, or, where there is none, with the one giving the smallest union within
-the 100 M-cell hard ceiling. Merging, like the forced-split overlap above, only
-ever happens within one connected component, never across one.
+the 100 M-cell hard ceiling, in both cases only if the union covers no other
+domain. Merging only ever happens within one connected component, never across one.
 
 **Simulation order and boundary forcing.** Once domains are finalised,
 each is assigned a "distance from the ocean" in terms of the number of
 domains that must be crossed to reach open water (hop distance: 0 for a
-domain with its own direct ocean edge, 1 for a domain adjacent to one of
-those, and so on). Domains are then simulated in that order: ocean-fronting
+domain with its own coastline, 1 for a domain adjacent to one of
+those, and so on; domains link only where they share a side, as no water
+crosses a corner). A coastline is what the solver seeds from: sea reaching
+the domain's edge next to land, lake or river, on the coarse mask with the
+cells outside DeltaDTM resolved as the tile masks are (sea where GEBCO lies
+below zero and connects them to mapped sea, land elsewhere); a water body
+coded as sea but enclosed by land is none. Domains are then simulated in that order: ocean-fronting
 (hop 0) domains first, using the water levels described in section 4;
 inland ("hinterland") domains afterward, each seeded with the flood levels
 already computed for its lower-hop neighbour(s) wherever the domains
@@ -122,10 +129,14 @@ boundary forcing of any kind - is dropped from the final domain set.
 **Coastal buffer.** Every hop-0 domain's bbox is padded outward by a fixed
 margin after the hop-distance assignment above, also where that takes it past
 the 100 M-cell hard ceiling of the merge, and never past ±180° longitude: tiles
-are not linked across the date line and hold no data beyond it. The margin is `coastal_buffer_km` (20 km)
-on every side: 20 km over 111.32 km per degree (about 0.18°) north-south, and
+are not linked across the date line and hold no data beyond it, so the land it
+crosses (Chukotka, Wrangel Island, Vanua Levu and Taveuni) is split there into
+domains that exchange no water. The margin is `coastal_buffer_km` (1 km)
+on every side: 1 km over 111.32 km per degree (about 0.009°) north-south, and
 east-west that divided by the cosine of the padded box's most poleward
-latitude (0.36° at 60°), so that the east and west sides get 20 km too. The
+latitude (0.018° at 60°), so that the east and west sides get 1 km too. A pad
+stops where it would reach into another domain: two pads meet halfway, a pad
+ends at an unpadded neighbour. The
 trimming step earlier already gives an *implicit* buffer around a coastal
 nose or headland for free (water within the land's own row/column bounding
 extent survives, since domains are rectangles, not per-pixel masks), but

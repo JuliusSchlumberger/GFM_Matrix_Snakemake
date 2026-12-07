@@ -39,7 +39,7 @@ rule compute_goco06s_absolute_raster:
 
 
 rule extract_tile_geometry:
-    """Extract a single tile's geometry from the overlapping tile grid."""
+    """Extract a single tile's geometry from the tile grid."""
     input:
         tile_grid=config["tile_grid"]["path"],
     output:

@@ -70,7 +70,7 @@ preparation: # Used by: preparation/run_preparation.py; one switch per step, an 
 tile_generation:
   elev_threshold_m: 30 # floodable = valid DEM AND elevation < this (DeltaDTM's <=30m validity
   # envelope); land without a valid DEM reading is not floodable
-  ocean_code: 1 # mask value treated as ocean (non-connector in Phase 1, ocean-touch check in
+  ocean_code: 1 # mask value treated as ocean (non-connector in Phase 1, coastline check in
   # Phase 5); lake(2)/river(3) deliberately stay land-equivalent, as in flood_model._idw_seed_values
   river_code: 3 # mask value of rivers; fix_ocean_mask gives it to ocean cells inside OSM land
 
@@ -80,7 +80,7 @@ tile_generation:
   lat_max_deg: 80 # no land cover (LC100) north of it, and no WorldPop population north of 78 deg
 
   coarse_resolution_m: 500 # resolution of every coarse read (Phase 1 edge check, Phase 3 trim/split
-  # grid, Phase 5 ocean-touch check)
+  # grid as whole cells per degree, Phase 5 coastline check); domains never overlap, they only touch
 
   # --- Phase 1 (build_connectivity_graph) ---
   strip_resolution_m: 500 # resolution of the cross-border strip read for edge connectivity
@@ -91,7 +91,6 @@ tile_generation:
   # the 20-30M band. Not hard_ceiling_cells, which bounds the later merge
   min_split_gap_coarse_cells: 10 # min width (coarse cells, ~5 km at 500 m) of an all-non-floodable
   # band to split on as a natural gap instead of a forced geometric cut
-  overlap_target_km: 20 # overlap duplicated on both sides of a FORCED split (no natural gap)
 
   # --- Phase 4 (merge_small_domains_tiered): merges never cross a component boundary ---
   merge_trigger_cells: 20_000_000 # domains below this are merge candidates
@@ -99,7 +98,8 @@ tile_generation:
   hard_ceiling_cells: 100_000_000 # tier 2 / cap of a merge; the Phase 6 pad may take a hop-0 domain past it
 
   # --- Phase 6 (pad_hop0_domains_bbox): coastal buffer, hop=0 domains only ---
-  coastal_buffer_km: 20 # outward bbox pad per side, guaranteeing a minimum ocean margin
+  coastal_buffer_km: 1 # outward bbox pad per side, guaranteeing a minimum ocean margin; it stops at
+  # another domain
 
   # Per-phase GeoPackages (00_raw_tile_index.gpkg .. 04_tile_grid_final.gpkg) and the Phase 3
   # resume checkpoint (tile_generation_phase3_checkpoint.jsonl) are always written to build/ next

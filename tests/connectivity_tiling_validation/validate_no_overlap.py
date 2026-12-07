@@ -1,4 +1,4 @@
-"""Connectivity tiling without overlaps (ConnectivityConfig.allow_overlap = False) on DeltaDTM-like tiles.
+"""Connectivity tiling on DeltaDTM-like tiles: domains only touch, they never overlap.
 
 Tiles are 1/200 deg (native cells) on a 1/50 deg coarse grid, as in validate_split_merge.py.
 """
@@ -26,11 +26,11 @@ COARSE_DEG = 1 / COARSE_PER_DEG
 LAND, OCEAN, MASK_NODATA, DEM_NODATA = 0, 1, 255, -9999.0
 
 
-def _cfg(budget_cells: float, allow_overlap: bool, coarse_per_deg: float = COARSE_PER_DEG) -> ConnectivityConfig:
+def _cfg(budget_cells: float, coarse_per_deg: float = COARSE_PER_DEG) -> ConnectivityConfig:
     return ConnectivityConfig(
         elev_threshold_m=30.0, ocean_code=OCEAN, coarse_resolution_m=M_PER_DEG / coarse_per_deg,
         strip_resolution_m=M_PER_DEG / COARSE_PER_DEG, strip_width_deg=COARSE_DEG, budget_cells=budget_cells,
-        min_split_gap_coarse_cells=10, overlap_target_km=2 * COARSE_DEG * KM_PER_DEG, allow_overlap=allow_overlap)
+        min_split_gap_coarse_cells=10)
 
 
 def _write_tiles(root: Path) -> tuple[dict, dict, dict[str, np.ndarray]]:
@@ -85,7 +85,7 @@ def _split(tiles: dict, cfg: ConnectivityConfig) -> list[Domain]:
         coords = set(sub.loc[members, "coord"])
         pieces = split_component_to_budget(tuple(sub.loc[members, "geometry"].total_bounds), mask_index, dem_index,
                                            cfg, member_coords=coords, native_px_cache={},
-                                           other_coords=None if cfg.allow_overlap else all_coords - coords)
+                                           other_coords=all_coords - coords)
         for d in pieces:
             d.component_id = component_id
         domains.extend(pieces)
@@ -101,8 +101,7 @@ def _covered(points: np.ndarray, domains: list[Domain]) -> np.ndarray:
 
 def test_a_domain_is_cut_off_another_components_tiles_and_keeps_its_land(tiles: dict) -> None:
     budget = 200_000  # the L (160,000 native cells) needs no budget split
-    assert overlapping_pairs(_split(tiles, _cfg(budget, allow_overlap=True)))  # the L's box covers the island
-    domains = _split(tiles, _cfg(budget, allow_overlap=False))
+    domains = _split(tiles, _cfg(budget))  # the L's box would cover the island
     assert overlapping_pairs(domains) == []
     assert "component_cut" in {d.split_reason for d in domains}
     for coord, points in tiles["floodable"].items():
@@ -111,9 +110,7 @@ def test_a_domain_is_cut_off_another_components_tiles_and_keeps_its_land(tiles: 
 
 def test_a_forced_cut_leaves_two_touching_pieces(tiles: dict) -> None:
     budget = 25_000  # every 40,000-cell land tile needs a forced cut
-    overlapping = _split(tiles, _cfg(budget, allow_overlap=True))
-    assert overlapping_pairs(overlapping)
-    domains = _split(tiles, _cfg(budget, allow_overlap=False))
+    domains = _split(tiles, _cfg(budget))
     assert overlapping_pairs(domains) == []
     assert all(d.approx_native_cells <= budget for d in domains)
     for coord, points in tiles["floodable"].items():
@@ -124,7 +121,7 @@ def test_a_forced_cut_leaves_two_touching_pieces(tiles: dict) -> None:
 
 def test_components_meeting_at_a_tile_edge_do_not_overlap_on_a_grid_off_the_degrees(tiles: dict) -> None:
     # 47.7 coarse cells per degree: a cell across the N40E040/N40E041 edge would hold N40E040's land.
-    domains = _split(tiles, _cfg(200_000, allow_overlap=False, coarse_per_deg=47.7))
+    domains = _split(tiles, _cfg(200_000, coarse_per_deg=47.7))
     assert overlapping_pairs(domains) == []
     for coord, points in tiles["floodable"].items():
         assert _covered(points, domains).all(), coord
@@ -136,9 +133,7 @@ def test_a_merge_that_would_cover_another_domain_is_refused() -> None:
                Domain((0.15, 0.02, 0.25, 0.08), "no_split_needed", 0.0, 2)]
     for d in domains:
         d.approx_native_cells = (d.bbox[2] - d.bbox[0]) * (d.bbox[3] - d.bbox[1]) * 3600 ** 2
-    merged = merge_small_domains_tiered(list(domains), 1e9, 1e12, 1e12, {})
-    assert len(merged) == 2 and overlapping_pairs(merged)
-    kept = merge_small_domains_tiered(list(domains), 1e9, 1e12, 1e12, {}, allow_overlap=False)
+    kept = merge_small_domains_tiered(list(domains), 1e9, 1e12, 1e12, {})
     assert sorted(d.bbox for d in kept) == sorted(d.bbox for d in domains) and overlapping_pairs(kept) == []
 
 
@@ -147,10 +142,10 @@ def test_a_domain_left_without_a_partner_joins_the_merge_that_frees_it() -> None
     x = Domain((0.0, 1.0, 1.0, 2.0), "natural_gap", 1.0, 1)
     a = Domain((2.0, 0.0, 3.0, 1.5), "natural_gap", 2.0, 1)
     b = Domain((2.0, 1.5, 3.0, 3.0), "natural_gap", 3.0, 1)
-    merged = merge_small_domains_tiered([x, a, b], 10.0, 1e12, 1e12, {}, allow_overlap=False)
+    merged = merge_small_domains_tiered([x, a, b], 10.0, 1e12, 1e12, {})
     assert [d.bbox for d in merged] == [(0.0, 0.0, 3.0, 3.0)]
     blocker = Domain((1.2, 2.5, 1.8, 3.5), "no_split_needed", 50.0, 2)  # another component, above the gap
-    kept = merge_small_domains_tiered([x, a, b, blocker], 10.0, 1e12, 1e12, {}, allow_overlap=False)
+    kept = merge_small_domains_tiered([x, a, b, blocker], 10.0, 1e12, 1e12, {})
     assert sorted(d.bbox for d in kept if d.component_id == 1) == [(0.0, 1.0, 1.0, 2.0), (2.0, 0.0, 3.0, 3.0)]
 
 
@@ -160,7 +155,7 @@ def test_coastal_pads_stop_at_their_neighbours() -> None:
     # Two hop-0 domains touching at x = 1 (a forced cut), a hop-1 domain 0.005 deg above the first.
     domains = [Domain((0.0, 0.0, 1.0, 1.0), "forced", 1.0, 1), Domain((1.0, 0.0, 2.0, 1.0), "forced", 1.0, 1),
                Domain((0.0, 1.005, 1.0, 2.0), "no_split_needed", 1.0, 1)]
-    padded = pad_hop0_domains_bbox(domains, [0, 0, 1], buffer_km, {}, allow_overlap=False)
+    padded = pad_hop0_domains_bbox(domains, [0, 0, 1], buffer_km, {})
     assert overlapping_pairs(padded) == []
     a, b, c = (d.bbox for d in padded)
     pad_x = pad / np.cos(np.deg2rad(1.0 + pad))

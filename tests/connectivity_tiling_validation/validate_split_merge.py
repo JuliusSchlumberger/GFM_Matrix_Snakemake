@@ -29,7 +29,6 @@ CFG = ConnectivityConfig(
     elev_threshold_m=30.0, ocean_code=OCEAN,
     coarse_resolution_m=M_PER_DEG / COARSE_PER_DEG, strip_resolution_m=M_PER_DEG / COARSE_PER_DEG,
     strip_width_deg=COARSE_DEG, budget_cells=25_000, min_split_gap_coarse_cells=10,
-    overlap_target_km=2 * COARSE_DEG * KM_PER_DEG,  # 2 coarse cells on each side of a forced cut
     merge_trigger_cells=15_000, preferred_ceiling_cells=30_000, hard_ceiling_cells=60_000,
 )
 
@@ -138,15 +137,12 @@ def test_split_domains_fit_the_budget_and_count_their_native_cells(tiling: dict)
         assert d.approx_native_cells == pytest.approx((maxx - minx) * (maxy - miny) * NATIVE_PER_DEG ** 2), d
 
 
-def test_forced_cut_overlaps_by_the_configured_width_on_both_sides(tiling: dict) -> None:
+def test_a_forced_cut_parts_the_pieces_where_they_touch(tiling: dict) -> None:
     mainland = _by_component(tiling, "split", "N10E020")
     assert sorted(d.split_reason for d in mainland) == ["forced", "forced", "natural_gap"]
     north, south = sorted((d.bbox for d in mainland if d.split_reason == "forced"), key=lambda b: -b[3])
     assert (north[0], north[2]) == pytest.approx((south[0], south[2]))  # cut across the longer (north-south) axis
-    overlap_deg = south[3] - north[1]
-    margin_deg = CFG.overlap_target_km / KM_PER_DEG
-    # the cut row itself plus the margin on each side of it
-    assert 2 * margin_deg - 1e-9 <= overlap_deg <= 2 * margin_deg + COARSE_DEG + 1e-9
+    assert north[1] == pytest.approx(south[3])  # they share the cut line, no overlap
 
 
 def test_natural_gap_pieces_are_apart_by_at_least_the_minimum_gap(tiling: dict) -> None:
@@ -194,12 +190,11 @@ def _within(inner, outer, tol: float = 1e-9) -> bool:
             and inner[2] <= outer[2] + tol and inner[3] <= outer[3] + tol)
 
 
-@pytest.mark.parametrize("allow_overlap", [True, False])
-def test_the_coastal_pad_is_as_wide_east_west_as_north_south_at_high_latitude(allow_overlap: bool) -> None:
+def test_the_coastal_pad_is_as_wide_east_west_as_north_south_at_high_latitude() -> None:
     buffer_km = 20.0
     domains = [Domain((10.0, 60.0, 11.0, 61.0), "no_split_needed", 1.0, 1),
                Domain((10.0, -1.0, 11.0, 0.5), "no_split_needed", 1.0, 2)]
-    padded = pad_hop0_domains_bbox(domains, [0, 0], buffer_km, {}, allow_overlap=allow_overlap)
+    padded = pad_hop0_domains_bbox(domains, [0, 0], buffer_km, {})
     for (x0, y0, x1, y1), core in zip((d.bbox for d in padded), domains):
         poleward = max(abs(y0), abs(y1))  # the narrowest point of the east and west pads
         ew_km = np.array([core.bbox[0] - x0, x1 - core.bbox[2]]) * KM_PER_DEG * np.cos(np.deg2rad(poleward))
@@ -208,12 +203,11 @@ def test_the_coastal_pad_is_as_wide_east_west_as_north_south_at_high_latitude(al
         assert (y1 - core.bbox[3]) * KM_PER_DEG == pytest.approx(buffer_km)
 
 
-@pytest.mark.parametrize("allow_overlap", [True, False])
-def test_coastal_pads_stop_at_the_date_line(allow_overlap: bool) -> None:
+def test_coastal_pads_stop_at_the_date_line() -> None:
     pad = 1.0 / KM_PER_DEG
     domains = [Domain((179.5, -1.0, 180.0, 0.0), "no_split_needed", 1.0, 1),
                Domain((-180.0, 0.0, -179.5, 1.0), "no_split_needed", 1.0, 2)]
-    east, west = (d.bbox for d in pad_hop0_domains_bbox(domains, [0, 0], 1.0, {}, allow_overlap=allow_overlap))
+    east, west = (d.bbox for d in pad_hop0_domains_bbox(domains, [0, 0], 1.0, {}))
     assert east[2] == 180.0 and west[0] == -180.0
     assert east[0] < 179.5 - pad + 1e-9 and west[2] > -179.5 + pad - 1e-9  # the other sides padded in full
 
