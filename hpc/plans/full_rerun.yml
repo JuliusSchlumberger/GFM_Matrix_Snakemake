@@ -1,4 +1,4 @@
-# Full rerun under one 200-core budget: storm-tide product -> production inputs (checked) -> SFINCS
+# Full rerun under one 200-core budget: tile grid and storm-tide product -> production inputs (checked) -> SFINCS
 # calibration (every hop-0 tile) -> decision: flood model -> validation runs and scores
 # (hpc/plans/local_validation.yml) -> decision: production -> production run with postprocessing,
 # exposure and flood totals, which keeps the global-input runs' tile results.
@@ -40,6 +40,19 @@ steps:
     run: |
       "$PY" hpc/check_proj.py
 
+  # ── tile grid: tiles that only touch (preparation/build_tile_manifest.py) ──
+  # Replaces the grid, its build/ files (Phase 3 would resume their checkpoint) and the tile inputs
+  # of the grid it replaces (tile ids are reused with other extents).
+  - id: tile_grid
+    after: [check_proj]
+    destructive: true
+    job: {profile: default, time: "0-12:00:00"}
+    run: |
+      GRID=$(gfm_hpc config production --hpc --key tile_grid.path)
+      INPUTS=$(gfm_hpc config production --hpc --key simulation.preprocessing_inputs_dir)
+      rm -rf "$(dirname "${GRID:?}")/build" "${GRID:?}" "${INPUTS:?}"
+      "$PY" preparation/run_preparation.py tile_generation
+
   # ── storm-tide product (basin shifts fitted in the build) ──
   # Rebuilds the storm-tide product and production's WL_scenarios in place of the current ones.
   - id: product
@@ -55,7 +68,7 @@ steps:
 
   # ── production tile inputs (SFINCS reads them; the global run simulates them) ──
   - id: production_preprocess
-    after: [materialize]
+    after: [materialize, tile_grid]
     run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
     resume: gfm_hpc run preprocess --scenario production --preprocess-only --submit
 

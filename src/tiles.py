@@ -65,6 +65,42 @@ def lower_hop_neighbours(tile_grid: gpd.GeoDataFrame) -> dict[int, list[int]]:
     return neighbours
 
 
+def edge_partners(tile_grid: gpd.GeoDataFrame, tol_deg: float = 1e-9) -> dict[int, list[int]]:
+    """Map every tile_id to the sorted ids of the tiles of its component sharing a side with it.
+
+    Water passes between tiles only there: a corner carries none, and different components are
+    never hydraulically connected. Tiles overlapping in area count as partners too.
+    """
+    if "component_id" not in tile_grid.columns:
+        raise KeyError("tile grid has no component_id: water is exchanged only within a component")
+    tiles = tile_grid[["tile_id", "component_id", "geometry"]].copy()
+    tiles["tile_id"] = tiles["tile_id"].astype(int)
+    pairs = gpd.sjoin(tiles, tiles, predicate="intersects", lsuffix="a", rsuffix="b")
+    pairs = pairs[(pairs["tile_id_a"] != pairs["tile_id_b"]) & (pairs["component_id_a"] == pairs["component_id_b"])]
+    bounds = tiles.set_index("tile_id").geometry.bounds
+    a, b = bounds.loc[pairs["tile_id_a"]].to_numpy(), bounds.loc[pairs["tile_id_b"]].to_numpy()
+    ix = np.minimum(a[:, 2], b[:, 2]) - np.maximum(a[:, 0], b[:, 0])
+    iy = np.minimum(a[:, 3], b[:, 3]) - np.maximum(a[:, 1], b[:, 1])
+    side = ((ix > tol_deg) & (iy > -tol_deg)) | ((iy > tol_deg) & (ix > -tol_deg))
+    partners = {int(t): [] for t in tiles["tile_id"]}
+    for tile_id, partner_id in sorted(zip(pairs["tile_id_a"].to_numpy()[side], pairs["tile_id_b"].to_numpy()[side])):
+        partners[int(tile_id)].append(int(partner_id))
+    return partners
+
+
+def hop_partners(tile_grid: gpd.GeoDataFrame) -> tuple[dict[int, list[int]], dict[int, list[int]]]:
+    """Split every tile's `edge_partners` into (one hop lower, same hop).
+
+    A hop-h tile is first solved from its hop h-1 partners, then updated once from its hop-h
+    partners' first solves. A partner sharing a side is at most one hop away.
+    """
+    hop = dict(zip(tile_grid["tile_id"].astype(int), tile_grid["hop_distance"].astype(int)))
+    partners = edge_partners(tile_grid)
+    lower = {t: [p for p in ps if hop[p] < hop[t]] for t, ps in partners.items()}
+    same = {t: [p for p in ps if hop[p] == hop[t]] for t, ps in partners.items()}
+    return lower, same
+
+
 def get_tile_geometry(tile_grid: gpd.GeoDataFrame, tile_id: int) -> gpd.GeoDataFrame:
     """Select a single tile by tile_id; raise ValueError if absent."""
     tile = tile_grid[tile_grid["tile_id"] == tile_id]
