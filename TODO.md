@@ -101,10 +101,19 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   (`studies/tile_exchange/run_exchange_test.py`: Bangladesh, Mekong, Chao Phraya at 3", one set of inputs):
   one update leaves 0-0.6 % of the flood dry that iterating floods (RP100 present day <= 72 of 21,630 km2;
   RP1000 + 1 m with attenuated SLR <= 241 of 40,511 km2) and iterated tiles match the one-domain solve
-  (CSI 1.000, levels within 6 cm). Two-component SLR does not pass sides: in a seeded solve a static cell
-  takes its nearest side seed's level, not its nearest coast's, so at RP1000 + 1 m Bangladesh misses
-  3,936 km2 and adds 536 km2 even iterated, and iterating creeps (45 to >50 rounds). Fix before D8: side
-  seeds carrying their coast's level and distance for static cells, or the static flood per component.
+  (CSI 1.000, levels within 6 cm) after 1-8 further rounds (Bangladesh: most of it in the first, 3.3-3.8x
+  the solve time of one update). Two-component SLR does not pass sides. A static cell (below MSL + SLR,
+  connected to the sea) takes the storm tide of its nearest seed, in one domain the nearest coast cell
+  anywhere; a tile sees only its own coast, and a seeded solve takes side cells for coast cells, though off
+  the neighbour's static zone they carry attenuated levels. Bangladesh RP1000 + 1 m: updates re-seed static
+  zones up to 3.9 m below and 2.0 m above one domain (tile p5/p95) and keep the higher level, so one update
+  leaves 9,166 of 23,539 km2 of static zone > 0.1 m high (500 km2 extra, tile 592) and 4,148 km2 dry (none
+  static; 2,211 in the haor basin, hop-1 tile 2213); mean level error 0.49 m (2 mm with attenuated SLR).
+  46 rounds (17x the solve time) mostly raise levels further (up to 1.2 m per round after round 4, < 10 km2
+  of new wet area): miss 3,936, extra 536 km2. Cells below the static level reached through a side seed
+  alone turn static too (RP100: 7 km2, in tile 592, which holds the 11 km2 extra). Fix before D8: the
+  static flood and its levels per component before the tiles (the exchange then carries attenuated levels
+  only, the case that converges; untested), or side seeds carrying their coast's level and position.
   The builder also makes the grid itself without overlaps
   (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
   instead of 3,354, 59.0 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
