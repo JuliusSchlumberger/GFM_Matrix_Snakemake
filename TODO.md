@@ -206,7 +206,7 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   ember backgrounds and the tipping-point contour show the levels without land motion while their pathway
   markers carry it (label or redraw); slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the
   population the end levels clamp (fingerprint < 0.1 next to the ice sheets: 0.5 M people) once the rerun
-  is in; data_catalog_gfm.yml:89 comment names only the total_* file (protected).
+  is in.
 
 ## Local-input validation
 
