@@ -36,7 +36,7 @@ from tiles import fine_tiling_paths  # noqa: E402
 import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fine_tiles import _BNG, _floodable_cells, _write_fine_tiling  # noqa: E402
+from _fine_tiles import _BNG, _floodable_cells, _write_fine_tiling, lattice_origin  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _REGION_BUFFER_M = 5000.0  # margin added around the named region's own bbox before gridding
@@ -72,14 +72,16 @@ def run(config: dict, region: str) -> None:
     region_bbox_bng = tuple(gpd.GeoSeries([shapely_box(*region_bbox_4326)], crs="EPSG:4326").to_crs(_BNG).total_bounds)
 
     minx, miny, maxx, maxy = region_bbox_bng
+    catalog = load_data_catalog(config)
     cells = _floodable_cells(
         cog_path,
         (minx - _REGION_BUFFER_M, miny - _REGION_BUFFER_M, maxx + _REGION_BUFFER_M, maxy + _REGION_BUFFER_M),
         _MAX_WATERLEVEL_M,
+        lattice_origin(Path(catalog["wales_lidar_dem"].path)),
     )
     if not cells:
         raise ValueError(f"no real LIDAR coverage/floodable cells found for region {region!r}")
-    catalog = load_data_catalog(config)
+
     tiles_out, manifest_path = output_paths(config, region)
     _write_fine_tiling(config, catalog, cells, _BNG, [f"cell at {cell}" for cell in cells],
                        tiles_out, manifest_path, "wales_lidar_dem")

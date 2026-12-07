@@ -43,6 +43,18 @@ def test_squares_off_the_dem_pixel_lattice_are_reported() -> None:
     assert _fine_tiles.off_pixel_lattice(squares, transform) == [1, 2]
 
 
+def test_candidate_cells_start_on_the_pixel_edges_of_a_dem_with_a_fractional_origin(tmp_path) -> None:
+    # USGS's 10 m SF Bay DEM starts at x 521851.91: 5 km multiples miss its pixel edges.
+    transform = Affine(10.0, 0, 521851.9078730274, 0, -10.0, 4239910.688751053)
+    with rasterio.open(tmp_path / "dem.tif", "w", driver="GTiff", height=2, width=2, count=1, dtype="float32",
+                       crs="EPSG:26910", transform=transform) as dst:
+        dst.write(np.zeros((1, 2, 2), dtype="float32"))
+    bbox = (555066.5, 4145801.0, 575000.0, 4160000.0)
+    assert _fine_tiles.off_pixel_lattice(_fine_tiles._candidate_grid_cells(*bbox, 5000.0), transform)
+    cells = _fine_tiles._candidate_grid_cells(*bbox, 5000.0, _fine_tiles.lattice_origin(tmp_path / "dem.tif"))
+    assert len(cells) == 12 and _fine_tiles.off_pixel_lattice(cells, transform) == []
+
+
 def test_a_coastline_cell_outside_the_square_but_inside_its_lonlat_box_does_not_count(monkeypatch) -> None:
     # A coastline cell just east of the square: inside the square's lon/lat box, not the square.
     square = (400000.0, 100000.0, 405000.0, 105000.0)

@@ -38,7 +38,7 @@ from logs import configure_logging  # noqa: E402
 from tiles import fine_tiling_paths  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fine_tiles import _floodable_cells, _write_fine_tiling  # noqa: E402
+from _fine_tiles import _floodable_cells, _write_fine_tiling, lattice_origin  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SF_BAY_CRS = "EPSG:26910"
@@ -72,7 +72,7 @@ def run(config: dict, region: str) -> None:
         region_bbox = tuple(src.bounds)
     print(f"region {region!r} bbox ({_SF_BAY_CRS}): {region_bbox}")
 
-    cells = _floodable_cells(dem_path, region_bbox, _MAX_WATERLEVEL_M)
+    cells = _floodable_cells(dem_path, region_bbox, _MAX_WATERLEVEL_M, lattice_origin(dem_path))
     if not cells:
         raise ValueError(f"no real LIDAR coverage/floodable cells found for region {region!r}")
 

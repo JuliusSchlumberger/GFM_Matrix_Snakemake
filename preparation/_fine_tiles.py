@@ -28,12 +28,19 @@ _BNG = "EPSG:27700"
 _CELL_SIZE_M = 5000.0
 
 
+def lattice_origin(dem_path: Path) -> tuple[float, float]:
+    """Return the offset (m) of the DEM's pixel edges from multiples of its pixel size, per axis."""
+    with rasterio.open(dem_path) as src:
+        transform = src.transform
+    return transform.c % abs(transform.a), transform.f % abs(transform.e)
+
+
 def _candidate_grid_cells(
-    minx: float, miny: float, maxx: float, maxy: float, cell_size_m: float,
+    minx: float, miny: float, maxx: float, maxy: float, cell_size_m: float, origin: tuple[float, float] = (0.0, 0.0),
 ) -> list[tuple[float, float, float, float]]:
-    """Uniform cell_size_m grid covering a bbox, snapped to a multiple of cell_size_m."""
-    x0 = math.floor(minx / cell_size_m) * cell_size_m
-    y0 = math.floor(miny / cell_size_m) * cell_size_m
+    """Uniform cell_size_m grid covering a bbox, its edges at `origin` plus multiples of cell_size_m."""
+    x0 = origin[0] + math.floor((minx - origin[0]) / cell_size_m) * cell_size_m
+    y0 = origin[1] + math.floor((miny - origin[1]) / cell_size_m) * cell_size_m
     cells = []
     x = x0
     while x < maxx:
@@ -47,16 +54,18 @@ def _candidate_grid_cells(
 
 def _floodable_cells(
     dem_path: Path, bbox: tuple[float, float, float, float], max_waterlevel_m: float,
+    origin: tuple[float, float] = (0.0, 0.0),
 ) -> list[tuple[float, float, float, float]]:
     """Return the `_CELL_SIZE_M` cells over `bbox` that have valid DEM pixels and could flood.
 
     A cell is kept when the minimum of the pixels read is at most `max_waterlevel_m`: the exact
     numpy minimum, never GDAL's approximate statistics, whose subsampling can miss a small low
     point and drop a cell that floods. `bbox` is in the DEM's projected CRS (metres); a cell
-    reaching past the DEM's extent counts as uncovered.
+    reaching past the DEM's extent counts as uncovered. Cell edges lie at `origin` plus multiples
+    of `_CELL_SIZE_M` (`lattice_origin` of the DEM the tiles are cut from).
     """
     minx, miny, maxx, maxy = bbox
-    candidates = _candidate_grid_cells(minx, miny, maxx, maxy, _CELL_SIZE_M)
+    candidates = _candidate_grid_cells(minx, miny, maxx, maxy, _CELL_SIZE_M, origin)
     ds = gdal.Open(str(dem_path))
     gt = ds.GetGeoTransform()
     band = ds.GetRasterBand(1)
@@ -65,10 +74,10 @@ def _floodable_cells(
     kept = []
     n_no_coverage = n_above_max_waterlevel = 0
     for cminx, cminy, cmaxx, cmaxy in candidates:
-        xoff = int((cminx - gt[0]) / px_size)
-        yoff = int((gt[3] - cmaxy) / px_size)
-        xsize = int((cmaxx - cminx) / px_size)
-        ysize = int((cmaxy - cminy) / px_size)
+        xoff = round((cminx - gt[0]) / px_size)
+        yoff = round((gt[3] - cmaxy) / px_size)
+        xsize = round((cmaxx - cminx) / px_size)
+        ysize = round((cmaxy - cminy) / px_size)
         if xoff < 0 or yoff < 0 or xoff + xsize > ds.RasterXSize or yoff + ysize > ds.RasterYSize:
             n_no_coverage += 1
             continue
