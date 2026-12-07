@@ -102,18 +102,16 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   one update leaves 0-0.6 % of the flood dry that iterating floods (RP100 present day <= 72 of 21,630 km2;
   RP1000 + 1 m with attenuated SLR <= 241 of 40,511 km2) and iterated tiles match the one-domain solve
   (CSI 1.000, levels within 6 cm) after 1-8 further rounds (Bangladesh: most of it in the first, 3.3-3.8x
-  the solve time of one update). Two-component SLR does not pass sides. A static cell (below MSL + SLR,
-  connected to the sea) takes the storm tide of its nearest seed, in one domain the nearest coast cell
-  anywhere; a tile sees only its own coast, and a seeded solve takes side cells for coast cells, though off
-  the neighbour's static zone they carry attenuated levels. Bangladesh RP1000 + 1 m: updates re-seed static
-  zones up to 3.9 m below and 2.0 m above one domain (tile p5/p95) and keep the higher level, so one update
-  leaves 9,166 of 23,539 km2 of static zone > 0.1 m high (500 km2 extra, tile 592) and 4,148 km2 dry (none
-  static; 2,211 in the haor basin, hop-1 tile 2213); mean level error 0.49 m (2 mm with attenuated SLR).
-  46 rounds (17x the solve time) mostly raise levels further (up to 1.2 m per round after round 4, < 10 km2
-  of new wet area): miss 3,936, extra 536 km2. Cells below the static level reached through a side seed
-  alone turn static too (RP100: 7 km2, in tile 592, which holds the 11 km2 extra). Fix before D8: the
-  static flood and its levels per component before the tiles (the exchange then carries attenuated levels
-  only, the case that converges; untested), or side seeds carrying their coast's level and position.
+  the solve time of one update). Two-component propagation now seeds from the coastline only (the
+  static zone is crossed at the water rate and floored at the static level after the solve); the
+  nearest-coast seeding it replaced did not pass sides (Bangladesh RP1000 + 1 m: 3,936 km2 missed and
+  536 km2 extra even iterated). With it the tiles match one domain: one update leaves <= 114 km2 dry
+  (Bangladesh RP1000 + 1 m, 45,263 km2), iterating 0.4 km2. Left: in Chao Phraya at + 1 m the tiles
+  flood 82-147 km2 more than one domain, because the floor is post-solve in one domain but the
+  floored levels cross sides as seeds, and the static level is uneven (2.2-4.5 m there, #84). Exchanging
+  the unfloored levels, with the static zone given per component and the floor applied last, removes it
+  (Chao Phraya extra 0; Bangladesh one update 51 km2, iterated 0.08 km2; scratch test): decide before
+  D8 (edge files carry unfloored levels; the event solve takes the static zone from the static flood).
   The builder also makes the grid itself without overlaps
   (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
   instead of 3,354, 59.0 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
@@ -166,6 +164,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#48** `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
 - [ ] **#79** `preparation/prepare_boundary_conditions.py:279` names the base variable `SLR_ssp245_2100`
   whatever the SSP (no reader uses the name); name it after the SSP.
+- [ ] **#84** The SLR fingerprint of the static level, total(RP, SLR) - total(RP, SLR_0)
+  (`boundaries.static_station_levels`), is the same for every RP but uneven between stations: for SLR_1000
+  0.1-2.2 m above the local MSL around Bangladesh, up to 3.5 m around the upper Gulf of Thailand (static
+  level 2.2 m median, 4.6 m max). Check what the scenario files add beyond the regional rise (land motion?);
+  inland, IDW spreads the steps over the static zone.
 
 ## Local-input validation
 
