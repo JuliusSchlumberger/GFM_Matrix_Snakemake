@@ -424,11 +424,12 @@ def flood_depth_dense(
 
     `static_level` (m, tile grid, `static_level_grid`) switches on two-component
     propagation: land, lake and river cells below it and connected to the coastline/seeds are
-    permanently inundated (`static_inundation`). The water still comes from the seeds alone: the
+    permanently inundated (`static_inundation`): the storm tide comes from the seeds and the
     eikonal crosses those cells at `water_friction_m_per_m` (the water rate, whatever their land
-    use), and every model leaves them at least at the static level, the permanent water an
-    event's peak cannot fall below. That floor reaches no other cell, as all cells next to them
-    stand above the static level. Their depth is reported over the original land use.
+    use). They hold at least the static level, the permanent water an event's peak cannot fall
+    below: the eikonal starts them there, so that water flows on wherever the static level stands
+    above the land beside them (it varies between stations); the other models, which pass no
+    water on, set it after the solve. Their depth is reported over the original land use.
 
     `volume_cap` (event_volume.VolumeCap) then keeps, in each coast-connected patch holding more
     water above the solved surface (`effective_dem`) than it can store at any time of the
@@ -535,8 +536,14 @@ def flood_depth_dense(
     # Seeded components too: a frame of no-data turned land (calibration subgrid) cuts the sea off the edge.
     sea = open_sea_mask(mask, ocean_code, seeds=coastline)
     sea_coast = sea & coastline
+    march_rows, march_cols, march_levels = coastline_rows, coastline_cols, initial
     if static_wet is not None and static_wet.any():
         friction[static_wet] = water_friction_m_per_m  # `friction` is this function's copy
+        # int32: these seeds live through the whole solve.
+        s_rows, s_cols = (a.astype(np.int32) for a in np.nonzero(static_wet))
+        march_rows = np.concatenate([np.asarray(coastline_rows, dtype=np.int32), s_rows])
+        march_cols = np.concatenate([np.asarray(coastline_cols, dtype=np.int32), s_cols])
+        march_levels = np.concatenate([np.asarray(initial, dtype=np.float64), static_level[s_rows, s_cols]])
 
     def keep_seeds_local(friction: np.ndarray) -> np.ndarray:
         # At the water class's low friction a basin's highest seed would cross the sea, or
@@ -548,9 +555,8 @@ def flood_depth_dense(
         out[sea_coast] = np.maximum(friction, land_max)[sea_coast]
         return out
 
-    waterlevel, n_wet = solve_eikonal(keep_seeds_local(friction), dem, coastline_rows, coastline_cols, initial,
+    waterlevel, n_wet = solve_eikonal(keep_seeds_local(friction), dem, march_rows, march_cols, march_levels,
                                       cell_dx_m=cell_dx_m, cell_dy_m=cell_dy_m)
-    waterlevel = floored(waterlevel)
     diagnostics = {"n_wet_cells": n_wet}
     if static_wet is not None:
         diagnostics["n_static_wet_cells"] = int(static_wet.sum())

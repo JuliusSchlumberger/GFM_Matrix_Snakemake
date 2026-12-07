@@ -87,7 +87,7 @@ class TileInputs:
 
     dem: np.ndarray
     mask: np.ndarray
-    friction: np.ndarray | None
+    friction: np.ndarray
     transform: Any
     crs: Any
     cell_dx_m: float
@@ -98,7 +98,7 @@ class TileInputs:
 def load_tile_inputs(
     dem_path: str | Path,
     mask_path: str | Path,
-    friction_path: str | Path | None,
+    friction_path: str | Path,
     *,
     k: int,
     idw_power: float,
@@ -109,10 +109,7 @@ def load_tile_inputs(
     friction_source: str = "landcover",
     uniform_attenuation_m_per_km: float | None = None,
 ) -> TileInputs:
-    """Read and decode a tile's rasters and build its water surface; see `solve_tile`.
-
-    `friction_path` None leaves the friction out (None), as the static flood needs none.
-    """
+    """Read and decode a tile's rasters and build its water surface; see `solve_tile`."""
     if friction_source not in FRICTION_SOURCES:
         raise ValueError(f"simulation.flooding.friction_source: {friction_source!r} not in {FRICTION_SOURCES}")
     with retry_transient_io(rasterio.open, dem_path) as src:
@@ -124,8 +121,6 @@ def load_tile_inputs(
         mask = src.read(1)
     if friction_source == "uniform":
         friction = np.full(dem.shape, uniform_attenuation_m_per_km / 1000.0, dtype=np.float32)
-    elif friction_path is None:
-        friction = None
     else:
         with retry_transient_io(rasterio.open, friction_path) as src:
             friction = decode_friction_int16(src.read(1)) * np.float32(friction_scale_factor)
@@ -397,7 +392,7 @@ class TileScenarioRunner:
         *,
         dem_path: str,
         mask_path: str,
-        friction_path: str | None,
+        friction_path: str,
         lake_river_surface_path: str,
         boundaries_path: str,
         model_outputs: str,
@@ -571,39 +566,48 @@ class TileScenarioRunner:
     def run_static(self, waterlevel_name: str, output_path: str, return_period: str) -> dict[str, Any]:
         """Write the tile's static flood depth (m) for one SLR scenario: its permanent inundation.
 
-        The permanently inundated cells of the two-component solve: land, lake and river cells below the
-        static level (`static_inundation`) connected to the coastline (hop 0) or to the lower-hop
-        neighbours' static flood (hop>=1); every return period's flood holds it, as the solve keeps
-        them at least at the static level. Depth is the static level above the
-        solved surface. The SLR fingerprint is read from `return_period`'s scenario files. A hop-0 tile
-        without stations, or a hop>=1 tile whose neighbours have no static flood, writes zeros.
+        The two-component solve without the storm tide: land, lake and river cells below the static
+        level (`static_inundation`) connected to the coastline (hop 0) or to the lower-hop neighbours'
+        static flood (hop>=1), which stands at that level there. Under the eikonal this water flows on
+        wherever the static level stands above the land beside it, as in every event, so every return
+        period's flood holds it. The SLR fingerprint is read from `return_period`'s scenario files. A
+        hop-0 tile without stations, or a hop>=1 tile whose neighbours have no static flood, writes zeros.
         """
         flooding = self.flooding_config
         k, idw_power = int(flooding["knn"]), float(flooding["idw_power"])
         scenario = make_scenario_name(STATIC_EVENT, waterlevel_name)
-        rows = cols = None
+        rows = cols = values = None
         if self.hop_distance == 0:
             skip_reason = NO_STATIONS_REASON if self._scenario_boundaries(return_period, waterlevel_name).empty else None
         else:
             available = self._neighbour_files(scenario, lambda cand_id: self.neighbour_output(cand_id, scenario))
-            rows, cols, _ = collect_neighbor_wave_seeds(self.dem_path, available, self._msl_stations(), k, idw_power,
-                                                        flooding["lake_river_surface"])
+            rows, cols, values = collect_neighbor_wave_seeds(self.dem_path, available, self._msl_stations(), k,
+                                                             idw_power, flooding["lake_river_surface"])
             skip_reason = NO_UPSTREAM_FLOODING_REASON if len(rows) == 0 else None
         if skip_reason is not None:
             write_zero_waterdepth(self.dem_path, output_path)
             return {"outcome": "skip_no_inundation", "skip_reason": skip_reason}
 
         t = self._load_inputs()
-        static_level = static_level_grid(
-            t.dem.shape, t.transform, *static_station_levels(**self.static_level_inputs, return_period=return_period,
-                                                             waterlevel_name=waterlevel_name),
-            k=k, idw_power=idw_power, crs=t.crs)
-        surface = effective_dem(t.dem, t.mask, t.water_surface_m)
+        static_stations = static_station_levels(**self.static_level_inputs, return_period=return_period,
+                                                waterlevel_name=waterlevel_name)
+        static_level = static_level_grid(t.dem.shape, t.transform, *static_stations, k=k, idw_power=idw_power,
+                                         crs=t.crs)
         if rows is None:
-            sources = coastline_mask(t.mask, self.ocean_code)
-        else:
-            sources = np.zeros(surface.shape, dtype=bool)
-            sources[rows, cols] = True
+            rows, cols = np.nonzero(coastline_mask(t.mask, self.ocean_code))
+            values = static_level[rows, cols]
+        settings = flooding_solve_settings(flooding)
+        if settings["model"] == "eikonal":
+            diagnostics = run_eikonal_python(
+                self.dem_path, self.mask_path, self.friction_path, output_path,
+                **{**settings, "volume_cap_config": None},
+                lake_river_surface_path=self.lake_river_surface_path, variable=waterlevel_name,
+                seed_rows=rows, seed_cols=cols, seed_values=values, ocean_code=self.ocean_code,
+                static_stations=static_stations, msl_stations=self._msl_stations(), tile_inputs=t)
+            return {"outcome": "solved", "n_static_wet_cells": diagnostics["n_static_wet_cells"]}
+        surface = effective_dem(t.dem, t.mask, t.water_surface_m)
+        sources = np.zeros(surface.shape, dtype=bool)
+        sources[rows, cols] = True
         wet = static_inundation(surface, t.mask, static_level, sources)
         depth = np.zeros(surface.shape, dtype=np.float32)
         depth[wet] = static_level[wet] - surface[wet]

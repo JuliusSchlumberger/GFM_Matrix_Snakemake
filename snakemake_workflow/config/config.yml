@@ -292,7 +292,8 @@ simulation: # Used by: preprocessing rules
     # SLR propagation (flood_model.flood_depth_dense). two_component: coast-connected land, lakes and
     # rivers below the static level MDT + 2020 offset + SLR fingerprint (no tide) are permanently
     # inundated; the storm tide from the coastline crosses them at water_friction, whatever their land
-    # cover, and they keep at least the static level. Depths there are still written (exposure keeps
+    # cover, and they start at the static level, from where their water flows on like the storm tide's
+    # (the static level varies between stations). Depths there are still written (exposure keeps
     # the land use). attenuated: the total level (storm tide + MDT + 2020 offset + SLR) attenuates
     # from the coastline at the land-cover rate everywhere.
     slr_propagation: "two_component"

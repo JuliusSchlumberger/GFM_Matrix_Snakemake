@@ -12,7 +12,8 @@ configure_logging()
 with TileScenarioRunner(
     snakemake.wildcards.tile_id,  # noqa: F821
     dem_path=snakemake.input.dem, mask_path=snakemake.input.mask,  # noqa: F821
-    friction_path=None, lake_river_surface_path=snakemake.input.lake_river_surface,  # noqa: F821
+    friction_path=snakemake.input.friction,  # noqa: F821
+    lake_river_surface_path=snakemake.input.lake_river_surface,  # noqa: F821
     boundaries_path=snakemake.input.boundaries,  # noqa: F821
     model_outputs=snakemake.params.model_outputs,  # noqa: F821
     preprocessing_inputs_dir=snakemake.params.preprocessing_inputs_dir,  # noqa: F821

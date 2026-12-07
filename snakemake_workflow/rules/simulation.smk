@@ -94,13 +94,15 @@ rule run_eikonal:
 rule run_static_inundation:
     """Write a tile's static flood depth for one SLR scenario: its permanent inundation (p = 1 of the EAI).
 
-    The permanently inundated cells of the two-component solve (eikonal_runner.TileScenarioRunner.run_static): cells
+    The two-component solve without the storm tide (eikonal_runner.TileScenarioRunner.run_static): cells
     below MDT + 2020 offset + SLR fingerprint, connected to the coastline (hop 0) or to the lower-hop
-    neighbours' static flood (hop >= 1). Zeros where a hop-0 tile has no stations.
+    neighbours' static flood (hop >= 1), and under the eikonal the land their water flows on to.
+    Zeros where a hop-0 tile has no stations.
     """
     input:
         dem=rules.extract_dem.output.dem,
         mask=rules.extract_dem_mask.output.mask,
+        friction=rules.compute_friction.output.friction,
         lake_river_surface=rules.compute_lake_river_surface.output.lake_river_surface,
         boundaries=rules.extract_boundaries.output.boundaries,
         tile_grid=config["tile_grid"]["path"],

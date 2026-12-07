@@ -72,7 +72,21 @@ def test_the_new_sea_keeps_the_static_level_where_the_storm_tide_falls_below_it(
     level = depth + dem
     storm = 1.2 - steep * (LAND_COLS - 1)
     assert np.allclose(level[:, 2:700], np.maximum(storm[:698], 1.0), atol=1e-3)
-    assert not (depth[:, 700:] > 0).any()                    # the floor does not spread
+    assert not (depth[:, 700:] > 0).any()                    # a flat static level floods no land above it
+
+
+def test_the_permanent_water_flows_on_where_the_static_level_stands_above_the_land_beside_it() -> None:
+    # Low land under a 1.0 m and then a 2.0 m static level (uneven fingerprints), then land at 1.5 m:
+    # above its own 1.0 m static level and the 1.2 m storm tide, below the 2.0 m water beside it.
+    land = np.full(N_COLS, 0.3)
+    land[400:] = 1.5
+    dem, mask = _transect(land)
+    static = np.full(dem.shape, 1.0)
+    static[:, 300:400] = 2.0
+    depth, _ = _solve(dem, mask, total_level=1.2, static=static)
+    reach = round(0.5 / FRICTION)                            # cells the 2.0 m water stays above 1.5 m
+    assert (depth[:, 400:400 + reach - 2] > 0).all()
+    assert not (depth[:, 400 + reach + 2:] > 0).any()
 
 
 def test_identical_when_no_land_is_below_static_level() -> None:
@@ -156,12 +170,20 @@ def test_flooded_area_never_decreases_with_slr() -> None:
     assert areas == sorted(areas), areas
 
 
-def test_split_tile_seeded_from_neighbour_matches_single_solve() -> None:
-    dem, mask = _transect(np.full(N_COLS, 0.3))
-    full, _ = _solve(dem, mask, total_level=2.0, static=1.0)
+@pytest.mark.parametrize("uneven", [False, True])
+def test_split_tile_seeded_from_neighbour_matches_single_solve(uneven: bool) -> None:
+    land = np.full(N_COLS, 0.3)
+    static = np.full((N_ROWS, N_COLS), 1.0)
+    total = 2.0
+    if uneven:  # a 2.0 m static level up to the split and land at 1.5 m past it, above the storm tide
+        land[405:] = 1.5
+        static[:, 300:405] = 2.0
+        total = 1.2
+    dem, mask = _transect(land)
+    full, _ = _solve(dem, mask, total_level=total, static=static)
     # Right half seeded from the left half's wet cells in a 10-column overlap, as hop>=1 tiles.
     left = slice(0, 410)
-    left_depth, _ = _solve(dem[:, left], mask[:, left], total_level=2.0, static=1.0)
+    left_depth, _ = _solve(dem[:, left], mask[:, left], total_level=total, static=static[:, left])
     level_left = left_depth + dem[:, left]
     r0 = 400
     rows, cols = np.nonzero(left_depth[:, r0:410] > 0)
@@ -170,9 +192,9 @@ def test_split_tile_seeded_from_neighbour_matches_single_solve() -> None:
         dem[:, r0:], np.zeros((N_ROWS, N_COLS - r0), dtype=np.int8), friction, TRANSFORM,
         seed_rows=rows, seed_cols=cols, seed_values=level_left[rows, cols + r0].astype(np.float64),
         **CELLS,
-        static_level=np.full((N_ROWS, N_COLS - r0), 1.0), water_friction_m_per_m=WATER,
+        static_level=static[:, r0:], water_friction_m_per_m=WATER,
     )
-    assert np.allclose(right, full[:, r0:], atol=0.01)
+    assert (full[:, 405:] > 0).any() and np.allclose(right, full[:, r0:], atol=0.01)
 
 
 def _two_coasts(plain_friction: float) -> tuple[np.ndarray, np.ndarray]:

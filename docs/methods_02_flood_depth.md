@@ -100,11 +100,14 @@ at the present coastline seeds. It crosses the new sea at the rate of the
 land-cover table's water classes, whatever the land cover there:
 `simulation.flooding.water_friction` (Manning's $n$ 0.02 as $n/100$ per metre)
 times `friction_scale_factor`, 7 cm/km, or the uniform rate under
-`friction_source: uniform`. After the solve the new sea keeps at least $S$, since
-an event's peak cannot fall below the permanent water; a small storm tide loses its
-surplus over $S$ within a few tens of km of a wide new sea (RP2 in Bangladesh: 1.7-2.8 m
-at the coast, gone after 24-40 km). The floor reaches no other cell, as every cell next
-to the new sea stands above $S$. Flood depth is reported there, so the
+`friction_source: uniform`. The new sea holds at least $S$, since an event's peak
+cannot fall below the permanent water; a small storm tide loses its surplus over $S$
+within a few tens of km of a wide new sea (RP2 in Bangladesh: 1.7-2.8 m at the coast,
+gone after 24-40 km). Its cells start the solve at $S$, so their water flows on like the
+storm tide wherever $S$ stands above the land beside them: $S$ varies between stations,
+as the SLR fingerprints carry each AR6 point's land motion. The permanent inundation
+(rule `run_static_inundation`, p = 1 of the EAI) is the same solve without the storm tide,
+the sea standing at $S$ along the coastline. Flood depth is reported there, so the
 exposure analysis counts it over the original land use. `attenuated` attenuates the total level
 (storm tide + MDT + 2020 offset + SLR fingerprint) from the present coastline at the
 land-cover rate everywhere, as Aqueduct.
