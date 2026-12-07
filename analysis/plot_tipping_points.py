@@ -165,7 +165,7 @@ def main() -> None:
         ax_l.text(0.98, 0.96, f"tipping point: EAI = {thr:,.0f} people/yr", transform=ax_l.transAxes,
                   ha="right", va="top", fontsize=fs, bbox=dict(facecolor="white", edgecolor="0.6", alpha=0.9, pad=3))
         if r == len(countries) - 1:
-            ax_l.set_xlabel("Global mean sea-level rise (m)", fontsize=fs)
+            ax_l.set_xlabel("Global mean sea-level rise without land motion (m)", fontsize=fs)
 
         offsets = np.linspace(-0.25, 0.25, len(ssps)) if len(ssps) > 1 else np.zeros(1)
         x_end = float(to_year)

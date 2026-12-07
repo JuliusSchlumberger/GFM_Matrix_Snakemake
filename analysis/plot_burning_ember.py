@@ -121,7 +121,7 @@ def plot_top_countries_ember(
     for ax in axes.flat[len(top):]:
         ax.set_visible(False)
     for ax in axes[-1, :]:
-        ax.set_xlabel("Global mean SLR (m)", fontsize=fs)
+        ax.set_xlabel("Global mean SLR without land motion (m)", fontsize=fs)
     if paths:
         handles = [Line2D([], [], color=colors.get(s, "k"), lw=2.2, label=ssp_rcp_label(s, ssp_rcp_codes or {}))
                    for s in paths]
@@ -196,7 +196,7 @@ def plot_country_set_ember(
     for ax in axes.flat[len(countries):]:
         ax.set_visible(False)
     for ax in axes[-1, :]:
-        ax.set_xlabel("Global mean SLR (m)", fontsize=fs)
+        ax.set_xlabel("Global mean SLR without land motion (m)", fontsize=fs)
         ax.set_xticks([0, 0.5, 1.0, 1.5])
     for ax in axes[:, 0]:
         ax.set_ylabel("Population change\nrelative to 2020 (%)", fontsize=fs)
@@ -245,7 +245,7 @@ def plot_country_selection_ember(
     for ax in axes.flat[len(countries):]:
         ax.set_visible(False)
     for ax in axes[-1, :]:
-        ax.set_xlabel("Global mean SLR (m)", fontsize=fs)
+        ax.set_xlabel("Global mean SLR without land motion (m)", fontsize=fs)
         ax.set_xticks([0.0, 0.5, 1.0, 1.5])
     for ax in axes[:, 0]:
         ax.set_ylabel("Population change\nrelative to 2020 (%)", fontsize=fs)

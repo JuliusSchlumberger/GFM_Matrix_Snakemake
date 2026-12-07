@@ -202,9 +202,10 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   2150). Adaptation designs are levels on the same axis: land motion counts against them (methods_01).
   A resumed boundary_conditions run is refused over water levels from another AR6 component
   (slr_component.txt). Bangkok tile 1026, first solves at SLR_-1000 / 0 / 2500 (scratch run): RP100 wet
-  cells 0.70 / 1.64 / 3.74 M, static 59 / 2,542 / 3.09 M, every cell monotonic in the level. Open: the
-  ember backgrounds and the tipping-point contour show the levels without land motion while their pathway
-  markers carry it (label or redraw); slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the
+  cells 0.70 / 1.64 / 3.74 M, static 59 / 2,542 / 3.09 M, every cell monotonic in the level. The ember
+  backgrounds and the
+  tipping-point contour stay on the levels without land motion, their SLR axes labelled so; the pathway
+  markers drawn on them carry it. Open: slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the
   population the end levels clamp (fingerprint < 0.1 next to the ice sheets: 0.5 M people) once the rerun
   is in.
 

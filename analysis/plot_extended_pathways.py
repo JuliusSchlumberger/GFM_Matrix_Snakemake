@@ -142,7 +142,7 @@ def main() -> None:
             ax.set_xlim(0, x_hi * 1.02)
             ax.set_ylim(y_lo - 5, y_hi + 5)
             ax.set_title(names.get(iso, iso), fontsize=13)
-            ax.set_xlabel("Global mean SLR (m)", fontsize=11)
+            ax.set_xlabel("Global mean SLR without land motion (m)", fontsize=11)
             ax.set_ylabel("Population change\nrelative to 2020 (%)", fontsize=11)
         for ax in axes.flat[len(countries):]:
             ax.set_visible(False)

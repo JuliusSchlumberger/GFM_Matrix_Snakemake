@@ -362,7 +362,7 @@ def plot_burning_ember(
         draw_slr_uncertainty_band(unc_ax, slr_uncertainty, highlight_years, colors_, fontsize=fontsize)
 
     ax.tick_params(axis="x", labelbottom=True)
-    ax.set_xlabel("Global mean SLR (m)", fontsize=fontsize)
+    ax.set_xlabel("Global mean SLR without land motion (m)", fontsize=fontsize)
     return fig
 
 
