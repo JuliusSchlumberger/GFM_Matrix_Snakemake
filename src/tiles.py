@@ -88,11 +88,13 @@ def hop_partners(tile_grid: gpd.GeoDataFrame) -> tuple[dict[int, list[int]], dic
 
 
 def exchange_closure(tile_grid: gpd.GeoDataFrame, core_ids: set[int]) -> tuple[set[int], set[int]]:
-    """Return the tiles a subset needs for its `core_ids`: (with their final water depths, first solve only).
+    """Return the tiles a subset needs for its `core_ids`: (with their final water depths, the others).
 
     A final depth takes the tile's first solve and its same-hop partners'; a hop>=1 first solve
-    takes its lower-hop partners' final depths (`hop_partners`). The first-solve-only tiles' own
-    final depths miss the partners left out of the subset.
+    takes its lower-hop partners' final depths (`hop_partners`). A solve stands on the tile's
+    lake/river surface, which takes its lower partners' surfaces and its same-hop partners' first
+    surfaces, and a first surface its lower partners' surfaces. The other tiles' own final depths
+    miss the partners left out of the subset.
     """
     lower, same = hop_partners(tile_grid)
     final = set(core_ids)
@@ -100,8 +102,15 @@ def exchange_closure(tile_grid: gpd.GeoDataFrame, core_ids: set[int]) -> tuple[s
         solved = final | {p for t in final for p in same[t]}
         grown = final | {q for t in solved for q in lower[t]}
         if grown == final:
-            return final, solved - final
+            break
         final = grown
+    surfaced = set(solved)
+    while True:
+        first_surfaced = {p for t in surfaced for p in same[t]}
+        grown = surfaced | {q for t in surfaced | first_surfaced for q in lower[t]}
+        if grown == surfaced:
+            return final, (surfaced | first_surfaced) - final
+        surfaced = grown
 
 
 def get_tile_geometry(tile_grid: gpd.GeoDataFrame, tile_id: int) -> gpd.GeoDataFrame:

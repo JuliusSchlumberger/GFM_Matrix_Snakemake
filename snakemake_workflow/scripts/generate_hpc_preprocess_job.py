@@ -1,9 +1,10 @@
 """Write the HPC preprocessing jobs: node batches, then the simulation dispatch; entry point `generate()`.
 
-Tile targets are split into independent `snakemake --nolock` batches. A hop>=1 tile's lake/river
-surface needs its lower partners', so with several batches those surfaces are built by one
-afterany job after them (Snakemake orders the hops). One afterany job then checks every target
-exists, generates and submits the simulation waves.
+Tile targets are split into independent `snakemake --nolock` batches. A tile's lake/river surface
+needs its lower partners' surfaces and its same-hop partners' first ones, so with several batches
+the batches build the hop-0 first surfaces and one afterany job after them every surface
+(Snakemake orders the hops). One afterany job then checks every target exists, generates and
+submits the simulation waves.
 The submit script first builds every shared, tile-independent output (geoid-offset raster,
 GOCO06s absolute geoid when a local DEM bridges through it, cached station GeoPackages)
 synchronously on the machine that runs it: --nolock is only safe once those exist.
@@ -39,9 +40,12 @@ SUBMIT_NAMES = {"fuse": "submit_fused_batches.sh", "preprocess_only": "submit_pr
                 "dispatch": "submit_preprocess_and_dispatch.sh"}
 
 
-def _target_paths(tile_dir: str, with_surface: bool = True) -> list[str]:
-    names = ("dem.tif", "mask.tif", "friction.tif") + (("lake_river_surface.tif",) if with_surface else ())
-    return [f"{tile_dir}/inputs/{name}" for name in (*names, BOUNDARIES_FILENAME)]
+SURFACE_NAMES = {"final": "lake_river_surface.tif", "first": "first/lake_river_surface.tif", None: None}
+
+
+def _target_paths(tile_dir: str, surface: str | None = "final") -> list[str]:
+    names = ("dem.tif", "mask.tif", "friction.tif", SURFACE_NAMES[surface], BOUNDARIES_FILENAME)
+    return [f"{tile_dir}/inputs/{name}" for name in names if name]
 
 
 def _needs_goco06s_absolute_raster(config: dict) -> bool:
@@ -132,9 +136,10 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
                 f"batches, e.g. {split_pairs[:10]}. Set hpc.single_preprocess_job or use the two-phase dispatch."
             )
     hop = dict(zip(tile_gdf["tile_id"].astype(int).astype(str), tile_gdf["hop_distance"].astype(int)))
-    # One batch: its own Snakemake run orders the hops; several: hop>=1 surfaces wait for all.
-    later_surface_tiles = [] if len(batches) == 1 else sorted(
-        (t for t in all_tiles if hop[t] >= 1), key=lambda t: (hop[t], int(t)))
+    # One batch, or fused batches holding all their partners: a batch's own Snakemake run orders the
+    # surfaces. Several: a batch builds its hop-0 first surfaces, the surfaces wait for all.
+    surfaces_in_batch = fuse or len(batches) == 1
+    later_surface_tiles = [] if surfaces_in_batch else sorted(all_tiles, key=lambda t: (hop[t], int(t)))
 
     kind = "fuse" if fuse else "preprocess_only" if preprocess_only else "dispatch"
     submit_script_name = SUBMIT_NAMES[kind]
@@ -174,7 +179,7 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         targets = [
             p for tile_id in batch_tiles
             for p in _target_paths(f"{linux_preprocessing_inputs_dir}/{tile_id}",
-                                   with_surface=hop[tile_id] == 0 or len(batches) == 1)
+                                   surface="final" if surfaces_in_batch else "first" if hop[tile_id] == 0 else None)
         ]
         body = snakemake_body(name, f"Preprocessing batch {batch_id}: {len(batch_tiles)} tiles", targets)
         if fuse:
@@ -195,9 +200,9 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         name = "preprocess_lake_river_surfaces"
         targets = [f"{linux_preprocessing_inputs_dir}/{t}/inputs/lake_river_surface.tif" for t in later_surface_tiles]
         chain.add(name, "preprocess",
-                  snakemake_body(name, f"Lake/river surfaces of {len(targets)} hop>=1 tiles", targets),
+                  snakemake_body(name, f"Lake/river surfaces of {len(targets)} tiles", targets),
                   after=chain.names(), helpers=("stage_config",))
-        print(f"  wrote {name} ({len(targets)} hop>=1 tiles, after every batch)")
+        print(f"  wrote {name} ({len(targets)} tiles, after every batch)")
 
     stale_dispatch = local_jobs_dir / "generate_jobs_and_dispatch.sbatch"
     if kind == "dispatch":

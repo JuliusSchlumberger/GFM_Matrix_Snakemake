@@ -45,14 +45,14 @@ def build_delta_tile_subset(
     deltas_buffered = gpd.GeoDataFrame({"delta_id": deltas["Id"]}, geometry=buffered_boxes, crs=deltas.crs)
 
     joined = gpd.sjoin(tile_grid, deltas_buffered, how="inner", predicate="intersects")
-    final_ids, solve_only_ids = exchange_closure(tile_grid, set(joined["tile_id"].astype(int)))
-    selected = tile_grid[tile_grid["tile_id"].isin(final_ids | solve_only_ids)].reset_index(drop=True)
+    final_ids, other_ids = exchange_closure(tile_grid, set(joined["tile_id"].astype(int)))
+    selected = tile_grid[tile_grid["tile_id"].isin(final_ids | other_ids)].reset_index(drop=True)
 
     matched_delta_ids = set(joined["delta_id"].unique())
     missing = sorted(set(deltas["Id"]) - matched_delta_ids)
     print(f"{len(deltas)} deltas, buffer={buffer_deg} deg")
     print(f"{len(selected)} tile(s) selected out of {len(tile_grid)} global tiles "
-          f"({len(solve_only_ids)} for their first solve only)")
+          f"({len(other_ids)} for their first solve or lake/river surface only)")
     if missing:
         print(f"WARNING: {len(missing)} delta(s) matched ZERO tiles: {missing}")
     else:

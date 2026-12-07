@@ -86,9 +86,10 @@ def build_combined_elevation(
     dem.tif is int16 cm (DeltaDTM); mask.tif must be pixel-identical. The 2020 local MSL is
     production's (`flood_model.local_msl_grid` of `msl_stations`, `knn`, `idw_power`).
     GEBCO, relative to local MSL, is clipped to [min_bathymetry_m, max_ocean_elevation_m] and
-    lifted onto it. Lakes and rivers stand on `eikonal_runner.compute_tile_lake_river_surface` with
-    `surface_settings` (config simulation.flooding.lake_river_surface) and the same-hop partners'
-    surfaces `same_hop_surface_paths`, as the calibration's flood models do.
+    lifted onto it. Lakes and rivers stand on production's surface for the tile
+    (`eikonal_runner.compute_tile_lake_river_surface` with `surface_settings`, config
+    simulation.flooding.lake_river_surface, and the same-hop partners' first surfaces
+    `same_hop_surface_paths`), so SFINCS and the flood models share it.
     Raises ValueError on a grid mismatch or no ocean cells.
     """
     with retry_transient_io(rasterio.open, dem_path) as src:

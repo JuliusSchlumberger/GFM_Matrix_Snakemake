@@ -3,8 +3,8 @@
 # -> SFINCS run -> downscale -> calibration_result.json.
 # The model is built, run and downscaled on node-local scratch ($TMPDIR); the tile folder keeps only
 # what a later step reads (tile_steps.py), and its inputs are hardlinks to production's, its same-hop
-# partners' lake/river surfaces included (copies where linking fails; production replaces an input
-# instead of editing it, so a link never changes under us).
+# partners' first lake/river surfaces included (copies where linking fails; production replaces an
+# input instead of editing it, so a link never changes under us).
 # Each step records what it was made from (outputs/stamps/<step>.json: input sizes and mtimes,
 # settings) and runs again when that changes; the SFINCS run rebuilds the model on scratch first.
 # A failure appends to outputs/calibration_run.failed (cleared on success) and exits 0 so the job's

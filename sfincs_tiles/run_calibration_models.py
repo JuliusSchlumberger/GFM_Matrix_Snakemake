@@ -4,9 +4,9 @@ Every tile runs the bathtubs, straight_line and eikonal_uniform over the uniform
 eikonal_landcover over the friction scale factors of the calibration's sweep grid
 (calibration_paths.sweep_grid of --config; src/flood_variants.py), each capped too.
 Seeds, coastline and solver settings are
-production's (flood_model, config simulation.flooding), water cells on SFINCS's ground (the local
-MSL, lakes and rivers on simulation.flooding.lake_river_surface with the same-hop partners' surfaces,
-resampled nearest onto the subgrid);
+production's (flood_model, config simulation.flooding), water cells on production's ground (the local
+MSL, lakes and rivers on simulation.flooding.lake_river_surface with the same-hop partners' first
+surfaces, resampled nearest onto the subgrid);
 the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
 The solves run in parallel, one per core of the job as far as its memory allows (SOLVE_BYTES_PER_CELL).
@@ -118,11 +118,12 @@ def tile_water_surface(
     native_inputs: Path, transform, crs, mask: np.ndarray, msl: tuple[np.ndarray, np.ndarray], k: int,
     idw_power: float, settings: dict,
 ) -> np.ndarray:
-    """Return the ground of non-land cells on the subgrid (float32 m), as build_elevation.py sets SFINCS's.
+    """Return production's ground of non-land cells on the subgrid (float32 m).
 
-    The local MSL (`msl` stations, `k`, `idw_power`), lakes and rivers on the native grid's surface
-    (`compute_tile_lake_river_surface` with `settings` and the same-hop partners' surfaces linked into
-    `native_inputs`), resampled nearest as `native_mask_on_grid` resamples the mask.
+    As build_elevation.py sets SFINCS's: the local MSL (`msl` stations, `k`, `idw_power`), lakes and rivers on the surface production
+    computes on the native grid (`compute_tile_lake_river_surface` with `settings` and the same-hop
+    partners' first surfaces linked into `native_inputs`), resampled nearest as `native_mask_on_grid`
+    resamples the mask.
     """
     native, _, _ = compute_tile_lake_river_surface(native_inputs / "dem.tif", native_inputs / "mask.tif", msl, k=k,
                                                    idw_power=idw_power, settings=settings,

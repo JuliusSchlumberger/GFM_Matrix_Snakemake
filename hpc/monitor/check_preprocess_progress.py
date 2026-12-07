@@ -17,7 +17,7 @@ from tiles import load_tile_grid  # noqa: E402
 
 def _count_progress(inputs_root: Path, tile_ids: list[int]) -> dict:
     names = ("tile_geometry.gpkg", "model_bbox.json", "dem.tif", "mask.tif", "friction.tif",
-             "lake_river_surface.tif", BOUNDARIES_FILENAME)
+             "first/lake_river_surface.tif", "lake_river_surface.tif", BOUNDARIES_FILENAME)
     counts = dict.fromkeys(names, 0)
     for tid in tile_ids:
         inputs_dir = inputs_root / str(tid) / "inputs"
@@ -25,7 +25,7 @@ def _count_progress(inputs_root: Path, tile_ids: list[int]) -> dict:
             continue
         entries = set(p.name for p in inputs_dir.iterdir())
         for key in counts:
-            if key in entries:
+            if key in entries or ("/" in key and (inputs_dir / key).exists()):
                 counts[key] += 1
     return {"n_tiles": len(tile_ids), "counts": counts}
 
@@ -35,7 +35,7 @@ def _print_report(report: dict) -> None:
     print(f"Tile grid: {n_tiles} tiles")
     for key, n in report["counts"].items():
         pct = 100 * n / n_tiles if n_tiles else 0
-        print(f"  {key:<22} [{progress_bar(n, n_tiles)}] {n:>5}/{n_tiles} ({pct:5.1f}%)")
+        print(f"  {key:<28} [{progress_bar(n, n_tiles)}] {n:>5}/{n_tiles} ({pct:5.1f}%)")
 
 
 def main() -> None:

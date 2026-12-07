@@ -266,11 +266,14 @@ fill the patch's whole storage and nothing is capped - see that constant's own c
   mouth at the local mean sea level. A channel of a `hop_distance >= 1` tile
   connects to the sea through its partners one hop lower: where it crosses a
   shared side from their sea-connected lakes/rivers it starts on their surface,
-  and is fitted by the tile itself from there. A
+  and is fitted by the tile itself from there. A channel connected to the sea
+  neither within the tile nor through a lower-hop partner starts in the same way
+  on the first surface of a partner of the same hop, the one built from that
+  partner's sea and lower partners only (rule `compute_first_lake_river_surface`);
+  a channel already connected keeps its own start. A
   storm tide thus runs up a channel only as far as the channel surface stays
-  below it. Lakes and rivers connected to the sea neither within the tile nor
-  through a lower-hop partner keep the interpolated surface, also where they
-  reach the sea only through a partner of the same hop.
+  below it. Lakes and rivers connected to the sea through none of these keep the
+  interpolated surface.
 - **Coastline seed set** $\Gamma$: the open-sea cells (8-connected ocean that
   touches the tile edge) adjacent (8-neighbour) to any land, lake or river cell
   — i.e. the immediate offshore fringe from which inland propagation is seeded. Lakes

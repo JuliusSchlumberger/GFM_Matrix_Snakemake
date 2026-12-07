@@ -228,7 +228,7 @@ def test_the_result_step_stamps_only_the_runs_of_its_return_period(tmp_path) -> 
 
 def _partner_grid(config: Path) -> Path:
     # Tile 1 (hop 0) with tiles 2 (hop 0) and 3 (hop 1) across its sides, 4 (hop 0) across one but in
-    # another component, 5 (hop 0) at a corner only; each with a production lake/river surface.
+    # another component, 5 (hop 0) at a corner only; each with production's first and final surfaces.
     grid = gpd.GeoDataFrame({"tile_id": [1, 2, 3, 4, 5], "hop_distance": [0, 0, 1, 0, 0],
                              "component_id": [0, 0, 0, 1, 0]},
                             geometry=[box(0, 0, 1, 1), box(1, 0, 2, 1), box(0, 1, 1, 2), box(-1, 0, 0, 1),
@@ -237,12 +237,14 @@ def _partner_grid(config: Path) -> Path:
     grid.to_file(tile_grid_path(config))
     production = tile_inputs_root(config)
     for tile_id in grid["tile_id"]:
-        (production / str(tile_id) / "inputs").mkdir(parents=True)
-        (production / str(tile_id) / "inputs" / "lake_river_surface.tif").write_bytes(b"surface %d" % tile_id)
+        (production / str(tile_id) / "inputs" / "first").mkdir(parents=True)
+        (production / str(tile_id) / "inputs" / "lake_river_surface.tif").write_bytes(b"final %d" % tile_id)
+        (production / str(tile_id) / "inputs" / "first" / "lake_river_surface.tif").write_bytes(b"first %d" % tile_id)
     return production
 
 
-def test_only_the_same_hop_partners_surfaces_are_linked_and_stamped_and_other_links_removed(tmp_path, capsys) -> None:
+def test_only_the_same_hop_partners_first_surfaces_are_linked_and_stamped_and_other_links_removed(
+        tmp_path, capsys) -> None:
     config = _config(tmp_path)
     production = _partner_grid(config)
     tile = tmp_path / "root" / "sfincs_comparison" / "1"
@@ -254,19 +256,19 @@ def test_only_the_same_hop_partners_surfaces_are_linked_and_stamped_and_other_li
                                                     "  2_lake_river_surface.tif: linked"]
     link = tile / "inputs" / "same_hop" / "2_lake_river_surface.tif"
     assert same_hop_surfaces(tile / "inputs") == [link]
-    assert os.path.samefile(link, production / "2" / "inputs" / "lake_river_surface.tif")
+    assert os.path.samefile(link, production / "2" / "inputs" / "first" / "lake_river_surface.tif")
     for step in ("build", "models", "sfincs_run"):
         assert link in ts.step_spec(step, tile, config)[0]
 
 
-def test_a_partner_surface_missing_fails_and_a_production_run_without_surfaces_links_none(tmp_path) -> None:
+def test_a_partner_first_surface_missing_fails_and_a_production_run_without_them_links_none(tmp_path) -> None:
     config = _config(tmp_path)
     production = _partner_grid(config)
     inputs = tmp_path / "root" / "sfincs_comparison" / "1" / "inputs"
     ts.link_same_hop_surfaces(config, 1, inputs)
-    (production / "2" / "inputs" / "lake_river_surface.tif").unlink()
+    (production / "2" / "inputs" / "first" / "lake_river_surface.tif").unlink()
     with pytest.raises(FileNotFoundError, match="same-hop partners"):
         ts.link_same_hop_surfaces(config, 1, inputs)
-    (production / "1" / "inputs" / "lake_river_surface.tif").unlink()
+    (production / "1" / "inputs" / "first" / "lake_river_surface.tif").unlink()
     lines = ts.link_same_hop_surfaces(config, 1, inputs)
     assert "no same-hop partner surfaces" in lines[0] and same_hop_surfaces(inputs) == []

@@ -78,13 +78,13 @@ def core_tile_ids_under_footprint(tile_grid: gpd.GeoDataFrame, footprint: gpd.Ge
 
 
 def _build_and_write(core_ids: set[int], tile_grid: gpd.GeoDataFrame, out_path: Path) -> None:
-    final_ids, solve_only_ids = exchange_closure(tile_grid, core_ids)
-    closure_ids = final_ids | solve_only_ids
+    final_ids, other_ids = exchange_closure(tile_grid, core_ids)
+    closure_ids = final_ids | other_ids
     hop_counts = tile_grid.loc[tile_grid["tile_id"].isin(closure_ids), "hop_distance"].value_counts().sort_index()
 
     print(f"  core tiles: {len(core_ids)}")
     print(f"  closure tiles: {len(closure_ids)} ({len(final_ids - core_ids)} pulled in for their final depths, "
-          f"{len(solve_only_ids)} for their first solve)")
+          f"{len(other_ids)} for their first solve or lake/river surface)")
     print(f"  by hop_distance: {hop_counts.to_dict()}")
     if core_ids and len(closure_ids) > 2 * len(core_ids):
         print("  ** WARNING: closure is more than 2x core size - review before using **")

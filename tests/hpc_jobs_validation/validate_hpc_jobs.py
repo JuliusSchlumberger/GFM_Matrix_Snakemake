@@ -35,7 +35,7 @@ def _chain(tmp_path: Path, submit: str) -> dict[str, dict]:
 
 
 def _targets_tiles(path: Path) -> set[str]:
-    return {line.split("/")[-3] for line in path.read_text().split()}
+    return {line.split("/inputs/")[0].rsplit("/", 1)[-1] for line in path.read_text().split()}
 
 
 def test_preprocess_batches_then_checked_dispatch(tmp_path) -> None:
@@ -45,13 +45,15 @@ def test_preprocess_batches_then_checked_dispatch(tmp_path) -> None:
                           "gfm_generate_jobs_and_dispatch"]
     d = tmp_path / "root" / JOBS_DIR
     assert [_targets_tiles(d / f"preprocess_batch_00{i}_targets.txt") for i in (0, 1)] == [{"1", "2", "3"}, {"4", "5"}]
-    # The hop>=1 tiles' (4, 5) lake/river surfaces wait for every batch: they root on their neighbours'.
+    # A batch builds its hop-0 tiles' first lake/river surfaces; every surface waits for every batch: it
+    # roots on its neighbours' first and final ones.
     batch_targets = (d / "preprocess_batch_001_targets.txt").read_text()
     assert "lake_river_surface" not in batch_targets and "4/inputs/mask.tif" in batch_targets
-    assert "1/inputs/lake_river_surface.tif" in (d / "preprocess_batch_000_targets.txt").read_text()
+    first_batch = (d / "preprocess_batch_000_targets.txt").read_text().split()
+    assert [t.split("/")[-4:] for t in first_batch if "lake_river_surface" in t] == [
+        [t, "inputs", "first", "lake_river_surface.tif"] for t in "123"]
     surfaces = (d / "preprocess_lake_river_surfaces_targets.txt").read_text().split()
-    assert [t.split("/")[-3:] for t in surfaces] == [["4", "inputs", "lake_river_surface.tif"],
-                                                    ["5", "inputs", "lake_river_surface.tif"]]
+    assert [t.split("/")[-3:] for t in surfaces] == [[t, "inputs", "lake_river_surface.tif"] for t in "12345"]
     assert jobs["preprocess_lake_river_surfaces"]["after"] == ["preprocess_batch_000", "preprocess_batch_001"]
     assert jobs["gfm_generate_jobs_and_dispatch"]["after"] == ["preprocess_batch_000", "preprocess_batch_001",
                                                                "preprocess_lake_river_surfaces"]

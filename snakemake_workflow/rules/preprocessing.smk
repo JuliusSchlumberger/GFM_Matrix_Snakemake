@@ -139,18 +139,50 @@ def _lower_partner_surfaces(wildcards):
                   tile_id=LOWER_PARTNERS[int(wildcards.tile_id)])
 
 
-rule compute_lake_river_surface:
-    """Compute the ground of a tile's lake and river cells (simulation.flooding.lake_river_surface).
+def _same_partner_first_surfaces(wildcards):
+    return expand(rules.compute_first_lake_river_surface.output.lake_river_surface,
+                  tile_id=SAME_PARTNERS[int(wildcards.tile_id)])
 
-    On the DEM grid and the local MSL the solver uses (knn, idw_power, the MDT station file);
-    every scenario of the tile and its partners read it. A hop>=1 tile's channels are rooted on
-    its lower partners' surfaces, so those are built first.
+
+rule compute_first_lake_river_surface:
+    """Compute a tile's lake/river ground from the sea and its lower partners only.
+
+    Its same-hop partners root their channels that reach the sea only through this tile on it
+    (compute_lake_river_surface).
     """
     input:
         dem=rules.extract_dem.output.dem,
         mask=rules.extract_dem_mask.output.mask,
         mdt=static_level_inputs(config)["mdt_path"],
         lower_partner_surfaces=_lower_partner_surfaces,
+        same_partner_first_surfaces=[],
+    output:
+        lake_river_surface=os.path.join(_preprocessing_inputs_dir, "{tile_id}", "inputs", "first",
+                                        "lake_river_surface.tif"),
+    params:
+        settings=config["simulation"]["flooding"]["lake_river_surface"],
+        knn=config["simulation"]["flooding"]["knn"],
+        idw_power=config["simulation"]["flooding"]["idw_power"],
+        static_level_inputs=static_level_inputs(config),
+        raster_config=config["raster_format"],
+    script:
+        "../scripts/compute_lake_river_surface.py"
+
+
+rule compute_lake_river_surface:
+    """Compute the ground of a tile's lake and river cells (simulation.flooding.lake_river_surface).
+
+    On the DEM grid and the local MSL the solver uses (knn, idw_power, the MDT station file);
+    every scenario of the tile and its partners read it. A hop>=1 tile's channels are rooted on
+    its lower partners' surfaces, so those are built first; a channel reaching the sea only through
+    a same-hop partner on that partner's first surface (compute_first_lake_river_surface).
+    """
+    input:
+        dem=rules.extract_dem.output.dem,
+        mask=rules.extract_dem_mask.output.mask,
+        mdt=static_level_inputs(config)["mdt_path"],
+        lower_partner_surfaces=_lower_partner_surfaces,
+        same_partner_first_surfaces=_same_partner_first_surfaces,
     output:
         lake_river_surface=os.path.join(_preprocessing_inputs_dir, "{tile_id}", "inputs", "lake_river_surface.tif"),
     params:
