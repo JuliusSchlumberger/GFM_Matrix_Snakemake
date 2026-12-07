@@ -87,13 +87,16 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   a wall by default, msk 3 drains, msk 6 acts as a wall). First: three test regions solved as one domain vs
   partitioned. Decide: D1 partition of the current tiling or 1-degree blocks; D2 sea margin; D3 warm start;
   D4 exchange tolerance; D5 calibration halo or the current tiles for calibration; D6 keep round 0 too;
-  D7 after the full rerun; D8 the order: with exchange both ways the hop number is no longer a forcing
-  category (today it picks ocean vs neighbour seeds in `run_eikonal`/`TileScenarioRunner`, the HPC waves in
-  `generate_hpc_simulation_jobs.py` and the build's reachability drop), only an order. Levels only rise, so
-  any order converges to the one-domain answer; proposed: synchronous rounds, round 0 every tile from its own
-  coast, then each round re-solves in parallel the tiles whose incoming edges rose beyond D4 (rounds ~ the
-  longest edge chain a flood crosses; 11 in the mock); reachability over shared edges stays as a shortcut.
-  The grid without overlaps cannot run before the exchange exists: hop>=1 seeds come from the overlap.
+  D7 after the full rerun; D8 the order (proposed): hop layers with one update each, no iteration. Solve
+  hop 0 from the coast and record each tile's wet shared sides; update once every tile with a wet side from
+  its equal-hop neighbours' edge levels (both ways); then hop 1 from the updated edges, its equal-hop update
+  (not back into hop 0), and so on. Levels only rise, so an update cannot flow back; one update misses a
+  flood crossing a whole tile to a third one and water a hop>=1 tile passes into another hop-0 tile (measure
+  in the three-region test). Warm start without a solver change: seed a one-cell halo of the neighbour's
+  edge cells where they stand higher by more than D4 and solve on max(ground, current level), cost ~ newly
+  flooded area. Edge files per side and scenario carry the levels and the wet sides (also for the SFINCS
+  comparison). Grid without overlaps: 2,477 shared sides within components, 1,930 between hop-0 tiles.
+  It cannot run before the exchange exists: hop>=1 seeds come from the overlap.
   The builder also makes the grid itself without overlaps
   (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
   instead of 3,354, 59.0 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
