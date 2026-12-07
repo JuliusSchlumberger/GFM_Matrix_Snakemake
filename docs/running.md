@@ -145,7 +145,8 @@ Runtime, memory and disk figures for this case are not documented; ask the proje
        --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile \
        --return-period RP100
    python case_studies/bangkok/plot_bangkok_eai_timeseries.py --config $GFM_CONFIG_PATH \
-       --exposure-csv <run_root>/merged_results/exposure/bangkok_case_exposure.csv
+       --exposure-csv <run_root>/merged_results/exposure/bangkok_case_exposure.csv \
+       --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile
    ```
 
 No step writes the case polygon `<run_root>/bangkok_chao_phraya_domain.gpkg` (layer `bangkok_tile`, one polygon in EPSG:4326 spanning lon 99.79-101.23, lat 13.03-14.77); obtain it from the project maintainers or supply your own single-polygon layer.

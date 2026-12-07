@@ -25,11 +25,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import _people  # noqa: E402
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
-from pathways import eai_along_pathway  # noqa: E402
+from land_motion import REFERENCE_YEAR, land_motion_matrix_name  # noqa: E402
+from pathways import CountryEAI  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
 from analysis_figures import (  # noqa: E402
-    CONTINENTS, build_growth_matrix_from_grid, iso_to_continent, load_growth_matrix_csv, load_slr_trajectories,
+    CONTINENTS, iso_to_continent, load_growth_matrix_csv, load_slr_trajectories,
     ssp_rcp_label,
 )
 from figure_style import (  # noqa: E402
@@ -47,19 +48,20 @@ FIG_WIDTH_IN = DOUBLE_COLUMN_MM / MM_PER_INCH
 MAX_SCATTER_LABELS = 5
 
 
-def _decompose(mats, slr_mm, gfr, traj, ext, ssp, iso, year, variant) -> dict:
+def _decompose(evaluators, traj, ext, ssp, iso, year, variant) -> dict:
     # EAI = E(SLR) * P, E = EAI at today's population (growth-matrix 0 % row, linearly
     # extrapolated beyond it), P = population factor vs 2020 (IIASA SSP to 2100, then the
-    # extended_pathways variants), SLR = median AR6 trajectory. Exact split since 2020:
+    # extended_pathways variants), SLR = median AR6 trajectory plus each place's land motion
+    # (pathways.CountryEAI). Exact split since 2020:
     # SLR (E1-E0)*P0, population (P1-P0)*E0, interaction (E1-E0)*(P1-P0).
     t = traj.index.to_numpy(float)
     s = {p: float(np.interp(year, t, traj[f"{ssp}_{p}"].to_numpy(float))) for p in ("p17", "p50", "p83")}
 
-    def E(s_mm):
-        return float(eai_along_pathway(mats[iso], slr_mm, gfr, [s_mm], [0.0])[0])
+    def E(s_mm, yr=year):
+        return float(evaluators[iso].along([s_mm], [0.0], [yr])[0])
 
     p1 = interpolate_growth_factor(ext[variant], ssp, iso, year, 1.0)
-    e0, e1 = E(0.0), E(s["p50"])
+    e0, e1 = E(0.0, REFERENCE_YEAR), E(s["p50"])
     return {"slr_m": s["p50"] / 1000, "pop_factor": p1, "EAI_2020": e0, "EAI_end": e1 * p1,
             "EAI_end_p17": E(s["p17"]) * p1, "EAI_end_p83": E(s["p83"]) * p1,
             "slr_alone": e1 - e0, "pop_alone": (p1 - 1) * e0, "interaction": (e1 - e0) * (p1 - 1)}
@@ -252,13 +254,13 @@ def _scatter_figure(refs, names, continent, ssps, rcp, min_change, n_labels, out
     print(f"  Written: {out_path.name}")
 
 
-def _envelope_points(mats, slr_mm, gfr, traj, ext, iso, year, variant, ssps) -> list[tuple[float, float, float]]:
+def _envelope_points(evaluators, traj, ext, iso, year, variant, ssps) -> list[tuple[float, float, float]]:
     t = traj.index.to_numpy(float)
 
-    def E(s_mm):
-        return float(eai_along_pathway(mats[iso], slr_mm, gfr, [s_mm], [0.0])[0])
+    def E(s_mm, yr=year):
+        return float(evaluators[iso].along([s_mm], [0.0], [yr])[0])
 
-    e0 = E(0.0)
+    e0 = E(0.0, REFERENCE_YEAR)
     pts = []
     for ssp in ssps:
         s = {p: float(np.interp(year, t, traj[f"{ssp}_{p}"].to_numpy(float))) for p in ("p17", "p50", "p83")}
@@ -271,7 +273,7 @@ def _envelope_points(mats, slr_mm, gfr, traj, ext, iso, year, variant, ssps) -> 
     return pts
 
 
-def _scatter_envelope(ref_by_ssp, mats, slr_mm, gfr, traj, ext, variant, names, continent,
+def _scatter_envelope(ref_by_ssp, evaluators, traj, ext, variant, names, continent,
                       ref_ssp, env_ssps, rcp, n_labels, out_path):
     # Top n_labels by ref_ssp EAI 2100. Hull over every (env_ssps x SLR p17/p50/p83) point, each
     # SSP with its own SLR band; dumbbell = lowest- and highest-EAI(2100) points, sized by EAI.
@@ -289,7 +291,7 @@ def _scatter_envelope(ref_by_ssp, mats, slr_mm, gfr, traj, ext, variant, names, 
     linthresh = 1e4
     envelopes, hull_polys, lower_pt, upper_pt = {}, {}, {}, {}
     for iso in d.index:
-        pts = _envelope_points(mats, slr_mm, gfr, traj, ext, iso, 2100, variant, env_ssps)
+        pts = _envelope_points(evaluators, traj, ext, iso, 2100, variant, env_ssps)
         xy = np.array([(max(x, x_floor), y) for x, y, _ in pts])
         envelopes[iso] = xy
         hull_polys[iso] = xy[ConvexHull(xy).vertices] if len(xy) >= 3 and not np.allclose(xy, xy[0]) else xy
@@ -405,17 +407,18 @@ def main() -> None:
     ext = {v: extend_growth_factors(growth_df, spec, to_year=to_year) for v, spec in variants.items()}
     traj = load_slr_trajectories(viz["slr_trajectories_csv"])
     names = {v: k for k, v in _build_name_to_iso().items()}
-    grid, slr_mm, gfr = load_growth_matrix_csv(Path(args.exposure_dir) / "exposure_baseline_growth_matrix.csv")
-    mats = {iso: build_growth_matrix_from_grid(grid.loc[[iso]], slr_mm, gfr) for iso in grid.index}
-    continent = iso_to_continent(grid.index.tolist())
+    grid = load_growth_matrix_csv(Path(args.exposure_dir) / land_motion_matrix_name("baseline"))
+    isos = grid[0].index.get_level_values(0).unique().tolist()
+    evaluators = {iso: CountryEAI(grid, iso) for iso in isos}
+    continent = iso_to_continent(isos)
     cases = [(2100, v0, "2100")] + [(to_year, v, f"{to_year} {v}") for v in variants]
 
     refs_by_ssp = {}
     for ssp in ssps:
         d = pd.DataFrame([{"ssp": ssp, "ISO": iso, "name": names.get(iso, iso), "case": lab, "year": yr,
                            "population_after_2100": v if yr > 2100 else "",
-                           **_decompose(mats, slr_mm, gfr, traj, ext, ssp, iso, yr, v)}
-                          for iso in grid.index for yr, v, lab in cases])
+                           **_decompose(evaluators, traj, ext, ssp, iso, yr, v)}
+                          for iso in isos for yr, v, lab in cases])
         d.to_csv(out_dir / f"slr_vs_population_{ssp}.csv", index=False)
 
         ref = d[d.case == "2100"].set_index("ISO")
@@ -438,7 +441,7 @@ def main() -> None:
 
     env_ssps = ssps
     ref_ssp = "SSP2" if "SSP2" in refs_by_ssp else ssps[0]
-    _scatter_envelope(refs_by_ssp, mats, slr_mm, gfr, traj, ext, v0, names, continent,
+    _scatter_envelope(refs_by_ssp, evaluators, traj, ext, v0, names, continent,
                       ref_ssp, env_ssps, rcp, n_labels,
                       out_dir / "slr_vs_population_scatter_envelope_2100.png")
 

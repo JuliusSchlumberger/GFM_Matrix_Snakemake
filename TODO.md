@@ -187,12 +187,17 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   on the Swedish/Finnish/Baltic coast; up to ~1 m below, climate fingerprint ~1 there): decided, add
   SLR_-1000, and SLR_2500 for sinking land above 2.0 m (4.6 % of the population on SSP5 p83 in 2150);
   Bangkok inherits both (dry run 2078 jobs). Production side done (climate-only fingerprint, 7 levels);
-  needs `run_preparation.py boundary_conditions` and the full rerun. Still to build, the analysis side
-  (compute_exposure_analysis.py): AR6 1-degree VLM rate per exposure pixel (bilinear, divided by the local
-  climate fingerprint), exposure per country and rate class (0.25 mm/yr bins), each pathway year read at
-  the class's shifted level; the same shift in the case studies that map level to year (Bangkok time
-  series, deltas). Open: ember matrix on climate-only levels; AR6 land-motion rate uncertainty (p17/p83)
-  in the pathway bands; slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm.
+  needs `run_preparation.py boundary_conditions` and the full rerun. Analysis side built (src/land_motion.py):
+  each flooded cell takes its nearest station's AR6 grid rate / climate fingerprint, binned to 0.25 mm/yr;
+  per country and class, exposure_*_growth_matrix_land_motion.csv; the *_ssp.csv files, the pathway and
+  tipping-point CSVs, the extended pathways, the SLR-vs-population split and the Bangkok time series read
+  each class at its shifted level. File 1, File 2 and the static files stay on the levels without land
+  motion. Open: the deltas (add_slr_year_column.py, plot_delta_affected_fraction_timeseries.py) still map
+  level to year without land motion, each delta needs its own rate; the ember backgrounds and the
+  tipping-point contour show the levels without land motion while their pathway markers carry it (label
+  or redraw); AR6 land-motion rate uncertainty (land_motion.ar6_quantile 0.17 / 0.83 runs) in the bands;
+  slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the population the end levels clamp (fingerprint
+  < 0.1 next to the ice sheets: 0.5 M people) once the rerun is in.
 
 ## Local-input validation
 

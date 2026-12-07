@@ -30,9 +30,9 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    _country_interpolator, _eai_from_interp, _first_crossing, _growth_matrix_path, _growth_path, load_pathway_setup,
+    _first_crossing, _growth_matrix_path, _growth_path, load_pathway_setup,
 )
-from pathways import slr_pathway  # noqa: E402
+from pathways import CountryEAI, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from analysis_figures import CONTINENTS, iso_to_continent, load_growth_matrix_csv  # noqa: E402
 
@@ -104,7 +104,7 @@ def main() -> None:
     grids = {(s, d): load_growth_matrix_csv(_growth_matrix_path(exp_dir, s, d)) for s, d in strategy_designs
              if _growth_matrix_path(exp_dir, s, d).exists()}
 
-    baseline_isos = grids[("baseline", None)][0].index
+    baseline_isos = grids[("baseline", None)][0].index.get_level_values(0)
     absent = [iso for iso in countries if iso not in baseline_isos]
     if absent:
         print(f"  no exposure for {', '.join(absent)}: left out", flush=True)
@@ -139,15 +139,15 @@ def main() -> None:
                 continue
             if iso not in grids[(strat, design)][0].index:
                 continue
-            interp = _country_interpolator(grids[(strat, design)], iso)
+            interp = CountryEAI(grids[(strat, design)], iso)
             for ssp in ssps:
                 gp = _growth_path(ext0, ssp, iso, years) - 1.0
-                eai_by_ssp[ssp][(strat, design)] = _eai_from_interp(interp, slr_path_p50[ssp], gp)
+                eai_by_ssp[ssp][(strat, design)] = interp.along(slr_path_p50[ssp], gp, years)
         country_rows += rows_for_entity(iso, "country", thr, eai_by_ssp)
         print(f"  {iso}: done", flush=True)
 
     baseline_grid, _, _ = grids[("baseline", None)]
-    all_isos = baseline_grid.index.tolist()
+    all_isos = baseline_grid.index.get_level_values(0).unique().tolist()
     cont_of = iso_to_continent(all_isos)
     continent_members = {c: [i for i, k in cont_of.items() if k == c and i in all_isos] for c in CONTINENTS}
 
@@ -162,12 +162,12 @@ def main() -> None:
             if (strat, design) not in grids:
                 continue
             present = [i for i in members if i in grids[(strat, design)][0].index]
-            interps = {i: _country_interpolator(grids[(strat, design)], i) for i in present}
+            interps = {i: CountryEAI(grids[(strat, design)], i) for i in present}
             for ssp in ssps:
                 total = np.zeros(len(years))
                 for i in present:
                     gp = _growth_path(ext0, ssp, i, years) - 1.0
-                    total += _eai_from_interp(interps[i], slr_path_p50[ssp], gp)
+                    total += interps[i].along(slr_path_p50[ssp], gp, years)
                 eai_by_ssp[ssp][(strat, design)] = total
         continent_rows += rows_for_entity(cont, "continent", thr, eai_by_ssp)
         print(f"  {cont}: done ({len(members)} countries)", flush=True)

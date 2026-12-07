@@ -500,9 +500,13 @@ motion depends on the year a level is reached, which differs between SSPs,
 while the levels do not. This spatial pattern is scaled to a set of
 prescribed global-mean sea-level-rise levels (-1.0, 0, 0.5, 1.0, 1.5, 2.0
 and 2.5 m), so each scenario keeps the same regional pattern while
-representing a different amount of global-mean rise. The levels below 0 and
-above 2.0 m hold the places that rising and sinking land shift below or
-above the global level. The pattern is divided by its area-weighted global mean (cos
+representing a different amount of global-mean rise. The exposure analysis
+adds the land motion back at each pathway's year: it reads every place at the
+global level plus its land motion since 2020, AR6's 1° grid rate (bilinear)
+divided by the station's pattern value and binned to 0.25 mm/yr
+(`src/land_motion.py`). The levels below 0 and above 2.0 m hold the places
+that rising and sinking land shift below or above the global level; beyond
+them a place is read at the end level. The pattern is divided by its area-weighted global mean (cos
 latitude on the 1° AR6 grid; 0.556 m in 2100, AR6's global mean). Where no reliable regional projection is available near a station,
 the global-mean value is applied uniformly instead, so every station
 always has a usable estimate.

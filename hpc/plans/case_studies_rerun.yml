@@ -121,4 +121,5 @@ steps:
       "$PY" case_studies/bangkok/plot_bangkok_exposure_vs_rp.py --exposure-csv "$EXPOSURE" --out-dir "$FIGURES"
       "$PY" case_studies/bangkok/plot_bangkok_case_flood_map.py --config "$CFG" \
         --case-polygon-gpkg "$CASE" --case-polygon-layer bangkok_tile --return-period RP100
-      "$PY" case_studies/bangkok/plot_bangkok_eai_timeseries.py --config "$CFG" --exposure-csv "$EXPOSURE"
+      "$PY" case_studies/bangkok/plot_bangkok_eai_timeseries.py --config "$CFG" --exposure-csv "$EXPOSURE" \
+        --case-polygon-gpkg "$CASE" --case-polygon-layer bangkok_tile

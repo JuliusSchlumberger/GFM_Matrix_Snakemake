@@ -461,6 +461,12 @@ population_growth: # Used by: analysis/compute_exposure_analysis.py
     - 2100
 
 # ── ANALYSIS PIPELINE SWITCHES ────────────────────────────────────────────────
+land_motion: # Used by: analysis/compute_exposure_analysis.py (src/land_motion.py)
+  # The SLR levels leave vertical land motion out; the SSP files and the pathway matrices read each
+  # place at its level shifted by AR6 land motion (boundary_conditions' projection and confidence).
+  ar6_quantile: 0.5            # quantile of AR6 verticallandmotion (0.17 / 0.83: its 17-83 % range)
+  class_width_mm_per_yr: 0.25  # land-motion classes in global-mean SLR units (rate / climate fingerprint)
+
 analysis: # Used by: analysis/run_analysis.py
   compute_exposure:      true   # baseline / protect / retreat / avoid / protect_avoid EAI CSVs
   compute_flood_totals:  true   # per-country flooded area/exposed population per (RP, SLR), no

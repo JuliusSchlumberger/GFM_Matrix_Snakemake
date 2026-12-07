@@ -29,7 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import LAST_SSP_YEAR, _people, _strategy_name  # noqa: E402
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
-from pathways import eai_along_pathway, slr_pathway  # noqa: E402
+from land_motion import land_motion_matrix_name  # noqa: E402
+from pathways import CountryEAI, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
 from analysis_figures import (  # noqa: E402
@@ -85,6 +86,8 @@ def main() -> None:
     names = {v: k for k, v in _build_name_to_iso().items()}
 
     grids = {l: load_growth_matrix_csv(Path(args.exposure_dir) / f"exposure_{l}_growth_matrix.csv") for l in labels}
+    # Pathway EAI with each place's land motion; the ember panels show the levels without it.
+    land_motion_grids = {l: load_growth_matrix_csv(Path(args.exposure_dir) / land_motion_matrix_name(l)) for l in labels}
     isos = grids[labels[0]][0].index.tolist()
     print(f"Strategies: {labels}; matrix SLR 0-{max(grids[labels[0]][1]) / 1000:g} m, "
           f"population {min(grids[labels[0]][2]) * 100:+.0f} to {max(grids[labels[0]][2]) * 100:+.0f} %")
@@ -95,12 +98,11 @@ def main() -> None:
 
     eai: dict[tuple[str, str, str, str], np.ndarray] = {}
     for label in labels:
-        eai_grid, slr_mm, gfr = grids[label]
         for iso in isos:
-            m = build_growth_matrix_from_grid(eai_grid.loc[[iso]], slr_mm, gfr)
+            evaluator = CountryEAI(land_motion_grids[label], iso)
             for ssp in ssps:
                 for v in variants:
-                    eai[(label, iso, ssp, v)] = eai_along_pathway(m, slr_mm, gfr, slr_paths[ssp], growth_path(iso, ssp, v))
+                    eai[(label, iso, ssp, v)] = evaluator.along(slr_paths[ssp], growth_path(iso, ssp, v), years)
     step = years % 5 == 0
     rows = [{"strategy": l, "ISO": i, "ssp": s, "variant": v, "year": int(y), "slr_mm": slr_paths[s][k], "EAI": e[k]}
             for (l, i, s, v), e in eai.items() for k, y in enumerate(years) if step[k]]

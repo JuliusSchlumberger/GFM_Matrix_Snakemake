@@ -126,12 +126,17 @@ def load_growth_matrix_csv(
 
     Returns ``(df, slr_mm_values, growth_fracs)``; df columns are (slr_mm,
     growth_frac), growth as a fraction (-0.5 = -50%), applied uniformly to every ISO.
-    `window` (slr_max_mm, growth_min, growth_max) crops the matrix.
+    A land-motion matrix (`compute_exposure_analysis.land_motion_matrix_name`) keeps its rows
+    (ISO, land-motion class). `window` (slr_max_mm, growth_min, growth_max) crops the matrix.
     """
     import re
 
+    from land_motion import LAND_MOTION_COLUMN
+
     raw = pd.read_csv(csv_path, index_col=0)
-    pattern = re.compile(r"^EAI_(SLR_\d+)_g(-?\d+)$")
+    if LAND_MOTION_COLUMN in raw.columns:
+        raw = raw.set_index(LAND_MOTION_COLUMN, append=True)
+    pattern = re.compile(r"^EAI_(SLR_-?\d+)_g(-?\d+)$")
     parsed: dict[tuple[float, float], str] = {}
     for col in raw.columns:
         m = pattern.match(col)
@@ -153,7 +158,8 @@ def load_growth_matrix_csv(
         index=raw.index,
     )
     df.columns = pd.MultiIndex.from_tuples(df.columns, names=["slr_mm", "growth_frac"])
-    df.index.name = raw.index.name or "ISO"
+    if df.index.nlevels == 1:
+        df.index.name = raw.index.name or "ISO"
     return df, slr_mm_values, growth_fracs
 
 

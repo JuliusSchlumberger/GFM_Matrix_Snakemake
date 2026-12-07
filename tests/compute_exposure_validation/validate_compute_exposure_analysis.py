@@ -3,6 +3,7 @@
 The static flood (p = 1) is the flood-fraction curve at RP 1, below every event by construction.
 
 The HPC exposure jobs (run_exposure_pass1/2, reduce_exposure_shares/write) must write the same CSVs.
+AR6 land motion (synthetic, linear in longitude) lifts the chunk at 20 E and sinks the one at 21 E.
 """
 
 import sys
@@ -48,6 +49,11 @@ GEOGUNITS = np.array([[-1, 1, 1, 2, 3, 4],
                       [-1, 1, 2, 2, 3, 3],
                       [-1, 2, 2, 3, 3, 4]], dtype=np.int32)
 WATERLEVEL_TEMPLATE = "COAST-RP_EWL_{return_period}_{waterlevel_name}"
+# AR6 land motion (mm/yr, + = sinking) = (lon - 20.5) x 8 on a 10-degree grid: the stations' climate
+# fingerprint is 1 (their levels rise 1 m per metre), so their binned land motion is -3.75 and +4.25.
+LAND_MOTION_MM_PER_YR = {"N10E020": -3.75, "N10E021": 4.25}
+LAND_MOTION_FILES = sorted(f"exposure_{s}_growth_matrix_land_motion.csv" for s in (
+    "baseline", *(f"{kind}_{d}" for kind in ("protect", "retreat", "avoid", "protect_avoid") for d in ("SLR_500", "SLR_1000"))))
 
 
 def _slr_m(slr: str) -> float:
@@ -115,6 +121,21 @@ def _write_station_levels(wl_dir: Path) -> None:
                                "station_y_coordinate": ("stations", STATIONS[:, 1])}).to_netcdf(wl_dir / f"{name}.nc")
 
 
+def _write_ar6_land_motion(root: Path) -> None:
+    lon, lat = np.meshgrid(np.arange(0.0, 360.0, 10.0), np.arange(-90.0, 91.0, 10.0))
+    rate = (lon.ravel() - 20.5) * 8.0
+    gauges = np.array([1e3, -1e3])  # tide gauges, not read
+    change = np.concatenate([gauges, rate])
+    values = np.stack([np.stack([change * 15.0, change * 95.0]) * f for f in (0.5, 1.0, 1.5)])  # 2005 -> 2020, 2100
+    locations = np.concatenate([[1, 2], 1_000_000_000 + np.arange(rate.size)])
+    path = root / "ar6" / "medium_confidence" / "ssp245" / "verticallandmotion_ssp245_medium_confidence_values.nc"
+    path.parent.mkdir(parents=True)
+    xr.Dataset({"sea_level_change": (("quantiles", "years", "locations"), values),
+                "lat": ("locations", np.concatenate([[10.0, 10.0], lat.ravel()])),
+                "lon": ("locations", np.concatenate([[20.0, 21.0], lon.ravel()]))},
+               coords={"quantiles": [0.17, 0.5, 0.83], "years": [2020, 2100], "locations": locations}).to_netcdf(path)
+
+
 def _write_ssp_inputs(root: Path) -> None:
     years = list(range(2025, 2101, 5))
     growth = {"VNM": np.interp(years, [2020, 2050, 2100], [1.0, 1.2, 1.1]),   # grows, then shrinks
@@ -138,8 +159,11 @@ def _write_config(root: Path, rule: str) -> Path:
         "flopros_protection_standards": {"data_type": "DataFrame", "driver": "csv", "path": "flopros.csv",
                                          "driver_kwargs": {"index_col": 0}},
         "ssp_population_growth_factors": {"data_type": "DataFrame", "driver": "xlsx", "path": "ssp_growth.xlsx"},
+        "ipcc_ar6_slr_projections": {"data_type": "GeoDataset", "driver": "netcdf", "path": "ar6", "crs": 4326},
     }
     (root / "data_catalog.yml").write_text(yaml.safe_dump(catalog), encoding="utf-8")
+    if not (root / "ar6").exists():
+        _write_ar6_land_motion(root)
     config = {
         "paths": {"root": str(root), "hydromt_data_catalog": str(root / "data_catalog.yml"),
                   "processed_inputs_dir": "{root}/processed_inputs", "figures_root": "{root}/figures",
@@ -150,7 +174,9 @@ def _write_config(root: Path, rule: str) -> Path:
                                 "waterlevel_nc_dir": str(root / "wl"),
                                 "nc_filename_template": WATERLEVEL_TEMPLATE + ".nc",
                                 "nc_variable_template": WATERLEVEL_TEMPLATE, "station_inputs_dir": str(root / "wl"),
-                                "static_level_m": None, "mdt_correction": {"convert_conventions": False}},
+                                "static_level_m": None, "mdt_correction": {"convert_conventions": False},
+                                "slr_projection": "ssp245", "confidence_level": "medium"},
+        "land_motion": {"ar6_quantile": 0.5, "class_width_mm_per_yr": 0.25},
         "adaptation": {"slr_intensities": DESIGNS},
         "protection": {"baseline_waterlevel_name": "SLR_0", "default_rp": 2, "rule": rule, "minimum_rp": 2},
         "population_growth": {"ssps": ["SSP2"], "output_years": [2100]},
@@ -222,18 +248,24 @@ BASE_SCENARIOS = ["baseline", *(f"{kind}_{d}" for kind in ("protect", "retreat")
 AVOID_SCENARIOS = [f"{variant}_{d}" for variant in ("avoid", "protect_avoid") for d in DESIGNS]
 EXPECTED_FILES = sorted(
     [f"exposure_{s}_{part}.csv" for s in BASE_SCENARIOS for part in ("base", "growth_matrix", "ssp", "static")]
-    + [f"exposure_{s}_{part}.csv" for s in AVOID_SCENARIOS for part in ("growth_matrix", "ssp")])
+    + [f"exposure_{s}_{part}.csv" for s in AVOID_SCENARIOS for part in ("growth_matrix", "ssp")]
+    + LAND_MOTION_FILES)
+
+
+def _read(path: Path) -> pd.DataFrame:
+    index = [0, 1] if path.name.endswith("_land_motion.csv") else 0
+    return pd.read_csv(path, index_col=index)
 
 
 def test_every_scenario_file_is_written_for_the_populated_countries_only(run: dict) -> None:
     assert sorted(p.name for p in run["out"].glob("*.csv")) == EXPECTED_FILES
     for name in EXPECTED_FILES:
-        assert sorted(pd.read_csv(run["out"] / name, index_col=0).index) == ["SGP", "VNM"], name
+        assert sorted(set(_read(run["out"] / name).index.get_level_values(0))) == ["SGP", "VNM"], name
 
 
 def test_eai_is_finite_and_never_negative(run: dict) -> None:
     for name in EXPECTED_FILES:
-        values = pd.read_csv(run["out"] / name, index_col=0).to_numpy()
+        values = _read(run["out"] / name).to_numpy()
         assert np.isfinite(values).all() and (values >= 0.0).all(), name
 
 
@@ -289,7 +321,7 @@ def test_growth_matrix_scales_with_population_and_avoid_matches_its_reference_wi
 def test_hpc_passes_write_the_same_csvs_as_the_single_machine_run(run: dict) -> None:
     assert sorted(p.name for p in run["hpc"].glob("*.csv")) == EXPECTED_FILES
     for name in EXPECTED_FILES:
-        single, hpc = (pd.read_csv(d / name, index_col=0) for d in (run["out"], run["hpc"]))
+        single, hpc = (_read(d / name) for d in (run["out"], run["hpc"]))
         pd.testing.assert_frame_equal(hpc, single, check_like=True, check_exact=False, rtol=1e-9, atol=1e-12, obj=name)
 
 
@@ -309,6 +341,7 @@ def test_a_missing_flood_fraction_stops_the_exposure_and_flood_totals_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
 ) -> None:
     _write_chunks(tmp_path / "merged")
+    _write_station_levels(tmp_path / "wl")
     config = str(_write_config(tmp_path, "flood_fraction"))
     missing = tmp_path / "merged" / "chunks" / "flood_fraction" / "flood_fraction_N10E021_RP10_SLR_500.tif"
     missing.unlink()
@@ -325,6 +358,7 @@ def test_every_country_without_a_growth_factor_is_named_in_one_warning(
     from config_utils import load_config
 
     _write_ssp_inputs(tmp_path)
+    _write_station_levels(tmp_path / "wl")
     config = _write_config(tmp_path, "flood_fraction")
     flopros = pd.read_csv(tmp_path / "flopros.csv")
     extra = pd.DataFrame([{"FID_Aque": 5, "ISO": "XKO", "Coastal": 10.0}, {"FID_Aque": 6, "ISO": "ATA", "Coastal": 10.0}])
@@ -339,14 +373,18 @@ def test_tasks_need_every_design_share_and_the_outputs_every_task(tmp_path: Path
     from config_utils import load_config
 
     _write_ssp_inputs(tmp_path)
+    _write_station_levels(tmp_path / "wl")
     ctx = compute_exposure_analysis.load_analysis_context(load_config(_write_config(tmp_path, "flood_fraction")))
     with pytest.raises(KeyError, match="SLR_1000"):
         compute_exposure_analysis.build_exposure_tasks(ctx, {"SLR_500": {}})
     tasks = compute_exposure_analysis.build_exposure_tasks(ctx, {design: {} for design in DESIGNS})
     out = tmp_path / "exposure"
     results = {key: pd.DataFrame() for t in tasks[1:]
-               for key in (t.key, compute_exposure_analysis.static_result_key(t.key))}
-    results[compute_exposure_analysis.static_result_key("baseline")] = pd.DataFrame()
+               for key in (t.key, compute_exposure_analysis.static_result_key(t.key),
+                           compute_exposure_analysis.land_motion_result_key(t.key))}
+    for key in (compute_exposure_analysis.static_result_key("baseline"),
+                compute_exposure_analysis.land_motion_result_key("baseline")):
+        results[key] = pd.DataFrame()
     with pytest.raises(ValueError, match=r"^1 pass-2 result\(s\) of \d+ exposure task\(s\) missing .*: baseline$"):
         compute_exposure_analysis.write_exposure_outputs(ctx, tasks, results, out)
     assert not out.exists()
@@ -360,3 +398,28 @@ def test_a_configured_ssp_without_a_trajectory_raises(tmp_path: Path) -> None:
     cfg["population_growth"]["ssps"] = ["SSP2", "SSP5"]
     with pytest.raises(ValueError, match=r"population_growth.ssps \['SSP5'\]"):
         compute_exposure_analysis.load_analysis_context(cfg)
+
+
+def test_land_motion_matrix_splits_the_country_eai_by_each_chunks_land_motion(run: dict) -> None:
+    for scenario in BASE_SCENARIOS:
+        by_class, base = _read(run["out"] / f"exposure_{scenario}_growth_matrix_land_motion.csv"), _csv(run["out"], f"{scenario}_base")
+        assert set(by_class.index.get_level_values(1)) <= set(LAND_MOTION_MM_PER_YR.values()), scenario
+        for slr in SLRS:
+            for pct in GROWTH_PCT:
+                summed = by_class[f"EAI_{slr}_g{pct}"].groupby(level=0).sum()
+                assert np.allclose(summed, base.loc[summed.index, slr] * (1 + pct / 100)), (scenario, slr, pct)
+
+
+def test_ssp_file_reads_rising_land_lower_and_sinking_land_higher(run: dict) -> None:
+    # SSP2 2100: 0.8 m global; land rising 3.75 mm/yr reads 0.5 m, land sinking 4.25 mm/yr 1.14 m (held at 1.0).
+    by_class = _read(run["out"] / "exposure_baseline_growth_matrix_land_motion.csv")
+    base, ssp = _csv(run["out"], "baseline_base"), _csv(run["out"], "baseline_ssp")
+    levels = [_slr_m(s) * 1000 for s in SLRS]
+    growth = {"VNM": 1.1, "SGP": 0.8}
+    for iso in ("VNM", "SGP"):
+        rows = by_class.loc[iso]
+        expected = sum(np.interp(800.0 + rate * 80.0, levels, rows.loc[rate, [f"EAI_{s}_g0" for s in SLRS]])
+                       for rate in rows.index) * growth[iso]
+        assert ssp.loc[iso, "EAI_SSP2_2100"] == pytest.approx(expected, rel=1e-9), iso
+        without_land_motion = np.interp(800.0, levels, base.loc[iso, SLRS]) * growth[iso]
+        assert ssp.loc[iso, "EAI_SSP2_2100"] != pytest.approx(without_land_motion, rel=1e-3), iso

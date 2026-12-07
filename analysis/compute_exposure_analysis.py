@@ -3,7 +3,10 @@
 Streams per-chunk flood-fraction, population and geogunit rasters one chunk at a
 time (no global mosaic) at ~1 km population-grid resolution. The EAI integrates from the
 static (permanent) flood at p = 1, whose exposure is also written on its own
-(exposure_<label>_static.csv: people per country and SLR scenario).
+(exposure_<label>_static.csv: people per country and SLR scenario). The SLR levels leave
+vertical land motion out: the SSP files (*_ssp.csv) and the pathway matrices
+(*_growth_matrix_land_motion.csv, per country and land-motion class) read each place at its
+level shifted by AR6 land motion (src/land_motion.py).
 
 Usage:
     python compute_exposure_analysis.py \\
@@ -29,6 +32,10 @@ from _common import (  # noqa: E402
 )
 from boundaries import static_level_inputs, static_station_levels  # noqa: E402
 from config_utils import load_config, load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
+from land_motion import (  # noqa: E402
+    LAND_MOTION_COLUMN, ar6_component_path, ar6_land_motion_rate_mm_per_yr, binned_land_motion_mm_per_yr,
+    eai_at_shifted_levels, land_motion_matrix_name,
+)
 from output_paths import static_flood_fraction  # noqa: E402
 from population_growth import load_ssp_growth_factors, interpolate_growth_factor, isos_without_growth_factor  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
@@ -42,6 +49,7 @@ from exposure_analysis import (                                 # noqa: E402
     compute_retreat,
     compute_avoid,
     STATIC_RETURN_PERIOD,
+    compute_class_eai_from_cells,
     compute_country_eai,
     compute_country_eai_from_cells,
     compute_country_static_exposure,
@@ -72,8 +80,25 @@ def static_result_key(task_key: str) -> str:
     return f"{task_key}:static"
 
 
+def land_motion_result_key(task_key: str) -> str:
+    """Return the pass-2 result key of a task's EAI per country and land-motion class."""
+    return f"{task_key}:land_motion"
+
+
 def _slr_mm(slr_name: str) -> int:
     return int(slr_name.split("_")[1])
+
+
+def _empty_by_class(slr_scenarios: list[str]) -> pd.DataFrame:
+    return pd.DataFrame(columns=slr_scenarios, dtype="float64",
+                        index=pd.MultiIndex.from_tuples([], names=["ISO", LAND_MOTION_COLUMN]))
+
+
+def _write_land_motion_matrix(matrix: pd.DataFrame, path: Path) -> None:
+    # Rows (ISO, class) without exposure carry nothing and depend on which cells a run visits.
+    matrix = matrix.loc[(matrix != 0.0).any(axis=1)].sort_index()
+    matrix.to_csv(path)
+    print(f"  Written: {path.name}")
 
 
 # Chunks (~600x600 px GeoTIFFs) are read one at a time, never mosaicked: a
@@ -88,7 +113,8 @@ class ChunkData:
     ff: flood fraction 0-1 per (return_period, slr_scenario), STATIC_RETURN_PERIOD the static
     flood, zero-byte placeholders omitted; iso_index: `(iso_list, iso_idx, cell_idx)` from _build_iso_index.
     station_idx / design_rp: nearest COAST-RP station and design RP per cell, set only
-    under the water-level protection rule.
+    under the water-level protection rule. land_motion_mm_per_yr: the nearest station's binned
+    land motion (`LandMotion`) per flooded cell, 0 elsewhere.
     """
 
     pop: np.ndarray
@@ -97,7 +123,46 @@ class ChunkData:
     iso_index: tuple[list[str], np.ndarray, np.ndarray]
     station_idx: "np.ndarray | None" = None
     design_rp: "np.ndarray | None" = None
+    land_motion_mm_per_yr: "np.ndarray | None" = None
     exceed_cache: dict = field(default_factory=dict)
+
+
+@dataclass
+class LandMotion:
+    """Hold each COAST-RP station's land motion in global-mean SLR units (mm/yr, + = sinking).
+
+    AR6 land motion / climate fingerprint, binned to land_motion.class_width_mm_per_yr
+    (`land_motion.binned_land_motion_mm_per_yr`): a sinking place stands at a higher level.
+    """
+
+    station_lonlat: np.ndarray
+    station_mm_per_yr: np.ndarray
+
+
+def load_land_motion(cfg: dict, catalog, return_periods: list[int], slr_scenarios: list[str]) -> LandMotion:
+    """Read the stations' climate fingerprint and AR6 land motion into their binned land motion.
+
+    The fingerprint (m per m of global-mean SLR) is the difference of a station's water levels at the
+    highest level and SLR_0 per metre; the land motion is AR6's (`land_motion` config, the
+    boundary_conditions' projection and confidence).
+    """
+    bc, lm_cfg = cfg["boundary_conditions"], cfg["land_motion"]
+    top = max(slr_scenarios, key=_slr_mm)
+    if "SLR_0" not in slr_scenarios or _slr_mm(top) <= 0:
+        raise ValueError(f"land motion needs SLR_0 and a positive level among {slr_scenarios}")
+    levels, lonlat = {}, None
+    for slr in ("SLR_0", top):
+        fmt = {"return_period": f"RP{return_periods[0]}", "waterlevel_name": slr}
+        path = Path(bc["waterlevel_nc_dir"]) / bc["nc_filename_template"].format(**fmt)
+        with retry_transient_io(xr.open_dataset, path) as ds:
+            levels[slr] = ds[bc["nc_variable_template"].format(**fmt)].values.astype("float64")
+            lonlat = np.column_stack([ds["station_x_coordinate"].values, ds["station_y_coordinate"].values])
+    fingerprint = (levels[top] - levels["SLR_0"]) / (_slr_mm(top) / 1000.0)
+    vlm_path = ar6_component_path(catalog.get_source("ipcc_ar6_slr_projections").path, bc["confidence_level"],
+                                  bc["slr_projection"], "verticallandmotion")
+    rate = ar6_land_motion_rate_mm_per_yr(vlm_path, lonlat, float(lm_cfg["ar6_quantile"]))
+    return LandMotion(station_lonlat=lonlat, station_mm_per_yr=binned_land_motion_mm_per_yr(
+        rate, fingerprint, float(lm_cfg["class_width_mm_per_yr"])))
 
 
 @dataclass
@@ -175,6 +240,7 @@ def _load_chunk(
     slr_scenarios: list[str],
     iso_lookup: dict[int, str],
     wlp: "WaterLevelProtection | None" = None,
+    land_motion: "LandMotion | None" = None,
 ) -> ChunkData:
     pop, transform = _read_band_and_transform(chunks_dir / f"exposure_population_grid_{cid}.tif", "float64", 0.0)
     pop[~np.isfinite(pop)] = 0.0
@@ -194,12 +260,18 @@ def _load_chunk(
             ff[(STATIC_RETURN_PERIOD, slr)] = _safe(_read_band(p, "float64", -1.0))
 
     chunk = ChunkData(pop=pop, geo=geo, ff=ff, iso_index=_build_iso_index(geo, iso_lookup))
-    if wlp is not None:
+    if wlp is not None or land_motion is not None:
+        # Both hold the same stations (the water-level NetCDFs, checked in load_analysis_context).
+        stations = wlp.station_lonlat if wlp is not None else land_motion.station_lonlat
         any_wet = np.zeros(pop.shape, dtype=bool)
         for grid in ff.values():
             any_wet |= grid > 0
-        chunk.station_idx = _nearest_station_idx(transform, pop.shape, wlp.station_lonlat, np.flatnonzero(any_wet))
-        chunk.design_rp = design_return_period_grid(geo, wlp.rp_applied, wlp.minimum_rp)
+        station_idx = _nearest_station_idx(transform, pop.shape, stations, np.flatnonzero(any_wet))
+        if wlp is not None:
+            chunk.station_idx = station_idx
+            chunk.design_rp = design_return_period_grid(geo, wlp.rp_applied, wlp.minimum_rp)
+        if land_motion is not None:
+            chunk.land_motion_mm_per_yr = np.where(any_wet, land_motion.station_mm_per_yr[station_idx], 0.0)
     return chunk
 
 
@@ -244,50 +316,60 @@ def _stream_eai(
     iso_lookup: dict[int, str],
     exposure_fn,
     wlp: "WaterLevelProtection | None" = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    # Per-country EAI and static-flood exposure. Exact: _trapezoid_eai has fixed weights, so
-    # Σ_chunks trapezoid == trapezoid(Σ_chunks).
+    land_motion: "LandMotion | None" = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    # Per-country EAI, static-flood exposure and EAI per country and land-motion class. Exact:
+    # _trapezoid_eai has fixed weights, so Σ_chunks trapezoid == trapezoid(Σ_chunks).
     total, static = pd.DataFrame(), pd.DataFrame()
+    by_class = _empty_by_class(slr_scenarios)
+    rps = eai_return_periods(return_periods)
     for cid in chunk_ids:
-        c = _load_chunk(cid, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, wlp)
+        c = _load_chunk(cid, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, wlp, land_motion)
         grids = {key: exposure_fn(c, key, ff) for key, ff in c.ff.items()}
-        chunk_eai = compute_country_eai(
-            grids, eai_return_periods(return_periods), slr_scenarios, c.geo, iso_lookup, iso_index=c.iso_index,
-        )
+        chunk_eai = compute_country_eai(grids, rps, slr_scenarios, c.geo, iso_lookup, iso_index=c.iso_index)
         total = total.add(chunk_eai, fill_value=0.0)
         static = static.add(compute_country_static_exposure(grids, slr_scenarios, c.geo, iso_lookup, c.iso_index),
                             fill_value=0.0)
-    return total, static
+        if c.land_motion_mm_per_yr is not None:
+            iso_list, iso_idx, cell_idx = c.iso_index
+            weights = {key: grid.ravel()[cell_idx] for key, grid in grids.items()}
+            by_class = by_class.add(compute_class_eai_from_cells(
+                weights, rps, slr_scenarios, iso_list, iso_idx, c.land_motion_mm_per_yr.ravel()[cell_idx]),
+                fill_value=0.0)
+    return total, static, by_class
 
 
 def _scenario_done(label: str, out_dir: Path, expect_ssp: bool) -> bool:
     required = [out_dir / f"exposure_{label}_base.csv", out_dir / f"exposure_{label}_static.csv",
-                out_dir / f"exposure_{label}_growth_matrix.csv"]
+                out_dir / f"exposure_{label}_growth_matrix.csv", out_dir / land_motion_matrix_name(label)]
     if expect_ssp:
         required.append(out_dir / f"exposure_{label}_ssp.csv")
     return all(p.exists() for p in required)
 
 
 def _avoid_done(variant: str, slr_int: str, out_dir: Path, expect_ssp: bool) -> bool:
-    required = [out_dir / f"exposure_{variant}_{slr_int}_growth_matrix.csv"]
+    required = [out_dir / f"exposure_{variant}_{slr_int}_growth_matrix.csv",
+                out_dir / land_motion_matrix_name(f"{variant}_{slr_int}")]
     if expect_ssp:
         required.append(out_dir / f"exposure_{variant}_{slr_int}_ssp.csv")
     return all(p.exists() for p in required)
 
 
 def _write_base_scenario_files(
-    label: str, eai: pd.DataFrame, static: pd.DataFrame, out_dir: Path,
+    label: str, eai: pd.DataFrame, static: pd.DataFrame, by_class: pd.DataFrame, out_dir: Path,
     slr_mm_sorted: list[float], slr_interp_mm: np.ndarray, growth_rates: np.ndarray,
     growth_df, ssps: list[str], output_years: list[int], slr_traj,
 ) -> None:
-    """Write File 1 (base), File 2 (growth matrix), File 3 (ssp) and the static file for one scenario.
+    """Write File 1 (base), File 2 (growth matrix), File 3 (ssp), the static file and the land-motion matrix.
 
     File 1: per-country EAI at each modelled SLR, 2020 population, no growth.
     Static file: per-country exposure of the static (permanent) flood at each modelled SLR.
     File 2: File 1 linearly interpolated onto visualization.slr_interp, scaled by
     the uniform visualization.growth_rates axis (exact: exposure is linear in a
-    uniform population scaling). File 3: File 1 interpolated to each SSP's p50 SLR
-    at each year, scaled by that country's SSP/year growth factor.
+    uniform population scaling); no land motion. Land-motion matrix: `by_class` (File 1 per
+    country and land-motion class) on the same growth axis, at the modelled levels. File 3: each
+    class read at its shifted level for each SSP's p50 SLR at each year, scaled by that country's
+    SSP/year growth factor.
     Baseline is protect with its design threshold at protection.baseline_waterlevel_name.
     """
     eai.to_csv(out_dir / f"exposure_{label}_base.csv")
@@ -300,10 +382,11 @@ def _write_base_scenario_files(
         out_dir / f"exposure_{label}_growth_matrix.csv"
     )
     print(f"  Written: exposure_{label}_growth_matrix.csv")
+    _write_land_motion_matrix(apply_growth_rates_to_eai(by_class, growth_rates), out_dir / land_motion_matrix_name(label))
 
     if growth_df is not None and slr_traj is not None:
         resolve_ssp_scenario_eai(
-            eai, slr_mm_sorted, growth_df, ssps, output_years, slr_traj
+            by_class, slr_mm_sorted, growth_df, ssps, output_years, slr_traj, list(eai.index),
         ).to_csv(out_dir / f"exposure_{label}_ssp.csv")
         print(f"  Written: exposure_{label}_ssp.csv")
     else:
@@ -331,9 +414,11 @@ def _init_avoid_worker(
     slr_traj: "pd.DataFrame | None",
     slr_baseline: str = "SLR_0",
     wlp: "WaterLevelProtection | None" = None,
+    land_motion: "LandMotion | None" = None,
 ) -> None:
     _AVOID_CTX.update(
         wlp=wlp,
+        land_motion=land_motion,
         slr_baseline=slr_baseline,
         chunk_ids=chunk_ids,
         chunks_dir=chunks_dir,
@@ -399,26 +484,25 @@ def _avoid_ssp_worker_task(
         return _avoid_exposure_fn(c, ff, apf, growth_by_iso, share_avoid, existing_pf,
                                   _avoid_existing_exceeded(c, key, variant, slr_int))
 
-    avoid_eai, _ = _stream_eai(
+    avoid_eai, _, by_class = _stream_eai(
         ctx["chunk_ids"], ctx["chunks_dir"], ctx["flood_frac_dir"],
-        ctx["return_periods"], ctx["slr_scenarios"], ctx["iso_lookup"], exposure_fn, ctx["wlp"],
+        ctx["return_periods"], ctx["slr_scenarios"], ctx["iso_lookup"], exposure_fn, ctx["wlp"], ctx["land_motion"],
     )
+    series = _avoid_eai_at_year(avoid_eai, by_class, ctx["slr_mm_sorted"], slr_traj, ssp, yr)
+    return variant, slr_int, ssp, yr, series
 
-    traj_years = slr_traj.index.to_numpy(dtype=float)
-    traj_mm = slr_traj[ssp].to_numpy(dtype=float)
-    slr_at_yr = float(np.interp(float(yr), traj_years, traj_mm))
 
-    x = np.asarray(ctx["slr_mm_sorted"], dtype=float)
-    resolved = {
-        iso: float(np.clip(np.interp(slr_at_yr, x, avoid_eai.loc[iso].to_numpy(dtype=float)), 0.0, None))
-        for iso in avoid_eai.index
-    }
-    return variant, slr_int, ssp, yr, pd.Series(resolved, name=f"EAI_{ssp}_{yr}")
+def _avoid_eai_at_year(avoid_eai: pd.DataFrame, by_class: pd.DataFrame, slr_mm_sorted: list[float],
+                       slr_traj: pd.DataFrame, ssp: str, yr: int) -> pd.Series:
+    # Growth is already in the avoid exposure: each class at its shifted level, summed per country.
+    slr_at_yr = float(np.interp(float(yr), slr_traj.index.to_numpy(dtype=float), slr_traj[ssp].to_numpy(dtype=float)))
+    eai = eai_at_shifted_levels(by_class, slr_mm_sorted, slr_at_yr, yr)
+    return eai.reindex(avoid_eai.index, fill_value=0.0).rename(f"EAI_{ssp}_{yr}")
 
 
 def _avoid_growth_matrix_worker_task(
     variant: str, slr_int: str, share_retreat: dict[str, float], g_pct: int,
-) -> tuple[str, str, int, pd.DataFrame]:
+) -> tuple[str, str, int, pd.DataFrame, pd.DataFrame]:
     ctx = _AVOID_CTX
     growth_factor = 1.0 + g_pct / 100.0
     share_avoid = {iso: v * max(0.0, growth_factor - 1.0) for iso, v in share_retreat.items()}
@@ -429,13 +513,18 @@ def _avoid_growth_matrix_worker_task(
         return _avoid_exposure_fn(c, ff, apf, growth_by_iso_const, share_avoid, existing_pf,
                                   _avoid_existing_exceeded(c, key, variant, slr_int))
 
-    avoid_eai, _ = _stream_eai(
+    avoid_eai, _, by_class = _stream_eai(
         ctx["chunk_ids"], ctx["chunks_dir"], ctx["flood_frac_dir"],
-        ctx["return_periods"], ctx["slr_scenarios"], ctx["iso_lookup"], exposure_fn, ctx["wlp"],
+        ctx["return_periods"], ctx["slr_scenarios"], ctx["iso_lookup"], exposure_fn, ctx["wlp"], ctx["land_motion"],
     )
     dense = interpolate_eai_linear(avoid_eai, ctx["slr_mm_sorted"], ctx["slr_interp_mm"])
     dense.columns = [f"EAI_{c}_g{g_pct}" for c in dense.columns]
-    return variant, slr_int, g_pct, dense
+    return variant, slr_int, g_pct, dense, _growth_columns(by_class, g_pct)
+
+
+def _growth_columns(eai: pd.DataFrame, g_pct: int) -> pd.DataFrame:
+    # One growth rate's columns of a growth matrix: avoid is recomputed for each rate.
+    return eai.rename(columns=lambda slr: f"EAI_{slr}_g{g_pct}")
 
 
 # Chunk-partitioned HPC pipeline (scripts/run_exposure_pass1.py,
@@ -467,6 +556,7 @@ class AnalysisContext:
     iso_lookup: dict[int, str]
     chunks_dir: Path
     flood_frac_dir: Path
+    land_motion: LandMotion
     water_level_protection: "WaterLevelProtection | None" = None
 
 
@@ -543,6 +633,9 @@ def load_analysis_context(cfg: dict) -> AnalysisContext:
         wlp = None
     else:
         raise ValueError(f"protection.rule must be flood_fraction or water_level, not {prot_cfg['rule']!r}")
+    land_motion = load_land_motion(cfg, catalog, return_periods, slr_scenarios)
+    if wlp is not None and not np.array_equal(wlp.station_lonlat, land_motion.station_lonlat):
+        raise ValueError("load_analysis_context: the land-motion stations differ from the water-level protection's")
 
     merged_dir = Path(cfg["postprocessing"]["merged_outputs"])
     return AnalysisContext(
@@ -551,7 +644,7 @@ def load_analysis_context(cfg: dict) -> AnalysisContext:
         growth_rates=growth_rates, slr_interp_mm=slr_interp_mm, growth_df=growth_df, slr_traj=slr_traj,
         rp_applied=rp_applied, iso_lookup=iso_lookup,
         chunks_dir=merged_dir / "chunks", flood_frac_dir=merged_dir / "chunks" / "flood_fraction",
-        water_level_protection=wlp,
+        land_motion=land_motion, water_level_protection=wlp,
     )
 
 
@@ -689,6 +782,7 @@ def pass2_all_tasks(
     rp_applied: dict[int, int],
     iso_lookup: dict[int, str],
     tasks: list[ExposureTask],
+    land_motion: LandMotion,
     wlp: "WaterLevelProtection | None" = None,
 ) -> dict[str, pd.DataFrame]:
     """Compute every task's partial per-country EAI for this batch of chunks.
@@ -697,15 +791,22 @@ def pass2_all_tasks(
     with a country are evaluated, and per (design, existing) intensity pair,
     cells where no scenario's ff exceeds either protection are dropped: they
     contribute exactly 0 to every task, and np.bincount keeps cell order, so
-    results are bit-identical to the full-grid computation.
+    results are bit-identical to the full-grid computation. Every task also gets its EAI per
+    country and land-motion class (`land_motion_result_key`).
     """
     totals: dict[str, pd.DataFrame] = {}
+    rps = eai_return_periods(return_periods)
+
+    def _add(key: str, part: pd.DataFrame) -> None:
+        totals[key] = part if key not in totals else totals[key].add(part, fill_value=0.0)
+
     for cid in chunk_ids:
         if not _chunk_is_populated(chunks_dir, cid):
             continue
-        c = _load_chunk(cid, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, wlp)
+        c = _load_chunk(cid, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, wlp, land_motion)
         iso_list, iso_idx, cell_idx = c.iso_index
         pop_cells = c.pop.ravel()[cell_idx]
+        class_cells = c.land_motion_mm_per_yr.ravel()[cell_idx]
         ff_cells = {key: ff.ravel()[cell_idx] for key, ff in c.ff.items()}
         apf_cache: dict[str, np.ndarray] = {}
 
@@ -743,8 +844,9 @@ def pass2_all_tasks(
                     {key: ff[keep] for key, ff in ff_cells.items()},
                     None if design_exc is None else {key: m[keep] for key, m in design_exc.items()},
                     None if existing_exc is None else {key: m[keep] for key, m in existing_exc.items()},
+                    class_cells[keep],
                 )
-            iso_k, pop_k, apf_k, epf_k, ff_k, dexc_k, eexc_k = sub_cache[sub_key]
+            iso_k, pop_k, apf_k, epf_k, ff_k, dexc_k, eexc_k, class_k = sub_cache[sub_key]
 
             if task.kind in ("baseline", "protect"):
                 weights = {key: protect_exposure_grid(ff, apf_k, pop_k, None if dexc_k is None else dexc_k[key])
@@ -765,13 +867,12 @@ def pass2_all_tasks(
                                               existing_exceeded=None if eexc_k is None else eexc_k[key])
                            for key, ff in ff_k.items()}
 
-            chunk_eai = compute_country_eai_from_cells(weights, eai_return_periods(return_periods), slr_scenarios,
-                                                       iso_list, iso_k)
-            totals[task.key] = chunk_eai if task.key not in totals else totals[task.key].add(chunk_eai, fill_value=0.0)
+            _add(task.key, compute_country_eai_from_cells(weights, rps, slr_scenarios, iso_list, iso_k))
+            _add(land_motion_result_key(task.key),
+                 compute_class_eai_from_cells(weights, rps, slr_scenarios, iso_list, iso_k, class_k))
             if task.kind in BASE_KINDS:
-                static = compute_country_static_exposure_from_cells(weights, slr_scenarios, iso_list, iso_k)
-                key = static_result_key(task.key)
-                totals[key] = static if key not in totals else totals[key].add(static, fill_value=0.0)
+                _add(static_result_key(task.key),
+                     compute_country_static_exposure_from_cells(weights, slr_scenarios, iso_list, iso_k))
     return totals
 
 
@@ -786,7 +887,7 @@ def write_exposure_outputs(
     Pass 2 adds every task of every populated chunk, so a task without a result means the
     parts do not match the tasks of this config: it raises before anything is written.
     """
-    missing = [task.key for task in tasks if task.key not in results]
+    missing = [key for task in tasks for key in (task.key, land_motion_result_key(task.key)) if key not in results]
     missing += [static_result_key(task.key) for task in tasks
                 if task.kind in BASE_KINDS and static_result_key(task.key) not in results]
     if missing:
@@ -799,8 +900,9 @@ def write_exposure_outputs(
         if task.kind not in BASE_KINDS:
             continue
         _write_base_scenario_files(
-            task.key, results[task.key], results[static_result_key(task.key)], out_dir, ctx.slr_mm_sorted, ctx.slr_interp_mm, ctx.growth_rates,
-            ctx.growth_df, ctx.ssps, ctx.output_years, ctx.slr_traj,
+            task.key, results[task.key], results[static_result_key(task.key)],
+            results[land_motion_result_key(task.key)], out_dir, ctx.slr_mm_sorted, ctx.slr_interp_mm,
+            ctx.growth_rates, ctx.growth_df, ctx.ssps, ctx.output_years, ctx.slr_traj,
         )
 
     for variant in AVOID_VARIANTS:
@@ -809,24 +911,18 @@ def write_exposure_outputs(
             for task in tasks:
                 if task.kind != "avoid_ssp" or task.variant != variant or task.slr_int != slr_int:
                     continue
-                avoid_eai = results[task.key]
-                traj_years = ctx.slr_traj.index.to_numpy(dtype=float)
-                traj_mm = ctx.slr_traj[task.ssp].to_numpy(dtype=float)
-                slr_at_yr = float(np.interp(float(task.year), traj_years, traj_mm))
-                x = np.asarray(ctx.slr_mm_sorted, dtype=float)
-                resolved = {
-                    iso: float(np.clip(np.interp(slr_at_yr, x, avoid_eai.loc[iso].to_numpy(dtype=float)), 0.0, None))
-                    for iso in avoid_eai.index
-                }
-                ssp_series.append(pd.Series(resolved, name=f"EAI_{task.ssp}_{task.year}"))
+                ssp_series.append(_avoid_eai_at_year(results[task.key], results[land_motion_result_key(task.key)],
+                                                     ctx.slr_mm_sorted, ctx.slr_traj, task.ssp, task.year))
 
             growth_dfs: list[pd.DataFrame] = []
+            class_dfs: list[pd.DataFrame] = []
             for task in tasks:
                 if task.kind != "avoid_growth" or task.variant != variant or task.slr_int != slr_int:
                     continue
                 dense = interpolate_eai_linear(results[task.key], ctx.slr_mm_sorted, ctx.slr_interp_mm)
                 dense.columns = [f"EAI_{c}_g{task.g_pct}" for c in dense.columns]
                 growth_dfs.append(dense)
+                class_dfs.append(_growth_columns(results[land_motion_result_key(task.key)], task.g_pct))
 
             if ssp_series:
                 ssp_out = pd.concat(ssp_series, axis=1).fillna(0.0)
@@ -841,6 +937,8 @@ def write_exposure_outputs(
                 growth_out.index.name = "ISO"
                 growth_out.to_csv(out_dir / f"exposure_{variant}_{slr_int}_growth_matrix.csv")
                 print(f"  Written: exposure_{variant}_{slr_int}_growth_matrix.csv")
+                _write_land_motion_matrix(pd.concat(class_dfs, axis=1).fillna(0.0),
+                                          out_dir / land_motion_matrix_name(f"{variant}_{slr_int}"))
 
 
 def main() -> None:
@@ -870,7 +968,7 @@ def main() -> None:
     growth_df, slr_traj = ctx.growth_df, ctx.slr_traj
     rp_applied, iso_lookup = ctx.rp_applied, ctx.iso_lookup
     chunks_dir, flood_frac_dir = ctx.chunks_dir, ctx.flood_frac_dir
-    wlp = ctx.water_level_protection
+    wlp, land_motion = ctx.water_level_protection, ctx.land_motion
     print(f"Protection rule: {'water level' if wlp is not None else 'flood fraction'}")
     if slr_traj is None:
         traj_path = cfg["visualization"]["slr_trajectories_csv"]
@@ -907,12 +1005,13 @@ def main() -> None:
             exceeded = _exceedance(c, wlp, slr_baseline)
             return protect_exposure_grid(ff, apf, c.pop, None if exceeded is None else exceeded[key])
 
-        baseline_eai, baseline_static = _stream_eai(
+        baseline_eai, baseline_static, baseline_by_class = _stream_eai(
             chunk_ids, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, _baseline_fn, wlp,
+            land_motion,
         )
         _write_base_scenario_files(
-            "baseline", baseline_eai, baseline_static, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
-            growth_df, ssps, output_years, slr_traj,
+            "baseline", baseline_eai, baseline_static, baseline_by_class, out_dir, slr_mm_sorted, slr_interp_mm,
+            growth_rates, growth_df, ssps, output_years, slr_traj,
         )
 
     for slr_int in slr_intensities:
@@ -927,12 +1026,13 @@ def main() -> None:
             exceeded = _exceedance(c, wlp, slr_int)
             return protect_exposure_grid(ff, apf, c.pop, None if exceeded is None else exceeded[key])
 
-        protect_eai, protect_static = _stream_eai(
+        protect_eai, protect_static, protect_by_class = _stream_eai(
             chunk_ids, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, _protect_fn, wlp,
+            land_motion,
         )
         _write_base_scenario_files(
-            label, protect_eai, protect_static, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
-            growth_df, ssps, output_years, slr_traj,
+            label, protect_eai, protect_static, protect_by_class, out_dir, slr_mm_sorted, slr_interp_mm,
+            growth_rates, growth_df, ssps, output_years, slr_traj,
         )
 
     # share_retreat depends only on the design grid; reused by every avoid task.
@@ -959,12 +1059,13 @@ def main() -> None:
             eff_pop = c.pop * (1.0 - apf) + redistributed
             return compute_retreat(ff, apf, eff_pop)
 
-        retreat_eai, retreat_static = _stream_eai(
+        retreat_eai, retreat_static, retreat_by_class = _stream_eai(
             chunk_ids, chunks_dir, flood_frac_dir, return_periods, slr_scenarios, iso_lookup, _retreat_fn,
+            land_motion=land_motion,
         )
         _write_base_scenario_files(
-            label, retreat_eai, retreat_static, out_dir, slr_mm_sorted, slr_interp_mm, growth_rates,
-            growth_df, ssps, output_years, slr_traj,
+            label, retreat_eai, retreat_static, retreat_by_class, out_dir, slr_mm_sorted, slr_interp_mm,
+            growth_rates, growth_df, ssps, output_years, slr_traj,
         )
 
     avoid_units = [(v, s) for v in AVOID_VARIANTS for s in slr_intensities]
@@ -998,6 +1099,7 @@ def main() -> None:
 
     ssp_results: dict[tuple, list[pd.Series]] = {u: [] for u in avoid_units}
     growth_results: dict[tuple, list[pd.DataFrame]] = {u: [] for u in avoid_units}
+    class_results: dict[tuple, list[pd.DataFrame]] = {u: [] for u in avoid_units}
     expected_ssp = {u: sum(1 for v, s, _, _ in ssp_tasks if (v, s) == u) for u in avoid_units}
     expected_growth = {u: sum(1 for v, s, _ in growth_tasks if (v, s) == u) for u in avoid_units}
     written = {u: False for u in avoid_units}
@@ -1021,13 +1123,16 @@ def main() -> None:
         growth_df_out.index.name = "ISO"
         growth_df_out.to_csv(out_dir / f"exposure_{variant}_{slr_int}_growth_matrix.csv")
         print(f"  Written: exposure_{variant}_{slr_int}_growth_matrix.csv")
+        _write_land_motion_matrix(pd.concat(class_results[unit], axis=1).fillna(0.0),
+                                  out_dir / land_motion_matrix_name(f"{variant}_{slr_int}"))
         written[unit] = True
         ssp_results[unit] = []
         growth_results[unit] = []
+        class_results[unit] = []
 
     init_args = (chunk_ids, chunks_dir, flood_frac_dir, iso_lookup, rp_applied,
                  return_periods, slr_scenarios, growth_df,
-                 slr_mm_sorted, slr_interp_mm, slr_traj, slr_baseline, wlp)
+                 slr_mm_sorted, slr_interp_mm, slr_traj, slr_baseline, wlp, land_motion)
     if n_workers == 1:
         _init_avoid_worker(*init_args)
         for v, slr_int, ssp, yr in ssp_tasks:
@@ -1036,8 +1141,9 @@ def main() -> None:
             print(f"  [{v} {slr_int}] {ssp} {yr} done.")
             _maybe_write_avoid((v, slr_int))
         for v, slr_int, g_pct in growth_tasks:
-            _, _, _, df = _avoid_growth_matrix_worker_task(v, slr_int, shares_by_intensity[slr_int], g_pct)
+            _, _, _, df, by_class = _avoid_growth_matrix_worker_task(v, slr_int, shares_by_intensity[slr_int], g_pct)
             growth_results[(v, slr_int)].append(df)
+            class_results[(v, slr_int)].append(by_class)
             print(f"  [{v} {slr_int}] growth g{g_pct} done.")
             _maybe_write_avoid((v, slr_int))
     else:
@@ -1056,8 +1162,9 @@ def main() -> None:
                     ssp_results[(v, slr_int)].append(series)
                     print(f"  [{v} {slr_int}] {ssp} {yr} done.")
                 else:
-                    v, slr_int, g_pct, df = future.result()
+                    v, slr_int, g_pct, df, by_class = future.result()
                     growth_results[(v, slr_int)].append(df)
+                    class_results[(v, slr_int)].append(by_class)
                     print(f"  [{v} {slr_int}] growth g{g_pct} done.")
                 _maybe_write_avoid((v, slr_int))
 

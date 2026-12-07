@@ -25,8 +25,11 @@ def _round_val(val: float) -> float | int:
 
 
 def _growth_matrix_path(exp_dir: Path, strategy: str, design: str | None) -> Path:
+    """Return a strategy's growth matrix per country and land-motion class, the pathway input."""
+    from land_motion import land_motion_matrix_name
+
     label = "baseline" if strategy == "baseline" else f"{strategy}_{design}"
-    return exp_dir / f"exposure_{label}_growth_matrix.csv"
+    return exp_dir / land_motion_matrix_name(label)
 
 
 def _growth_path(growth_df: pd.DataFrame, ssp: str, iso: str, years: np.ndarray, default: float = 1.0) -> np.ndarray:
@@ -42,12 +45,6 @@ def _growth_path(growth_df: pd.DataFrame, ssp: str, iso: str, years: np.ndarray,
     yrs = np.array(sorted(row.index.astype(int)))
     vals = row[yrs].to_numpy(dtype=float)
     return np.interp(years.astype(float), yrs.astype(float), vals)
-
-
-def _eai_from_interp(interp, slr_path_mm: np.ndarray, growth_path: np.ndarray) -> np.ndarray:
-    """pathways.eai_along_pathway with a prebuilt interpolator (avoids per-call rebuilds)."""
-    pts = np.column_stack([np.asarray(growth_path, float), np.asarray(slr_path_mm, float)])
-    return np.clip(interp(pts), 0.0, None)
 
 
 def _is_placeholder(path: Path) -> bool:
@@ -203,12 +200,3 @@ def load_pathway_setup(args) -> PathwaySetup:
         traj=traj, years=years, growth_df=growth_df, variants=variants,
     )
 
-
-def _country_interpolator(grid: tuple[pd.DataFrame, list[float], list[float]], iso: str):
-    """EAI(growth, SLR) interpolator for one country from a load_growth_matrix_csv result."""
-    from analysis_figures import build_growth_matrix_from_grid
-    from pathways import matrix_interpolator
-
-    eai_grid, slr_mm, growth_fracs = grid
-    return matrix_interpolator(build_growth_matrix_from_grid(eai_grid.loc[[iso]], slr_mm, growth_fracs),
-                               slr_mm, growth_fracs)

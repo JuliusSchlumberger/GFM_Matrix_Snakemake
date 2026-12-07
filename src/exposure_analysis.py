@@ -375,6 +375,30 @@ def compute_country_eai_from_cells(
     return pd.DataFrame.from_dict(rows, orient="index").fillna(0.0)
 
 
+def compute_class_eai_from_cells(
+    weights_per_rp_slr: dict[tuple[int, str], np.ndarray],
+    return_periods: list[int],
+    slr_scenarios: list[str],
+    iso_list: list[str],
+    iso_idx: np.ndarray,
+    land_motion_mm_per_yr: np.ndarray,
+) -> pd.DataFrame:
+    """Compute `compute_country_eai_from_cells` per country and land-motion class (index ISO, rate).
+
+    `land_motion_mm_per_yr` (binned, `land_motion.binned_land_motion_mm_per_yr`) is parallel to `iso_idx`.
+    """
+    from land_motion import LAND_MOTION_COLUMN
+
+    pairs = np.column_stack([np.asarray(iso_idx, "float64"), np.asarray(land_motion_mm_per_yr, "float64")])
+    groups, group_idx = np.unique(pairs, axis=0, return_inverse=True)
+    labels = [(iso_list[int(i)], float(rate)) for i, rate in groups]
+    eai = compute_country_eai_from_cells(weights_per_rp_slr, return_periods, slr_scenarios, labels,
+                                         np.asarray(group_idx).ravel())
+    eai = eai.reindex(index=labels, columns=slr_scenarios, fill_value=0.0)
+    eai.index = pd.MultiIndex.from_tuples(labels, names=["ISO", LAND_MOTION_COLUMN])
+    return eai
+
+
 def compute_country_static_exposure(
     exposure_per_rp_slr: dict[tuple[int, str], np.ndarray],
     slr_scenarios: list[str],
@@ -439,68 +463,64 @@ def interpolate_eai_linear(
 
 
 def resolve_ssp_scenario_eai(
-    eai_df: pd.DataFrame,
+    eai_by_class: pd.DataFrame,
     slr_mm_values: list[float],
     growth_df: "pd.DataFrame",
     ssps: list[str],
     years: list[int],
     slr_traj: "pd.DataFrame",
+    isos: list[str],
 ) -> pd.DataFrame:
-    """Resolve per-country EAI at each (SSP, year) as ``EAI_{SSP}_{year}`` columns.
+    """Resolve per-country EAI at each (SSP, year) as ``EAI_{SSP}_{year}`` columns, one row per `isos`.
 
-    Interpolates `slr_traj` (global-mean SLR in mm, indexed by year) to the year,
-    interpolates `eai_df` linearly to that SLR, then scales by the country's
-    growth factor. SSPs missing from `slr_traj` are skipped; ValueError as in
-    `interpolate_eai_linear`.
+    `slr_traj` (global-mean SLR in mm, indexed by year) gives the year's level; each land-motion class
+    of `eai_by_class` (index ISO, class; columns the modelled levels) is read at its shifted level
+    (`land_motion.eai_at_shifted_levels`), summed per country and scaled by its growth factor. SSPs
+    missing from `slr_traj` are skipped; a country without classes has EAI 0.
     """
+    from land_motion import eai_at_shifted_levels
     from population_growth import interpolate_growth_factor
 
     x = np.asarray(slr_mm_values, dtype=float)
     if x.size < 2 or not np.all(np.diff(x) > 0):
         raise ValueError("slr_mm_values must have >= 2 strictly increasing values.")
-    if eai_df.shape[1] != x.size:
+    if eai_by_class.shape[1] != x.size:
         raise ValueError(
-            f"eai_df has {eai_df.shape[1]} columns but slr_mm_values has "
+            f"eai_by_class has {eai_by_class.shape[1]} columns but slr_mm_values has "
             f"{x.size} entries — they must correspond 1:1 in the same order."
         )
 
+    isos = list(isos)
     traj_years = slr_traj.index.to_numpy(dtype=float)
-    rows: list[dict] = []
-    for iso in eai_df.index:
-        y = eai_df.loc[iso].to_numpy(dtype=float)
-        row: dict = {"ISO": iso}
-        for ssp in ssps:
-            if ssp not in slr_traj.columns:
-                continue
-            traj_mm = slr_traj[ssp].to_numpy(dtype=float)
-            for yr in years:
-                slr_at_yr = float(np.interp(float(yr), traj_years, traj_mm))
-                eai_at_yr = float(np.clip(np.interp(slr_at_yr, x, y), 0.0, None))
-                g = interpolate_growth_factor(growth_df, ssp, iso, yr, default=1.0)
-                row[f"EAI_{ssp}_{yr}"] = eai_at_yr * g
-        rows.append(row)
-
-    return pd.DataFrame(rows).set_index("ISO")
+    columns: dict[str, pd.Series] = {}
+    for ssp in ssps:
+        if ssp not in slr_traj.columns:
+            continue
+        traj_mm = slr_traj[ssp].to_numpy(dtype=float)
+        for yr in years:
+            slr_at_yr = float(np.interp(float(yr), traj_years, traj_mm))
+            eai = eai_at_shifted_levels(eai_by_class, slr_mm_values, slr_at_yr, yr)
+            growth = np.array([interpolate_growth_factor(growth_df, ssp, iso, yr, default=1.0) for iso in isos])
+            columns[f"EAI_{ssp}_{yr}"] = eai.reindex(isos, fill_value=0.0).to_numpy() * growth
+    return pd.DataFrame(columns, index=pd.Index(isos, name="ISO"))
 
 
 def apply_growth_rates_to_eai(
     eai_df: pd.DataFrame,
     growth_rates: np.ndarray,
 ) -> pd.DataFrame:
-    """Scale per-country EAI by scenario-neutral growth rates (``EAI_{SLR}_g{pct}``).
+    """Scale EAI by scenario-neutral growth rates (``EAI_{SLR}_g{pct}``); the index is kept.
 
     `growth_rates` are fractions (-0.5 = -50%); pct = round(g * 100). Valid only for
     baseline/protect/retreat, which are linear in uniform population scaling;
     avoid is not and must be recomputed.
     """
-    rows: list[dict] = []
     pct_labels = [int(round(g * 100)) for g in growth_rates]
-    for iso in eai_df.index:
-        row: dict = {"ISO": iso}
-        for slr in eai_df.columns:
-            base_eai = float(eai_df.loc[iso, slr])
-            for pct, g in zip(pct_labels, growth_rates):
-                row[f"EAI_{slr}_g{pct}"] = base_eai * (1.0 + float(g))
-        rows.append(row)
-
-    return pd.DataFrame(rows).set_index("ISO")
+    out = pd.DataFrame(
+        {f"EAI_{slr}_g{pct}": eai_df[slr].to_numpy(dtype=float) * (1.0 + float(g))
+         for slr in eai_df.columns for pct, g in zip(pct_labels, growth_rates)},
+        index=eai_df.index,
+    )
+    if out.index.nlevels == 1 and out.index.name is None:
+        out.index.name = "ISO"
+    return out

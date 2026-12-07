@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import LAST_SSP_YEAR, _first_crossing, _growth_matrix_path  # noqa: E402
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
-from pathways import eai_along_pathway, matrix_interpolator, slr_pathway  # noqa: E402
+from pathways import CountryEAI, matrix_interpolator, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
 from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
 from analysis_figures import (  # noqa: E402
@@ -92,6 +92,9 @@ def main() -> None:
     iso_to_name = {v: k for k, v in _build_name_to_iso().items()}
 
     grids = {s: load_growth_matrix_csv(_growth_matrix_path(exp_dir, s, design)) for s in strategies}
+    # The threshold contour is drawn on the levels without land motion; the tipping years carry it.
+    planes = {s: load_growth_matrix_csv(exp_dir / f"exposure_{'baseline' if s == 'baseline' else f'{s}_{design}'}"
+                                                  "_growth_matrix.csv") for s in strategies}
 
     fs = 11
     height = 4.0 * len(countries) + 1.6
@@ -110,11 +113,12 @@ def main() -> None:
 
         crossings: dict[tuple[str, str], dict[tuple[str, str], float | None]] = {}
         for k, strat in enumerate(strategies):
-            eai_grid, slr_mm, growth_fracs = grids[strat]
+            eai_grid, slr_mm, growth_fracs = planes[strat]
             if iso not in eai_grid.index:
                 continue
             matrix = build_growth_matrix_from_grid(eai_grid.loc[[iso]], slr_mm, growth_fracs)
             interp = matrix_interpolator(matrix, slr_mm, growth_fracs)
+            evaluator = CountryEAI(grids[strat], iso)
             gg, ss = np.meshgrid(g_dense, slr_mm, indexing="ij")
             dense = np.clip(interp(np.column_stack([gg.ravel(), ss.ravel()])).reshape(gg.shape), 0.0, None)
             if dense.max() >= thr:
@@ -124,7 +128,7 @@ def main() -> None:
                 yrs = {}
                 for v in variants:
                     for p in ("p17", "p50", "p83"):
-                        eai = eai_along_pathway(matrix, slr_mm, growth_fracs, slr_paths[(ssp, p)], growth_paths[(ssp, v)])
+                        eai = evaluator.along(slr_paths[(ssp, p)], growth_paths[(ssp, v)], years)
                         yrs[(v, p)] = _first_crossing(eai, thr, years)
                     rows.append({"ISO": iso, "threshold": thr, "strategy": strat, "design_intensity": design,
                                  "ssp": ssp, "population_after_2100": v,
