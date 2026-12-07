@@ -171,9 +171,11 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   neighbouring stations): Bangkok coast 3.44 m, Mongla 2.16 m. They enter the storm-tide seeds and the
   static level alike; the MSL part (MDT + offset) is smooth. AR6 total minus its verticallandmotion
   component: -3.7 to 1.3 m (high-latitude ice fingerprints), steps p99 0.02 m, Bangkok 1.02, Mongla 0.94
-  (gauges or grid alike). As is, land motion scales with the global rise instead of time (Bangkok gauge:
-  1.11 m of its 1.68 m by 2100, 11.7 mm/yr; 2.0 m at 1 m, 4.1 m at 2 m; 1 m comes ~2125 under ssp585, after
-  2150 under ssp245). Decide the fingerprint; a change needs `run_preparation.py boundary_conditions` and the
+  (gauges or grid alike). The ssp245 2100 total, land motion included, is scaled with the global rise (Bangkok
+  gauge: 1.11 m of its 1.68 m is land motion, 11.7 mm/yr; 2.03 of the 3.07 m per m of rise). Along ssp245
+  that tracks the land motion's timing (+8 % at 0.91 m in 2150; ssp585 reaches 0.98 m by 2120: +47 %); the
+  steps come from the nearest AR6 point being a gauge for some stations and a grid point for their
+  neighbours (Bangkok 3.07 vs 0.97 m per m). Decide the fingerprint; a change needs `run_preparation.py boundary_conditions` and the
   forcing rebuilt. The fingerprint file on P: (2026-11-30) predates the area-weighted global mean (425a129,
   0.488 -> 0.548 m): any rebuild lowers every fingerprint by 11 %.
 
