@@ -14,8 +14,8 @@ path of its own.
 │   │   ├── tile_grid.gpkg               tile_grid.path
 │   │   ├── build/                       tile_generation's per-phase GeoPackages, checkpoint, maps
 │   │   ├── subsets/<name>.gpkg          case-study tile subsets; benchmark regions in subsets/calibration/
-│   │   └── tile_inputs/<tid>/inputs/    per-tile inputs of every run on these tiles; first/: the lake/river
-│   │                                    surface from the tile's sea and lower partners only
+│   │   └── tile_inputs/<tid>/inputs/    per-tile inputs of every run on these tiles; first/, second/: the
+│   │                                    lake/river surface after none and one of its two same-hop rounds
 │   └── tilings_fine/<case>_<domain>/    local-input fine tilings: tile_grid.gpkg, dem_source_manifest.csv
 ├── main_production/             production run root
 ├── case_studies/<case>/<domain>/<input>/   case-study run roots

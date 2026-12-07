@@ -2,13 +2,13 @@
 
 The regions of run_exchange_test.py: the tiles of the grid without overlaps (--grid) as windows of one
 set of inputs at --res-arcsec. Each tile's surface is built on its own window by production's code
-(`eikonal_runner.compute_tile_lake_river_surface` on per-tile rasters in --out-dir), hop by hop, in two
-variants: `lower`, channels entering from lower partners only; `same_hop`, also a channel with no other
-way to the sea entering from a same-hop partner's first surface (rules compute_first_lake_river_surface
-and compute_lake_river_surface). Compared with the region's one-domain surface on lake/river cells, and
-through the flood: the tiles solved with one update per hop layer on each surface against the region
-solved as one domain on the one-domain surface, on land. Writes surface_metrics.csv, flood_metrics.csv
-and quick-look maps to --out-dir.
+(`eikonal_runner.compute_tile_lake_river_surface` on per-tile rasters in --out-dir), hop by hop, in three
+variants: `lower`, channels entering from lower partners only; `one_round`, also a channel with no other
+way to the sea entering from a same-hop partner's first surface; `two_rounds` (production: rules
+compute_first/second_lake_river_surface, compute_lake_river_surface), from its second surface. Compared
+with the region's one-domain surface on lake/river cells, and through the flood: the tiles solved with
+one update per hop layer on each surface against the region solved as one domain on the one-domain
+surface, on land. Writes surface_metrics.csv, flood_metrics.csv and quick-look maps to --out-dir.
 """
 
 from __future__ import annotations
@@ -34,7 +34,10 @@ from flood_model import local_msl_grid  # noqa: E402
 from lake_river_surface import LAND_CODE, lake_river_cells, lake_river_surface, water_surface  # noqa: E402
 from rasters import save_lake_river_surface  # noqa: E402
 
-VARIANTS = ("lower", "same_hop")
+SAME_HOP_ROUNDS = {"lower": 0, "one_round": 1, "two_rounds": 2}  # two_rounds: production
+VARIANTS = tuple(SAME_HOP_ROUNDS)
+VARIANT_LABELS = {"lower": "Lower only", "one_round": "One round", "two_rounds": "Two rounds"}
+SECOND_ROUND_COLOR = "#E69F00"  # Okabe-Ito orange
 DEM_NODATA_CM = -32768
 MATCH_M = 0.05  # a tile surface within this of the one-domain surface matches it
 
@@ -74,7 +77,6 @@ def tile_surfaces(part: rx.Partition, variant: str, tiles_dir: Path, stations: t
     """Build every reachable tile's surface hop by hop as production does; return them on the region cells."""
     n_tiles = len(part.tile_ids)
     final_paths: dict[int, Path] = {}
-    first_paths: dict[int, Path] = {}
     out = Surfaces(np.full(part.owner.shape, np.nan, np.float32), np.full(part.owner.shape, np.nan, np.float32), 0, 0)
 
     def build(t: int, stage: str, lower: list[Path], same: list[Path]) -> tuple[Path, np.ndarray, np.ndarray, dict]:
@@ -90,12 +92,16 @@ def tile_surfaces(part: rx.Partition, variant: str, tiles_dir: Path, stations: t
     for h in sorted(set(part.hop[part.hop >= 0].tolist())):
         layer = [t for t in range(n_tiles) if part.hop[t] == h]
         lower = {t: [final_paths[p] for p in sorted(part.partners[t]) if part.hop[p] == h - 1] for t in layer}
-        if variant == "same_hop":
+        latest: dict[int, Path] = {}
+        for r in range(SAME_HOP_ROUNDS[variant] + 1):
+            previous, latest, built = latest, {}, {}
             for t in layer:
-                first_paths[t] = build(t, "first", lower[t], [])[0]
+                same = [previous[p] for p in sorted(part.partners[t]) if part.hop[p] == h] if r else []
+                path, ground, distance, info = build(t, f"round{r}", lower[t], same)
+                latest[t], built[t] = path, (ground, distance, info)
         for t in layer:
-            same = [first_paths[p] for p in sorted(part.partners[t]) if part.hop[p] == h] if variant == "same_hop" else []
-            final_paths[t], ground, distance, info = build(t, "final", lower[t], same)
+            final_paths[t] = latest[t]
+            ground, distance, info = built[t]
             r0, r1, c0, c1 = part.windows[t]
             out.ground[r0:r1, c0:c1] = ground
             out.sea_distance[r0:r1, c0:c1] = distance
@@ -193,20 +199,20 @@ def plot_surfaces(name: str, region: rx.Region, part: rx.Partition, water: np.nd
     axes = [fig.add_subplot(grid[0, i]) for i in range(3)]
     land = (region.mask == LAND_CODE) & (region.dem < rx.WALL_M)
     ref = np.isfinite(reference.sea_distance) & water
-    low = np.isfinite(variants["lower"].sea_distance) & water
-    same = np.isfinite(variants["same_hop"].sea_distance) & water
+    low, one, two = (np.isfinite(variants[v].sea_distance) & water for v in VARIANTS)
     cat = np.full(water.shape, np.nan)
     cat[water & (part.owner >= 0)] = 0  # rooted nowhere
     cat[ref & low] = 1
-    cat[ref & same & ~low] = 2
-    cat[ref & ~same] = 3
+    cat[ref & one & ~low] = 2
+    cat[ref & two & ~one] = 3
+    cat[ref & ~two] = 4
     for ax in axes:
         ax.imshow(_category_max(np.where(land, 0.0, np.nan), f), extent=extent,
                   cmap=ListedColormap([LAND_COLOR]), interpolation="nearest", zorder=0)
-    axes[0].imshow(_category_max(cat, f), extent=extent, interpolation="nearest", zorder=1, vmin=-0.5, vmax=3.5,
-                   cmap=ListedColormap(["#9e9e9e", AGREE_COLOR, A_ONLY_COLOR, B_ONLY_COLOR]))
-    for ax, diff in ((axes[1], variants["same_hop"].ground - variants["lower"].ground),
-                     (axes[2], variants["same_hop"].ground - reference.ground)):
+    axes[0].imshow(_category_max(cat, f), extent=extent, interpolation="nearest", zorder=1, vmin=-0.5, vmax=4.5,
+                   cmap=ListedColormap(["#9e9e9e", AGREE_COLOR, A_ONLY_COLOR, SECOND_ROUND_COLOR, B_ONLY_COLOR]))
+    for ax, diff in ((axes[1], variants["two_rounds"].ground - variants["one_round"].ground),
+                     (axes[2], variants["two_rounds"].ground - reference.ground)):
         im = ax.imshow(_signed_extreme(np.where(water & (np.abs(np.nan_to_num(diff)) > 0.01), diff, np.nan), f),
                        extent=extent, cmap="RdBu_r", vmin=-2, vmax=2, interpolation="nearest", zorder=1)
     fig.colorbar(im, cax=fig.add_subplot(grid[1, 1:]), orientation="horizontal",
@@ -223,12 +229,13 @@ def plot_surfaces(name: str, region: rx.Region, part: rx.Partition, water: np.nd
         ax.set_xlabel("Longitude (deg)")
     axes[0].set_ylabel("Latitude (deg)")
     panel_letters(axes[0], "a", label="Reaching the sea")
-    panel_letters(axes[1], "b", label="Minus lower only")
+    panel_letters(axes[1], "b", label="Minus one round")
     panel_letters(axes[2], "c", label="Minus one domain")
     legend_ax = fig.add_subplot(grid[1, 0])
     legend_ax.axis("off")
-    legend_ax.legend(handles=[Patch(color=AGREE_COLOR, label="one domain and both variants"),
-                              Patch(color=A_ONLY_COLOR, label="one domain and same-hop only"),
+    legend_ax.legend(handles=[Patch(color=AGREE_COLOR, label="one domain and lower only"),
+                              Patch(color=A_ONLY_COLOR, label="one domain, from one round"),
+                              Patch(color=SECOND_ROUND_COLOR, label="one domain, from two rounds"),
                               Patch(color=B_ONLY_COLOR, label="one domain only"),
                               Patch(color="#9e9e9e", label="nowhere")],
                      loc="center", ncols=1, frameon=False, fontsize=6)
@@ -236,12 +243,12 @@ def plot_surfaces(name: str, region: rx.Region, part: rx.Partition, water: np.nd
     plt.close(fig)
     write_caption(out, [
         f"Quick-look ({stamp}): {name.replace('_', ' ')}, lake/river surfaces built tile by tile, with channels "
-        "entering from lower partners only and also from same-hop partners' first surfaces, against the region's "
-        "one-domain surface.",
-        "(a) Lake/river cells with a water path to the sea: in the one-domain surface and both tile variants (green), "
-        "in the one domain and the same-hop variant only (blue), in the one domain only (red), nowhere (grey). "
-        "(b) Ground of the same-hop variant minus the lower-only variant; (c) minus the one-domain surface; changes "
-        "over 1 cm, largest per block. Black: tiles. Land grey. Lon/lat axes.",
+        "entering from lower partners only, and also from same-hop partners in one and in two rounds (production), "
+        "against the region's one-domain surface.",
+        "(a) Lake/river cells with a water path to the sea in the one-domain surface: also in every tile variant "
+        "(green), from the first same-hop round (blue), from the second (orange), in the one domain only (red); "
+        "nowhere (grey). (b) Ground after two rounds minus after one; (c) minus the one-domain surface; changes over "
+        "1 cm, largest per block. Black: tiles. Land grey. Lon/lat axes.",
     ])
 
 
@@ -266,9 +273,10 @@ def plot_floods(name: str, scenario: str, region: rx.Region, part: rx.Partition,
     lat = np.deg2rad((extent[2] + extent[3]) / 2)
     width_in = DOUBLE_COLUMN_MM / MM_PER_INCH
     aspect = (extent[3] - extent[2]) / ((extent[1] - extent[0]) * np.cos(lat))
-    fig, axes = plt.subplots(1, 2, figsize=(width_in, width_in / 2 * aspect + 1.0), layout="constrained")
+    fig, axes = plt.subplots(1, len(VARIANTS), figsize=(width_in, width_in / len(VARIANTS) * aspect + 1.0),
+                             layout="constrained")
     ref_wet = (reference > region.dem) & land
-    for ax, variant, letter in zip(axes, VARIANTS, "ab"):
+    for ax, variant, letter in zip(axes, VARIANTS, "abc"):
         wet = (level[variant] > region.dem) & land
         cat = np.full(wet.shape, np.nan)
         cat[wet & ref_wet], cat[ref_wet & ~wet], cat[wet & ~ref_wet] = 0, 1, 2
@@ -284,7 +292,7 @@ def plot_floods(name: str, scenario: str, region: rx.Region, part: rx.Partition,
         ax.set_ylim(extent[2], extent[3])
         ax.set_aspect(1 / np.cos(lat))
         ax.set_xlabel("Longitude (deg)")
-        panel_letters(ax, letter, label="Lower only" if variant == "lower" else "Same-hop too")
+        panel_letters(ax, letter, label=VARIANT_LABELS[variant])
     axes[0].set_ylabel("Latitude (deg)")
     fig.legend(handles=[Patch(color=AGREE_COLOR, label="wet in both"),
                         Patch(color=A_ONLY_COLOR, label="wet in one domain only"),
@@ -296,9 +304,9 @@ def plot_floods(name: str, scenario: str, region: rx.Region, part: rx.Partition,
         f"Quick-look ({stamp}): {name.replace('_', ' ')} {scenario}, flooded land of the tiles solved with one "
         "update per hop layer on lake/river surfaces built tile by tile, against the region solved as one domain "
         "on its one-domain surface.",
-        "(a) Channels entering from lower partners only; (b) also from same-hop partners' first surfaces. Land wet "
-        "in both (green), in the one-domain solve only (blue), in the tiles only (red), largest class per block. "
-        "Black: tiles. Land grey. Lon/lat axes.",
+        "(a) Channels entering from lower partners only; (b) also from same-hop partners in one round; (c) in two "
+        "rounds (production). Land wet in both (green), in the one-domain solve only (blue), in the tiles only (red), "
+        "largest class per block. Black: tiles. Land grey. Lon/lat axes.",
     ])
 
 
@@ -344,7 +352,7 @@ def main() -> None:
               f"{region.dem.shape[0]} x {region.dem.shape[1]} cells, surfaces in {time.time() - t0:.0f} s", flush=True)
         surface_table += surface_rows(name, part, water, reference, variants, cell_km2)
         with pd.option_context("display.width", 220, "display.float_format", "{:,.3f}".format):
-            print(pd.DataFrame(surface_table[-2 * (len(set(part.hop[part.hop >= 0].tolist())) + 1):]).drop(
+            print(pd.DataFrame(surface_table[-len(VARIANTS) * (len(set(part.hop[part.hop >= 0].tolist())) + 1):]).drop(
                 columns="region").to_string(index=False), flush=True)
         plot_surfaces(name, region, part, water, reference, variants, args.out_dir / f"surfaces_{name}.png", stamp)
 

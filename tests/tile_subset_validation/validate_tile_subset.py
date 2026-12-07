@@ -36,13 +36,21 @@ def test_closure_adds_the_seeding_tile_and_its_same_hop_partner_for_its_first_so
     assert exchange_closure(_grid(), {1}) == ({1}, {2})
 
 
-def test_closure_adds_the_tiles_whose_first_surfaces_its_first_solves_stand_on() -> None:
+def test_closure_adds_the_tiles_whose_surfaces_its_first_solves_stand_on() -> None:
     # Hop 0 tiles 1-3 in a row, hop 1 tiles 4-6 on top of them. Tile 4's update takes tile 5's first
-    # solve, which stands on tile 5's surface, which takes tile 6's first surface.
+    # solve, which stands on tile 5's surface, which takes tile 6's second surface.
     grid = gpd.GeoDataFrame({"tile_id": [1, 2, 3, 4, 5, 6], "hop_distance": [0, 0, 0, 1, 1, 1],
                              "component_id": [0] * 6},
                             geometry=[box(x, y, x + 1, y + 1) for y in (0, 1) for x in (0, 1, 2)], crs="EPSG:4326")
     assert exchange_closure(grid, {4}) == ({1, 2, 4}, {3, 5, 6})
+
+
+def test_closure_reaches_two_same_hop_steps_for_the_surfaces() -> None:
+    # Hop 0 tiles 1-4 in a row. Tile 1's update takes tile 2's first solve; tile 2's surface takes tile 3's
+    # second surface, which takes tile 4's first surface.
+    grid = gpd.GeoDataFrame({"tile_id": [1, 2, 3, 4], "hop_distance": [0] * 4, "component_id": [0] * 4},
+                            geometry=[box(x, 0, x + 1, 1) for x in range(4)], crs="EPSG:4326")
+    assert exchange_closure(grid, {1}) == ({1}, {2, 3, 4})
 
 
 def test_a_footprint_subset_is_written_to_out(tmp_path, monkeypatch) -> None:

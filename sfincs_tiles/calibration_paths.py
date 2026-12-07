@@ -35,8 +35,8 @@ SUBGRID_NR_PIXELS = 4
 # it at import, and importing src/boundaries would add seconds to each of its calls.
 BOUNDARIES_FILENAME = "boundaries.gpkg"
 LAKE_RIVER_SURFACE_NAME = "lake_river_surface.tif"  # production's per-tile lake/river ground
-FIRST_SURFACE_DIR = "first"  # production's first surface of a tile: from the sea and its lower partners only
-# Under a tile's inputs/: its same-hop partners' production first surfaces, "<partner id>_<name>".
+SECOND_SURFACE_DIR = "second"  # production's surface of a tile one same-hop step from the sea
+# Under a tile's inputs/: its same-hop partners' production second surfaces, "<partner id>_<name>".
 SAME_HOP_SURFACES_DIR = "same_hop"
 HYDROGRAPHS_NAME = "corrected_hydrographs.npz"  # per tile: elapsed_hr + one series (m) per forcing point
 # Full sweep grids of the calibration, 0.05-1.0 in steps of 0.05: land-cover friction_scale_factor

@@ -268,8 +268,11 @@ fill the patch's whole storage and nothing is capped - see that constant's own c
   shared side from their sea-connected lakes/rivers it starts on their surface,
   and is fitted by the tile itself from there. A channel connected to the sea
   neither within the tile nor through a lower-hop partner starts in the same way
-  on the first surface of a partner of the same hop, the one built from that
-  partner's sea and lower partners only (rule `compute_first_lake_river_surface`);
+  on the surface of a partner of the same hop, in two rounds: every tile's first
+  surface is built from its sea and lower partners only, its second also from its
+  same-hop partners' first surfaces, its final one from their second surfaces
+  (rules `compute_first_lake_river_surface`, `compute_second_lake_river_surface`),
+  so a channel reaching the sea through up to two same-hop partners is connected;
   a channel already connected keeps its own start. A
   storm tide thus runs up a channel only as far as the channel surface stays
   below it. Lakes and rivers connected to the sea through none of these keep the

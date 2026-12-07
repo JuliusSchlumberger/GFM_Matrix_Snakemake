@@ -88,7 +88,7 @@ def build_combined_elevation(
     GEBCO, relative to local MSL, is clipped to [min_bathymetry_m, max_ocean_elevation_m] and
     lifted onto it. Lakes and rivers stand on production's surface for the tile
     (`eikonal_runner.compute_tile_lake_river_surface` with `surface_settings`, config
-    simulation.flooding.lake_river_surface, and the same-hop partners' first surfaces
+    simulation.flooding.lake_river_surface, and the same-hop partners' second surfaces
     `same_hop_surface_paths`), so SFINCS and the flood models share it.
     Raises ValueError on a grid mismatch or no ocean cells.
     """

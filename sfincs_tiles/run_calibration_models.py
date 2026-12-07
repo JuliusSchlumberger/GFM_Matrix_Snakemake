@@ -5,7 +5,7 @@ eikonal_landcover over the friction scale factors of the calibration's sweep gri
 (calibration_paths.sweep_grid of --config; src/flood_variants.py), each capped too.
 Seeds, coastline and solver settings are
 production's (flood_model, config simulation.flooding), water cells on production's ground (the local
-MSL, lakes and rivers on simulation.flooding.lake_river_surface with the same-hop partners' first
+MSL, lakes and rivers on simulation.flooding.lake_river_surface with the same-hop partners' second
 surfaces, resampled nearest onto the subgrid);
 the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. No static (two-component) level: the
 SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
@@ -122,7 +122,7 @@ def tile_water_surface(
 
     As build_elevation.py sets SFINCS's: the local MSL (`msl` stations, `k`, `idw_power`), lakes and rivers on the surface production
     computes on the native grid (`compute_tile_lake_river_surface` with `settings` and the same-hop
-    partners' first surfaces linked into `native_inputs`), resampled nearest as `native_mask_on_grid`
+    partners' second surfaces linked into `native_inputs`), resampled nearest as `native_mask_on_grid`
     resamples the mask.
     """
     native, _, _ = compute_tile_lake_river_surface(native_inputs / "dem.tif", native_inputs / "mask.tif", msl, k=k,

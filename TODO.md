@@ -82,10 +82,12 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   first solves where they stand more than `exchange_tolerance_m` (1 cm) above its own side (decided as D8:
   hop layers, one update each, no iteration, seeds carrying the partner's water level); the static flood
   and the lake/river entries cross the same sides, a channel with no other way to the sea starting on a
-  same-hop partner's first surface (`compute_first_lake_river_surface` -> `compute_lake_river_surface`; the
-  SFINCS calibration links those first surfaces; Ganges test `studies/tile_exchange/run_surface_exchange_test.py`,
-  Bangladesh at 3": lake/river water reaching the sea 63 -> 73 %, one domain 73 %; hop 1 27 -> 55 %, one domain
-  57 %; flooded land changes by <= 0.35 km2). Snakemake: `solve_eikonal` -> `run_eikonal`
+  same-hop partner's surface in two rounds (`compute_first_lake_river_surface` ->
+  `compute_second_lake_river_surface` -> `compute_lake_river_surface`; the SFINCS calibration links the
+  partners' second surfaces; Ganges test `studies/tile_exchange/run_surface_exchange_test.py`, Bangladesh at 3":
+  of the lake/river water the one domain connects to the sea, 86 % without same-hop rounds, 98.9 % after one,
+  99.7 % after two; flooded land changes by <= 0.35 km2, by the second round not at all). Snakemake:
+  `solve_eikonal` -> `run_eikonal`
   (`solve_static_inundation` -> `run_static_inundation`); HPC: a solve wave and an update wave each for
   hops 0 and 1, both stages hop by hop in the one hop >= 2 job (update waves sized like solve waves:
   refit with #9 once `run_timings/update/` has data).
@@ -94,9 +96,10 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   + 1 m; 0.4 km2 after iterating; iterated tiles match the one-domain solve, CSI 1.000, levels within
   6 cm); the Chao Phraya tiles flood 0.5-0.8 km2 more than one domain at + 1 m, where one domain floods
   183-238 km2 more beside the Bangkok gauge's higher static level (#85). Open:
-  - same-hop surfaces take one step: a channel reaching the sea across two shared sides of one hop keeps the
-    bank surface (Ganges test: 1.1 % of the water one domain connects, the upper Meghna through tiles 601 and
-    559, `studies/tile_exchange/run_surface_exchange_test.py`; land beside it floods in the one domain only);
+  - same-hop surfaces take two rounds: a channel crossing same-hop sides three times on its way to the sea keeps
+    the bank surface (Ganges test: 0.3 % of the water one domain connects stays unconnected, among it 359 cells
+    of the upper Meghna in tile 601, which runs along the 601/559 side: 601 -> 559 -> 601 -> 559 -> sea). Exact:
+    repeat the rounds of a hop layer until nothing changes, one job per hop layer instead of per tile;
   - one region through the pipeline (rules and HPC jobs) against its one-domain solve;
   - methods_01 §3's validation table: refresh after the HPC grid build (`full_rerun.yml` step `tile_grid`);
   - first solves stay next to the finals (`results/solve/`), doubling the tile results on disk: delete

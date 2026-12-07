@@ -1,4 +1,4 @@
-"""Compute and write a tile's first or final lake/river ground (eikonal_runner.compute_tile_lake_river_surface)."""
+"""Compute and write one pass of a tile's lake/river ground (eikonal_runner.compute_tile_lake_river_surface)."""
 
 import sys
 from pathlib import Path
@@ -14,7 +14,7 @@ surface, sea_distance, info = compute_tile_lake_river_surface(
     snakemake.input.dem, snakemake.input.mask, msl_stations(snakemake.params.static_level_inputs),  # noqa: F821
     k=int(snakemake.params.knn), idw_power=float(snakemake.params.idw_power), settings=settings,  # noqa: F821
     partner_surface_paths=list(snakemake.input.lower_partner_surfaces),  # noqa: F821
-    same_hop_surface_paths=list(snakemake.input.same_partner_first_surfaces),  # noqa: F821
+    same_hop_surface_paths=list(snakemake.input.same_partner_surfaces),  # noqa: F821
 )
 save_lake_river_surface(snakemake.input.dem, surface, sea_distance, snakemake.output.lake_river_surface,  # noqa: F821
                         snakemake.params.raster_config, settings)  # noqa: F821

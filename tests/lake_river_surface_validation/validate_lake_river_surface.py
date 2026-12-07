@@ -361,6 +361,37 @@ def test_a_same_hop_partner_surface_starts_only_a_channel_its_side_cuts_off_from
         np.testing.assert_array_equal(got[1], lower[1])
 
 
+def test_a_second_same_hop_round_starts_a_channel_two_tiles_from_the_sea(tmp_path: Path) -> None:
+    # The ridge tile cut into three tiles of one hop: x (columns 0-39, with the sea), y (40-79), z (80-139).
+    settings = {**SETTINGS, "method": "monotone"}
+    dem, mask, _ = _ridge_tile()
+    folders = {}
+    for name, cols in (("x", slice(0, 40)), ("y", slice(40, 80)), ("z", slice(80, 140))):
+        folders[name] = tmp_path / name
+        folders[name].mkdir()
+        transform = TRANSFORM * Affine.translation(cols.start, 0)
+        _write_on(folders[name] / "dem.tif", np.round(dem[:, cols] * 100), "int16", -9999, transform)
+        _write_on(folders[name] / "mask.tif", mask[:, cols], "uint8", None, transform)
+
+    def surface(name: str, stage: str, same: list[Path]) -> tuple[Path, np.ndarray, np.ndarray]:
+        d = folders[name]
+        ground, distance, _ = compute_tile_lake_river_surface(d / "dem.tif", d / "mask.tif", MSL_STATIONS, k=2,
+                                                              idw_power=3.0, settings=settings,
+                                                              same_hop_surface_paths=same)
+        save_lake_river_surface(d / "dem.tif", ground, distance, d / f"{stage}.tif",
+                                {"driver": "GTiff", "compression": "zstd", "predictor": 3}, settings)
+        return d / f"{stage}.tif", ground, distance
+
+    first = {name: surface(name, "first", [])[0] for name in folders}
+    second_y, y_ground, y_distance = surface("y", "second", [first["x"], first["z"]])
+    _, _, one_round = surface("z", "second", [first["y"]])
+    _, z_ground, two_rounds = surface("z", "final", [second_y])
+    river = mask[:, 80:140] == RIVER
+    assert np.isnan(one_round[river]).all() and np.isfinite(two_rounds[river]).all()
+    assert np.isclose(z_ground[20, 0], y_ground[20, -1]) and np.diff(z_ground[20, :50]).min() >= -1e-6
+    assert np.isclose(two_rounds[20, 0] - y_distance[20, -1], two_rounds[20, 1] - two_rounds[20, 0], rtol=1e-4)
+
+
 def test_partner_entries_take_the_sea_connected_cell_across_the_side_the_lowest_and_refuse_others(
         tmp_path: Path) -> None:
     settings = {**SETTINGS, "method": "monotone"}

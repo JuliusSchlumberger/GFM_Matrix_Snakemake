@@ -28,8 +28,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BOUNDARIES_FILENAME, FIRST_SURFACE_DIR, HYDROGRAPHS_NAME, LAKE_RIVER_SURFACE_NAME, RUNS_NAME,
-    SAME_HOP_SURFACES_DIR, calibration_return_period, run_suffix, same_hop_surfaces,
+    ANALYSIS_DIR, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, LAKE_RIVER_SURFACE_NAME, RUNS_NAME, SAME_HOP_SURFACES_DIR,
+    SECOND_SURFACE_DIR, calibration_return_period, run_suffix, same_hop_surfaces,
 )
 
 MODEL_DIR = "sfincs_model"
@@ -79,30 +79,30 @@ def link_or_copy(src: Path, dst: Path) -> str:
 
 
 def link_same_hop_surfaces(config_path: Path, tile_id: int, inputs_dir: Path) -> list[str]:
-    """Link the same-hop partners' production first lake/river surfaces into `inputs_dir`; return a line per file.
+    """Link the same-hop partners' second lake/river surfaces into `inputs_dir`; return a line per file.
 
     With them the tile's surface is production's (rule compute_lake_river_surface). Partners are
     `tiles.hop_partners` on the production tile grid; links of other tiles are removed. A production
-    run without the tile's own first surface took no same-hop partner's either: it gets none. Raises
-    FileNotFoundError where production has the tile's first surface but not a partner's.
+    run without the tile's own second surface took no same-hop partner's either: it gets none. Raises
+    FileNotFoundError where production has the tile's second surface but not a partner's.
     """
     from gfm_config import tile_grid_path, tile_inputs_root
     from tiles import hop_partners, load_tile_grid
 
-    def first_surface(tile: int) -> Path:
-        return tile_inputs_root(config_path) / str(tile) / "inputs" / FIRST_SURFACE_DIR / LAKE_RIVER_SURFACE_NAME
+    def second_surface(tile: int) -> Path:
+        return tile_inputs_root(config_path) / str(tile) / "inputs" / SECOND_SURFACE_DIR / LAKE_RIVER_SURFACE_NAME
 
     lines = []
     sources = {}
-    if first_surface(tile_id).exists():
+    if second_surface(tile_id).exists():
         _, same = hop_partners(load_tile_grid(tile_grid_path(config_path)))
-        sources = {f"{p}_{LAKE_RIVER_SURFACE_NAME}": first_surface(p) for p in same[tile_id]}
+        sources = {f"{p}_{LAKE_RIVER_SURFACE_NAME}": second_surface(p) for p in same[tile_id]}
         missing = sorted(str(src) for src in sources.values() if not src.exists())
         if missing:
-            raise FileNotFoundError(f"tile {tile_id}: production has its first lake/river surface but not its "
+            raise FileNotFoundError(f"tile {tile_id}: production has its second lake/river surface but not its "
                                     f"same-hop partners' {missing}")
     else:
-        lines.append(f"production has no first lake/river surface for tile {tile_id}: no same-hop partner surfaces")
+        lines.append(f"production has no second lake/river surface for tile {tile_id}: no same-hop partner surfaces")
     links = inputs_dir / SAME_HOP_SURFACES_DIR
     for stale in same_hop_surfaces(inputs_dir):
         if stale.name not in sources:
@@ -328,7 +328,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("link", help="hardlink (or copy) one input into the tile folder")
     p.add_argument("src", type=Path)
     p.add_argument("dst", type=Path)
-    p = sub.add_parser("link-same-hop", help="link the same-hop partners' production first lake/river surfaces")
+    p = sub.add_parser("link-same-hop", help="link the same-hop partners' production second lake/river surfaces")
     p.add_argument("--config", required=True, type=Path)
     p.add_argument("--tile-id", required=True, type=int)
     p.add_argument("--inputs-dir", required=True, type=Path)
