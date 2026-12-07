@@ -164,11 +164,15 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#48** `studies/boundary_forcing/site_sets.py:41-52` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
 - [ ] **#79** `preparation/prepare_boundary_conditions.py:279` names the base variable `SLR_ssp245_2100`
   whatever the SSP (no reader uses the name); name it after the SSP.
-- [ ] **#84** The SLR fingerprint of the static level, total(RP, SLR) - total(RP, SLR_0)
-  (`boundaries.static_station_levels`), is the same for every RP but uneven between stations: for SLR_1000
-  0.1-2.2 m above the local MSL around Bangladesh, up to 3.5 m around the upper Gulf of Thailand (static
-  level 2.2 m median, 4.6 m max). Check what the scenario files add beyond the regional rise (land motion?);
-  inland, IDW spreads the steps over the static zone.
+- [ ] **#84** The SLR fingerprints (`compute_slr_fingerprints`, preparation/prepare_boundary_conditions.py:218)
+  scale AR6 total relative SLR, vertical land motion included, by target / global mean, from the nearest
+  AR6 location within 1 deg (one of 1,030 tide gauges for a third of the 477,695 stations). For a 1 m
+  global rise they span -5.2 to 4.8 m (161,617 stations outside 0.5-1.5 m; steps up to 4.2 m between
+  neighbouring stations): Bangkok coast 3.44 m, Mongla 2.16 m. They enter the storm-tide seeds and the
+  static level alike; the MSL part (MDT + offset) is smooth. AR6 total minus its verticallandmotion
+  component: -3.7 to 1.3 m (high-latitude ice fingerprints), steps p99 0.02 m, Bangkok 1.02, Mongla 0.94
+  (gauges or grid alike). Decide the fingerprint; a change needs `run_preparation.py boundary_conditions`
+  and the forcing rebuilt.
 
 ## Local-input validation
 
