@@ -97,7 +97,14 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   edge cells where they stand higher by more than D4 and solve on max(ground, current level), cost ~ newly
   flooded area. Edge files per side and scenario carry the levels and the wet sides (also for the SFINCS
   comparison). Grid without overlaps: 2,477 shared sides within components, 1,930 between hop-0 tiles.
-  It cannot run before the exchange exists: hop>=1 seeds come from the overlap.
+  It cannot run before the exchange exists: hop>=1 seeds come from the overlap. Three-region test
+  (`studies/tile_exchange/run_exchange_test.py`: Bangladesh, Mekong, Chao Phraya at 3", one set of inputs):
+  one update leaves 0-0.6 % of the flood dry that iterating floods (RP100 present day <= 72 of 21,630 km2;
+  RP1000 + 1 m with attenuated SLR <= 241 of 40,511 km2) and iterated tiles match the one-domain solve
+  (CSI 1.000, levels within 6 cm). Two-component SLR does not pass sides: in a seeded solve a static cell
+  takes its nearest side seed's level, not its nearest coast's, so at RP1000 + 1 m Bangladesh misses
+  3,936 km2 and adds 536 km2 even iterated, and iterating creeps (45 to >50 rounds). Fix before D8: side
+  seeds carrying their coast's level and distance for static cells, or the static flood per component.
   The builder also makes the grid itself without overlaps
   (`tile_generation.allow_overlap: false`); with `coastal_buffer_km: 1` it gives 2,371 tiles (2,153 hop-0)
   instead of 3,354, 59.0 instead of 114.6 G native cells and no overlapping pair, and drops 111 domains as
