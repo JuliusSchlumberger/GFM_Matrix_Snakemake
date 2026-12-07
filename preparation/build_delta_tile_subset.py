@@ -1,8 +1,9 @@
-"""Select global tile_grid tiles intersecting the 49 deltas' buffered bboxes.
+"""Select global tile_grid tiles intersecting the 49 deltas' buffered bboxes, closed over the edge exchange.
 
 For the ssp126/ssp245 delta deliverable (all_deltas.shp); both scenario configs
 share the output. Pure selection, no tile geometry recomputed. Buffers each
-delta's bbox (degrees), not its polygon.
+delta's bbox (degrees), not its polygon; adds the partners the selected tiles' final
+water depths take (`tiles.exchange_closure`).
 
 Usage:
     python preparation/build_delta_tile_subset.py
@@ -17,7 +18,7 @@ from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config_utils import load_config, retry_transient_io  # noqa: E402
-from tiles import load_tile_grid, tiling_subsets_dir  # noqa: E402
+from tiles import exchange_closure, load_tile_grid, tiling_subsets_dir  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_BUFFER_DEG = 0.5
@@ -27,7 +28,7 @@ SUBSET_NAME = "deltas_global"  # the deltas scenario configs' tile_grid.path
 def build_delta_tile_subset(
     config_path: str | Path, buffer_deg: float = DEFAULT_BUFFER_DEG, out_path: Path | None = None,
 ) -> gpd.GeoDataFrame:
-    """Return (and optionally write) tiles intersecting any buffered delta bbox."""
+    """Return (and optionally write) the tiles intersecting any buffered delta bbox, with their partners."""
     cfg = load_config(config_path)
     tile_grid_path = Path(cfg["tile_grid"]["path"])
     deltas_path = Path(cfg["paths"]["deltas_shapefile"])
@@ -44,13 +45,14 @@ def build_delta_tile_subset(
     deltas_buffered = gpd.GeoDataFrame({"delta_id": deltas["Id"]}, geometry=buffered_boxes, crs=deltas.crs)
 
     joined = gpd.sjoin(tile_grid, deltas_buffered, how="inner", predicate="intersects")
-    selected_ids = sorted(joined["tile_id"].unique())
-    selected = tile_grid[tile_grid["tile_id"].isin(selected_ids)].reset_index(drop=True)
+    final_ids, solve_only_ids = exchange_closure(tile_grid, set(joined["tile_id"].astype(int)))
+    selected = tile_grid[tile_grid["tile_id"].isin(final_ids | solve_only_ids)].reset_index(drop=True)
 
     matched_delta_ids = set(joined["delta_id"].unique())
     missing = sorted(set(deltas["Id"]) - matched_delta_ids)
     print(f"{len(deltas)} deltas, buffer={buffer_deg} deg")
-    print(f"{len(selected)} tile(s) selected out of {len(tile_grid)} global tiles")
+    print(f"{len(selected)} tile(s) selected out of {len(tile_grid)} global tiles "
+          f"({len(solve_only_ids)} for their first solve only)")
     if missing:
         print(f"WARNING: {len(missing)} delta(s) matched ZERO tiles: {missing}")
     else:

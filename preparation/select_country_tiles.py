@@ -1,11 +1,11 @@
-"""Build hop_distance-closed subsets of the production tile grid for case-study runs.
+"""Build subsets of the production tile grid for case-study runs, closed over the edge exchange.
 
 Core = tiles intersecting each named benchmark region SEPARATELY (multi-region
 countries span the globe, so a bbox union is wrong), or the tiles under a footprint
 (a local-input scenario's fine tiles, a case polygon; its first layer). Core is closed
-over lower-hop neighbours with the same intersects query as run_eikonal at runtime;
-missing neighbours would silently underflood hop>=1 tiles. hop_distance and
-tile_id are copied from the production grid, never recomputed on the subset.
+over the partners its final water depths take (`tiles.exchange_closure`); a missing
+partner would silently underflood its tiles. tile_id, hop_distance and component_id are
+copied from the production grid, never recomputed on the subset.
 A footprint's subset goes to --out; a benchmark region's to --out or the grid's
 subsets/calibration/<key>_<region>.gpkg; each group's to <--out-dir or subsets/calibration/>/<group>.gpkg.
 Review the printed core-vs-closure report before using the output.
@@ -26,7 +26,7 @@ from shapely.geometry import box as shapely_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config  # noqa: E402
-from tiles import load_tile_grid, tiling_subsets_dir  # noqa: E402
+from tiles import exchange_closure, load_tile_grid, tiling_subsets_dir  # noqa: E402
 from validation import find_benchmark_keys, load_benchmark_catalog  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -77,48 +77,20 @@ def core_tile_ids_under_footprint(tile_grid: gpd.GeoDataFrame, footprint: gpd.Ge
     return set(hits["tile_id"].astype(int))
 
 
-def _hop_distance_closure(tile_grid: gpd.GeoDataFrame, core_ids: set[int]) -> set[int]:
-    # Fixed point: a newly added lower-hop tile may itself be hop>=1.
-    closure = set(core_ids)
-    changed = True
-    while changed:
-        changed = False
-        for tid in list(closure):
-            this_tile = tile_grid[tile_grid["tile_id"] == tid]
-            hop = int(this_tile["hop_distance"].iloc[0])
-            if hop == 0:
-                continue
-            this_geom = this_tile.geometry.iloc[0]
-            candidates = tile_grid[
-                (tile_grid["hop_distance"] < hop)
-                & (tile_grid["tile_id"] != tid)
-                & tile_grid.geometry.intersects(this_geom)
-            ]
-            new_ids = set(candidates["tile_id"].astype(int)) - closure
-            if new_ids:
-                closure |= new_ids
-                changed = True
-    return closure
-
-
 def _build_and_write(core_ids: set[int], tile_grid: gpd.GeoDataFrame, out_path: Path) -> None:
-    closure_ids = _hop_distance_closure(tile_grid, core_ids)
-
-    pulled_in = closure_ids - core_ids
-    hop_counts: dict[int, int] = {}
-    for tid in closure_ids:
-        hop = int(tile_grid.loc[tile_grid["tile_id"] == tid, "hop_distance"].iloc[0])
-        hop_counts[hop] = hop_counts.get(hop, 0) + 1
+    final_ids, solve_only_ids = exchange_closure(tile_grid, core_ids)
+    closure_ids = final_ids | solve_only_ids
+    hop_counts = tile_grid.loc[tile_grid["tile_id"].isin(closure_ids), "hop_distance"].value_counts().sort_index()
 
     print(f"  core tiles: {len(core_ids)}")
-    print(f"  closure tiles: {len(closure_ids)} ({len(pulled_in)} pulled in as pure dependency)")
-    print(f"  by hop_distance: {dict(sorted(hop_counts.items()))}")
+    print(f"  closure tiles: {len(closure_ids)} ({len(final_ids - core_ids)} pulled in for their final depths, "
+          f"{len(solve_only_ids)} for their first solve)")
+    print(f"  by hop_distance: {hop_counts.to_dict()}")
     if core_ids and len(closure_ids) > 2 * len(core_ids):
         print("  ** WARNING: closure is more than 2x core size - review before using **")
 
-    subset = tile_grid.loc[
-        tile_grid["tile_id"].isin(closure_ids), ["tile_id", "hop_distance", "geometry"]
-    ].copy()
+    columns = [c for c in ("tile_id", "hop_distance", "component_id", "approx_cells_M") if c in tile_grid.columns]
+    subset = tile_grid.loc[tile_grid["tile_id"].isin(closure_ids), [*columns, "geometry"]].copy()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     subset.to_file(out_path, driver="GPKG")
     print(f"  wrote {out_path} ({len(subset)} tiles)\n")

@@ -101,6 +101,23 @@ def hop_partners(tile_grid: gpd.GeoDataFrame) -> tuple[dict[int, list[int]], dic
     return lower, same
 
 
+def exchange_closure(tile_grid: gpd.GeoDataFrame, core_ids: set[int]) -> tuple[set[int], set[int]]:
+    """Return the tiles a subset needs for its `core_ids`: (with their final water depths, first solve only).
+
+    A final depth takes the tile's first solve and its same-hop partners'; a hop>=1 first solve
+    takes its lower-hop partners' final depths (`hop_partners`). The first-solve-only tiles' own
+    final depths miss the partners left out of the subset.
+    """
+    lower, same = hop_partners(tile_grid)
+    final = set(core_ids)
+    while True:
+        solved = final | {p for t in final for p in same[t]}
+        grown = final | {q for t in solved for q in lower[t]}
+        if grown == final:
+            return final, solved - final
+        final = grown
+
+
 def get_tile_geometry(tile_grid: gpd.GeoDataFrame, tile_id: int) -> gpd.GeoDataFrame:
     """Select a single tile by tile_id; raise ValueError if absent."""
     tile = tile_grid[tile_grid["tile_id"] == tile_id]

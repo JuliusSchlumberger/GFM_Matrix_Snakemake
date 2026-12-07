@@ -1,4 +1,4 @@
-"""Production tiles under a local-input footprint, closed over hop seeding; where the subsets go."""
+"""Production tiles under a local-input footprint, closed over the edge exchange; where the subsets go."""
 
 import sys
 from pathlib import Path
@@ -8,12 +8,14 @@ from shapely.geometry import box
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "preparation"), str(REPO / "src")]
-from select_country_tiles import _hop_distance_closure, core_tile_ids_under_footprint  # noqa: E402
+from select_country_tiles import core_tile_ids_under_footprint  # noqa: E402
+from tiles import exchange_closure  # noqa: E402
 
 
 def _grid() -> gpd.GeoDataFrame:
-    # Three 1-degree tiles in a row; tile 3 (hop 1) is seeded by tile 2 (hop 0).
-    return gpd.GeoDataFrame({"tile_id": [1, 2, 3], "hop_distance": [0, 0, 1]},
+    # Three 1-degree tiles in a row, one component; tile 3 (hop 1) is seeded by tile 2 (hop 0), which is
+    # updated from tile 1.
+    return gpd.GeoDataFrame({"tile_id": [1, 2, 3], "hop_distance": [0, 0, 1], "component_id": [0, 0, 0]},
                             geometry=[box(0, 0, 1, 1), box(1, 0, 2, 1), box(2, 0, 3, 1)], crs="EPSG:4326")
 
 
@@ -29,8 +31,9 @@ def test_footprint_in_another_crs_selects_the_same_tiles() -> None:
     assert core_tile_ids_under_footprint(_grid(), fine) == {3}
 
 
-def test_closure_adds_the_seeding_tile() -> None:
-    assert _hop_distance_closure(_grid(), {3}) == {2, 3}
+def test_closure_adds_the_seeding_tile_and_its_same_hop_partner_for_its_first_solve() -> None:
+    assert exchange_closure(_grid(), {3}) == ({2, 3}, {1})
+    assert exchange_closure(_grid(), {1}) == ({1}, {2})
 
 
 def test_a_footprint_subset_is_written_to_out(tmp_path, monkeypatch) -> None:
@@ -54,7 +57,25 @@ def test_a_footprint_subset_is_written_to_out(tmp_path, monkeypatch) -> None:
         select_country_tiles.main()
     monkeypatch.setattr(sys, "argv", [*argv, "--out", str(out)])
     select_country_tiles.main()
-    assert sorted(gpd.read_file(out)["tile_id"]) == [2, 3]
+    written = gpd.read_file(out)
+    assert sorted(written["tile_id"]) == [1, 2, 3] and set(written["component_id"]) == {0}
+
+
+def test_the_delta_subset_holds_the_partners_its_tiles_take(tmp_path) -> None:
+    import build_delta_tile_subset
+    import yaml
+
+    grid, deltas = tmp_path / "tile_grid.gpkg", tmp_path / "deltas.shp"
+    _grid().to_file(grid)
+    gpd.GeoDataFrame({"Id": [7]}, geometry=[box(2.4, 0.4, 2.6, 0.6)], crs="EPSG:4326").to_file(deltas)
+    paths = {"root": tmp_path.as_posix(), "processed_inputs_dir": "{root}/processed_inputs",
+             "figures_root": "{root}/figures", "investigations_root": "{root}/investigations",
+             "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production",
+             "production_run_root": "{root}/{production_run}", "deltas_shapefile": deltas.as_posix()}
+    config = tmp_path / "config.yml"
+    config.write_text(yaml.safe_dump({"paths": paths, "tile_grid": {"path": grid.as_posix()}}))
+    selected = build_delta_tile_subset.build_delta_tile_subset(config, buffer_deg=0.1)
+    assert sorted(selected["tile_id"]) == [1, 2, 3]  # tile 3, its seeding tile 2, and 2's partner 1
 
 
 def test_a_benchmark_without_regions_is_an_error(monkeypatch) -> None:
