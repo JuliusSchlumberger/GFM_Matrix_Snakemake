@@ -85,7 +85,7 @@ steps:
       [ ${#TARGET_LISTS[@]} -gt 0 ] || { echo "no preprocessing target lists in $JOBS"; exit 1; }
       gfm_hpc check-targets "${TARGET_LISTS[@]}"
 
-  # ── decision: the return-period test (TODO #75) on the checked inputs, before the sweep ──
+  # ── the return-period test (TODO #75) first, on the checked inputs; its result does not feed the sweep ──
   - id: review_rp_test
     after: [check_production_inputs]
     gate: >-

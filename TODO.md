@@ -119,12 +119,10 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 - [ ] **#75** Does the RP100 calibration hold at other RPs? `hpc/plans/rp_test.yml` runs the return-period test
   (docs/hpc.md: `gfm_hpc sfincs rp-characteristics`, `rp-test`): 500 hop-0 tiles drawn from their
   characteristics (`rp_test_characteristics.py`, `rp_test_sample.py`), a calibration per scenario at RP10,
-  RP100 and RP500 at SLR_0 and RP100 at SLR_1000, each with its own levels and hydrographs (SFINCS,
-  straight_line, eikonal_uniform, eikonal_landcover; no volume cap), 30 four-core jobs per phase; phase A a
-  balanced 100 of them (setup check, #3's memory telemetry, main effects), phase B all 500; full_rerun.yml
-  holds the SFINCS sweep at its `review_rp_test` gate for the test. At SLR_1000 SFINCS starts at the 2020 local MSL with its boundary
-  hydrograph lifted to the SLR_1000 seed levels, and the eikonal takes production's two-component static level
-  (SLR lifts the whole hydrograph, an RP only its surge part: separates depth from duration; #21 waits on it).
+  RP100 and RP500 at SLR_0, each with its own levels and hydrographs (SFINCS, straight_line, eikonal_uniform,
+  eikonal_landcover; no volume cap), 30 four-core jobs per phase; phase A a balanced 100 of them (setup
+  check, #3's memory telemetry, main effects), phase B all 500; full_rerun.yml holds the SFINCS sweep at its
+  `review_rp_test` gate for the test.
   An RP100 tile at SLR_0 takes the SFINCS calibration's run of the same tile where its stamps match
   (`adopt_sfincs_run.py`). Criterion fixed beforehand: per RP, the
   factor where the pooled area bias crosses 1 (500-tile resamples of the RP100 runs: land cover 0.30-0.35,
@@ -136,6 +134,11 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   channels; the land cover of the band RP500 adds. Both first two act on flat tiles with opposite signs, so a
   pooled null can hide them.
   Open:
+  - RP100 at SLR_1000, left out of `rp_test.yml` (a later `rp-test --slr-scenarios RP100_SLR_1000` adds it on the
+    same tiles): SFINCS starts at the 2020 local MSL with its boundary hydrograph lifted to the SLR_1000 seed
+    levels, and the eikonal takes production's two-component static level, which the SLR_0 runs do not (#94);
+    SLR lifts the whole hydrograph, an RP only its surge part, so it separates depth from duration (#21 waits
+    on it);
   - the tiles with known forcing problems (#33, #45, #83) as an `rp-test --exclude-tiles` list on the new grid;
   - the product's levels file holds no MHWS: the draw spreads over the RP10 hydrograph's range (tide plus
     surge) instead of the tidal regime;
@@ -150,10 +153,14 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   which the test neither patches (FileNotFoundError 'c.yml') nor stubs with two arguments.
 - [ ] **#91** `sfincs_tiles/adopt_sfincs_run.py` imports tile_steps' private `_settings`; make it public in
   `sfincs_tiles/tile_steps.py:312`.
-- [ ] **#94** At SLR_0 the calibration's eikonal runs have no static level (`run_calibration_models.py`, applied
-  away from SLR_0 only), while production with `slr_propagation: two_component` floods the land below MDT +
-  2020 offset at every SLR level, SLR_0 included (`eikonal_runner._static_stations`): the calibrated factor
-  comes from runs that differ from production there; size the difference, decide.
+- [ ] **#94** At SLR_0 the calibration's eikonal runs have no static level (`run_calibration_models.py:281`, applied
+  away from SLR_0 only; methods_04a:71-73), while production with `slr_propagation: two_component` floods the
+  land below MDT + 2020 offset at every SLR level, SLR_0 included (`eikonal_runner._static_stations`): the
+  calibrated factor comes from runs that differ from production there; size the difference, decide before the
+  sweep (the RP test runs SLR_0 only, #75). SFINCS starts its land dry and fills it during the event
+  (`build_sfincs_tile.py:267`). Applying the static level at SLR_0 also needs the calibration's post-hoc volume
+  cap to take the static-wet cells as sources, as production's in-solver cap does (src/flood_model.py:499-509);
+  the capped variants refuse the static level now (`run_calibration_models.py:282`).
 
 ## Boundary forcing
 

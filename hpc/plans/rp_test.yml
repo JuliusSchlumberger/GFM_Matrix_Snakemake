@@ -1,5 +1,5 @@
 # Return-period test (TODO #75) under one 200-core budget: characteristics of every selectable hop-0 tile ->
-# the draw and phase A (its balanced 100 tiles at RP10, RP100 and RP500 at SLR_0, and RP100 at SLR_1000:
+# the draw and phase A (its balanced 100 tiles at RP10, RP100 and RP500 at SLR_0:
 # SFINCS, straight_line, eikonal_uniform and eikonal_landcover, no volume cap) -> decision: phase B ->
 # phase B (every drawn tile; phase A's finished runs are skipped). Each phase runs in 30 four-core jobs
 # and ends with compare_return_periods.py, pooled with the draw's design weights.
@@ -27,10 +27,12 @@ steps:
     resume: gfm_hpc sfincs rp-characteristics --submit
 
   # The draw happens here, once (sfincs_rp_test/_analysis/rp_test_sample.csv); the tile inputs exist.
+  # The bare --slr-scenarios leaves out the default RP100_SLR_1000: its eikonal runs take production's static
+  # level, the SLR_0 runs do not (TODO #94).
   - id: phase_a
     after: [characteristics]
-    run: gfm_hpc sfincs rp-test --phase A --n-jobs 30 --no-inputs --submit
-    resume: gfm_hpc sfincs rp-test --phase A --n-jobs 30 --no-inputs --submit
+    run: gfm_hpc sfincs rp-test --phase A --n-jobs 30 --no-inputs --slr-scenarios --submit
+    resume: gfm_hpc sfincs rp-test --phase A --n-jobs 30 --no-inputs --slr-scenarios --submit
 
   - id: review_phase_a
     after: [phase_a]
@@ -41,5 +43,5 @@ steps:
 
   - id: phase_b
     after: [review_phase_a]
-    run: gfm_hpc sfincs rp-test --phase B --n-jobs 30 --no-inputs --submit
-    resume: gfm_hpc sfincs rp-test --phase B --n-jobs 30 --no-inputs --submit
+    run: gfm_hpc sfincs rp-test --phase B --n-jobs 30 --no-inputs --slr-scenarios --submit
+    resume: gfm_hpc sfincs rp-test --phase B --n-jobs 30 --no-inputs --slr-scenarios --submit
