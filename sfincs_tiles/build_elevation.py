@@ -12,7 +12,7 @@ import numpy as np
 import rasterio
 from rasterio.fill import fillnodata
 from rasterio.warp import Resampling, reproject
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, label
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -26,15 +26,17 @@ from lake_river_surface import (  # noqa: E402
 )
 
 # GEBCO bounds relative to local MSL. Storm surge never reaches deeper; deeper bathymetry only
-# shrinks the CFL timestep.
+# shrinks the CFL timestep. No pixel of any class lies below MIN_BATHYMETRY_M: land below it is
+# DEM noise (submerged reef slopes the mask calls land), and the floor keeps every pixel above
+# hydromt_sfincs's subgrid_v_table clamp at zvolmin = -20 m, below which depth uses the unclamped
+# elevation and land floods spuriously.
 MIN_BATHYMETRY_M = -10.0
 # Above the sea surface: spikes from GEBCO's ~450 m resolution at the DeltaDTM transition.
 MAX_OCEAN_ELEVATION_M = 0.0
-
-# hydromt_sfincs subgrid_v_table clamps subgrid pixels below zvolmin = -20 m, while depth
-# uses the unclamped elevation: unfloored land there floods spuriously. 5 m margin
-# (applies to whole dem.tif pixels); all land cells, not just lake/river.
-LAND_MIN_ELEVATION_M = -15.0
+# Steepest seabed drop per metre of distance from land, lake or river, below local MSL: deep
+# water against steep land or rock makes SFINCS's advection term unstable (cells oscillating
+# metres above the forced level; docs/findings/sfincs_calibration.md).
+MAX_SEABED_SLOPE = 1.0 / 50.0
 
 GEBCO_COAST_CLIP_M = 200.0  # GEBCO discarded and interpolated within this of land
 GEBCO_COAST_CLIP_MAX_SEARCH_DISTANCE_PX = 50  # margin over the ~7 px (200 m / ~30 m) gap
@@ -68,6 +70,16 @@ def _fill_coastal_transition_elevation(
     return gebco_filled, {"n_coastal_transition_cells": int(near_coast_ocean.sum())}
 
 
+def _seabed(elevation: np.ndarray, ocean: np.ndarray, land: np.ndarray, msl_m: np.ndarray) -> np.ndarray:
+    # Ocean, and land below local MSL that reaches the ocean through pixels below MSL: water the
+    # mask calls land (reef flats and slopes). Land below MSL behind higher ground (polders) is
+    # not reached: 4-connected, so a dike only diagonally continuous still holds.
+    wet = ocean | (land & (elevation < msl_m))
+    labels, _ = label(wet)
+    sea_labels = np.unique(labels[ocean])
+    return wet & np.isin(labels, sea_labels[sea_labels > 0])
+
+
 def build_combined_elevation(
     dem_path: Path,
     mask_path: Path,
@@ -78,7 +90,7 @@ def build_combined_elevation(
     surface_settings: dict,
     min_bathymetry_m: float = MIN_BATHYMETRY_M,
     max_ocean_elevation_m: float = MAX_OCEAN_ELEVATION_M,
-    land_min_elevation_m: float = LAND_MIN_ELEVATION_M,
+    max_seabed_slope: float = MAX_SEABED_SLOPE,
     same_hop_surface_paths: list[Path] = (),
 ) -> tuple[np.ndarray, dict]:
     """Return the combined elevation (m, DEM datum) on dem.tif's grid plus diagnostics.
@@ -86,7 +98,10 @@ def build_combined_elevation(
     dem.tif is int16 cm (DeltaDTM); mask.tif must be pixel-identical. The 2020 local MSL is
     production's (`flood_model.local_msl_grid` of `msl_stations`, `knn`, `idw_power`).
     GEBCO, relative to local MSL, is clipped to [min_bathymetry_m, max_ocean_elevation_m] and
-    lifted onto it. Lakes and rivers stand on production's surface for the tile
+    lifted onto it. No pixel lies below MSL + min_bathymetry_m, and no seabed pixel (ocean, and
+    land below MSL that reaches it through pixels below MSL) below MSL - max_seabed_slope x its
+    distance (m) to the other land, lakes and rivers. Lakes and rivers stand on production's
+    surface for the tile
     (`eikonal_runner.compute_tile_lake_river_surface` with `surface_settings`, config
     simulation.flooding.lake_river_surface, and the same-hop partners' second surfaces
     `same_hop_surface_paths`), so SFINCS and the flood models share it.
@@ -131,13 +146,24 @@ def build_combined_elevation(
         same_hop_surface_paths=same_hop_surface_paths)
 
     land = mask == LAND_CODE
-    land_floored = np.where(land, np.maximum(dem_m, land_min_elevation_m), dem_m)
+    floor_m = msl_m + min_bathymetry_m
+    land_floored = np.where(land, np.maximum(dem_m, floor_m), dem_m)
     land_lake_river = np.where(lake_river, lake_river_elevation, land_floored)
 
+    cell_size_m = grid_spacing_m(transform, crs, shape[0])
     gebco_corrected, coastal_transition_info = _fill_coastal_transition_elevation(
-        gebco_corrected, land_lake_river, ocean, grid_spacing_m(transform, crs, shape[0]),
+        gebco_corrected, land_lake_river, ocean, cell_size_m,
     )
-    combined = np.where(ocean, gebco_corrected, land_lake_river)
+    combined = np.maximum(np.where(ocean, gebco_corrected, land_lake_river), floor_m)
+    seabed = _seabed(combined, ocean, land, msl_m)
+    shore = (land & ~seabed) | lake_river
+    n_sloped = 0
+    if shore.any():
+        px_w_m, px_h_m = cell_size_m
+        seabed_min_m = msl_m - max_seabed_slope * distance_transform_edt(~shore, sampling=(px_h_m, px_w_m))
+        sloped = seabed & (combined < seabed_min_m)
+        combined[sloped] = seabed_min_m[sloped]
+        n_sloped = int(sloped.sum())
 
     return combined, {
         "profile": profile, "transform": transform, "crs": crs,
@@ -145,7 +171,9 @@ def build_combined_elevation(
         "n_ocean_nan": int(np.isnan(gebco_arr[ocean]).sum()),
         "n_floored": int(np.nansum(gebco_arr[ocean] < min_bathymetry_m)),
         "n_ceiled": int(np.nansum(gebco_arr[ocean] > max_ocean_elevation_m)),
-        "n_land_floored": int(np.nansum(dem_m[land] < land_min_elevation_m)) if land.any() else 0,
+        "n_land_floored": int(np.nansum(dem_m[land] < floor_m[land])) if land.any() else 0,
+        "n_submerged_land": int((seabed & land).sum()),
+        "n_seabed_sloped": n_sloped,
         **surface_info,
         **coastal_transition_info,
     }
@@ -198,7 +226,9 @@ def main() -> None:
           f"at local MSL: {info['n_lake_river_at_msl']}")
     print(f"Same-hop partner surfaces: {len(same_hop)}, entry cells taken from them: "
           f"{info.get('n_lake_river_same_hop_entry_cells', 0)}")
-    print(f"Land cells floored at {LAND_MIN_ELEVATION_M:.0f} m: {info['n_land_floored']}")
+    print(f"Land cells floored at {MIN_BATHYMETRY_M:.0f} m below MSL: {info['n_land_floored']}")
+    print(f"Land cells below local MSL reaching the ocean (seabed): {info['n_submerged_land']}")
+    print(f"Seabed cells raised to the 1:{1 / MAX_SEABED_SLOPE:.0f} slope from the shore: {info['n_seabed_sloped']}")
     print(f"Ocean cells within {GEBCO_COAST_CLIP_M:.0f} m of the coast: GEBCO discarded and "
           f"interpolated instead: {info['n_coastal_transition_cells']}")
     finite = combined[np.isfinite(combined)]

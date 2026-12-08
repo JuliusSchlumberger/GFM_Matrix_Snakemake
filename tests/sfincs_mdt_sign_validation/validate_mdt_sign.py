@@ -30,7 +30,8 @@ def test_elevation_mdt_is_added_not_subtracted(tmp_path: Path) -> None:
     print("=== build_combined_elevation: MDT is ADDED to GEBCO, not subtracted ===")
     transform = rasterio.Affine(0.0003, 0, 10.0, 0, -0.0003, 50.0)
     # Column 0 must lie beyond the GEBCO_COAST_CLIP_M (200 m) band, where GEBCO is
-    # replaced by interpolation from land: ~21.5 m cells at 50N -> ~430 m from land.
+    # replaced by interpolation from land: ~21.5 m cells at 50N -> ~430 m from land. The seabed
+    # slope bound is lifted (max_seabed_slope 1) so that GEBCO stands as it is there.
     shape = (4, 24)
 
     dem_cm = np.full(shape, 500, dtype=np.int16)
@@ -54,7 +55,7 @@ def test_elevation_mdt_is_added_not_subtracted(tmp_path: Path) -> None:
         dem_path, mask_path, gebco_path, msl_stations, knn=2, idw_power=3.0,
         surface_settings={"method": "filled", "bank_search_px": 200, "smooth_window_m": 500.0,
                           "mouth_efold_m": 2000.0},
-        min_bathymetry_m=-50.0,
+        min_bathymetry_m=-50.0, max_seabed_slope=1.0,
     )
 
     assert np.isclose(info["msl_m_min"], known_mdt_m, atol=1e-6), info["msl_m_min"]
