@@ -131,16 +131,34 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#30** `docs/methods_02_flood_depth.md:78`: "optima are the same with and without the volume cap" comes from
   the six-ring cap's calibration runs; recheck after the sweep with the entry-cell cap.
 
-- [ ] **#75** Does the RP100 calibration hold at other RPs? `gfm_hpc sfincs rp-test` (docs/hpc.md) runs a seeded,
-  stratified sample of hop-0 tiles at RP10, RP100 and RP500 (a calibration per RP with its own levels and
-  hydrographs, every flood-model variant) and `compare_return_periods.py` compares them. Criterion fixed
-  beforehand: per RP, the factor where the pooled area bias crosses 1 (500-tile resamples of the RP100 runs:
-  land cover 0.30-0.35, uniform 0.096-0.113 m/km, 5-95 %), and the CSI lost at RP10 and RP500 with the RP100
-  factor; the argmax of CSI is too flat to compare (0.784 / 0.789 / 0.781 at 0.25 / 0.30 / 0.35). Pilot first:
-  50 tiles in 4 jobs of 4 cores, on the current scenario NetCDFs and product. Then 500 tiles (~1,500 SFINCS
-  runs, ~2,400 core-h; median 26 min on 4 threads) as a full_rerun.yml step before the SFINCS sweep, followed
-  by a gate (not in the plan yet). Decide: add RP100 at SLR_1000 on the same tiles (tests the SLR propagation
-  and #21).
+- [ ] **#75** Does the RP100 calibration hold at other RPs? `hpc/plans/rp_test.yml` runs the return-period test
+  (docs/hpc.md: `gfm_hpc sfincs rp-characteristics`, `rp-test`): 500 hop-0 tiles drawn from their
+  characteristics (`rp_test_characteristics.py`, `rp_test_sample.py`), a calibration per scenario at RP10,
+  RP100 and RP500 at SLR_0 and RP100 at SLR_1000, each with its own levels and hydrographs (SFINCS,
+  straight_line, eikonal_uniform, eikonal_landcover; no volume cap), 30 four-core jobs per phase; phase A a
+  balanced 100 of them before the sweep (setup check, #3's memory telemetry, main effects), phase B all 500
+  (gate before `choose_parameters`). At SLR_1000 SFINCS starts at the 2020 local MSL with its boundary
+  hydrograph lifted to the SLR_1000 seed levels, and the eikonal takes production's two-component static level
+  (SLR lifts the whole hydrograph, an RP only its surge part: separates depth from duration; #21 waits on it).
+  An RP100 tile at SLR_0 takes the SFINCS calibration's run of the same tile where its stamps match
+  (`adopt_sfincs_run.py`). Criterion fixed beforehand: per RP, the
+  factor where the pooled area bias crosses 1 (500-tile resamples of the RP100 runs: land cover 0.30-0.35,
+  uniform 0.096-0.113 m/km, 5-95 %), and the CSI lost at RP10 and RP500 with the RP100 factor; the argmax of
+  CSI is too flat to compare (0.784 / 0.789 / 0.781 at 0.25 / 0.30 / 0.35). Pooled numbers carry the draw's
+  design weights. Cost ~1.6 core-h per SFINCS run (median 26 min on 4 threads).
+  Why the factor could move with RP: deeper water loses less level per km in SFINCS (factor falls); on flat
+  land the storage outgrows what the hydrograph carries over the coast (factor rises); weir flow over sills;
+  channels; the land cover of the band RP500 adds. Both first two act on flat tiles with opposite signs, so a
+  pooled null can hide them.
+  Open:
+  - the plan's place in full_rerun.yml: phase A after `check_production_inputs` and before `sfincs_sweep`,
+    phase B's gate before `choose_parameters`;
+  - the tiles with known forcing problems (#33, #45, #83) as an `rp-test --exclude-tiles` list on the new grid;
+  - the product's levels file holds no MHWS: the draw spreads over the RP10 hydrograph's range (tide plus
+    surge) instead of the tidal regime;
+  - the regression of the per-tile shifts (`rp_tile_shifts.csv`) on the characteristics, signs predicted
+    beforehand: not built;
+  - decide: whether the 50-tile pilot on the current tiles still runs; RP2.
 
 - [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:97` `_mask_on_subgrid` repeats the nearest reprojection
   of mask.tif; use `subgrid_coast.native_mask_on_grid` as the calibration scoring does.
@@ -179,6 +197,18 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   for 23 / 45 / 69 % of the population within 25 km of a station (WorldPop 2020; SSP5 median 2150: 91 years
   too many). Proposal: climate-only fingerprint (total - VLM; neighbour steps p99 2 cm per m, larger ones
   at |lat| > 55) plus the AR6 1-degree grid's VLM rate (AR6's own interpolation of the gauges, bilinear)
+- [ ] **#90** `tests/tile_drivers_validation` (slow) `test_shard_reruns_keep_their_part_and_together_cover_every_scored_tile`
+  fails at HEAD: `compute_tile_drivers.main()` loads the config for its return period and passes it to `_one`,
+  which the test neither patches (FileNotFoundError 'c.yml') nor stubs with two arguments.
+- [ ] **#91** `sfincs_tiles/adopt_sfincs_run.py` imports tile_steps' private `_settings`; make it public in
+  `sfincs_tiles/tile_steps.py:312`.
+- [ ] **#93** The full SFINCS analysis reads SLR_0 runs and levels only: `compute_tile_drivers.py:163`,
+  `plot_sfincs_tile_diagnostics.py:292`, `plot_worst_tiles_panel.py:72`, `exposure_depth_pass.py:64` ignore a
+  calibration's `calibration_waterlevel_name` (the return-period test's post jobs do not run them).
+- [ ] **#94** At SLR_0 the calibration's eikonal runs have no static level (`run_calibration_models.py`, applied
+  away from SLR_0 only), while production with `slr_propagation: two_component` floods the land below MDT +
+  2020 offset at every SLR level, SLR_0 included (`eikonal_runner._static_stations`): the calibrated factor
+  comes from runs that differ from production there; size the difference, decide.
   times (year of the level - 2020), one year per level (2095 / 2125 / 2140 / 2150): > 5 cm off along the
   SSP medians for <= 6 % of that population to 2150 (SSP1 2150: 9 %), below AR6's own VLM uncertainty
   (17-83 % half range 11 cm in 2100, population median); per-SSP runs not needed. The grid rate changes

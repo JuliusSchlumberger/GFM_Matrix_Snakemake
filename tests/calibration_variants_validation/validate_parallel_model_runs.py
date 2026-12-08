@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 import run_calibration_models as rcm  # noqa: E402
-from calibration_paths import DEFAULT_RETURN_PERIOD, run_path  # noqa: E402
+from calibration_paths import DEFAULT_RETURN_PERIOD, WATERLEVEL_NAME, read_waterdepth, run_path  # noqa: E402
 from subgrid_coast import native_mask_on_grid  # noqa: E402
 from config_utils import materialize_config  # noqa: E402
 from process_pool import process_pool  # noqa: E402
@@ -30,7 +30,8 @@ def _tile(out_dir: Path) -> dict:
             "transform": from_origin(500000.0, 4000000.0, 30.0, 30.0), "crs": "EPSG:32631",
             "seed_rows": rows, "seed_cols": np.ones(20, dtype=np.int64), "seed_values": np.full(20, 3.0, np.float32),
             "cell_dx_m": 30.0, "cell_dy_m": 30.0, "flooding": flooding,
-            "sfincs_dir": out_dir, "out_dir": out_dir, "water_surface_m": np.full(dem.shape, 0.2, np.float32)}
+            "sfincs_dir": out_dir, "out_dir": out_dir, "water_surface_m": np.full(dem.shape, 0.2, np.float32),
+            "return_period": DEFAULT_RETURN_PERIOD, "waterlevel_name": WATERLEVEL_NAME, "static_level": None}
 
 
 def test_tile_water_surface_puts_ocean_on_local_msl_and_every_lake_river_cell_on_a_surface(tmp_path) -> None:
@@ -87,3 +88,20 @@ def test_pool_and_sequential_runs_write_the_same_rasters(tmp_path) -> None:
     eik = seq_records[rcm.run_key("eikonal_landcover", 0.35)]
     assert eik["solver"] == par_records[rcm.run_key("eikonal_landcover", 0.35)]["solver"]
     assert eik["solver"]["n_wet_cells"] > 0 and eik["solve_s"] >= 0
+
+
+def test_a_static_level_floods_the_land_below_it_and_lets_the_storm_tide_reach_further(tmp_path) -> None:
+    run = ("eikonal_landcover", 0.35)
+    depths = {}
+    for name, static_m in (("plain", None), ("slr", 1.0)):
+        tile = _tile(tmp_path / name)
+        tile["out_dir"].mkdir()
+        tile["waterlevel_name"] = "SLR_1000"
+        tile["static_level"] = None if static_m is None else np.full(tile["dem"].shape, static_m, np.float32)
+        rcm._set_tile(tile)
+        rcm._solve(*run, [run[0]])
+        depths[name] = read_waterdepth(run_path(tile["out_dir"], rcm.run_key(*run), DEFAULT_RETURN_PERIOD, "SLR_1000"))[0]
+    dem = _tile(tmp_path)["dem"]
+    below = (dem < 1.0) & (np.arange(dem.shape[1]) > 0)  # land below the static level, west of the ridge
+    assert (depths["slr"][below] >= 1.0 - dem[below] - 0.01).all()
+    assert (depths["slr"] > 0).sum() >= (depths["plain"] > 0).sum()

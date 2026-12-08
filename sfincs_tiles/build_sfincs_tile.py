@@ -24,8 +24,8 @@ from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    BASE_DIR_NAME, HYDROGRAPHS_NAME, MAIN_RES_M, SUBGRID_NR_PIXELS, calibration_return_period, read_hydrograph_table,
-    write_hydrograph_table,
+    BASE_DIR_NAME, HYDROGRAPHS_NAME, MAIN_RES_M, SUBGRID_NR_PIXELS, WATERLEVEL_NAME, calibration_return_period,
+    calibration_waterlevel_name, read_hydrograph_table, write_hydrograph_table,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -88,7 +88,8 @@ def _set_mask(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, msk: np.ndarray) -> N
 def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, tile_dir: Path, sfincs_dir: Path,
                                    seed_rule: dict, hydrograph_nc: Path, return_period: int, factor: int,
                                    fine_transform, fine_shape: tuple[int, int], offset_cells: int,
-                                   msl: tuple[np.ndarray, np.ndarray], start_ramp_hr: float) -> tuple[np.ndarray, np.ndarray]:
+                                   msl: tuple[np.ndarray, np.ndarray], start_ramp_hr: float,
+                                   waterlevel_name: str) -> tuple[np.ndarray, np.ndarray]:
     # build_coast_forcing.py: msk from the native mask's ocean fraction per SFINCS cell. Writes the
     # forcing points and hydrographs to `sfincs_dir`; returns (msk, zsini: local MSL on the active
     # ocean cells, NaN elsewhere).
@@ -101,7 +102,8 @@ def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, 
     transform = sf.grid.data["mask"].raster.transform
     msl_m = local_msl_grid(msk.shape, transform, *msl, int(seed_rule["knn"]), float(seed_rule["idw_power"]), crs=sf.crs)
     points, hydro, stats = coast_forcing(msk, transform, sf.crs, tile_dir.parent, seed_rule, hydrograph_nc, msl_m,
-                                         return_period=return_period, ramp_hr=start_ramp_hr)
+                                         return_period=return_period, ramp_hr=start_ramp_hr,
+                                         waterlevel_name=waterlevel_name)
     points.to_file(sfincs_dir / "matched_boundary_points.gpkg", driver="GPKG")
     write_hydrograph_table(sfincs_dir / HYDROGRAPHS_NAME, hydro)
     print("      coast boundary: " + ", ".join(f"{k}={v}" for k, v in stats.items()))
@@ -121,6 +123,7 @@ def build_sfincs_tile(
     base_dir_name: str = BASE_DIR_NAME,
     coast_offset_cells: int = 0,
     model_dir: Path | None = None,
+    waterlevel_name: str = WATERLEVEL_NAME,
 ) -> Path:
     """Build and write the SFINCS model to `model_dir` (default `root`/`base_dir_name`/`tile_id`/sfincs_model).
 
@@ -130,7 +133,8 @@ def build_sfincs_tile(
     (`boundaries.msl_stations`), and each boundary series is blended in from it over its first
     `start_ramp_hr` hours. `seed_rule`: production's seeding parameters, knn and idw_power (config
     simulation.flooding); `hydrograph_nc`: the storm-tide hydrographs
-    (boundaries.storm_tide_hydrograph_path); seeds and hydrographs are the `return_period` (years) ones.
+    (boundaries.storm_tide_hydrograph_path); seeds and hydrographs are the `return_period` (years) ones,
+    the seeds at SLR scenario `waterlevel_name` (the ocean still starts at the 2020 local MSL).
     The run covers the whole forcing series from TREF.
     Inputs are the tile's inputs/ and, in `model_dir`, the prep rasters.
     Raises RuntimeError if the mask has no waterlevel-boundary cells.
@@ -166,7 +170,7 @@ def build_sfincs_tile(
     fine_height, fine_width = main_height * SUBGRID_NR_PIXELS, main_width * SUBGRID_NR_PIXELS
     coast_msk, coast_zsini = _create_coast_mask_and_forcing(
         sf, tile_gdf, tile_dir, sfincs_dir, seed_rule, hydrograph_nc, return_period, SUBGRID_NR_PIXELS,
-        fine_transform, (fine_height, fine_width), coast_offset_cells, msl, start_ramp_hr)
+        fine_transform, (fine_height, fine_width), coast_offset_cells, msl, start_ramp_hr, waterlevel_name)
     n_active = int((sf.grid.data["mask"] > 0).sum())
     n_bnd = int((sf.grid.data["mask"] == 2).sum())
     print(f"[2/8] mask: {n_active} active cell(s), {n_bnd} waterlevel-boundary cell(s)")
@@ -313,6 +317,7 @@ def main() -> None:
         base_dir_name=args.base_dir_name, model_dir=args.model_dir,
         coast_offset_cells=(int(config["sfincs"]["coast_offset_cells"]) if args.coast_offset_cells is None
                             else args.coast_offset_cells),
+        waterlevel_name=calibration_waterlevel_name(config),
     )
 
 

@@ -1,0 +1,45 @@
+# Return-period test (TODO #75) under one 200-core budget: characteristics of every selectable hop-0 tile ->
+# the draw and phase A (its balanced 100 tiles at RP10, RP100 and RP500 at SLR_0, and RP100 at SLR_1000:
+# SFINCS, straight_line, eikonal_uniform and eikonal_landcover, no volume cap) -> decision: phase B ->
+# phase B (every drawn tile; phase A's finished runs are skipped). Each phase runs in 30 four-core jobs
+# and ends with compare_return_periods.py, pooled with the draw's design weights.
+# Run it once production's tile inputs pass check_production_inputs (full_rerun.yml). An RP100 tile takes
+# the SFINCS calibration's run of the same tile where it exists and was made from the same inputs and
+# settings, so phase B after full_rerun.yml's sfincs_sweep runs few SFINCS models at RP100.
+# A gate step stops the run until `python hpc/harness.py mark-done --plan hpc/plans/rp_test.yml <gate>`.
+# Run the harness with the gfm env's python:
+#   python hpc/harness.py run --plan hpc/plans/rp_test.yml
+name: rp_test
+max_cores: 200
+partition_cores: {}
+# Gitignored site files (docs/hpc.md, "Site setup").
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+
+steps:
+  # Shards skip the tiles their part or the merged table already holds, so a rerun computes what is missing.
+  - id: characteristics
+    run: gfm_hpc sfincs rp-characteristics --submit
+    resume: gfm_hpc sfincs rp-characteristics --submit
+
+  # The draw happens here, once (sfincs_rp_test/_analysis/rp_test_sample.csv); the tile inputs exist.
+  - id: phase_a
+    after: [characteristics]
+    run: gfm_hpc sfincs rp-test --phase A --n-jobs 30 --no-inputs --submit
+    resume: gfm_hpc sfincs rp-test --phase A --n-jobs 30 --no-inputs --submit
+
+  - id: review_phase_a
+    after: [phase_a]
+    gate: >-
+      review sfincs_rp_test/_analysis (rp_factor_summary.csv, rp_tile_shifts.csv) and
+      rp_factor_comparison.png, and the tile jobs' peak memory (sacct -o MaxRSS, TODO #3); phase B's
+      RP100 tiles take the SFINCS calibration's runs that exist when it starts.
+
+  - id: phase_b
+    after: [review_phase_a]
+    run: gfm_hpc sfincs rp-test --phase B --n-jobs 30 --no-inputs --submit
+    resume: gfm_hpc sfincs rp-test --phase B --n-jobs 30 --no-inputs --submit

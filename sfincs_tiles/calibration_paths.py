@@ -17,6 +17,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 BASE_DIR_NAME = "sfincs_comparison"  # the calibration under paths.root; tile folders directly inside
+RP_TEST_DIR_NAME = "sfincs_rp_test"  # a return-period test under paths.root, <name>/RP<rp> per return period
 # Non-tile entries of the base dir. tile_ids.txt and resolved_config.yml stay at its top level.
 JOBS_DIR = "_jobs/tiles"  # HPC job scripts (tile and post jobs), tile lists and logs
 ANALYSIS_DIR = "_analysis"  # tile selection, run tables, variant_selection.json, drivers, exposure_depth/
@@ -26,6 +27,8 @@ FIGURES_DIR = "sfincs_runs"  # under paths.figures_root: one folder of figures p
 # per base dir, set when generate_calibration_jobs.py starts it.
 RETURN_PERIOD_KEY = "calibration_return_period"
 DEFAULT_RETURN_PERIOD = 100
+# resolved_config.yml: its SLR scenario (the waterlevel_name wildcard), else WATERLEVEL_NAME; one per base dir.
+WATERLEVEL_KEY = "calibration_waterlevel_name"
 WATERLEVEL_NAME = "SLR_0"
 # SFINCS grid: 120 m main cells of 4 x 4 subgrid pixels at 30 m (DeltaDTM's resolution), the grid the
 # flood models run on; build_sfincs_tile.py's defaults.
@@ -45,6 +48,7 @@ HYDROGRAPHS_NAME = "corrected_hydrographs.npz"  # per tile: elapsed_hr + one ser
 FRICTION_SCALE_FACTORS = tuple(round(0.05 * i, 2) for i in range(1, 21))
 UNIFORM_RATES_M_PER_KM = tuple(round(0.05 * i, 2) for i in range(1, 21))
 SWEEP_CONFIG_KEY = "calibration_sweep"  # resolved_config.yml: the part of the grids a calibration runs and scores
+VARIANTS_CONFIG_KEY = "calibration_variants"  # resolved_config.yml: the flood-model variants it runs, else all
 RUNS_NAME = "model_runs.json"  # per tile: run key -> variant, parameter, solver diagnostics
 SELECTION_NAME = "variant_selection.json"  # per base dir: the calibrated run of each variant
 PER_TILE_NAME = "variant_runs_per_tile.csv"  # per base dir: every run's scores on every tile
@@ -100,26 +104,44 @@ def calibration_return_period(config: dict) -> int:
     return int(config.get(RETURN_PERIOD_KEY, DEFAULT_RETURN_PERIOD))
 
 
-def run_suffix(return_period: int) -> str:
-    """Return the file-name suffix of a run's waterdepth raster at `return_period` (years)."""
-    return f"_waterdepth_RP{return_period}_{WATERLEVEL_NAME}.tif"
+def calibration_waterlevel_name(config: dict) -> str:
+    """Return the SLR scenario a calibration runs at: its WATERLEVEL_KEY, else WATERLEVEL_NAME."""
+    return str(config.get(WATERLEVEL_KEY, WATERLEVEL_NAME))
 
 
-def rp_test_base_name(base_dir_name: str, return_period: int) -> str:
-    """Return the base dir name of one return period's calibration in a return-period test."""
-    return f"{base_dir_name}/RP{return_period}"
+def run_suffix(return_period: int, waterlevel_name: str = WATERLEVEL_NAME) -> str:
+    """Return the file-name suffix of a run's waterdepth raster at `return_period` (years) and SLR scenario."""
+    return f"_waterdepth_RP{return_period}_{waterlevel_name}.tif"
 
 
-def run_path(out_dir: Path, key: str, return_period: int) -> Path:
-    """Return the waterdepth raster path of run `key` (flood_variants.run_key) at `return_period`."""
-    return out_dir / f"{key}{run_suffix(return_period)}"
+def scenario_label(return_period: int, waterlevel_name: str = WATERLEVEL_NAME) -> str:
+    """Return "RP<rp>", or "RP<rp>_<waterlevel_name>" away from WATERLEVEL_NAME, e.g. "RP100_SLR_1000"."""
+    return f"RP{return_period}" if waterlevel_name == WATERLEVEL_NAME else f"RP{return_period}_{waterlevel_name}"
 
 
-def read_calibration_boundaries(path: Path, return_period: int):
-    """Read the RP<return_period>_SLR_0 stations of a tile's boundaries.gpkg: int16 cm in a SLR_0 column."""
+def parse_scenario(label: str) -> tuple[int, str]:
+    """Return (return period, SLR scenario) of a scenario_label."""
+    rp, sep, waterlevel_name = label.removeprefix("RP").partition("_")
+    if not label.startswith("RP") or not rp.isdigit() or (sep and not waterlevel_name.startswith("SLR_")):
+        raise ValueError(f"scenario {label!r}: need RP<years> or RP<years>_SLR_<mm>")
+    return int(rp), waterlevel_name or WATERLEVEL_NAME
+
+
+def rp_test_base_name(base_dir_name: str, return_period: int, waterlevel_name: str = WATERLEVEL_NAME) -> str:
+    """Return the base dir name of one scenario's calibration in a return-period test."""
+    return f"{base_dir_name}/{scenario_label(return_period, waterlevel_name)}"
+
+
+def run_path(out_dir: Path, key: str, return_period: int, waterlevel_name: str = WATERLEVEL_NAME) -> Path:
+    """Return the waterdepth raster path of run `key` (flood_variants.run_key) at a return period and SLR scenario."""
+    return out_dir / f"{key}{run_suffix(return_period, waterlevel_name)}"
+
+
+def read_calibration_boundaries(path: Path, return_period: int, waterlevel_name: str = WATERLEVEL_NAME):
+    """Read one scenario's stations of a tile's boundaries.gpkg: int16 cm in a `waterlevel_name` column."""
     from boundaries import read_scenario_boundaries
 
-    return read_scenario_boundaries(path, f"RP{return_period}", WATERLEVEL_NAME)
+    return read_scenario_boundaries(path, f"RP{return_period}", waterlevel_name)
 
 
 def write_hydrograph_table(path: Path, hydro) -> None:
@@ -195,3 +217,20 @@ def sweep_grid(config: dict) -> SweepGrid:
             raise ValueError(f"{SWEEP_CONFIG_KEY}.{name}: need positive values, got {given!r}")
         values[name] = grid
     return SweepGrid(**values)
+
+
+def calibration_variants(config: dict) -> tuple[str, ...]:
+    """Return the flood-model variants a calibration runs: config[VARIANTS_CONFIG_KEY], else all.
+
+    In flood_variants.VARIANTS order; generate_calibration_jobs.py writes the key into a calibration's
+    resolved_config.yml.
+    """
+    from flood_variants import VARIANTS
+
+    given = config.get(VARIANTS_CONFIG_KEY)
+    if given is None:
+        return tuple(VARIANTS)
+    unknown = sorted(set(given) - set(VARIANTS))
+    if unknown or not given:
+        raise ValueError(f"{VARIANTS_CONFIG_KEY}: need names of flood_variants.VARIANTS, got {given!r}")
+    return tuple(v for v in VARIANTS if v in set(given))

@@ -2,13 +2,17 @@
 
 Every tile runs the bathtubs, straight_line and eikonal_uniform over the uniform rates and
 eikonal_landcover over the friction scale factors of the calibration's sweep grid
-(calibration_paths.sweep_grid of --config; src/flood_variants.py), each capped too.
+(calibration_paths.sweep_grid of --config; src/flood_variants.py), each capped too, or only the
+calibration's variants (calibration_paths.calibration_variants).
 Seeds, coastline and solver settings are
 production's (flood_model, config simulation.flooding), water cells on production's ground (the local
 MSL, lakes and rivers on simulation.flooding.lake_river_surface with the same-hop partners' second
 surfaces, resampled nearest onto the subgrid);
-the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. No static (two-component) level: the
-SFINCS runs have no separate SLR part. A capped run (correction C) reuses its base run's solve.
+the forcing is the SFINCS run's, the volume cap takes its boundary hydrographs. Seeds and runs are at the
+calibration's SLR scenario (calibration_paths.calibration_waterlevel_name). At SLR_0 there is no static
+(two-component) level; at another scenario with slr_propagation two_component, production's static level
+(MDT + 2020 offset + SLR fingerprint, boundaries.static_station_levels) floods the coast-connected land below
+it, crossed at water_friction (or the uniform rate). A capped run (correction C) reuses its base run's solve.
 The solves run in parallel, one per core of the job as far as its memory allows (SOLVE_BYTES_PER_CELL).
 Existing outputs are skipped unless --overwrite; each raster is written to a temp file and renamed.
 
@@ -35,12 +39,12 @@ from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from logs import configure_logging  # noqa: E402
-from boundaries import msl_stations, static_level_inputs  # noqa: E402
+from boundaries import msl_stations, static_level_inputs, static_station_levels  # noqa: E402
 from config_utils import atomic_write, load_config, retry_transient_io  # noqa: E402
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from event_volume import VolumeCap  # noqa: E402
 from flood_model import (  # noqa: E402
-    apply_volume_cap, flood_depth_dense, idw_seed_values_at, local_msl_grid,
+    apply_volume_cap, flood_depth_dense, idw_seed_values_at, local_msl_grid, static_level_grid,
 )
 from flood_variants import VARIANTS, base_variant, run_key, variant_flooding  # noqa: E402
 from lake_river_surface import lake_river_cells, water_surface  # noqa: E402
@@ -52,8 +56,8 @@ from rasters import (  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
     BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, INPUT_BYTES_PER_CELL, RUNS_NAME, SOLVE_BYTES_PER_CELL,
-    WATERLEVEL_NAME, SweepGrid, calibration_return_period, read_calibration_boundaries, read_hydrograph_table,
-    run_path, same_hop_surfaces, sweep_grid,
+    WATERLEVEL_NAME, SweepGrid, calibration_return_period, calibration_variants, calibration_waterlevel_name,
+    read_calibration_boundaries, read_hydrograph_table, run_path, same_hop_surfaces, sweep_grid,
 )
 from subgrid_coast import (  # noqa: E402
     LAND_CODE, NODATA_CODE, OCEAN_CODE, native_mask_on_grid, subgrid_coastline_mask,
@@ -147,7 +151,8 @@ def tile_water_surface(
                          on_grid)
 
 
-def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: int, idw_power: float):
+def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: int, idw_power: float,
+                     waterlevel_name: str = WATERLEVEL_NAME):
     """Return (rows, cols, level_m) eikonal seeds on the subgrid coastline, or None if none.
 
     Each cell gets the inverse-distance average (weights distance^-idw_power) of its `knn` nearest
@@ -160,7 +165,7 @@ def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: in
     xs, ys = rasterio.transform.xy(transform, rows, cols)
     lon, lat = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform(np.asarray(xs), np.asarray(ys))
     st = boundaries.to_crs("EPSG:4326")
-    values = decode_waterlevel_cm(st[WATERLEVEL_NAME].to_numpy())
+    values = decode_waterlevel_cm(st[waterlevel_name].to_numpy())
     seeds = idw_seed_values_at(np.column_stack([lon, lat]), rows, cols,
                                np.column_stack([st.geometry.x, st.geometry.y]), values, knn, mask, OCEAN_CODE,
                                idw_power)
@@ -180,8 +185,8 @@ def _jsonable(o):
 BATHTUBS = ("bathtub", "bathtub_connected", "bathtub_connected_cap")
 
 
-def calibration_runs(grid: SweepGrid) -> list[tuple[str, float | None]]:
-    """Return the (variant, parameter) runs of `grid`, the same on every tile.
+def calibration_runs(grid: SweepGrid, variants: tuple[str, ...] | None = None) -> list[tuple[str, float | None]]:
+    """Return the (variant, parameter) runs of `grid`, the same on every tile; of `variants` only, if given.
 
     The run of each variant is picked by calibration_results.select_runs.
     """
@@ -189,7 +194,7 @@ def calibration_runs(grid: SweepGrid) -> list[tuple[str, float | None]]:
     runs += [(v, r) for v in ("straight_line", "straight_line_cap", "eikonal_uniform", "eikonal_uniform_cap")
              for r in grid.uniform_rates_m_per_km]
     runs += [(v, f) for v in ("eikonal_landcover", "eikonal_landcover_cap") for f in grid.friction_scale_factors]
-    return runs
+    return runs if variants is None else [r for r in runs if r[0] in variants]
 
 
 def simulated_hours(sfincs_inp: Path) -> float:
@@ -239,21 +244,23 @@ def main() -> None:
     out_dir = tile_dir / "outputs"
     sfincs_dir = tile_dir / "sfincs_model"
 
-    return_period = calibration_return_period(config)
-    runs = calibration_runs(sweep_grid(config))
-    todo = [r for r in runs if args.overwrite or not run_path(out_dir, run_key(*r), return_period).exists()]
+    return_period, waterlevel_name = calibration_return_period(config), calibration_waterlevel_name(config)
+    runs = calibration_runs(sweep_grid(config), calibration_variants(config))
+    todo = [r for r in runs
+            if args.overwrite or not run_path(out_dir, run_key(*r), return_period, waterlevel_name).exists()]
     if not todo:
         print(f"tile {args.tile_id}: {len(runs)} run(s) already done")
         return
 
-    boundaries = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME, return_period)
+    boundaries = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME, return_period, waterlevel_name)
     if boundaries.empty:
-        raise SystemExit(f"tile {args.tile_id}: no RP{return_period}_SLR_0 station in {BOUNDARIES_FILENAME}")
+        raise SystemExit(f"tile {args.tile_id}: no RP{return_period}_{waterlevel_name} station in {BOUNDARIES_FILENAME}")
     dem, mask, base_friction, transform, crs = build_inputs_from_sfincs_subgrid(
         sfincs_dir, tile_dir / "inputs" / "mask.tif", friction_scale_factor=1.0,
         default_friction=float(flooding["default_friction"]))
     cell_dx_m, cell_dy_m = grid_spacing_m(transform, crs, dem.shape[0])
-    seeds = production_seeds(mask, transform, crs, boundaries, int(flooding["knn"]), float(flooding["idw_power"]))
+    seeds = production_seeds(mask, transform, crs, boundaries, int(flooding["knn"]), float(flooding["idw_power"]),
+                             waterlevel_name)
     if seeds is None:
         raise SystemExit(f"tile {args.tile_id}: no coastline cell on the subgrid - nothing to seed")
     seed_rows, seed_cols, seed_values = seeds
@@ -270,11 +277,19 @@ def main() -> None:
     solves: dict[tuple, list[str]] = {}
     for name, parameter in todo:
         solves.setdefault((base_variant(name), parameter), []).append(name)
+    static_level = None
+    if waterlevel_name != WATERLEVEL_NAME and flooding["slr_propagation"] == "two_component":
+        if any(VARIANTS[name]["cap"] for name, _ in todo):
+            raise SystemExit("the volume cap of a calibration run takes no static level: run uncapped variants")
+        static_level = static_level_grid(
+            dem.shape, transform, *static_station_levels(**static_level_inputs(config), return_period=f"RP{return_period}",
+                                                         waterlevel_name=waterlevel_name),
+            k=int(flooding["knn"]), idw_power=float(flooding["idw_power"]), crs=crs)
     tile = {"dem": solver_dem, "mask": solver_mask, "base_friction": base_friction, "transform": transform,
             "crs": crs, "seed_rows": seed_rows, "seed_cols": seed_cols, "seed_values": seed_values,
             "cell_dx_m": cell_dx_m, "cell_dy_m": cell_dy_m, "flooding": flooding,
             "sfincs_dir": sfincs_dir, "out_dir": out_dir, "water_surface_m": water_surface_m,
-            "return_period": return_period}
+            "return_period": return_period, "waterlevel_name": waterlevel_name, "static_level": static_level}
     # The solves are independent: one per core of the job, as many as fit in its memory.
     n_workers = workers_for_memory(len(solves), SOLVE_BYTES_PER_CELL * solver_dem.size,
                                    INPUT_BYTES_PER_CELL * solver_dem.size)
@@ -306,8 +321,12 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
     rate_m_per_m = float(v_flooding["uniform_attenuation_m_per_km"]) / 1000.0
     if spec["friction_source"] == "uniform":
         friction = np.full(t["dem"].shape, rate_m_per_m, dtype=np.float32)
+        water_friction_m_per_m = rate_m_per_m
     else:
         friction = t["base_friction"] * np.float32(v_flooding["friction_scale_factor"])
+        water_friction_m_per_m = float(flooding["water_friction"]) * float(v_flooding["friction_scale_factor"])
+    static = {} if t["static_level"] is None else {"static_level": t["static_level"],
+                                                   "water_friction_m_per_m": water_friction_m_per_m}
     t0 = time.monotonic()
     waterdepth, diagnostics = flood_depth_dense(
         t["dem"], t["mask"], friction, t["transform"],
@@ -316,7 +335,7 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
         idw_power=float(flooding["idw_power"]), ocean_code=OCEAN_CODE,
         waterlevel_epsilon_m=float(flooding["waterlevel_epsilon_m"]),
         model=spec["model"], attenuation_m_per_m=rate_m_per_m,
-        water_surface_m=t["water_surface_m"],
+        water_surface_m=t["water_surface_m"], **static,
     )
     solve_s = time.monotonic() - t0
     records = []
@@ -331,7 +350,8 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
                 t["cell_dx_m"], t["cell_dy_m"], spec["model"], water_surface_m=t["water_surface_m"])
             diag = {**diagnostics, **cap_diag, "base_run": run_key(name, parameter)}
         key = run_key(output, parameter)
-        _write_waterdepth(depth, t["transform"], t["crs"], run_path(t["out_dir"], key, t["return_period"]))
+        _write_waterdepth(depth, t["transform"], t["crs"],
+                          run_path(t["out_dir"], key, t["return_period"], t["waterlevel_name"]))
         runtime = solve_s + time.monotonic() - t1
         records.append((key, {"variant": output, "parameter": parameter,
                               "solver": _jsonable(diag), "solve_s": round(solve_s, 1),

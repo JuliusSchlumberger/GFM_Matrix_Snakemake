@@ -178,12 +178,14 @@ def common_window(series: np.ndarray) -> slice:
         raise ValueError("the hydrograph stations have no unbroken common window")
     return slice(int(steps[0]), int(steps[-1]) + 1)
 
-def production_seed_levels(tile_dir: Path, seed_rule: dict, return_period: int) -> tuple[np.ndarray, np.ndarray]:
+def production_seed_levels(tile_dir: Path, seed_rule: dict, return_period: int,
+                           waterlevel_name: str = WATERLEVEL_NAME) -> tuple[np.ndarray, np.ndarray]:
     """Return ((n, 2) lon/lat, (n,) level_m) of production's eikonal seeds on the tile's native mask.
 
     As flood_model.flood_depth_dense seeds a production tile: coastline_mask cells, each the IDW
-    (k = seed_rule["knn"], weights distance^-seed_rule["idw_power"]) of every RP<return_period>_SLR_0
-    row of the tile's boundaries.gpkg (stations and coastline nodes) in its own ocean component.
+    (k = seed_rule["knn"], weights distance^-seed_rule["idw_power"]) of every
+    RP<return_period>_<waterlevel_name> row of the tile's boundaries.gpkg (stations and coastline
+    nodes) in its own ocean component.
     """
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
         mask, transform = src.read(1), src.transform
@@ -191,14 +193,14 @@ def production_seed_levels(tile_dir: Path, seed_rule: dict, return_period: int) 
     if not len(rows):
         raise ValueError(f"{tile_dir}: no coastline cell in inputs/mask.tif - nothing to take the forcing from")
     stations_gpkg = tile_dir / "inputs" / BOUNDARIES_FILENAME
-    st = read_calibration_boundaries(stations_gpkg, return_period)
+    st = read_calibration_boundaries(stations_gpkg, return_period, waterlevel_name)
     if st.empty:
-        raise ValueError(f"{stations_gpkg}: no RP{return_period}_SLR_0 station")
+        raise ValueError(f"{stations_gpkg}: no RP{return_period}_{waterlevel_name} station")
     # cell centres, as rasterio.transform.xy
     c, r = cols + 0.5, rows + 0.5
     cells = np.column_stack([transform.c + transform.a * c + transform.b * r,
                              transform.f + transform.d * c + transform.e * r])
-    station_levels = decode_waterlevel_cm(st[WATERLEVEL_NAME].to_numpy())
+    station_levels = decode_waterlevel_cm(st[waterlevel_name].to_numpy())
     levels = idw_seed_values_at(cells, rows, cols, np.column_stack([st.geometry.x, st.geometry.y]),
                                 station_levels, int(seed_rule["knn"]), mask, OCEAN_CODE,
                                 float(seed_rule["idw_power"]))
@@ -265,10 +267,11 @@ def _cell_shapes(lonlat: np.ndarray, hg_lonlat: np.ndarray, shapes: np.ndarray, 
 
 def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: dict, hydrograph_nc: Path,
                   msl_m: np.ndarray, *, return_period: int, ramp_hr: float,
-                  ) -> tuple[gpd.GeoDataFrame, pd.DataFrame, dict]:
+                  waterlevel_name: str = WATERLEVEL_NAME) -> tuple[gpd.GeoDataFrame, pd.DataFrame, dict]:
     """Build the forcing of the msk-2 cells of `msk` (SFINCS grid `transform`, `crs`) at `return_period`.
 
-    Seed levels and hydrographs are the `return_period` (years) ones, at SLR_0. The series cover
+    Seed levels are the `return_period` (years) ones at SLR scenario `waterlevel_name`, the
+    hydrograph shapes the `return_period` ones, so an SLR scenario lifts the whole series. The series cover
     the whole hydrographs, the window all stations used have data for, their first `ramp_hr` hours
     blended in from the cell's local MSL `msl_m` (m, on the msk grid; `spin_up`). Returns
     (forcing points EPSG:4326, hydrographs: elapsed_hr from the window's start + one column per
@@ -280,7 +283,7 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
                                transform.f + transform.d * c + transform.e * r])
     lon, lat = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform(cell_xy[:, 0], cell_xy[:, 1])
     lonlat = np.column_stack([lon, lat])
-    seed_lonlat, seed_levels = production_seed_levels(tile_dir, seed_rule, return_period)
+    seed_lonlat, seed_levels = production_seed_levels(tile_dir, seed_rule, return_period, waterlevel_name)
     level = level_at_nearest_seed(lonlat, seed_lonlat, seed_levels).astype(np.float64)
 
     hg_lon, hg_lat, hg, peak_hr = read_hydrographs(hydrograph_nc, return_period)

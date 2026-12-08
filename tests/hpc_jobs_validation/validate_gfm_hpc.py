@@ -779,35 +779,82 @@ def test_a_calibration_keeps_the_return_period_it_started_with(tmp_path, submitt
     assert yaml.safe_load(resolved.read_text())["calibration_return_period"] == 10
 
 
-def test_rp_test_runs_one_sample_at_every_return_period_after_its_inputs_job(tmp_path, submitted) -> None:
+def _rp_characteristics(top: Path) -> None:
     import pandas as pd
+    from rp_test_characteristics import CHARACTERISTIC_COLUMNS, CHARACTERISTICS_NAME
 
+    rows = []
+    for k, tile in enumerate((1, 2, 3)):
+        row = dict.fromkeys(CHARACTERISTIC_COLUMNS, 1.0 + k)
+        row.update(tile_id=tile, lon_deg=0.5 + k, lat_deg=1.5, zone_rp10_km2=10.0, level_rise_m=0.5 + 0.3 * k)
+        rows.append(row)
+    (top / "_analysis").mkdir(parents=True)
+    pd.DataFrame(rows).to_csv(top / "_analysis" / CHARACTERISTICS_NAME, index=False)
+
+
+RP_TEST_SCENARIOS = {"RP10": (10, "SLR_0"), "RP100": (100, "SLR_0"), "RP500": (500, "SLR_0"),
+                     "RP100_SLR_1000": (100, "SLR_1000")}
+
+
+def test_rp_test_draws_from_the_characteristics_and_runs_phase_a_then_every_drawn_tile(tmp_path, submitted) -> None:
     cfg = fx.make_fixture(tmp_path)
-    drivers = tmp_path / "tile_drivers.csv"
-    pd.DataFrame({"tile_id": [1, 2, 3], "bathtub_zone_km2": [1.0, 5.0, 9.0],
-                  "peak_hold_h": [2.0, 6.0, 4.0]}).to_csv(drivers, index=False)
     parse = gfm_hpc.build_parser().parse_args
-    sfincs.run("rp-test", parse(["sfincs", "rp-test", "--config", str(cfg), "--base-dir-name", "rp_pilot",
-                                 "--sample", "2", "--drivers", str(drivers), "--n-jobs", "2"]))
     top = sfincs.read_root(cfg) / "rp_pilot"
-    ids = (top / "tile_ids.txt").read_text().split()
-    assert len(ids) == 2 and set(ids) <= {"1", "2", "3"}
-    for rp in (10, 100, 500):
-        base = top / f"RP{rp}"
-        assert (base / "tile_ids.txt").read_text().split() == ids
-        assert yaml.safe_load((base / "resolved_config.yml").read_text())["calibration_return_period"] == rp
+    argv = ["sfincs", "rp-test", "--config", str(cfg), "--base-dir-name", "rp_pilot", "--n-jobs", "2"]
+    with pytest.raises(SystemExit, match="rp-characteristics"):
+        sfincs.run("rp-test", parse(argv))
+    _rp_characteristics(top)
+    sfincs.run("rp-test", parse([*argv, "--sample", "2", "--phase-a", "1"]))
+    drawn = (top / "tile_ids.txt").read_text().split()
+    assert len(drawn) == 2 and set(drawn) <= {"1", "2", "3"}
+    phase_a = (top / "RP10" / "tile_ids.txt").read_text().split()
+    assert len(phase_a) == 1 and set(phase_a) < set(drawn)
+    for label, (rp, waterlevel_name) in RP_TEST_SCENARIOS.items():
+        resolved = yaml.safe_load((top / label / "resolved_config.yml").read_text())
+        assert resolved["calibration_return_period"] == rp
+        assert resolved["calibration_waterlevel_name"] == waterlevel_name
+        assert resolved["calibration_variants"] == list(sfincs.RP_TEST_VARIANTS)
+        assert (top / label / "tile_ids.txt").read_text().split() == phase_a
     jobs_dir = top / "_jobs" / "tiles"
     jobs = fx.jobs(jobs_dir / "submit_all.sh")
     finals = [n for n in jobs if n.startswith("cal_final_")]
-    assert len(finals) == 2 and all(jobs[n]["after"] == ["cal_inputs"] and jobs[n]["needs_success"] for n in finals)
-    analyses = ["cal_post_sweep_RP10", "cal_post_sweep_RP100", "cal_post_sweep_RP500"]
-    assert [n for n in jobs if n.startswith("cal_post_sweep") and "shard" not in n] == analyses
-    assert jobs["cal_post_rp_compare"]["after"] == analyses
-    targets = (jobs_dir / "inputs_targets.txt").read_text().split()
-    assert [t.split("/")[-3] for t in targets] == ids and all(t.endswith("/inputs/boundaries.gpkg") for t in targets)
-    listed = sorted((f.stem.rsplit("_", 1)[-1], t) for f in jobs_dir.glob("tiles_*_RP*.txt") for t in f.read_text().split())
-    assert listed == sorted((f"RP{rp}", t) for rp in (10, 100, 500) for t in ids)  # every run once
-    assert 'BASE_DIR_NAME="rp_pilot/RP' in (jobs_dir / "final_000.sbatch").read_text()
+    assert finals and all(jobs[n]["after"] == ["cal_inputs"] and jobs[n]["needs_success"] for n in finals)
+    posts = [f"cal_post_rp_{label}" for label in RP_TEST_SCENARIOS]
+    assert [n for n in jobs if n.startswith("cal_post")] == [*posts, "cal_post_rp_compare"]
+    assert jobs["cal_post_rp_compare"]["after"] == posts
+    post = (jobs_dir / "post_rp_RP10.sbatch").read_text()
+    assert "compute_variant_metrics.py" in post and "run_calibration_sweep_analysis" not in post
+    compare = (jobs_dir / "post_rp_compare.sbatch").read_text()
+    assert "--return-periods 10 100 500 --slr-scenarios RP100_SLR_1000" in compare
+    assert {f.stem.split("_", 2)[2] for f in jobs_dir.glob("tiles_*.txt")} == set(RP_TEST_SCENARIOS)
+    scripts = "".join(f.read_text() for f in jobs_dir.glob("final_*.sbatch"))
+    # Only the RP100 runs at SLR_0, the sweep's scenario, may take the sweep's SFINCS runs.
+    assert scripts.count('ADOPT_SFINCS_FROM="sfincs_comparison" BASE_DIR_NAME="rp_pilot/RP100"') == 1
+    assert scripts.count("ADOPT_SFINCS_FROM") == 1
+
+    # Phase B adds the other drawn tile; phase A's finished runs are skipped.
+    for label in RP_TEST_SCENARIOS:
+        done = top / label / phase_a[0] / "outputs"
+        done.mkdir(parents=True)
+        (done / sfincs.DONE_MARKER).write_text("done")
+    sfincs.run("rp-test", parse([*argv, "--phase", "B", "--no-adopt"]))
+    assert sorted((top / "RP500" / "tile_ids.txt").read_text().split(), key=int) == sorted(drawn, key=int)
+    listed = {t for f in jobs_dir.glob("tiles_*_RP*.txt") for t in f.read_text().split()}
+    assert listed == set(drawn) - set(phase_a)
+    assert "ADOPT_SFINCS_FROM" not in "".join(f.read_text() for f in jobs_dir.glob("final_*.sbatch"))
     assert submitted == []
-    with pytest.raises(SystemExit, match="drivers"):
-        sfincs.run("rp-test", parse(["sfincs", "rp-test", "--config", str(cfg), "--base-dir-name", "other"]))
+
+
+def test_rp_characteristics_shards_every_tile_then_merges_after_all_succeeded(tmp_path, submitted) -> None:
+    cfg = fx.make_fixture(tmp_path)
+    parse = gfm_hpc.build_parser().parse_args
+    sfincs.run("rp-characteristics", parse(["sfincs", "rp-characteristics", "--config", str(cfg), "--n-jobs", "3"]))
+    top = sfincs.read_root(cfg) / sfincs.RP_TEST_DIR_NAME
+    assert yaml.safe_load((top / "characteristics_config.yml").read_text())["paths"]["root"]
+    jobs = fx.jobs(top / sfincs.CHARACTERISTICS_JOBS_DIR / "submit_characteristics.sh")
+    shards = [f"cal_rp_chars_{k:03d}" for k in range(3)]
+    assert list(jobs) == [*shards, "cal_rp_chars_merge"]
+    assert jobs["cal_rp_chars_merge"]["after"] == shards and jobs["cal_rp_chars_merge"]["needs_success"]
+    shard = (top / sfincs.CHARACTERISTICS_JOBS_DIR / "characteristics_002.sbatch").read_text()
+    assert "rp_test_characteristics.py" in shard and "--shard 2/3" in shard
+    assert submitted == []

@@ -13,7 +13,7 @@
 # SFINCS is forced sfincs.coast_offset_cells (config) cells seaward of the eikonal's coastline with
 # its seed levels (docs/findings/sfincs_coast_boundary.md).
 # Site values come from the exports of the tile job's header (generate_calibration_jobs.py).
-# Usage: BASE_DIR_NAME=sfincs_comparison [SFINCS_THREADS=4] bash run_final_tile.sh <tile_id>
+# Usage: BASE_DIR_NAME=sfincs_comparison [SFINCS_THREADS=4] [ADOPT_SFINCS_FROM=<base dir>] bash run_final_tile.sh <tile_id>
 set -uo pipefail
 unset PROJ_LIB PROJ_DATA GDAL_DATA
 
@@ -86,6 +86,17 @@ build_model() {  # build the model in $WORK (scratch), then put its kept files i
   step "install_model"
   tile_steps install "$WORK" "$SM" || fail "installing the model's kept files failed"
 }
+
+# ADOPT_SFINCS_FROM (a base dir under GFM_DATA_ROOT, set by generate_calibration_jobs.py rp-test): take that
+# calibration's SFINCS model, run and downscale of this tile where they were made from the same inputs and
+# settings (adopt_sfincs_run.py), so the steps below skip them.
+if [ -n "${ADOPT_SFINCS_FROM:-}" ] && ! current sfincs_run "${RUN_SETTINGS[@]}"; then
+  step "adopt_sfincs"
+  "$GFM_PY" adopt_sfincs_run.py --tile-dir "$TILE_DIR" --config "$CONFIG" \
+    --from-tile-dir "$GFM_DATA_ROOT/$ADOPT_SFINCS_FROM/$TILE_ID" \
+    --from-config "$GFM_DATA_ROOT/$ADOPT_SFINCS_FROM/resolved_config.yml" "${RUN_SETTINGS[@]}" \
+    || fail "adopt_sfincs_run.py failed"
+fi
 
 # The SFINCS run needs the whole model, which exists on scratch only: built there before the model runs,
 # so that they and SFINCS see the same kept files.

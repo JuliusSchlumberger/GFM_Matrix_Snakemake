@@ -48,6 +48,21 @@ DRIVER_COLUMNS = ["coast_km", "bathtub_zone_km2", "reach_km", "friction_m_per_km
 _S8 = np.ones((3, 3), dtype=bool)
 
 
+def connected_bathtub(dem_m: np.ndarray, mask: np.ndarray, level_m: float) -> dict[str, np.ndarray]:
+    """Return the land, open sea, coast and connected-bathtub cells of a tile at `level_m` (DEM datum).
+
+    zone: land below `level_m`, 8-connected to the open sea through such land; coast: land
+    touching the open sea.
+    """
+    land = mask == LAND_CODE
+    sea = open_sea_mask(mask.astype(np.int8), OCEAN_CODE)
+    coast = land & ndimage.binary_dilation(sea, _S8)
+    low = land & (dem_m < level_m)
+    labels, _ = ndimage.label(low | sea, _S8)
+    seaward = np.unique(labels[sea])
+    return {"land": land, "sea": sea, "coast": coast, "zone": low & np.isin(labels, seaward[seaward > 0])}
+
+
 def tile_fields(dem_m: np.ndarray, mask: np.ndarray, peak_levels_m: np.ndarray) -> dict[str, np.ndarray]:
     """Return the tile's cell classes the area drivers count, from connectivity over the whole tile.
 
@@ -57,14 +72,9 @@ def tile_fields(dem_m: np.ndarray, mask: np.ndarray, peak_levels_m: np.ndarray) 
     dike or ridge. coast: land touching the open sea; front: coast below the peak level.
     headroom_m: median peak level minus ground, the still-water depth a bathtub would give.
     """
-    land = mask == LAND_CODE
-    sea = open_sea_mask(mask.astype(np.int8), OCEAN_CODE)
-    coast = land & ndimage.binary_dilation(sea, _S8)
     peak_m = np.median(peak_levels_m)
-    low = land & (dem_m < peak_m)
-    labels, _ = ndimage.label(low | sea, _S8)
-    seaward = np.unique(labels[sea])
-    zone = low & np.isin(labels, seaward[seaward > 0])
+    bathtub = connected_bathtub(dem_m, mask, peak_m)
+    land, sea, coast, zone = bathtub["land"], bathtub["sea"], bathtub["coast"], bathtub["zone"]
     enclosed = np.zeros_like(zone)
     if zone.any():
         ground = np.where(np.isfinite(dem_m), dem_m, DEM_NODATA_M).astype(np.float64)

@@ -17,6 +17,8 @@ from flood_agreement import metrics_from_counts  # noqa: E402
 GRID = tuple(round(0.05 * i, 2) for i in range(1, 21))
 RPS = (10, 100, 500)
 REFERENCE_RP = 100
+SCENARIOS = [f"RP{rp}" for rp in RPS]
+REFERENCE = f"RP{REFERENCE_RP}"
 # variant -> return period -> where its pooled bias crosses 1, by construction
 POOLED_CROSSING = {"eikonal_landcover": {10: 0.25, 100: 0.30, 500: 0.35},
                    "eikonal_uniform": {10: 0.45, 100: 0.40, 500: 0.35}}
@@ -70,12 +72,12 @@ def per_tile_table(rp: int) -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def per_tile() -> pd.DataFrame:
-    return pd.concat([per_tile_table(rp).assign(rp=rp) for rp in RPS], ignore_index=True)
+    return pd.concat([per_tile_table(rp).assign(scenario=f"RP{rp}") for rp in RPS], ignore_index=True)
 
 
 @pytest.fixture(scope="module")
 def comparison(per_tile: pd.DataFrame) -> crp.RPComparison:
-    return crp.compare_return_periods(per_tile, RPS, REFERENCE_RP, min_flood_km2=1.0, n_boot=N_BOOT, seed=0)
+    return crp.compare_return_periods(per_tile, SCENARIOS, REFERENCE, min_flood_km2=1.0, n_boot=N_BOOT, seed=0)
 
 
 def test_bias_crossing_is_the_first_fall_through_one_and_skips_missing_biases() -> None:
@@ -100,17 +102,17 @@ def test_best_csi_parameter_takes_the_smallest_parameter_on_ties() -> None:
 
 
 def test_pooled_crossing_is_the_constructed_one_at_every_return_period(comparison) -> None:
-    summary = comparison.factor_summary.set_index(["variant", "rp"])
+    summary = comparison.factor_summary.set_index(["variant", "scenario"])
     for variant, by_rp in POOLED_CROSSING.items():
         for rp, crossing in by_rp.items():
-            assert summary.at[(variant, rp), "bias_crossing"] == pytest.approx(crossing, abs=1e-6)
-            assert summary.at[(variant, rp), "bias_crossing_side"] == "within"
+            assert summary.at[(variant, f"RP{rp}"), "bias_crossing"] == pytest.approx(crossing, abs=1e-6)
+            assert summary.at[(variant, f"RP{rp}"), "bias_crossing_side"] == "within"
 
 
 def test_every_tile_crossing_is_its_constructed_one_or_flagged_outside_the_grid(comparison) -> None:
     factors = comparison.per_tile_factors
     for r in factors[factors["scored"]].itertuples(index=False):
-        crossing = _tile_crossing(r.tile_id, POOLED_CROSSING[r.variant][r.rp])
+        crossing = _tile_crossing(r.tile_id, POOLED_CROSSING[r.variant][int(r.scenario.removeprefix("RP"))])
         side = "below" if crossing < GRID[0] else "above" if crossing > GRID[-1] else "within"
         assert r.bias_crossing_side == side
         if side == "within":
@@ -118,29 +120,30 @@ def test_every_tile_crossing_is_its_constructed_one_or_flagged_outside_the_grid(
         else:
             assert np.isnan(r.bias_crossing)
     assert {"below", "above"} <= set(factors["bias_crossing_side"])
-    no_flood = factors[(factors["tile_id"] == 29) & (factors["rp"] == 10)]
+    no_flood = factors[(factors["tile_id"] == 29) & (factors["scenario"] == "RP10")]
     assert (no_flood["bias_crossing_side"] == "undefined").all()
 
 
 def test_crossing_shifts_against_the_reference_follow_the_constructed_direction(comparison) -> None:
-    summary = comparison.factor_summary.set_index(["variant", "rp"])
-    shifts = comparison.tile_shifts.set_index(["variant", "rp"])
+    summary = comparison.factor_summary.set_index(["variant", "scenario"])
+    shifts = comparison.tile_shifts.set_index(["variant", "scenario"])
     for variant, by_rp in POOLED_CROSSING.items():
-        assert summary.at[(variant, REFERENCE_RP), "bias_crossing_shift"] == 0.0
+        assert summary.at[(variant, REFERENCE), "bias_crossing_shift"] == 0.0
         for rp in (10, 500):
             expected = by_rp[rp] - by_rp[REFERENCE_RP]
             down, up = ("down", "up") if expected < 0 else ("up", "down")
-            assert summary.at[(variant, rp), "bias_crossing_shift"] == pytest.approx(expected, abs=1e-6)
+            key = (variant, f"RP{rp}")
+            assert summary.at[key, "bias_crossing_shift"] == pytest.approx(expected, abs=1e-6)
             # Every tile's crossing moves by the pooled shift.
-            assert shifts.at[(variant, rp), "bias_crossing_shift_median"] == pytest.approx(expected, abs=TOLERANCE)
-            assert shifts.at[(variant, rp), f"bias_crossing_share_{down}"] == 1.0
+            assert shifts.at[key, "bias_crossing_shift_median"] == pytest.approx(expected, abs=TOLERANCE)
+            assert shifts.at[key, f"bias_crossing_share_{down}"] == 1.0
             # The best CSI parameter moves one grid step the same way, or stays at a grid edge.
-            assert shifts.at[(variant, rp), f"best_CSI_parameter_share_{down}"] > 0
-            assert shifts.at[(variant, rp), f"best_CSI_parameter_share_{up}"] == 0
+            assert shifts.at[key, f"best_CSI_parameter_share_{down}"] > 0
+            assert shifts.at[key, f"best_CSI_parameter_share_{up}"] == 0
 
 
 def test_tiles_without_the_minimum_sfincs_flood_at_one_return_period_are_not_scored(comparison) -> None:
-    assert comparison.n_tiles_flooded == {10: 28, 100: 30, 500: 30}
+    assert comparison.n_tiles_flooded == {"RP10": 28, "RP100": 30, "RP500": 30}
     assert comparison.n_tiles_scored == 28
     scored = comparison.per_tile_factors.groupby("tile_id")["scored"].first()
     assert not scored[[28, 29]].any() and scored.drop([28, 29]).all()
@@ -159,29 +162,29 @@ def test_bootstrap_intervals_contain_the_point_estimates(comparison) -> None:
 
 
 def test_a_bootstrap_bound_past_the_grid_edge_is_nan_and_counted_off_grid() -> None:
-    pooled = pd.DataFrame({"rp": 100, "variant": "eikonal_uniform", "parameter": [0.1, 0.2, 0.3], "n_tiles": 5,
+    pooled = pd.DataFrame({"scenario": "RP100", "variant": "eikonal_uniform", "parameter": [0.1, 0.2, 0.3], "n_tiles": 5,
                            "CSI": [0.5, 0.6, 0.55], "bias": [1.1, 0.9, 0.8]})
     boot_bias = np.array([[0.9, 0.8, 0.7]] * 3 + [[1.1, 0.9, 0.8]] * 7)  # 3 of 10 resamples cross below the grid
-    row = crp.factor_summary(pooled, {(100, "eikonal_uniform"): boot_bias}, 100, {100: 5}).iloc[0]
+    row = crp.factor_summary(pooled, {("RP100", "eikonal_uniform"): boot_bias}, "RP100", {"RP100": 5}).iloc[0]
     assert row["bias_crossing"] == pytest.approx(0.15) and row["boot_share_off_grid"] == pytest.approx(0.3)
     assert np.isnan(row["bias_crossing_p5"]) and row["bias_crossing_p95"] == pytest.approx(0.15)
 
 
 def test_the_same_seed_gives_the_same_bootstrap_intervals(per_tile, comparison) -> None:
-    again = crp.compare_return_periods(per_tile, RPS, REFERENCE_RP, min_flood_km2=1.0, n_boot=N_BOOT, seed=0)
+    again = crp.compare_return_periods(per_tile, SCENARIOS, REFERENCE, min_flood_km2=1.0, n_boot=N_BOOT, seed=0)
     pd.testing.assert_frame_equal(again.factor_summary, comparison.factor_summary)
 
 
 def test_csi_loss_is_zero_at_the_reference_and_positive_where_the_best_parameter_moves(comparison) -> None:
     s = comparison.factor_summary
-    assert (s.loc[s["rp"] == REFERENCE_RP, "CSI_loss"] == 0).all()
-    assert (s.loc[s["rp"] != REFERENCE_RP, "CSI_loss"] > 0).all()
+    assert (s.loc[s["scenario"] == REFERENCE, "CSI_loss"] == 0).all()
+    assert (s.loc[s["scenario"] != REFERENCE, "CSI_loss"] > 0).all()
 
 
-def test_main_writes_the_four_tables_and_the_figure(tmp_path, monkeypatch) -> None:
+def test_main_writes_the_four_tables_and_the_figure_with_an_slr_scenario(tmp_path, monkeypatch) -> None:
     root = tmp_path / "root"
-    for rp in RPS:
-        analysis = root / "rp_test" / f"RP{rp}" / "_analysis"
+    for label, rp in (*((f"RP{rp}", rp) for rp in RPS), ("RP100_SLR_1000", 500)):
+        analysis = root / "rp_test" / label / "_analysis"
         analysis.mkdir(parents=True)
         per_tile_table(rp).to_csv(analysis / "variant_runs_per_tile.csv", index=False)
     paths = {"root": root.as_posix(), "processed_inputs_dir": "{root}/processed_inputs",
@@ -191,7 +194,8 @@ def test_main_writes_the_four_tables_and_the_figure(tmp_path, monkeypatch) -> No
     config = tmp_path / "config.yml"
     config.write_text(yaml.safe_dump({"paths": paths}))
     monkeypatch.setattr(sys, "argv", ["compare_return_periods.py", "--config", str(config),
-                                      "--base-dir-name", "rp_test", "--n-boot", "50"])
+                                      "--base-dir-name", "rp_test", "--n-boot", "50",
+                                      "--slr-scenarios", "RP100_SLR_1000"])
     crp.main()
     analysis = root / "rp_test" / "_analysis"
     for name in ("rp_pooled.csv", "rp_factor_summary.csv", "rp_per_tile_factors.csv", "rp_tile_shifts.csv"):
@@ -199,4 +203,49 @@ def test_main_writes_the_four_tables_and_the_figure(tmp_path, monkeypatch) -> No
     figure = root / "figures" / "sfincs_runs" / "rp_test" / "rp_factor_comparison"
     for suffix in (".png", ".pdf", ".txt"):
         assert figure.with_suffix(suffix).exists(), suffix
-    assert "0.3 at RP100" in figure.with_suffix(".txt").read_text(encoding="utf-8").splitlines()[0]
+    caption = figure.with_suffix(".txt").read_text(encoding="utf-8").splitlines()[0]
+    assert "0.3 at RP100" in caption and "0.35 at RP100, SLR +1 m" in caption
+    summary = pd.read_csv(analysis / "rp_factor_summary.csv")
+    assert set(summary["scenario"]) == {"RP10", "RP100", "RP500", "RP100_SLR_1000"}
+
+
+def test_one_cell_of_weight_one_pools_and_resamples_as_the_unweighted_comparison(per_tile, comparison) -> None:
+    tiles = np.arange(30)
+    sample = pd.DataFrame({"tile_id": tiles, "reason": "", "cell": "all", "sampled": True, "phase": "B",
+                           "pi_sample": 1.0, "pi_phase_a": 0.5})
+    weighted = crp.compare_return_periods(per_tile, SCENARIOS, REFERENCE, min_flood_km2=1.0, n_boot=N_BOOT, seed=0,
+                                          sample=sample)
+    pd.testing.assert_frame_equal(weighted.pooled, comparison.pooled)
+    assert weighted.weighting == "draw" and comparison.weighting == ""
+
+
+def test_pooled_counts_carry_the_design_weights(per_tile) -> None:
+    tiles = np.arange(28)
+    weights = pd.Series(np.where(tiles < 10, 3.0, 1.0), index=tiles)
+    pooled = crp.pooled_table(per_tile, tiles, weights)
+    for row in pooled.sample(5, random_state=0).itertuples():
+        g = per_tile[(per_tile["scenario"] == row.scenario) & (per_tile["run_key"] == row.run_key)
+                     & per_tile["tile_id"].isin(tiles)]
+        expected = metrics_from_counts(*g[list(COUNTS)].mul(g["tile_id"].map(weights), axis=0).sum())
+        assert row.CSI == pytest.approx(expected["CSI"]) and row.bias == pytest.approx(expected["bias"])
+
+
+def test_the_design_bootstrap_resamples_within_each_cell() -> None:
+    cells = np.array(["a"] * 3 + ["b"] * 5)
+    draws = crp.design_resample_weights(cells, np.ones(8), n_boot=50, seed=1)
+    assert (draws[:, :3].sum(axis=1) == 3).all() and (draws[:, 3:].sum(axis=1) == 5).all()
+    weighted = crp.design_resample_weights(cells, np.array([2.0] * 3 + [1.0] * 5), n_boot=50, seed=1)
+    assert np.allclose(weighted[:, :3], 2 * draws[:, :3]) and np.allclose(weighted[:, 3:], draws[:, 3:])
+
+
+def test_scenario_labels_parse_and_display() -> None:
+    from calibration_paths import parse_scenario, rp_test_base_name, scenario_label
+
+    assert parse_scenario("RP100_SLR_1000") == (100, "SLR_1000") and parse_scenario("RP10") == (10, "SLR_0")
+    assert scenario_label(100, "SLR_0") == "RP100" and rp_test_base_name("t", 100, "SLR_1000") == "t/RP100_SLR_1000"
+    assert crp.display_label("RP100_SLR_-1000") == "RP100, SLR -1 m" and crp.display_label("RP500") == "RP500"
+    with pytest.raises(ValueError):
+        parse_scenario("RP100_1000")
+    styles = crp.scenario_styles(["RP10", "RP100", "RP500", "RP100_SLR_1000"])
+    assert styles["RP100_SLR_1000"][0] == styles["RP100"][0]  # its return period's colour
+    assert len({(ls, m) for _, ls, m in styles.values()}) == 4  # its own line style and marker
