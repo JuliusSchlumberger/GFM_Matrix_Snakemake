@@ -50,12 +50,12 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   require them then.
 - [ ] **#17** Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
 - [ ] **#18** Rebuild the storm-tide product (`run_preparation.py storm_tide_product`, HPC) for the dropped r cap: r rises at the 1,190 stations where 2.0 bound (987 power law, 203 IDW up to 3.7, mostly Ecuador-northern Chile), and for the +-72 h hydrograph window at every station (4,281 stations, Baltic/North Sea and Mediterranean, lose their +-120 h tails; the SFINCS forcing and volume caps follow); then regenerate the input_forcing_qa figures (S2 and fig12 captions no longer mention a cap).
-- [ ] **#86** DeltaDTM's authors advise against its use in the Arctic (Pronk et al. 2024, Usage Notes; MAE 12.9 m
-  on snow and ice against at most 1.2 m on other land cover, Table 9). The grid keeps base tiles up to 80 N
-  (`config.yml` `tile_generation.lat_max_deg`): 14 % of its cells lie north of the Arctic Circle, 21 % north
-  of 60 N. Decide whether to mark or leave out results on ice-covered coasts, by land cover
-  (ESA WorldCover snow and ice) rather than latitude: a 60 N cap also drops Helsinki, Bergen, Trondheim,
-  Reykjavik and Anchorage.
+- [ ] **#86** Snow and ice south of the grid's 67 N limit: DeltaDTM's error there is 12.9 m (MAE; bias +12.2 m,
+  terrain too high) against at most 1.2 m on other land cover (Pronk et al. 2024, Table 9), and the friction
+  table gives LC100's snow-and-ice class (70) the lowest Manning's n, 0.010. Glaciers reach the coast in
+  southern Greenland, Iceland, southern Alaska and Patagonia. Measure how much of the floodable land is snow
+  and ice there, then decide whether to make it non-floodable in the tile inputs (LC100 is already read per
+  tile for the friction, src/rasters.py).
 
 ## Flood model and solver
 

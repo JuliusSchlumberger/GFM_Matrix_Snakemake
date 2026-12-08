@@ -186,7 +186,7 @@ Standalone scripts, all taking `--config <config.yml>`:
 
 ## 7. Global deltas
 
-RP100 flood maps for the global deltas under ssp126 and ssp245, from the delta polygons of `paths.deltas_shapefile` ([data.md](data.md#inputs-outside-the-catalogs)); runs boundary conditions, preprocess, wave-by-wave simulate and postprocess per scenario:
+RP100 flood maps for the global deltas under ssp126 and ssp245, from the delta polygons of `paths.deltas_shapefile` ([data.md](data.md#inputs-outside-the-catalogs)); runs boundary conditions, preprocess, wave-by-wave simulate and postprocess per scenario. The Lena and Mackenzie deltas lie north of the grid's 67° N limit (`tile_generation.lat_max_deg`) and get no tiles: the subset builder warns about them, and the flood-extent table lists them at 0 % coverage.
 
 ```
 python preparation/build_delta_tile_subset.py
