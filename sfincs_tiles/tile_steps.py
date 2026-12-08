@@ -44,7 +44,7 @@ HMAX_NAME = "hmax_subgrid.tif"
 STEPS = ("build", "models", "sfincs_run", "downscale", "result")
 # Config entries each step depends on (dotted keys of the resolved config).
 BUILD_KEYS = ("simulation.flooding.knn", "simulation.flooding.idw_power", "simulation.flooding.lake_river_surface",
-              "boundary_conditions", "sfincs.coast_offset_cells")
+              "boundary_conditions", "sfincs.coast_offset_cells", "sfincs.start_ramp_hr")
 MODEL_KEYS = ("simulation.flooding", "boundary_conditions")
 RESULT_KEYS = ("simulation.flooding",)
 

@@ -5,8 +5,10 @@ ocean next to land, lake or river in sea reaching the domain edge (subgrid_coast
 or, with an offset of k cells, the open-sea cells k cells (8-connected) seaward of them, the sea in
 between active. The rest of that sea is inactive, everything else active. Each boundary cell's series peaks at
 production's seed level (`production_seed_levels`, nearest seed) with the blended hydrograph shape
-(`blended_shapes`). The forcing points are thinned, then densified until SFINCS's own two-point
-interpolation reproduces every boundary cell's series within INTERP_TOL_M. Used by build_sfincs_tile.py.
+(`blended_shapes`), after a rise from the cell's local MSL, where every ocean cell starts
+(`initial_levels`, `with_start_ramp`). The forcing points are thinned, then densified until SFINCS's own
+two-point interpolation reproduces every boundary cell's series within INTERP_TOL_M. Used by
+build_sfincs_tile.py.
 """
 
 from __future__ import annotations
@@ -81,6 +83,34 @@ def coast_msk(mask: np.ndarray, offset_cells: int = 0, ocean_code: int = OCEAN_C
     msk[band] = MSK_ACTIVE
     msk[(sea & (dist == offset_cells)) | (band & domain_edge(mask))] = MSK_BOUNDARY
     return msk
+
+
+def initial_levels(mask: np.ndarray, msk: np.ndarray, msl_m: np.ndarray, ocean_code: int = OCEAN_CODE) -> np.ndarray:
+    """Return zsini: local MSL `msl_m` (m) on every active ocean cell of `msk`, NaN elsewhere.
+
+    Boundary cells, the open sea inside them and unresolved lagoons start at MSL. Land, lakes and
+    rivers start dry: lakes and rivers stand on production's lake/river surface, and MSL on a
+    mixed cell would wet its land pixels below MSL.
+    """
+    return np.where((mask == ocean_code) & (msk != MSK_INACTIVE), msl_m, np.nan).astype(np.float32)
+
+
+def with_start_ramp(series: np.ndarray, elapsed_hr: np.ndarray, start_m: np.ndarray,
+                    ramp_hr: float) -> tuple[np.ndarray, np.ndarray]:
+    """Prepend a half-cosine rise from `start_m` (n,) to each series' (n, t) first value.
+
+    The rise lasts `ramp_hr` rounded to the series' time step and has zero slope at both ends;
+    `elapsed_hr` (t,) shifts by it. Returns (series, elapsed_hr).
+    """
+    if ramp_hr < 0:
+        raise ValueError(f"the start ramp must be >= 0 h, got {ramp_hr}")
+    dt_hr = float(np.median(np.diff(elapsed_hr)))
+    n = int(round(ramp_hr / dt_hr))
+    if n == 0:
+        return series, elapsed_hr
+    rise = (1.0 - np.cos(np.pi * np.arange(n) / n)) / 2.0
+    ramp = start_m[:, None] + (series[:, :1] - start_m[:, None]) * rise
+    return np.hstack([ramp, series]), np.concatenate([np.arange(n) * dt_hr, elapsed_hr + n * dt_hr])
 
 
 def sfincs_interpolation(cell_xy: np.ndarray, point_xy: np.ndarray, point_series: np.ndarray) -> np.ndarray:
@@ -235,19 +265,17 @@ def _cell_shapes(lonlat: np.ndarray, hg_lonlat: np.ndarray, shapes: np.ndarray, 
 
 
 def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: dict, hydrograph_nc: Path,
-                  *, return_period: int, start_cells: np.ndarray | None = None,
-                  ) -> tuple[gpd.GeoDataFrame, pd.DataFrame, np.ndarray, dict]:
+                  msl_m: np.ndarray, *, return_period: int, ramp_hr: float,
+                  ) -> tuple[gpd.GeoDataFrame, pd.DataFrame, dict]:
     """Build the forcing of the msk-2 cells of `msk` (SFINCS grid `transform`, `crs`) at `return_period`.
 
-    Seed levels and hydrographs are the `return_period` (years) ones, at SLR_0.
-    The series cover the whole hydrographs: the window all stations used have data for. Returns
-    (forcing points EPSG:4326, hydrographs: elapsed_hr from the window's start + one column per
-    point, the window-start level of the boundary cells and `start_cells` (for zsini; NaN
-    elsewhere), stats).
+    Seed levels and hydrographs are the `return_period` (years) ones, at SLR_0. Each series rises
+    from its cell's local MSL `msl_m` (m, on the msk grid) over `ramp_hr` hours (`with_start_ramp`),
+    then covers the whole hydrographs: the window all stations used have data for. Returns
+    (forcing points EPSG:4326, hydrographs: elapsed_hr from the ramp's start + one column per
+    point, stats).
     """
-    is_bnd = msk == MSK_BOUNDARY
-    rows, cols = np.nonzero(is_bnd if start_cells is None else is_bnd | start_cells)
-    bnd = is_bnd[rows, cols]
+    rows, cols = np.nonzero(msk == MSK_BOUNDARY)
     c, r = cols + 0.5, rows + 0.5
     cell_xy = np.column_stack([transform.c + transform.a * c + transform.b * r,
                                transform.f + transform.d * c + transform.e * r])
@@ -263,17 +291,15 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
     window = common_window(hg[used])
     shapes = peak_relative_shapes(hg[:, window])
     cell = _cell_shapes(lonlat, hg_lonlat, shapes, knn, power)
-    in_window = cell["shape"] + level[:, None]
-    start = np.full(msk.shape, np.nan, dtype=np.float32)
-    start[rows, cols] = in_window[:, 0]
-    n_start_only = int((~bnd).sum())
-    rows, cols, cell_xy, lonlat, level, in_window = (a[bnd] for a in (rows, cols, cell_xy, lonlat, level, in_window))
-    cell = {k: v[bnd] for k, v in cell.items()}
-    idx, rounds, max_err = choose_points(cell_xy, rows, cols, in_window)
+    window_hr = peak_hr[window] - peak_hr[window][0]
+    msl = msl_m[rows, cols].astype(np.float64)
+    series, _ = with_start_ramp(cell["shape"] + level[:, None], window_hr, msl, ramp_hr)
+    idx, rounds, max_err = choose_points(cell_xy, rows, cols, series)
 
     point_shapes = _cell_shapes(lonlat[idx], hg_lonlat, shapes, knn, power)["shape"]
-    hydro = pd.DataFrame(point_shapes.T + level[idx])
-    hydro.insert(0, "elapsed_hr", peak_hr[window] - peak_hr[window][0])
+    point_series, elapsed_hr = with_start_ramp(point_shapes + level[idx, None], window_hr, msl[idx], ramp_hr)
+    hydro = pd.DataFrame(point_series.T)
+    hydro.insert(0, "elapsed_hr", elapsed_hr)
     points = gpd.GeoDataFrame(
         {"kind": "coast", "row": rows[idx], "col": cols[idx], "seed_level_m": level[idx],
          "hydrograph_station": cell["nearest"][idx], "hydrograph_dist_km": cell["nearest_km"][idx],
@@ -281,7 +307,9 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
         geometry=gpd.points_from_xy(lonlat[idx, 0], lonlat[idx, 1]), crs="EPSG:4326")
     longest = np.isfinite(hg[used]).any(axis=0)
     stats = {"window_start_hr": float(peak_hr[window][0]), "window_end_hr": float(peak_hr[window][-1]),
-             "longest_station_hr": float(np.ptp(peak_hr[longest])), "n_boundary_cells": len(rows), "n_start_only_cells": n_start_only, "n_forcing_points": len(idx), "densify_rounds": rounds,
+             "start_ramp_hr": round(float(elapsed_hr[-1] - window_hr[-1]), 3),
+             "longest_station_hr": float(np.ptp(peak_hr[longest])), "n_boundary_cells": len(rows), "n_forcing_points": len(idx), "densify_rounds": rounds,
              "max_interp_error_m": round(max_err, 4), "seed_m_min": float(level.min()), "seed_m_max": float(level.max()),
+             "msl_m_min": float(msl.min()), "msl_m_max": float(msl.max()),
              "n_cells_no_station_within_cap": int((cell["n_used"] == 0).sum())}
-    return points, hydro, start, stats
+    return points, hydro, stats

@@ -15,16 +15,18 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
 from build_coast_forcing import (  # noqa: E402
-    INTERP_TOL_M, MAX_MATCH_KM, MSK_ACTIVE, MSK_BOUNDARY, blended_shapes, coarsen_mask, coast_forcing, coast_msk,
-    level_at_nearest_seed, peak_relative_shapes, production_seed_levels,
+    INTERP_TOL_M, MAX_MATCH_KM, MSK_BOUNDARY, MSK_INACTIVE, blended_shapes, coarsen_mask, coast_forcing, coast_msk,
+    initial_levels, level_at_nearest_seed, peak_relative_shapes, production_seed_levels, with_start_ramp,
 )
 from calibration_paths import BOUNDARIES_FILENAME  # noqa: E402
-from subgrid_coast import native_mask_on_grid, open_sea  # noqa: E402
+from subgrid_coast import NODATA_CODE, native_mask_on_grid  # noqa: E402
 
 RULE = {"knn": 5, "idw_power": 3.0}  # production's seeding (simulation.flooding)
 OFFSET_CELLS = 3  # sfincs.coast_offset_cells
 MAIN_RES_M, SUBGRID = 1000.0, 4  # coarser than production's 120 m / 4, to stay small
 HOURS = np.arange(-12, 13)
+MSL_M = 0.3  # local MSL in the DEM datum, uniform over the synthetic tiles
+RAMP_HR = 6  # sfincs.start_ramp_hr is 12; the synthetic hydrographs are hourly
 
 
 def _broad(peak_m: float) -> np.ndarray:
@@ -78,10 +80,11 @@ def _coast_case(root: Path, tile: tuple, land: tuple, seeds: list, hydrographs: 
                                (shape[0] * SUBGRID, shape[1] * SUBGRID))
     coarse = coarsen_mask(fine, SUBGRID)
     msk = coast_msk(coarse, OFFSET_CELLS)
-    points, hydro, start, stats = coast_forcing(msk, main, crs, inputs.parent, RULE, nc, return_period=100,
-                                                start_cells=open_sea(coarse) & (msk == MSK_ACTIVE))
-    return {"msk": msk, "points": points, "series": hydro.drop(columns="elapsed_hr").to_numpy().T,
-            "elapsed_hr": hydro["elapsed_hr"].to_numpy(), "start": start, "stats": stats, "tile_dir": inputs.parent}
+    points, hydro, stats = coast_forcing(msk, main, crs, inputs.parent, RULE, nc, np.full(msk.shape, MSL_M),
+                                         return_period=100, ramp_hr=RAMP_HR)
+    ramped = hydro.drop(columns="elapsed_hr").to_numpy().T
+    return {"msk": msk, "points": points, "series": ramped[:, RAMP_HR:], "ramp": ramped[:, :RAMP_HR + 1],
+            "elapsed_hr": hydro["elapsed_hr"].to_numpy(), "stats": stats, "tile_dir": inputs.parent}
 
 
 # A tile ending 0.01 deg short of the antimeridian, so the calibration keeps it
@@ -108,13 +111,20 @@ def test_forcing_points_lie_on_boundary_cells_inside_a_tile_just_short_of_the_an
 
 
 def test_forcing_near_the_antimeridian_is_finite_and_within_its_stations(antimeridian: dict) -> None:
-    series, start, msk = antimeridian["series"], antimeridian["start"], antimeridian["msk"]
+    series = antimeridian["series"]
     assert np.isfinite(series).all() and np.isfinite(antimeridian["elapsed_hr"]).all()
     assert antimeridian["elapsed_hr"][0] == 0 and (np.diff(antimeridian["elapsed_hr"]) > 0).all()
-    assert np.isfinite(start[msk == MSK_BOUNDARY]).all()
     levels = antimeridian["points"]["seed_level_m"]
     assert levels.between(2.0, 3.0).all() and np.allclose(series.max(axis=1), levels)
     assert antimeridian["stats"]["max_interp_error_m"] <= INTERP_TOL_M
+
+
+def test_forcing_starts_at_local_msl_and_joins_the_hydrograph_without_a_jump(antimeridian: dict) -> None:
+    ramp, series, elapsed = antimeridian["ramp"], antimeridian["series"], antimeridian["elapsed_hr"]
+    assert np.allclose(ramp[:, 0], MSL_M) and np.array_equal(ramp[:, -1], series[:, 0])
+    assert np.allclose(np.diff(elapsed), 1.0) and np.isclose(elapsed[-1], RAMP_HR + HOURS[-1] - HOURS[0])
+    assert antimeridian["stats"]["start_ramp_hr"] == RAMP_HR
+    assert (np.sign(np.diff(ramp, axis=1)) == np.sign(ramp[:, -1:] - ramp[:, :1])).all()
 
 
 def test_stations_across_the_antimeridian_force_the_coast_next_to_them(antimeridian: dict) -> None:
@@ -144,12 +154,45 @@ def test_boundary_cell_series_peaks_at_its_seed_level_with_the_mdt_added(tmp_pat
     hydrograph_m = _broad(peak_m)
     case = _coast_case(tmp_path, NORTH_SEA_TILE, NORTH_SEA_LAND, seeds=[(3.2, 51.25, peak_m + mdt_m)],
                        hydrographs=[(3.1, 51.25, hydrograph_m)], crs="EPSG:32631")
-    series, msk = case["series"], case["msk"]
+    series = case["series"]
     assert len(series) > 10
     assert np.allclose(series.max(axis=1), peak_m + mdt_m)
     assert np.allclose(case["points"]["seed_level_m"], peak_m + mdt_m)
     assert np.allclose(series - hydrograph_m, mdt_m, atol=1e-6)
-    assert np.allclose(case["start"][msk == MSK_BOUNDARY], hydrograph_m[0] + mdt_m, atol=1e-6)
+    assert np.allclose(case["ramp"][:, -1], hydrograph_m[0] + mdt_m, atol=1e-6)
+
+
+def test_start_ramp_is_a_half_cosine_from_msl_to_the_first_value_with_flat_ends() -> None:
+    hours = np.arange(0.0, 3.0 + 1e-9, 1 / 6)
+    series = np.vstack([1.0 + 0.1 * hours, -0.5 + 0.0 * hours])  # starting above and below MSL
+    msl = np.array([0.2, 0.3])
+    ramped, elapsed = with_start_ramp(series, hours, msl, 2.0)
+    n = 12  # 2 h of 10-min steps
+    assert ramped.shape == (2, n + len(hours)) and np.array_equal(ramped[:, n:], series)
+    assert np.allclose(ramped[:, 0], msl) and np.allclose(elapsed, np.arange(n + len(hours)) / 6)
+    assert np.allclose(ramped[:, n // 2], (msl + series[:, 0]) / 2)
+    steps = np.diff(ramped[:, :n + 1], axis=1)
+    assert (np.sign(steps) == np.sign(series[:, :1] - msl[:, None])).all()
+    linear_step = np.abs(series[:, 0] - msl) / n
+    assert (np.abs(steps[:, [0, -1]]) < 0.25 * linear_step[:, None]).all()
+    assert with_start_ramp(series, hours, msl, 0.0)[0] is series
+    with pytest.raises(ValueError):
+        with_start_ramp(series, hours, msl, -1.0)
+
+
+def test_initial_levels_put_msl_on_every_active_ocean_cell_and_leave_land_and_inland_water_dry() -> None:
+    mask = np.zeros((20, 20), dtype=np.int8)  # land
+    mask[:, :8] = 1  # open sea reaching the west edge
+    mask[5:8, 12:15] = 1  # an unresolved lagoon: ocean that does not reach the sea on this grid
+    mask[12:14, 12:15] = 2  # lake
+    mask[16, 9:19] = 3  # river
+    mask[0, 19] = NODATA_CODE
+    msk = coast_msk(mask, OFFSET_CELLS)
+    msl = np.linspace(0.2, 0.4, mask.size).reshape(mask.shape)
+    zsini = initial_levels(mask, msk, msl)
+    wet = (mask == 1) & (msk != MSK_INACTIVE)
+    assert (msk == MSK_INACTIVE).any() and (msk[wet] == MSK_BOUNDARY).any() and wet[5:8, 12:15].all()
+    assert np.allclose(zsini[wet], msl[wet]) and np.isnan(zsini[~wet]).all()
 
 
 def test_two_station_blend_lies_between_its_stations_and_leans_to_the_nearer() -> None:

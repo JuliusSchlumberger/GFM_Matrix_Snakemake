@@ -51,7 +51,7 @@ Here $M(b)$ is the set of stations among the five nearest to $b$ that lie within
 
 SFINCS does not take a series for every boundary cell. It interpolates between forcing points: cell $b$ receives $\hat\zeta_b(t) = \big(d_{b2}\,\zeta_1(t) + d_{b1}\,\zeta_2(t)\big)/(d_{b1} + d_{b2})$ from its two nearest forcing points 1 and 2, at distances $d_{b1}$ and $d_{b2}$. We start with one forcing point per block of 4 × 4 boundary cells. We then add as forcing points all cells where $\max_t |\hat\zeta_b(t) - \zeta_b(t)| > 0.05$ m, and repeat until no cell exceeds 0.05 m.
 
-Simulations cover the whole 144 h of the hydrographs, centred on the peak. Each boundary cell, and each open-sea cell between the boundary and the coast, starts at the first value of its own series. All other cells start dry. No wind, precipitation, river discharge or atmospheric pressure is applied. The maximum water level over the whole simulation is downscaled onto the 30 m subgrid, and pixels with less than 0.05 m depth are counted as dry.
+Every ocean cell in the model domain, including lagoons not resolved as open sea at 120 m, starts at the local mean sea level; land, lakes and rivers start dry. Each boundary series first rises from the local mean sea level to its hydrograph's first value over 12 h (a half-cosine, so the simulation starts without a jump), and then follows the whole 144 h of the hydrograph, centred on the peak. No wind, precipitation, river discharge or atmospheric pressure is applied. The maximum water level over the whole simulation is downscaled onto the 30 m subgrid, and pixels with less than 0.05 m depth are counted as dry.
 
 ---
 

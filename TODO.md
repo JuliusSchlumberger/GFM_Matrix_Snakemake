@@ -126,6 +126,8 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 ## SFINCS calibration
 
+- [ ] **#89** SFINCS overshoots in deep water on tile 2451 (Penobscot Bay): zsmax up to 7.0 m (HPC v2.4.0, calibration_roughness_SFINCS) and 7.3 m (local v2.3.0) in a ~2 x 1.6 km patch (map rows 341-357, cols 187-199), the boundary peaking at 2.35-2.50 m; its peak moves with the start state (zsini at MSL: +1.1 m at one cell). Find the cause (boundary cell enclosed by active cells, docs/findings/sfincs_coast_boundary.md stage 0 open point?) and how many tiles have such patches.
+
 - [ ] **#30** `docs/methods_02_flood_depth.md:78`: "optima are the same with and without the volume cap" comes from
   the six-ring cap's calibration runs; recheck after the sweep with the entry-cell cap.
 

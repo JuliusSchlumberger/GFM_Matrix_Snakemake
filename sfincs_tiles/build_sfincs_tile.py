@@ -29,8 +29,9 @@ from calibration_paths import (  # noqa: E402
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from boundaries import storm_tide_hydrograph_path  # noqa: E402
+from boundaries import msl_stations, static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
 from config_utils import load_config, retry_transient_io  # noqa: E402
+from flood_model import local_msl_grid  # noqa: E402
 
 
 def _validate_subgrid_params(resolution_m: float, subgrid_nr_pixels: int) -> None:
@@ -86,24 +87,25 @@ def _set_mask(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, msk: np.ndarray) -> N
 
 def _create_coast_mask_and_forcing(sf: SfincsModel, tile_gdf: gpd.GeoDataFrame, tile_dir: Path, sfincs_dir: Path,
                                    seed_rule: dict, hydrograph_nc: Path, return_period: int, factor: int,
-                                   fine_transform, fine_shape: tuple[int, int],
-                                   offset_cells: int) -> tuple[np.ndarray, np.ndarray]:
+                                   fine_transform, fine_shape: tuple[int, int], offset_cells: int,
+                                   msl: tuple[np.ndarray, np.ndarray], start_ramp_hr: float) -> tuple[np.ndarray, np.ndarray]:
     # build_coast_forcing.py: msk from the native mask's ocean fraction per SFINCS cell. Writes the
-    # forcing points and hydrographs to `sfincs_dir`; returns (msk, the start levels of the boundary
-    # cells and the open sea inside them, NaN elsewhere).
-    from build_coast_forcing import MSK_ACTIVE, coarsen_mask, coast_forcing, coast_msk
-    from subgrid_coast import native_mask_on_grid, open_sea
+    # forcing points and hydrographs to `sfincs_dir`; returns (msk, zsini: local MSL on the active
+    # ocean cells, NaN elsewhere).
+    from build_coast_forcing import coarsen_mask, coast_forcing, coast_msk, initial_levels
+    from subgrid_coast import native_mask_on_grid
     fine = native_mask_on_grid(tile_dir / "mask.tif", fine_transform, sf.crs, fine_shape)
     coarse = coarsen_mask(fine, factor)
     msk = coast_msk(coarse, offset_cells)
     _set_mask(sf, tile_gdf, msk)
-    points, hydro, start, stats = coast_forcing(msk, sf.grid.data["mask"].raster.transform, sf.crs, tile_dir.parent,
-                                                seed_rule, hydrograph_nc, return_period=return_period,
-                                                start_cells=open_sea(coarse) & (msk == MSK_ACTIVE))
+    transform = sf.grid.data["mask"].raster.transform
+    msl_m = local_msl_grid(msk.shape, transform, *msl, int(seed_rule["knn"]), float(seed_rule["idw_power"]), crs=sf.crs)
+    points, hydro, stats = coast_forcing(msk, transform, sf.crs, tile_dir.parent, seed_rule, hydrograph_nc, msl_m,
+                                         return_period=return_period, ramp_hr=start_ramp_hr)
     points.to_file(sfincs_dir / "matched_boundary_points.gpkg", driver="GPKG")
     write_hydrograph_table(sfincs_dir / HYDROGRAPHS_NAME, hydro)
     print("      coast boundary: " + ", ".join(f"{k}={v}" for k, v in stats.items()))
-    return msk, start
+    return msk, initial_levels(coarse, msk, msl_m)
 
 
 # MAIN_RES_M / SUBGRID_NR_PIXELS: 120 m grid / 4 = 30 m subgrid = DeltaDTM's native resolution; finer
@@ -115,6 +117,7 @@ TREF = datetime(2026, 1, 1)  # only elapsed time matters
 
 def build_sfincs_tile(
     tile_id: str, root: Path, seed_rule: dict, hydrograph_nc: Path, return_period: int,
+    msl: tuple[np.ndarray, np.ndarray], start_ramp_hr: float,
     base_dir_name: str = BASE_DIR_NAME,
     coast_offset_cells: int = 0,
     model_dir: Path | None = None,
@@ -122,11 +125,12 @@ def build_sfincs_tile(
     """Build and write the SFINCS model to `model_dir` (default `root`/`base_dir_name`/`tile_id`/sfincs_model).
 
     Forced at the eikonal's coastline cells, or `coast_offset_cells` cells seaward of them
-    (build_coast_forcing.py), which also writes the forcing points and hydrographs to `model_dir`;
-    zsini is the start level of the boundary cells and the sea inside them. `seed_rule`: production's
-    seeding parameters, knn and idw_power (config simulation.flooding);
-    `hydrograph_nc`: the storm-tide hydrographs (boundaries.storm_tide_hydrograph_path); seeds and
-    hydrographs are the `return_period` (years) ones.
+    (build_coast_forcing.py), which also writes the forcing points and hydrographs to `model_dir`.
+    Every active ocean cell starts at the 2020 local MSL, production's IDW of `msl`
+    (`boundaries.msl_stations`), and each boundary series rises from it to its hydrograph over
+    `start_ramp_hr` hours. `seed_rule`: production's seeding parameters, knn and idw_power (config
+    simulation.flooding); `hydrograph_nc`: the storm-tide hydrographs
+    (boundaries.storm_tide_hydrograph_path); seeds and hydrographs are the `return_period` (years) ones.
     The run covers the whole forcing series from TREF.
     Inputs are the tile's inputs/ and, in `model_dir`, the prep rasters.
     Raises RuntimeError if the mask has no waterlevel-boundary cells.
@@ -160,9 +164,9 @@ def build_sfincs_tile(
     main_height, main_width = sf.grid.data.sizes["y"], sf.grid.data.sizes["x"]
     fine_transform = main_transform * main_transform.scale(1.0 / SUBGRID_NR_PIXELS)
     fine_height, fine_width = main_height * SUBGRID_NR_PIXELS, main_width * SUBGRID_NR_PIXELS
-    coast_msk, coast_start = _create_coast_mask_and_forcing(
+    coast_msk, coast_zsini = _create_coast_mask_and_forcing(
         sf, tile_gdf, tile_dir, sfincs_dir, seed_rule, hydrograph_nc, return_period, SUBGRID_NR_PIXELS,
-        fine_transform, (fine_height, fine_width), coast_offset_cells)
+        fine_transform, (fine_height, fine_width), coast_offset_cells, msl, start_ramp_hr)
     n_active = int((sf.grid.data["mask"] > 0).sum())
     n_bnd = int((sf.grid.data["mask"] == 2).sum())
     print(f"[2/8] mask: {n_active} active cell(s), {n_bnd} waterlevel-boundary cell(s)")
@@ -257,7 +261,7 @@ def build_sfincs_tile(
           f"{TREF} -> {tstop} ({elapsed_hr[-1]:.1f} h), buffer={buffer_m / 1000:.1f} km")
 
     # zsini on the coarse grid (unaffected by subgrid)
-    zsini_arr = np.where(np.isfinite(coast_start), coast_start, np.float32(-9999.0)).astype(np.float32)
+    zsini_arr = np.where(np.isfinite(coast_zsini), coast_zsini, np.float32(-9999.0)).astype(np.float32)
 
     zsini_da = xr.DataArray(zsini_arr, dims=grid_coords.dims, coords=grid_coords.coords)
     zsini_da = zsini_da.rio.write_crs(sf.crs)
@@ -266,9 +270,9 @@ def build_sfincs_tile(
     sf.initial_conditions.create(zsini=zsini_da, fill_value=-9999.0, reproj_method="nearest")
     is_ocean_wet = zsini_arr > -9999.0
     n_wet = int(is_ocean_wet.sum())
-    print(f"[5/8] zsini set - {n_wet} ocean cell(s) initialized "
+    print(f"[5/8] zsini set - {n_wet} ocean cell(s) at local MSL "
           f"{float(zsini_arr[is_ocean_wet].min()):.4f} to {float(zsini_arr[is_ocean_wet].max()):.4f} m "
-          "(boundary cells and the sea inside them); everything else dry (-9999.0, bed-level fallback)"
+          "(boundary, open sea, unresolved lagoons); land, lakes and rivers dry (-9999.0, bed-level fallback)"
           if n_wet else "[5/8] zsini set - WARNING: 0 ocean cells found, every cell left dry")
 
     # dtmaxout spans the whole run so zsmax is one whole-run maximum (default 86400 s
@@ -305,6 +309,7 @@ def main() -> None:
                  "idw_power": config["simulation"]["flooding"]["idw_power"]}
     build_sfincs_tile(
         args.tile_id, root, seed_rule, storm_tide_hydrograph_path(config), calibration_return_period(config),
+        msl_stations(static_level_inputs(config)), float(config["sfincs"]["start_ramp_hr"]),
         base_dir_name=args.base_dir_name, model_dir=args.model_dir,
         coast_offset_cells=(int(config["sfincs"]["coast_offset_cells"]) if args.coast_offset_cells is None
                             else args.coast_offset_cells),
