@@ -498,7 +498,8 @@ def test_full_rerun_plan_keeps_its_step_ids() -> None:
     steps = {s["id"]: s for s in plan["steps"]}
     assert list(steps) == [
         "check_proj", "tile_grid", "product", "materialize", "production_preprocess", "check_production_inputs",
-        "reset_sfincs", "sfincs_sweep", "choose_parameters", "rematerialize", "approve_production", "production_run"]
+        "review_rp_test", "reset_sfincs", "sfincs_sweep", "choose_parameters", "rematerialize", "approve_production",
+        "production_run"]
     assert steps["product"]["after"] == ["check_proj"]
     assert steps["production_preprocess"]["after"] == ["materialize", "tile_grid"]
     assert {s for s in steps if steps[s].get("destructive")} == {"tile_grid", "product", "reset_sfincs"}
@@ -506,7 +507,8 @@ def test_full_rerun_plan_keeps_its_step_ids() -> None:
         "product", "production_preprocess", "sfincs_sweep", "production_run"}
     assert (steps["product"]["run"], steps["product"]["resume"]) == (
         "gfm_hpc product --submit", "gfm_hpc product --skip-existing --submit")
-    assert "check_production_inputs" in steps["sfincs_sweep"]["after"]
+    assert steps["review_rp_test"]["after"] == ["check_production_inputs"] and "gate" in steps["review_rp_test"]
+    assert "review_rp_test" in steps["sfincs_sweep"]["after"]
     harness.load_plan(fx.REPO / "hpc" / "plans" / "smoke.yml")
 
 

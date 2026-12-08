@@ -1,7 +1,7 @@
-# Full rerun under one 200-core budget: tile grid and storm-tide product -> production inputs (checked) -> SFINCS
-# calibration (every hop-0 tile) -> decision: flood model -> validation runs and scores
-# (hpc/plans/local_validation.yml) -> decision: production -> production run with postprocessing,
-# exposure and flood totals, which keeps the global-input runs' tile results.
+# Full rerun under one 200-core budget: tile grid and storm-tide product -> production inputs (checked) ->
+# return-period test (hpc/plans/rp_test.yml) -> SFINCS calibration (every hop-0 tile) -> decision: flood model ->
+# validation runs and scores (hpc/plans/local_validation.yml) -> decision: production -> production run with
+# postprocessing, exposure and flood totals, which keeps the global-input runs' tile results.
 # Step order is also release priority. Steps marked destructive delete or replace outputs on
 # <data_root>; they run only with --allow-destructive. A gate step stops the run until
 # `python hpc/harness.py mark-done --plan hpc/plans/full_rerun.yml <gate>`. Run the harness with
@@ -85,6 +85,13 @@ steps:
       [ ${#TARGET_LISTS[@]} -gt 0 ] || { echo "no preprocessing target lists in $JOBS"; exit 1; }
       gfm_hpc check-targets "${TARGET_LISTS[@]}"
 
+  # ── decision: the return-period test (TODO #75) on the checked inputs, before the sweep ──
+  - id: review_rp_test
+    after: [check_production_inputs]
+    gate: >-
+      run hpc/plans/rp_test.yml (this plan paused meanwhile) and review it. A phase B left for after the
+      sweep takes the sweep's RP100 SFINCS runs; start it once the sweep has ended (each plan uses 200 cores).
+
   # ── SFINCS calibration, every hop-0 tile: tile selection -> sweep (+ post job) ──
   # Empties the calibration but for its _archive/ (earlier sweeps), its variant_selection.json
   # included, so nothing downstream can read an old selection.
@@ -98,7 +105,7 @@ steps:
       rm -rf "${FIGURES:?}/sfincs_runs/sfincs_comparison"
 
   - id: sfincs_sweep
-    after: [check_production_inputs, reset_sfincs]
+    after: [review_rp_test, reset_sfincs]
     run: gfm_hpc sfincs run $SFINCS_POST --submit
     resume: sfincs_resume $SFINCS_POST --submit
 

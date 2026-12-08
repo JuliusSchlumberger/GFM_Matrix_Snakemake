@@ -3,9 +3,9 @@
 # SFINCS, straight_line, eikonal_uniform and eikonal_landcover, no volume cap) -> decision: phase B ->
 # phase B (every drawn tile; phase A's finished runs are skipped). Each phase runs in 30 four-core jobs
 # and ends with compare_return_periods.py, pooled with the draw's design weights.
-# Run it once production's tile inputs pass check_production_inputs (full_rerun.yml). An RP100 tile takes
-# the SFINCS calibration's run of the same tile where it exists and was made from the same inputs and
-# settings, so phase B after full_rerun.yml's sfincs_sweep runs few SFINCS models at RP100.
+# Run it while full_rerun.yml waits at its review_rp_test gate (production's tile inputs checked, the sweep not
+# started). An RP100 tile takes the SFINCS calibration's run of the same tile where it exists and was made from
+# the same inputs and settings, so a phase B after full_rerun.yml's sfincs_sweep runs few SFINCS models at RP100.
 # A gate step stops the run until `python hpc/harness.py mark-done --plan hpc/plans/rp_test.yml <gate>`.
 # Run the harness with the gfm env's python:
 #   python hpc/harness.py run --plan hpc/plans/rp_test.yml

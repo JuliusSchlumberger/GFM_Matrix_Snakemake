@@ -9,8 +9,8 @@ free number and a closed item's number is not reused.
 On the HPC, in this order and with nothing run in between: `hpc/plans/data_root_cleanup.yml`
 (`--allow-destructive`; moves into the layout of docs/layout.md, deletes old-grid
 runs, closed studies and superseded copies), then `hpc/plans/full_rerun.yml` from a fresh state
-(`--allow-destructive`: product -> production inputs, checked -> SFINCS sweep -> choose_parameters ->
-local_validation.yml at its gate -> production_run), then `hpc/plans/case_studies_rerun.yml`
+(`--allow-destructive`: tile grid and product -> production inputs, checked -> rp_test.yml at its gate ->
+SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> production_run), then `hpc/plans/case_studies_rerun.yml`
 (`--allow-destructive`; deltas, Bangkok; the global-input twins are local_validation.yml's).
 - [ ] **#1** After the product rebuild: delete the extracted GTSM copies (74 GB; the 94 zips stay). After the
   cleanup ran: delete `hpc/plans/data_root_cleanup.yml`.
@@ -50,12 +50,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   require them then.
 - [ ] **#17** Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
 - [ ] **#18** Rebuild the storm-tide product (`run_preparation.py storm_tide_product`, HPC) for the dropped r cap: r rises at the 1,190 stations where 2.0 bound (987 power law, 203 IDW up to 3.7, mostly Ecuador-northern Chile), and for the +-72 h hydrograph window at every station (4,281 stations, Baltic/North Sea and Mediterranean, lose their +-120 h tails; the SFINCS forcing and volume caps follow); then regenerate the input_forcing_qa figures (S2 and fig12 captions no longer mention a cap).
-- [ ] **#86** Snow and ice south of the grid's 67 N limit: DeltaDTM's error there is 12.9 m (MAE; bias +12.2 m,
-  terrain too high) against at most 1.2 m on other land cover (Pronk et al. 2024, Table 9), and the friction
-  table gives LC100's snow-and-ice class (70) the lowest Manning's n, 0.010. Glaciers reach the coast in
-  southern Greenland, Iceland, southern Alaska and Patagonia. Measure how much of the floodable land is snow
-  and ice there, then decide whether to make it non-floodable in the tile inputs (LC100 is already read per
-  tile for the friction, src/rasters.py).
 
 ## Flood model and solver
 
@@ -114,15 +108,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   - no edge files: partners read each other's rasters; a SFINCS comparison of shared sides would need them;
   - `gfm_hpc check-run` checks that the final depths exist, not that they are newer than the first solves
     they come from; only `run simulate --resume` compares them.
-- [ ] **#83** The IJsselmeer and Markermeer are ocean-coded (mask code 1) and 8-connected to the Wadden Sea
-  and the North Sea in the production masks (tiles 1270 and 1272), so the eikonal seeds and SFINCS forces
-  them with North Sea storm tides behind the Afsluitdijk (docs/findings/sfincs_coast_boundary.md, stage 0).
-  Other dammed water bodies coded as sea are likely. A fix recodes them as lake before the next tile-input
-  build (a list, or a rule for sea cut off by a dam); decide whether to.
-- [ ] **#88** Lake/river entries cross sides only (`rasters.read_lake_river_entry`, src/rasters.py:817), while the
-  channels inside a tile are 8-connected (src/lake_river_surface.py:152): a channel one cell wide that steps
-  diagonally across a tile side or corner keeps the bank surface beyond it. Also taking the ring cells
-  diagonal to an outermost lake/river cell would close this; how often it happens is not measured.
 
 ## SFINCS calibration
 
@@ -136,8 +121,8 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   characteristics (`rp_test_characteristics.py`, `rp_test_sample.py`), a calibration per scenario at RP10,
   RP100 and RP500 at SLR_0 and RP100 at SLR_1000, each with its own levels and hydrographs (SFINCS,
   straight_line, eikonal_uniform, eikonal_landcover; no volume cap), 30 four-core jobs per phase; phase A a
-  balanced 100 of them before the sweep (setup check, #3's memory telemetry, main effects), phase B all 500
-  (gate before `choose_parameters`). At SLR_1000 SFINCS starts at the 2020 local MSL with its boundary
+  balanced 100 of them (setup check, #3's memory telemetry, main effects), phase B all 500; full_rerun.yml
+  holds the SFINCS sweep at its `review_rp_test` gate for the test. At SLR_1000 SFINCS starts at the 2020 local MSL with its boundary
   hydrograph lifted to the SLR_1000 seed levels, and the eikonal takes production's two-component static level
   (SLR lifts the whole hydrograph, an RP only its surge part: separates depth from duration; #21 waits on it).
   An RP100 tile at SLR_0 takes the SFINCS calibration's run of the same tile where its stamps match
@@ -151,14 +136,12 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   channels; the land cover of the band RP500 adds. Both first two act on flat tiles with opposite signs, so a
   pooled null can hide them.
   Open:
-  - the plan's place in full_rerun.yml: phase A after `check_production_inputs` and before `sfincs_sweep`,
-    phase B's gate before `choose_parameters`;
   - the tiles with known forcing problems (#33, #45, #83) as an `rp-test --exclude-tiles` list on the new grid;
   - the product's levels file holds no MHWS: the draw spreads over the RP10 hydrograph's range (tide plus
     surge) instead of the tidal regime;
   - the regression of the per-tile shifts (`rp_tile_shifts.csv`) on the characteristics, signs predicted
     beforehand: not built;
-  - decide: whether the 50-tile pilot on the current tiles still runs; RP2.
+  - decide: RP2.
 
 - [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:97` `_mask_on_subgrid` repeats the nearest reprojection
   of mask.tif; use `subgrid_coast.native_mask_on_grid` as the calibration scoring does.
@@ -322,8 +305,22 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 - [ ] **#76** Flood fraction in the merge pass and one merge process per chunk: would save ~35 core-hours of process
   start-up and one read per chunk (~10 minutes on the 200-core budget), but needs the exposure grid before
   the merge and restructures the postprocess DAG.
+- [ ] **#83** The IJsselmeer and Markermeer are ocean-coded (mask code 1) and 8-connected to the Wadden Sea
+  and the North Sea in the production masks (tiles 1270 and 1272), so the eikonal seeds and SFINCS forces
+  them with North Sea storm tides behind the Afsluitdijk (docs/findings/sfincs_coast_boundary.md, stage 0).
+  Other dammed water bodies coded as sea are likely. A fix would recode them as lake (a list, or a rule for
+  sea cut off by a dam).
+- [ ] **#86** Snow and ice south of the grid's 67 N limit: DeltaDTM's error there is 12.9 m (MAE; bias +12.2 m,
+  terrain too high) against at most 1.2 m on other land cover (Pronk et al. 2024, Table 9), and the friction
+  table gives LC100's snow-and-ice class (70) the lowest Manning's n, 0.010. Glaciers reach the coast in
+  southern Greenland, Iceland, southern Alaska and Patagonia. A fix would make it non-floodable in the tile
+  inputs (LC100 is already read per tile for the friction, src/rasters.py).
+- [ ] **#88** Lake/river entries cross sides only (`rasters.read_lake_river_entry`, src/rasters.py:817), while the
+  channels inside a tile are 8-connected (src/lake_river_surface.py:152): a channel one cell wide that steps
+  diagonally across a tile side or corner keeps the bank surface beyond it. Also taking the ring cells
+  diagonal to an outermost lake/river cell would close this; how often it happens is not measured.
 
 ## Git history rewrite
 
 - [ ] **#77** History holds ~1.2 GB of untracked old files (209 MB packed): `sfincs_tiles/*.npy`, `batch_logs/`, `batch_logs_simulate_regions/`, `run_timings.csv`, `run_postprocess.log`, `preparation/logs/`, `adaptation_validation_output/`, `tests/*/output/`, `tests/*/plots/`.
-  With no unpushed work in any clone: `git filter-repo --invert-paths` with those paths on a fresh `git clone --mirror`, check `git count-objects -vH`, `git push --force --mirror`, re-clone (copy `config_local.yml`, `*_materialized.yml`, `.cleanup_baseline/`). Hashes cited in docs/findings change (`.git/filter-repo/commit-map`).
+  After the HPC reruns (a re-clone replaces the checkout their jobs run from), with no unpushed work in any clone: `git filter-repo --invert-paths` with those paths on a fresh `git clone --mirror`, check `git count-objects -vH`, `git push --force --mirror`, re-clone (copy `config_local.yml`, `*_materialized.yml`, `.cleanup_baseline/`). Hashes cited in docs/findings change (`.git/filter-repo/commit-map`).
