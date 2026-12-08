@@ -217,8 +217,8 @@ over stations and nodes in the same ocean component. Leave-one-out at 22,670 sta
   MDT and 2020 offset). SFINCS builds each boundary cell's series from its two nearest forcing
   points; the points start at one per 4 × 4 block of cells and are densified until that
   reproduces every cell's series within 5 cm (`choose_points`). The series span the whole
-  hydrographs (±72 h), after a 12 h half-cosine rise from local MSL, where every ocean cell
-  starts (`sfincs.start_ramp_hr`).
+  hydrographs (±72 h), their first 12 h blended in from local MSL, where every ocean cell starts
+  (`sfincs.start_ramp_hr`).
 
 ### 3.8 Fallback source
 

@@ -127,7 +127,7 @@ def build_sfincs_tile(
     Forced at the eikonal's coastline cells, or `coast_offset_cells` cells seaward of them
     (build_coast_forcing.py), which also writes the forcing points and hydrographs to `model_dir`.
     Every active ocean cell starts at the 2020 local MSL, production's IDW of `msl`
-    (`boundaries.msl_stations`), and each boundary series rises from it to its hydrograph over
+    (`boundaries.msl_stations`), and each boundary series is blended in from it over its first
     `start_ramp_hr` hours. `seed_rule`: production's seeding parameters, knn and idw_power (config
     simulation.flooding); `hydrograph_nc`: the storm-tide hydrographs
     (boundaries.storm_tide_hydrograph_path); seeds and hydrographs are the `return_period` (years) ones.

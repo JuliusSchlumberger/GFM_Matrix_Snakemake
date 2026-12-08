@@ -16,7 +16,7 @@ sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 
 from build_coast_forcing import (  # noqa: E402
     INTERP_TOL_M, MAX_MATCH_KM, MSK_BOUNDARY, MSK_INACTIVE, blended_shapes, coarsen_mask, coast_forcing, coast_msk,
-    initial_levels, level_at_nearest_seed, peak_relative_shapes, production_seed_levels, with_start_ramp,
+    initial_levels, level_at_nearest_seed, peak_relative_shapes, production_seed_levels, spin_up,
 )
 from calibration_paths import BOUNDARIES_FILENAME  # noqa: E402
 from subgrid_coast import NODATA_CODE, native_mask_on_grid  # noqa: E402
@@ -82,8 +82,7 @@ def _coast_case(root: Path, tile: tuple, land: tuple, seeds: list, hydrographs: 
     msk = coast_msk(coarse, OFFSET_CELLS)
     points, hydro, stats = coast_forcing(msk, main, crs, inputs.parent, RULE, nc, np.full(msk.shape, MSL_M),
                                          return_period=100, ramp_hr=RAMP_HR)
-    ramped = hydro.drop(columns="elapsed_hr").to_numpy().T
-    return {"msk": msk, "points": points, "series": ramped[:, RAMP_HR:], "ramp": ramped[:, :RAMP_HR + 1],
+    return {"msk": msk, "points": points, "series": hydro.drop(columns="elapsed_hr").to_numpy().T,
             "elapsed_hr": hydro["elapsed_hr"].to_numpy(), "stats": stats, "tile_dir": inputs.parent}
 
 
@@ -119,12 +118,10 @@ def test_forcing_near_the_antimeridian_is_finite_and_within_its_stations(antimer
     assert antimeridian["stats"]["max_interp_error_m"] <= INTERP_TOL_M
 
 
-def test_forcing_starts_at_local_msl_and_joins_the_hydrograph_without_a_jump(antimeridian: dict) -> None:
-    ramp, series, elapsed = antimeridian["ramp"], antimeridian["series"], antimeridian["elapsed_hr"]
-    assert np.allclose(ramp[:, 0], MSL_M) and np.array_equal(ramp[:, -1], series[:, 0])
-    assert np.allclose(np.diff(elapsed), 1.0) and np.isclose(elapsed[-1], RAMP_HR + HOURS[-1] - HOURS[0])
-    assert antimeridian["stats"]["start_ramp_hr"] == RAMP_HR
-    assert (np.sign(np.diff(ramp, axis=1)) == np.sign(ramp[:, -1:] - ramp[:, :1])).all()
+def test_forcing_starts_at_local_msl_and_keeps_the_hydrograph_window(antimeridian: dict) -> None:
+    series, elapsed = antimeridian["series"], antimeridian["elapsed_hr"]
+    assert np.allclose(series[:, 0], MSL_M) and np.allclose(np.diff(elapsed), 1.0)
+    assert np.isclose(elapsed[-1], HOURS[-1] - HOURS[0]) and antimeridian["stats"]["start_ramp_hr"] == RAMP_HR
 
 
 def test_stations_across_the_antimeridian_force_the_coast_next_to_them(antimeridian: dict) -> None:
@@ -138,8 +135,9 @@ def test_stations_across_the_antimeridian_force_the_coast_next_to_them(antimerid
     assert (points.loc[east, "hydrograph_station"] == 1).all()
     assert (points.loc[east, "hydrograph_dist_km"] < MAX_MATCH_KM).all() and (points.loc[east, "n_hydrographs"] == 2).all()
     level = points.loc[east, "seed_level_m"].to_numpy()[:, None]
-    off_narrow = np.abs(series[east] - (level + _narrow(1.6) - 1.6)).mean(axis=1)
-    off_broad = np.abs(series[east] - (level + _broad(1.2) - 1.2)).mean(axis=1)
+    after = series[east][:, RAMP_HR:]  # past the spin-up from MSL
+    off_narrow = np.abs(after - (level + _narrow(1.6)[RAMP_HR:] - 1.6)).mean(axis=1)
+    off_broad = np.abs(after - (level + _broad(1.2)[RAMP_HR:] - 1.2)).mean(axis=1)
     assert (off_narrow < off_broad).all()
 
 
@@ -158,26 +156,28 @@ def test_boundary_cell_series_peaks_at_its_seed_level_with_the_mdt_added(tmp_pat
     assert len(series) > 10
     assert np.allclose(series.max(axis=1), peak_m + mdt_m)
     assert np.allclose(case["points"]["seed_level_m"], peak_m + mdt_m)
-    assert np.allclose(series - hydrograph_m, mdt_m, atol=1e-6)
-    assert np.allclose(case["ramp"][:, -1], hydrograph_m[0] + mdt_m, atol=1e-6)
+    assert np.allclose(series[:, RAMP_HR:] - hydrograph_m[RAMP_HR:], mdt_m, atol=1e-6)
+    raw = hydrograph_m + mdt_m  # the series before its spin-up from MSL
+    assert np.allclose(series[:, 0], MSL_M)
+    assert ((series >= np.minimum(raw, MSL_M) - 1e-6) & (series <= np.maximum(raw, MSL_M) + 1e-6)).all()
 
 
-def test_start_ramp_is_a_half_cosine_from_msl_to_the_first_value_with_flat_ends() -> None:
-    hours = np.arange(0.0, 3.0 + 1e-9, 1 / 6)
-    series = np.vstack([1.0 + 0.1 * hours, -0.5 + 0.0 * hours])  # starting above and below MSL
-    msl = np.array([0.2, 0.3])
-    ramped, elapsed = with_start_ramp(series, hours, msl, 2.0)
-    n = 12  # 2 h of 10-min steps
-    assert ramped.shape == (2, n + len(hours)) and np.array_equal(ramped[:, n:], series)
-    assert np.allclose(ramped[:, 0], msl) and np.allclose(elapsed, np.arange(n + len(hours)) / 6)
-    assert np.allclose(ramped[:, n // 2], (msl + series[:, 0]) / 2)
-    steps = np.diff(ramped[:, :n + 1], axis=1)
-    assert (np.sign(steps) == np.sign(series[:, :1] - msl[:, None])).all()
-    linear_step = np.abs(series[:, 0] - msl) / n
-    assert (np.abs(steps[:, [0, -1]]) < 0.25 * linear_step[:, None]).all()
-    assert with_start_ramp(series, hours, msl, 0.0)[0] is series
+def test_spin_up_starts_at_rest_and_meets_the_hydrograph_without_kink_or_overshoot() -> None:
+    hours = np.arange(361) / 60  # 6 h of 1-min steps
+    # Above MSL and falling at the join, as on a macrotidal coast; and a tide around MSL.
+    series = np.vstack([0.4 - 0.6 * hours, 2.0 * np.sin(hours)])
+    msl = np.array([-0.32, 0.1])
+    out = spin_up(series, hours, msl, 2.0)
+    n = 120  # 2 h
+    assert np.allclose(out[:, 0], msl) and np.array_equal(out[:, n:], series[:, n:])
+    assert np.allclose(out[:, n // 2], (msl + series[:, n // 2]) / 2)
+    assert ((out >= np.minimum(series, msl[:, None])) & (out <= np.maximum(series, msl[:, None]))).all()
+    step = np.diff(out, axis=1)
+    assert (np.abs(step[:, 0]) < 0.1 * np.abs(step[:, n])).all()
+    assert (np.abs(step[:, n - 1] - step[:, n]) < 0.1 * np.abs(step[:, n])).all()
+    assert np.array_equal(spin_up(series, hours, msl, 0.0), series)
     with pytest.raises(ValueError):
-        with_start_ramp(series, hours, msl, -1.0)
+        spin_up(series, hours, msl, 7.0)
 
 
 def test_initial_levels_put_msl_on_every_active_ocean_cell_and_leave_land_and_inland_water_dry() -> None:
@@ -217,6 +217,7 @@ def test_forcing_between_two_stations_lies_between_them_and_peaks_at_the_nearest
     seed_lonlat, seed_level = production_seed_levels(case["tile_dir"], RULE, 100)
     nearest = level_at_nearest_seed(np.column_stack([points.geometry.x, points.geometry.y]), seed_lonlat, seed_level)
     assert np.allclose(series.max(axis=1), nearest)
-    shapes = np.vstack([_broad(1.2) - 1.2, _narrow(1.6) - 1.6])
-    assert ((series >= level[:, None] + shapes.min(axis=0) - 1e-6)
-            & (series <= level[:, None] + shapes.max(axis=0) + 1e-6)).all()
+    shapes = np.vstack([_broad(1.2) - 1.2, _narrow(1.6) - 1.6])[:, RAMP_HR:]
+    after = series[:, RAMP_HR:]  # past the spin-up from MSL
+    assert ((after >= level[:, None] + shapes.min(axis=0) - 1e-6)
+            & (after <= level[:, None] + shapes.max(axis=0) + 1e-6)).all()

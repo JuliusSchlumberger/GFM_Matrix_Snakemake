@@ -672,6 +672,6 @@ sfincs: # Used by: sfincs_tiles/build_sfincs_tile.py (run_final_tile.sh's build 
   # The water-level boundary sits this many SFINCS cells seaward of the eikonal's coastline, the
   # open sea in between active (docs/findings/sfincs_coast_boundary.md, variant R3); 0: on it.
   coast_offset_cells: 3
-  # Every ocean cell starts at local MSL; each boundary series first rises from it to its
-  # hydrograph's first value over this many hours (half-cosine), so the run starts without a jump.
+  # Every ocean cell starts at local MSL; each boundary series is blended in from it over its first
+  # this many hours (half-cosine weight), so the run starts at rest without a jump, kink or overshoot.
   start_ramp_hr: 12
