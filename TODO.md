@@ -49,6 +49,12 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   markers ("as_released", "coast_rp") when a station file has none; every rebuilt file has both, so
   require them then.
 - [ ] **#17** Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
+- [ ] **#96** `check_proj` (full_rerun.yml:38) runs in the harness's job wrapper (`hpc/harness.py:382`), which
+  leaves out the site `job_env`: it passed with the submitting shell's `PROJ_DATA`, while every generated
+  job unsets `PROJ_LIB PROJ_DATA GDAL_DATA` (config_hpc.example.yml:29). On the login node,
+  `env -u PROJ_LIB -u PROJ_DATA -u GDAL_DATA python hpc/check_proj.py` checks the jobs' case. Separately, each
+  pipeline process starts with two `PROJ: proj_create_from_database: Open of <env>/share/proj failed`
+  lines (job and login logs since 2026-11-17); source unknown.
 - [ ] **#18** Rebuild the storm-tide product (`run_preparation.py storm_tide_product`, HPC) for the dropped r cap: r rises at the 1,190 stations where 2.0 bound (987 power law, 203 IDW up to 3.7, mostly Ecuador-northern Chile), and for the +-72 h hydrograph window at every station (4,281 stations, Baltic/North Sea and Mediterranean, lose their +-120 h tails; the SFINCS forcing and volume caps follow); then regenerate the input_forcing_qa figures (S2 and fig12 captions no longer mention a cap).
 
 ## Flood model and solver
@@ -272,6 +278,10 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   markers drawn on them carry it. Open: slr_interp axis (0-2000 mm) vs the modelled -1000-2500 mm; the
   population the end levels clamp (fingerprint < 0.1 next to the ice sheets: 0.5 M people) once the rerun
   is in.
+- [ ] **#97** The stations' FES constants and MHWS (`prepare_storm_tide_product.py:169,177`, cache_dir
+  `fes_constants.npz`, `fes_mhws.npz`) are reused whenever the files exist, while stations.csv is rebuilt on
+  every forced build. A change to `stp.match_stations` would misalign them silently when the station count
+  stays the same. Key them to the stations' lon/lat, as `coastline_node_constants` does for the nodes.
 
 ## Local-input validation
 

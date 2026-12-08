@@ -431,3 +431,24 @@ def test_failed_stations_are_logged_with_their_count_and_ids(caplog: pytest.LogC
         stp._report_failures([(4, "ValueError: x"), (9, "IndexError: y")], "station", "have no shape profile")
     assert "failed station 4: ValueError: x" in caplog.text
     assert "2 station(s) failed and have no shape profile: [4, 9]" in caplog.text
+
+
+def test_node_constants_cache_holds_only_for_its_own_nodes(tmp_path: Path) -> None:
+    from prepare_storm_tide_product import coastline_node_constants
+    path = tmp_path / "node_fes_constants.npz"
+    nodes = np.array([[0.0, 50.0], [1.0, 51.0]])
+    np.savez(path, fes2022=np.zeros((1, 2)), fes2014=np.zeros((1, 2)))  # no node positions in it
+    computed = []
+
+    def constants(model: float, lonlat: np.ndarray) -> np.ndarray:
+        computed.append(len(lonlat))
+        return model + lonlat[:, :1] * np.ones((1, 2))
+
+    models = {"fes2022": 1.0, "fes2014": 2.0}
+    with patch("tide_prediction.grouped_constants", side_effect=constants):
+        first = coastline_node_constants(path, models, nodes)
+        again = coastline_node_constants(path, models, nodes)
+        more = coastline_node_constants(path, models, np.vstack([nodes, [[2.0, 52.0]]]))
+    assert computed == [2, 2, 3, 3]
+    assert all(np.array_equal(first[a], again[a]) for a in models)
+    assert more["fes2014"].shape == (3, 2) and more["fes2014"][2, 0] == 4.0

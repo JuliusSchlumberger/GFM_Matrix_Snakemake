@@ -21,7 +21,8 @@ boundary_conditions.storm_tide_product_dir (~3 GB):
   (stp.model_vector per station), node_levels.parquet, and the two product files
   (boundaries.PRODUCT_*_FILENAME; the levels file holds the stations, then the coastline nodes).
 force=True (default) recomputes everything outside the cache, and the cached coastline nodes
-(they follow the masks, which fix_ocean_mask edits in place). Most of the run time is the GTSM
+(they follow the masks, which fix_ocean_mask edits in place, and the coastline seeding); the nodes'
+FES constants are recomputed whenever the nodes differ from theirs. Most of the run time is the GTSM
 extraction (900 monthly files read in full) and the two passes over the stations (shape
 profiles, then levels and hydrographs).
 """
@@ -191,6 +192,22 @@ def station_atlas(paths: _Paths, stations: pd.DataFrame, models: dict, gauges: p
     return {"hc": hc, "mhws": {a: mh[a] for a in hc}, "use14": use14, "tide_factor": factor, "tide_gauges": count}
 
 
+def coastline_node_constants(path: Path, models: dict, lonlat: np.ndarray) -> dict[str, np.ndarray]:
+    """FES2022 and FES2014 constants (node, constituent) at `lonlat`, cached in `path` with the nodes.
+
+    A cache written for other nodes is recomputed: its rows would land on the wrong nodes.
+    """
+    if path.exists():
+        with np.load(path) as cached:
+            if "lonlat" in cached.files and np.array_equal(cached["lonlat"], lonlat):
+                return {a: cached[a] for a in ("fes2022", "fes2014")}
+        logger.info("%s holds the constants of other coastline nodes: recomputing", path.name)
+    logger.info("FES2022 and FES2014 constants at %d coastline nodes", len(lonlat))
+    constants = {a: tp.grouped_constants(models[a], lonlat) for a in ("fes2022", "fes2014")}
+    np.savez(path, lonlat=lonlat, **constants)
+    return constants
+
+
 def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev: pd.DataFrame,
                 tide_gauges: pd.DataFrame, land_path: Path, workers: int) -> pd.DataFrame:
     """RP levels at the coastline nodes from the stations' surge models (`stp.build_nodes`).
@@ -209,11 +226,7 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
         coastline_nodes(mask_dir, config["tile_generation"]["ocean_code"], workers).to_parquet(paths.coastline_nodes)
     nodes = pd.read_parquet(paths.coastline_nodes)
     lonlat = nodes[["lon", "lat"]].to_numpy(dtype=float)
-    if not paths.node_constants.exists():
-        logger.info("FES2022 and FES2014 constants at %d coastline nodes", len(nodes))
-        np.savez(paths.node_constants, fes2022=tp.grouped_constants(models["fes2022"], lonlat),
-                 fes2014=tp.grouped_constants(models["fes2014"], lonlat))
-    c = np.load(paths.node_constants)
+    c = coastline_node_constants(paths.node_constants, models, lonlat)
     st_lonlat = lev[["lon", "lat"]].to_numpy(dtype=float)
     nearest_station, _ = stp.nearest(st_lonlat, lonlat)
     atlas = np.array([todo[k]["atlas"] for k in nearest_station])
