@@ -1,4 +1,4 @@
-# SFINCS calibration: window length and the Welsh calibration tiles
+# SFINCS calibration: window length, the Welsh calibration tiles and the advection overshoot
 
 The calibration itself (tile selection, SFINCS setup, scoring) is described in
 docs/methods_04a_SFINCSvalidation.md; the coast boundary and exposure-depth studies are in
@@ -56,3 +56,31 @@ Tile 1853 under the fast-marching solver: uncapped `eikonal_landcover` peaks at 
 0.867, bias 0.91) against 0.829 (bias 1.03) at 0.35; uncapped `eikonal_uniform` peaks at the
 production rate 0.125 m/km (0.852). A population-level aggregate from the same CSV mixed solvers
 and deleted tiles and is not usable.
+
+## Advection overshoot: deep water against steep land
+
+**Outcome:** SFINCS's advection term goes unstable where deep water meets steep land or rock: flow
+in a pocket grows to 7.7 m/s within 30 min and single cells swing metres above and below their
+neighbours. `build_elevation.py` therefore floors every pixel at local MSL - 10 m and lets the seabed
+rise to the shore no steeper than 1:50 (commit 9479a49); advection stays on.
+
+In the finished `calibration_roughness_SFINCS` run 373 of 1,500 tiles (25 %) have active cells
+peaking more than 0.5 m above the tile's highest boundary level (33,585 cells; excess p50 2.1 m,
+max 11.8 m; 83 % of the cells outside island pockets). Tested on tiles 2451 (Penobscot Bay), 2238
+(Pohnpei) and 2548 (6.8 m RP100 level) with the local SFINCS v2.3.0, RP100, SLR_0:
+
+| run | cells > 0.5 m above the boundary peak, 2451 / 2238 / 2548 | stable wet cells on 2548, zsmax change p1 / p99 |
+|---|---|---|
+| as built | 52 / 127 / 16 (2451: 7.51 m against 2.50 m) | - |
+| advection off | 0 / 2 / 0 | -0.38 / +0.20 m |
+| momentum smoothing (theta 0.9) | 0 / 79 / 3 | -0.31 / +0.19 m |
+| seabed floor + 1:50 slope | 6 / 6 / 0 | -0.21 / +0.05 m |
+
+Not the cause: the start of the run (no ramp, prepended ramp and blended start all reach 7.2-7.5 m in
+2451's pocket), corners of the boundary line (made boundary: 52 -> 48 cells) or the ring of boundary
+cells around 2451's island (flattening the island with the mask unchanged gives 2.46 m). The deep
+water was the GEBCO floor at -10 m next to rock (2451), and on 2238 DeltaDTM land pixels at -11 to
+-15.8 m (a submerged reef slope the mask calls land) below a +30 m slope. With the new seabed the
+flooded land changes by -2 / -235 / -10 of 5,453 / 56,989 / 2,799 pixels; the cells left over are a
+small island inside a boundary-ring pocket (2451, up to 4.8 m) and cells holding a cliff shoreline
+(2238, 0.5-0.8 m above the boundary peak).
