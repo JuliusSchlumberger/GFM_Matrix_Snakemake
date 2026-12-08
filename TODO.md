@@ -162,6 +162,15 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
 
 - [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:97` `_mask_on_subgrid` repeats the nearest reprojection
   of mask.tif; use `subgrid_coast.native_mask_on_grid` as the calibration scoring does.
+- [ ] **#90** `tests/tile_drivers_validation` (slow) `test_shard_reruns_keep_their_part_and_together_cover_every_scored_tile`
+  fails at HEAD: `compute_tile_drivers.main()` loads the config for its return period and passes it to `_one`,
+  which the test neither patches (FileNotFoundError 'c.yml') nor stubs with two arguments.
+- [ ] **#91** `sfincs_tiles/adopt_sfincs_run.py` imports tile_steps' private `_settings`; make it public in
+  `sfincs_tiles/tile_steps.py:312`.
+- [ ] **#94** At SLR_0 the calibration's eikonal runs have no static level (`run_calibration_models.py`, applied
+  away from SLR_0 only), while production with `slr_propagation: two_component` floods the land below MDT +
+  2020 offset at every SLR level, SLR_0 included (`eikonal_runner._static_stations`): the calibrated factor
+  comes from runs that differ from production there; size the difference, decide.
 
 ## Boundary forcing
 
@@ -197,18 +206,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   for 23 / 45 / 69 % of the population within 25 km of a station (WorldPop 2020; SSP5 median 2150: 91 years
   too many). Proposal: climate-only fingerprint (total - VLM; neighbour steps p99 2 cm per m, larger ones
   at |lat| > 55) plus the AR6 1-degree grid's VLM rate (AR6's own interpolation of the gauges, bilinear)
-- [ ] **#90** `tests/tile_drivers_validation` (slow) `test_shard_reruns_keep_their_part_and_together_cover_every_scored_tile`
-  fails at HEAD: `compute_tile_drivers.main()` loads the config for its return period and passes it to `_one`,
-  which the test neither patches (FileNotFoundError 'c.yml') nor stubs with two arguments.
-- [ ] **#91** `sfincs_tiles/adopt_sfincs_run.py` imports tile_steps' private `_settings`; make it public in
-  `sfincs_tiles/tile_steps.py:312`.
-- [ ] **#93** The full SFINCS analysis reads SLR_0 runs and levels only: `compute_tile_drivers.py:163`,
-  `plot_sfincs_tile_diagnostics.py:292`, `plot_worst_tiles_panel.py:72`, `exposure_depth_pass.py:64` ignore a
-  calibration's `calibration_waterlevel_name` (the return-period test's post jobs do not run them).
-- [ ] **#94** At SLR_0 the calibration's eikonal runs have no static level (`run_calibration_models.py`, applied
-  away from SLR_0 only), while production with `slr_propagation: two_component` floods the land below MDT +
-  2020 offset at every SLR level, SLR_0 included (`eikonal_runner._static_stations`): the calibrated factor
-  comes from runs that differ from production there; size the difference, decide.
   times (year of the level - 2020), one year per level (2095 / 2125 / 2140 / 2150): > 5 cm off along the
   SSP medians for <= 6 % of that population to 2150 (SSP1 2150: 9 %), below AR6's own VLM uncertainty
   (17-83 % half range 11 cm in 2100, population median); per-SSP runs not needed. The grid rate changes

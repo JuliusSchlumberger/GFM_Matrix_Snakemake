@@ -30,7 +30,8 @@ from rasterio.windows import from_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME, calibration_return_period, read_waterdepth, run_path,
+    ANALYSIS_DIR, BASE_DIR_NAME, SELECTION_NAME, WATERLEVEL_NAME, calibration_return_period,
+    calibration_waterlevel_name, read_waterdepth, run_path,
 )
 from flood_agreement import DEPTH_ERROR_KEYS, WET_THRESHOLD_M, depth_error_sums  # noqa: E402
 from gfm_config import read_root  # noqa: E402
@@ -53,15 +54,16 @@ N_PER_DENSITY_CLASS = 25
 NAMED_SITES = {"SF Bay": (-122.3, 37.8), "Severn": (-3.0, 51.4), "Fundy": (-64.5, 45.3)}
 
 
-def tile_pass(tile_dir: Path, run_key: str, return_period: int, pop_path: Path, footprints) -> dict:
-    """Compute one tile's accumulators of run `run_key` at `return_period` (dict of arrays and scalars)."""
+def tile_pass(tile_dir: Path, run_key: str, return_period: int, pop_path: Path, footprints,
+              waterlevel_name: str = WATERLEVEL_NAME) -> dict:
+    """Compute one tile's accumulators of run `run_key` in a scenario (dict of arrays and scalars)."""
     sfincs_dir = tile_dir / "sfincs_model"
     with retry_transient_io(rasterio.open, sfincs_dir / "hmax_subgrid.tif") as src:
         sf = src.read(1).astype(np.float32)
         nodata, transform, crs, shape = src.nodata, src.transform, src.crs, src.shape
     if nodata is not None and not np.isnan(nodata):
         sf[sf == nodata] = np.nan
-    path = run_path(tile_dir / "outputs", run_key, return_period)
+    path = run_path(tile_dir / "outputs", run_key, return_period, waterlevel_name)
     model, _, _, mshape = read_waterdepth(path)
     if mshape != shape:
         raise ValueError(f"{path.name} {mshape} does not match the subgrid {shape}")
@@ -88,9 +90,9 @@ def tile_pass(tile_dir: Path, run_key: str, return_period: int, pop_path: Path, 
 
 
 def _pass_task(args) -> tuple[str, str | None]:
-    tile_dir, out_dir, run_key, return_period, pop_path, footprints = args
+    tile_dir, out_dir, run_key, return_period, waterlevel_name, pop_path, footprints = args
     try:
-        res = tile_pass(tile_dir, run_key, return_period, pop_path, footprints)
+        res = tile_pass(tile_dir, run_key, return_period, pop_path, footprints, waterlevel_name)
     except Exception as exc:  # one broken tile must not stop the pass; it is reported
         return tile_dir.name, f"{type(exc).__name__}: {exc}"
     arrays = {k: v for k, v in res.items() if isinstance(v, np.ndarray)}
@@ -162,8 +164,8 @@ def pass_tiles(args) -> None:
     todo = [t for t in ids if not _passed(tiles_out, t, run_key)]
     footprints = load_footprints(base / ANALYSIS_DIR / "tile_selection.gpkg")
     print(f"run {run_key}: {len(todo)} of {len(ids)} tile(s) to pass", flush=True)
-    return_period = calibration_return_period(config)
-    jobs = [(base / t, tiles_out, run_key, return_period, pop_path, footprints) for t in todo]
+    return_period, waterlevel_name = calibration_return_period(config), calibration_waterlevel_name(config)
+    jobs = [(base / t, tiles_out, run_key, return_period, waterlevel_name, pop_path, footprints) for t in todo]
     failed = []
     with ProcessPoolExecutor(available_cpus()) as pool:
         for k, fut in enumerate(as_completed([pool.submit(_pass_task, j) for j in jobs]), 1):

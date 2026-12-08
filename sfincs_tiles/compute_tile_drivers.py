@@ -24,8 +24,8 @@ from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
-    ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, WATERLEVEL_NAME, calibration_return_period,
-    read_calibration_boundaries, read_hydrograph_table, shard,
+    ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, calibration_return_period,
+    calibration_waterlevel_name, read_calibration_boundaries, read_hydrograph_table, shard,
 )
 from calibration_results import RESULT_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
@@ -150,7 +150,7 @@ def _longest_run(flags: np.ndarray) -> int:
     return int((edges[1::2] - edges[::2]).max()) if edges.size else 0
 
 
-def _read_tile(tile_dir: Path, return_period: int) -> dict:
+def _read_tile(tile_dir: Path, return_period: int, waterlevel_name: str) -> dict:
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "dem.tif") as src:
         dem_cm = src.read(1)
         dem = decode_dem_cm(dem_cm)
@@ -160,7 +160,8 @@ def _read_tile(tile_dir: Path, return_period: int) -> dict:
         mask = src.read(1)
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "friction.tif") as src:
         friction = decode_friction_int16(src.read(1))
-    levels = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME, return_period)[WATERLEVEL_NAME]  # cm
+    levels = read_calibration_boundaries(tile_dir / "inputs" / BOUNDARIES_FILENAME, return_period,
+                                         waterlevel_name)[waterlevel_name]  # cm
     hydro = read_hydrograph_table(tile_dir / "sfincs_model" / HYDROGRAPHS_NAME).set_index("elapsed_hr")
     inputs = {"dem_m": dem, "mask": mask, "friction_per_m": friction,
               "peak_levels_m": levels.to_numpy(dtype=float) / WATERLEVEL_SCALE,
@@ -170,10 +171,10 @@ def _read_tile(tile_dir: Path, return_period: int) -> dict:
     return inputs
 
 
-def _one(tile_dir: Path, return_period: int) -> dict:
+def _one(tile_dir: Path, return_period: int, waterlevel_name: str) -> dict:
     tid = {"tile_id": int(tile_dir.name)}
     try:
-        return {**tid, **tile_drivers(**_read_tile(tile_dir, return_period))}
+        return {**tid, **tile_drivers(**_read_tile(tile_dir, return_period, waterlevel_name))}
     except (OSError, ValueError, KeyError) as e:
         print(f"tile {tile_dir.name}: drivers failed ({e!r})", flush=True)
         return tid
@@ -223,7 +224,8 @@ def main() -> None:
     args.workers = args.workers or available_cpus()
 
     base = read_root(Path(args.config)) / args.base_dir_name
-    return_period = calibration_return_period(load_config(args.config))
+    config = load_config(args.config)
+    return_period, waterlevel_name = calibration_return_period(config), calibration_waterlevel_name(config)
     analysis = base / ANALYSIS_DIR
     done = read_drivers(analysis)
     kept = set(done["tile_id"].astype(int))
@@ -234,7 +236,7 @@ def main() -> None:
     print(f"{len(kept)} tile(s) already computed, {len(todo)} to compute"
           + (f" (shard {args.shard} of {len(scored)} scored)" if args.shard else ""), flush=True)
     with ProcessPoolExecutor(args.workers) as ex:
-        rows = list(ex.map(_one, todo, repeat(return_period), chunksize=4))
+        rows = list(ex.map(_one, todo, repeat(return_period), repeat(waterlevel_name), chunksize=4))
     new = pd.DataFrame(rows) if rows else done.iloc[:0]
     if args.shard:
         kk, nn = args.shard.split("/")
