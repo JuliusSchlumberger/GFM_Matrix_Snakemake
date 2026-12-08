@@ -745,6 +745,14 @@ def merge_small_domains_tiered(
     return result
 
 
+def split_off_north_of(domains: list[Domain], lat_deg: float) -> tuple[list[Domain], list[Domain]]:
+    """Return (domains reaching south of `lat_deg`, domains wholly north of it); none is cut.
+
+    Run before the hop distances, so a domain whose only way to the sea crossed a dropped one has none.
+    """
+    return [d for d in domains if d.bbox[1] < lat_deg], [d for d in domains if d.bbox[1] >= lat_deg]
+
+
 # Phase 5 - hop-distance BFS within one component_id
 
 def _read_coarse(path: Path, transform: Affine, shape: tuple[int, int], open_cache: dict | None) -> tuple[np.ndarray, float]:

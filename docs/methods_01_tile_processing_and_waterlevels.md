@@ -53,14 +53,16 @@ silently severed by a domain boundary.
 **Base grid.** The starting unit is the same global 1°×1° tile grid used
 by the elevation data (section 1) - no geometric merging or trimming
 happens at this stage, it is simply the finest unit the rest of the method
-operates on. Base tiles south of 60° S and north of 67° N are left out
-(`tile_generation.lat_min_deg` / `lat_max_deg`). South of 60° S the land cover
-behind the friction ends and no one lives. In the Arctic, DeltaDTM's authors
-advise against its use: CopernicusDEM, which it corrects, errs most there,
-with a mean absolute error of 12.9 m on snow and ice (Pronk et al., 2024). The
-limits are whole degrees, so the grid ends 50 km north of the Arctic Circle,
-and a connected lowland that crosses 67° N is cut there; only the coastal
-buffer of a hop-0 domain (below) reaches up to ~0.01° beyond either limit.
+operates on. Base tiles south of 60° S and north of 80° N are left out
+(`tile_generation.lat_min_deg` / `lat_max_deg`): the land cover behind the
+friction stops at both limits, and the population grid holds no people
+beyond them. A connected lowland that crosses 80° N is cut there; only the
+coastal buffer of a hop-0 domain (below) reaches up to ~0.01° beyond either
+limit. After the merge (below), domains lying wholly north of 67° N are
+dropped and none is cut (`tile_generation.drop_tiles_north_of_deg`): in the
+Arctic, DeltaDTM's authors advise against its use, as CopernicusDEM, which it
+corrects, errs most there, with a mean absolute error of 12.9 m on snow and
+ice (Pronk et al., 2024). A domain reaching south of 67° N is kept whole.
 
 **Hydraulic-connectivity graph.** A graph is built with one node per base
 tile. An edge is added between two laterally adjacent tiles only if real,

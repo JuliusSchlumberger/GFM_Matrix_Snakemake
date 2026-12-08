@@ -37,6 +37,7 @@ from connectivity_tiling import (  # noqa: E402
     overlapping_pairs,
     pad_hop0_domains_bbox,
     split_components,
+    split_off_north_of,
 )
 from process_pool import available_cpus  # noqa: E402
 from tiles import _scan_mask_dir, tiling_build_dir  # noqa: E402
@@ -207,6 +208,12 @@ def run(config: dict) -> None:
     )
     print(f"Phase 4 merge: {len(all_domains)} -> {len(merged)} domain(s)", flush=True)
     _write_intermediate(_domains_to_gdf(merged), "02_domains_merged.gpkg")
+
+    north_deg = tg_cfg["drop_tiles_north_of_deg"]
+    merged, north = split_off_north_of(merged, north_deg)
+    print(f"Dropped {len(north)} domain(s) wholly north of {north_deg} deg", flush=True)
+    if north:
+        _write_intermediate(_domains_to_gdf(north), "02_dropped_north.gpkg")
 
     hop, unreachable = compute_hop_distances(merged, mask_index, cfg, Path(catalog["gebco"].path), workers=workers)
     n_hop0 = sum(1 for h in hop if h == 0)

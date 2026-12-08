@@ -11,7 +11,7 @@ from affine import Affine
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from connectivity_tiling import ConnectivityConfig, Domain, compute_hop_distances  # noqa: E402
+from connectivity_tiling import ConnectivityConfig, Domain, compute_hop_distances, split_off_north_of  # noqa: E402
 from earth import M_PER_DEG  # noqa: E402
 from tiles import _scan_mask_dir  # noqa: E402
 
@@ -79,6 +79,13 @@ def test_a_domain_sharing_a_side_with_a_hop0_domain_of_its_component_is_hop1(inp
     assert _hops(inputs, [inland, coast], [0, 0]) == [1, 0]
     assert _hops(inputs, [inland, coast], [0, 1]) == [None, 0]
     assert _hops(inputs, [corner, coast], [0, 0])[0] is None  # a corner passes no water
+
+
+def test_only_domains_wholly_north_of_the_limit_are_dropped_and_none_is_cut() -> None:
+    south, across, north = (1.0, 50.0, 2.0, 50.4), (1.0, 50.4, 2.0, 50.8), (1.0, 50.8, 2.0, 51.0)
+    domains = [Domain(bbox=b, split_reason="forced", approx_native_cells=0.0) for b in (south, across, north)]
+    kept, dropped = split_off_north_of(domains, 50.6)
+    assert [d.bbox for d in kept] == [south, across] and [d.bbox for d in dropped] == [north]
 
 
 def test_two_workers_find_the_same_hops_as_one(inputs: tuple[dict, Path]) -> None:

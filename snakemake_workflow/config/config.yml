@@ -77,8 +77,10 @@ tile_generation:
   # Whole-degree latitude limits of the 1 deg base tiles (Phase 0). The Phase 6 pad may extend
   # domains up to coastal_buffer_km beyond them.
   lat_min_deg: -60 # no land cover, population or storm-tide stations (coastrp_min_lat) south of it
-  lat_max_deg: 67 # DeltaDTM's authors advise against its use in the Arctic (Pronk et al., 2024, Usage
-  # Notes); whole degrees, so the grid ends 50 km north of the Arctic Circle
+  lat_max_deg: 80 # no land cover (LC100) north of it, and no WorldPop population north of 78 deg
+  # After the merge (Phase 4), tiles lying wholly north of this latitude are dropped and none is cut:
+  # DeltaDTM's authors advise against its use in the Arctic (Pronk et al., 2024, Usage Notes).
+  drop_tiles_north_of_deg: 67
 
   coarse_resolution_m: 500 # resolution of every coarse read (Phase 1 edge check, Phase 3 trim/split
   # grid as whole cells per degree, Phase 5 coastline check); domains never overlap, they only touch
