@@ -261,6 +261,18 @@ def test_kink_limits_spare_small_kinks_and_large_real_surges() -> None:
     assert not kinked(broad, 5.0)
 
 
+def test_long_surge_station_hydrographs_span_the_72_h_window() -> None:
+    st, _, th, years = _synthetic_station()
+    g = _yearly_storms(th) + 1.2  # the level never falls to MSL: every annual maximum outlasts +-72 h
+    t10 = np.cos(2 * np.pi * np.arange(6 * 24 * 400) / 6 / 12.42)
+    levels = {rp: 4.0 + 0.3 * j for j, rp in enumerate(RPS)}
+    hyd, info = station_hydrographs(st, g, th, t10, years, levels, broken_surge=False)
+    assert hyd.shape == (len(RPS), 2 * 72 * 6 + 1) and np.isfinite(hyd).all()
+    assert (hyd[:, [0, -1]] > 0).all()
+    assert {i["half_window_hr"] for i in info} == {72}
+    assert hyd.max(axis=1) == pytest.approx([levels[rp] for rp in RPS], abs=1e-3)
+
+
 def test_events_without_surge_take_the_gaussian_and_peak_at_the_centre() -> None:
     st, _, th, years = _synthetic_station()
     g = _yearly_storms(th)

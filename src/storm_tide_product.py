@@ -89,8 +89,7 @@ TC_TRIAL_SHIFTS_M = (0.0, 0.1, 0.2, 0.3, 0.4)
 REFERENCE_RP = 100
 GAUGE_STATION_KM = 25.0
 # Hydrographs (accepted generator, INPUT_ANALYSIS.md §8.3)
-BASE_HR, EXTENDED_HR = 72, 120
-CENSORED_SHARE = 0.25  # share of annual maxima above MSL over a whole +-BASE_HR half: use EXTENDED_HR
+HALF_WINDOW_HR = 72  # every station; a surge that outlasts the window is cut at its ends
 SMOOTH_HR = 13  # one semidiurnal period: removes the tide-surge interaction ripple of the residual
 MIN_EVENTS = 10
 GAUSSIAN_HALF_WIDTH_HR = 8.0  # surge shape where GTSM gives none (half width at half maximum)
@@ -99,7 +98,7 @@ GAUSSIAN_HALF_WIDTH_HR = 8.0  # surge shape where GTSM gives none (half width at
 # the shape. The limit relative to the peak lets a large real surge keep its shape.
 MAX_KINK_M = 0.05
 MAX_SHAPE_KINK = 0.05
-N_STEPS = 2 * EXTENDED_HR * STEPS_PER_HR + 1
+N_STEPS = 2 * HALF_WINDOW_HR * STEPS_PER_HR + 1
 TASK_SIZE = 25
 # Coastline nodes
 BLEND_QUANTILES = np.linspace(0.0, 1.0, 2001)
@@ -664,43 +663,34 @@ def station_hydrographs(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray
     """
     hyd = np.full((len(RPS), N_STEPS), np.nan, dtype=np.float32)
     info = []
-    level = g + th
-    ev = annual_maximum_events(level, years, EXTENDED_HR)
+    ev = annual_maximum_events(g + th, years, HALF_WINDOW_HR)
     if len(ev) < MIN_EVENTS:
         return hyd, info
     centres = ev.centre.to_numpy()
-    win = np.arange(-EXTENDED_HR, EXTENDED_HR + 1)
-    level_win = level[centres[:, None] + win]
     tide_at_peak = th[centres]
-    c = EXTENDED_HR
-    above = level_win > 0
-    censored = above[:, c - BASE_HR:c + 1].all(axis=1) | above[:, c:c + BASE_HR + 1].all(axis=1)
-    half_hr = EXTENDED_HR if censored.mean() >= CENSORED_SHARE else BASE_HR
     hw10 = high_water_indices(t10)
     for j, rp in enumerate(RPS):
         sel = rp_event_selection(ev.rp_yr.to_numpy(), rp)
         sel = sel if len(sel) >= 2 else np.arange(len(ev))
         tide_level = float(np.median(tide_at_peak[sel]))
-        tide_win = high_water_window(t10, hw10, tide_level, half_hr)
+        tide_win = high_water_window(t10, hw10, tide_level, HALF_WINDOW_HR)
         if tide_win.max() >= levels_m[rp]:
-            tide_win = high_water_window(t10, hw10, tide_level, half_hr, ceiling_m=levels_m[rp])
+            tide_win = high_water_window(t10, hw10, tide_level, HALF_WINDOW_HR, ceiling_m=levels_m[rp])
         negative_m = 0.0
         if broken_surge:
-            shape, source = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, half_hr), "gtsm_qa_gaussian"
+            shape, source = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), "gtsm_qa_gaussian"
         else:
             try:
-                shape, negative_m = smoothed_surge_parts(g, centres[sel], half_hr)
+                shape, negative_m = smoothed_surge_parts(g, centres[sel], HALF_WINDOW_HR)
                 source = "gtsm_events"
             except ValueError:  # every selected maximum is a spring tide with no positive surge
-                shape, source = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, half_hr), "no_surge_gaussian"
+                shape, source = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), "no_surge_gaussian"
         h = rp_hydrograph(tide_win + negative_m, shape, levels_m[rp])
         if source == "gtsm_events" and kinked(shape, h["amplitude_m"]):
-            h = rp_hydrograph(tide_win, gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, half_hr), levels_m[rp])
+            h = rp_hydrograph(tide_win, gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), levels_m[rp])
             source = "kink_gaussian"
-        lev = h["level"]
-        pad = (N_STEPS - len(lev)) // 2
-        hyd[j, pad:pad + len(lev)] = lev
-        info.append({"station": st["station"], "rp": rp, "half_window_hr": half_hr,
+        hyd[j] = h["level"]
+        info.append({"station": st["station"], "rp": rp, "half_window_hr": HALF_WINDOW_HR,
                      "tide_level_ratio": tide_level / st["mhws_m"], "n_events": len(sel), "shape_source": source})
     return hyd, info
 
@@ -866,8 +856,9 @@ def export_levels(lev: pd.DataFrame, coast_rp_path: Path, dest: Path, nodes: pd.
 
 
 def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path) -> None:
-    """Write `storm_tide_hydrograph` (stations, return_period, time): 10-min steps around the
-    peak at time 0, NaN outside each station's window (`event_volume.load_coast_hg` reads it)."""
+    """Write `storm_tide_hydrograph` (stations, return_period, time): 10-min steps over
+    +-HALF_WINDOW_HR around the peak at time 0, all NaN at a station without hydrographs
+    (`event_volume.load_coast_hg` reads it)."""
     half = hyd.shape[2] // 2
     step = np.timedelta64(600, "s")
     ds = xr.Dataset({GENERATOR_VARIABLE: (("stations", "return_period", "time"), hyd,

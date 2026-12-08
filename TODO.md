@@ -49,7 +49,7 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   markers ("as_released", "coast_rp") when a station file has none; every rebuilt file has both, so
   require them then.
 - [ ] **#17** Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
-- [ ] **#18** Rebuild the storm-tide product (`run_preparation.py storm_tide_product`, HPC) for the dropped r cap: r rises at the 1,190 stations where 2.0 bound (987 power law, 203 IDW up to 3.7, mostly Ecuador-northern Chile); then regenerate the input_forcing_qa figures (S2 and fig12 captions no longer mention a cap).
+- [ ] **#18** Rebuild the storm-tide product (`run_preparation.py storm_tide_product`, HPC) for the dropped r cap: r rises at the 1,190 stations where 2.0 bound (987 power law, 203 IDW up to 3.7, mostly Ecuador-northern Chile), and for the +-72 h hydrograph window at every station (4,281 stations, Baltic/North Sea and Mediterranean, lose their +-120 h tails; the SFINCS forcing and volume caps follow); then regenerate the input_forcing_qa figures (S2 and fig12 captions no longer mention a cap).
 - [ ] **#86** DeltaDTM's authors advise against its use in the Arctic (Pronk et al. 2024, Usage Notes; MAE 12.9 m
   on snow and ice against at most 1.2 m on other land cover, Table 9). The grid keeps base tiles up to 80 N
   (`config.yml` `tile_generation.lat_max_deg`): 14 % of its cells lie north of the Arctic Circle, 21 % north
@@ -125,8 +125,6 @@ local_validation.yml at its gate -> production_run), then `hpc/plans/case_studie
   diagonal to an outermost lake/river cell would close this; how often it happens is not measured.
 
 ## SFINCS calibration
-
-- [ ] **#27** 150 of the 1,500 calibration tiles blend +-72 h and +-120 h stations and simulate only +-72 h (`common_window`, sfincs_tiles/build_coast_forcing.py:157); a seam-free +-120 h needs the product to build +-120 h series for the neighbours of long-surge stations.
 
 - [ ] **#30** `docs/methods_02_flood_depth.md:78`: "optima are the same with and without the volume cap" comes from
   the six-ring cap's calibration runs; recheck after the sweep with the entry-cell cap.

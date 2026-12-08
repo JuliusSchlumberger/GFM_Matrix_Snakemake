@@ -131,9 +131,9 @@ def hydrograph_steps(product: Path, args, dest: Path) -> None:
     station = (((lev.lon - lon) * np.cos(np.radians(lat))) ** 2 + (lev.lat - lat) ** 2).idxmin()
     row, (_, g, th, t10, years) = _station_inputs(product, station)
     g = despike(g)
-    ev = annual_maximum_events(g + th, years, stp.EXTENDED_HR)
+    ev = annual_maximum_events(g + th, years, stp.HALF_WINDOW_HR)
     sel = rp_event_selection(ev.rp_yr.to_numpy(), rp)
-    c, z, half = ev.centre.to_numpy(), float(row[f"rp{rp}_m"]), stp.BASE_HR
+    c, z, half = ev.centre.to_numpy(), float(row[f"rp{rp}_m"]), stp.HALF_WINDOW_HR
     surge = stp.running_mean(g[c[sel][:, None] + np.arange(-half, half + 1)], stp.SMOOTH_HR)
     tide_level = float(np.median(th[c][sel]))
     tide = high_water_window(t10, high_water_indices(t10), tide_level, half)

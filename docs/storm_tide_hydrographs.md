@@ -142,9 +142,9 @@ surge" variant of `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.3.
    record's largest empirical RP (n + 1), the 2 largest events (their shape is used and only the
    amplitude follows the RP). Fewer than 2 selected: all events. On a 75-year record RP50 still
    has its own window; RP100-1000 take the 2 largest events.
-3. **Window length.** ±72 h, or ±120 h when ≥ 25% of the annual maxima stay above MSL over a whole
-   72-h half (censored events: Baltic, Mediterranean and other surge-dominated microtidal coasts;
-   19% of stations). The output grid is always ±120 h (1,441 steps), NaN outside the window.
+3. **Window length.** ±72 h at every station (865 10-min steps). On surge-dominated microtidal
+   coasts (Baltic, Mediterranean) a quarter or more of the annual maxima still stand above MSL at
+   ±72 h (18% of stations); their hydrographs end above MSL.
 4. **Tide window.** The tide level during extremes is the median FES tide at the peaks of the
    selected events (≈ 1.2 × MHWS in the median). From the 10-min nodal-cycle tide, the high water
    whose height is closest to that level is the window centre. If that window already exceeds the
@@ -216,8 +216,8 @@ over stations and nodes in the same ocean component. Leave-one-out at 22,670 sta
   eikonal seed level at the nearest coastline cell (stations + coastline nodes, RP100 SLR_0 incl.
   MDT and 2020 offset). SFINCS builds each boundary cell's series from its two nearest forcing
   points; the points start at one per 4 × 4 block of cells and are densified until that
-  reproduces every cell's series within 5 cm (`choose_points`). The window is the one all blended
-  hydrographs share.
+  reproduces every cell's series within 5 cm (`choose_points`). The series span the whole
+  hydrographs (±72 h).
 
 ### 3.8 Fallback source
 
@@ -292,7 +292,7 @@ the code version:
 | `IDW_RADIUS_KM`, `MIN_NEIGHBOURS` | 500 km, 3 | station r |
 | `TC_MASK_KM`, `TC_MASK_HR`, `TC_MIN_WIND_KT` | 300 km, 24 h, 34 kt | cyclone mask |
 | `TC_TRIAL_SHIFTS_M`, `REFERENCE_RP`, `GAUGE_STATION_KM` | 0-0.4 m, 100, 25 km | TC basin shift fit |
-| `BASE_HR` / `EXTENDED_HR` / `CENSORED_SHARE` | 72 / 120 h / 0.25 | hydrograph window |
+| `HALF_WINDOW_HR` | 72 h | hydrograph half window |
 | `MAX_KINK_M` / `MAX_SHAPE_KINK` | 0.05 m / 0.05 of the peak per 10-min step | kink of the surge; above both the Gaussian |
 | `SMOOTH_HR`, `MIN_EVENTS` | 13 h, 10 | surge smoothing; minimum annual maxima |
 | `GAUSSIAN_HALF_WIDTH_HR` | 8 h | fallback surge shape |
@@ -308,7 +308,8 @@ the code version:
   and no hydrograph, and are counted in the run log), `r`, `atlas`, `gpd_shape` and the three flags; coastline nodes appended as
   `node_<n>`.
 - `GFM_storm_tide_hydrographs.nc`: `storm_tide_hydrograph(stations, return_period, time)`, 10-min
-  steps over ±120 h around the peak at time 0, NaN outside each station's window, m above local MSL.
+  steps over ±72 h around the peak at time 0 (all NaN at a station without hydrographs), m above
+  local MSL.
 
 ## 5. Validation evidence
 

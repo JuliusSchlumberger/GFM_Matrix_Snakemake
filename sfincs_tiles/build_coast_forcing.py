@@ -124,9 +124,9 @@ def choose_points(cell_xy: np.ndarray, rows: np.ndarray, cols: np.ndarray, serie
 def read_hydrographs(nc_path: Path, return_period: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return (lon, lat, series (n, t) m above local MSL, hours from the storm peak (t,)).
 
-    Product: the `return_period` (years) series, NaN outside a station's own window (+-72 h, or
-    +-120 h where the surge lasts long). COAST-HG (one shape for every return period): 149 h, every
-    station's peak at the same step.
+    Product: the `return_period` (years) series, +-72 h around the peak (all NaN at a station
+    without hydrographs). COAST-HG (one shape for every return period): 149 h, every station's peak
+    at the same step.
     """
     with retry_transient_io(xr.open_dataset, nc_path) as ds:
         lon, lat = ds.station_x_coordinate.values, ds.station_y_coordinate.values

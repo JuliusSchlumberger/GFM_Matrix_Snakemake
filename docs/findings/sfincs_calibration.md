@@ -6,8 +6,7 @@ sfincs_coast_boundary.md and exposure_depth.md.
 
 ## Window test: simulated window around the peak
 
-**Outcome:** SFINCS simulates the whole hydrographs (144 h; 240 h on 105 tiles whose stations
-carry +-120 h series), not a 70 h window around the peak.
+**Outcome:** SFINCS simulates the whole hydrographs (144 h), not a 70 h window around the peak.
 
 Finished calibration tiles were rerun over four windows (hours around the peak, `WINDOWS_HR`):
 control -34.5..35.5 (the calibration's own), late_end -34.5..72, early_start -72..35.5, full
