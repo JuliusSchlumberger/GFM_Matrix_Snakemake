@@ -113,6 +113,42 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 
 - [ ] **#89** Rescan the next calibration sweep's SFINCS runs for active cells > 0.5 m above their tile's boundary peak: the seabed floor and 1:50 slope (docs/findings/sfincs_calibration.md) were tested on 3 tiles; 373 of 1,500 tiles had such cells before.
 
+- [ ] **#92** SFINCS walls off every tile side where land, a lake or a river reaches it (msk 1 next to the grid edge or
+  no-data: no flux), and scoring covers that land (`sfincs_tiles/compute_calibration_result.py:114`). Three
+  effects: missing inflow across the side (SFINCS and every connected model alike, cancels); retention, water that
+  would leave pooling against the wall (SFINCS only: wetter and deeper near walls, pulls the calibration towards
+  low friction); a channel cut by the side reflecting the surge (SFINCS only, not tested). On the new grid tiles
+  touch (the 1 km pad is ocean only, `src/connectivity_tiling.py:870`), so the walls lie on the scored footprint.
+  Pilot, Po delta (4 tiles, 3 overlaps of calibration_roughness_SFINCS's overlapping grid): every tile wets 10-19 km
+  of land wall, p90 depth there 2.0-3.8 m; where two tiles solve the same place, the solve < 5 km from its wall
+  (the other >= 5 km from its own) is 0.12-0.18 m deeper in SFINCS but 0.02-0.06 m shallower in
+  eikonal_landcover_fsf0.35 (missing inflow only); tile 1453 against its neighbours' interior: +0.19 m at 0-2 km,
+  +0.18 m at 2-5 km (extent bias 1.12), -0.01 m at 5-10 km. One region: no global number yet.
+  Code (`studies/sfincs_domain_walls/`, read-only on a calibration run): `wall_effect.py` (per tile: wall cells,
+  wet wall, every run's scores by distance to wall x distance to coast, split by flood patches reaching a wall;
+  per overlap: nearer vs farther solve of SFINCS, eikonal and connected bathtub), `summarize_wall_effect.py`
+  (pooled tables, re-selection of the fsf and rate sweeps under wall masks, quick look), `boundary_runs.py`
+  (`prepare`: the tile's built model as wall / outflow msk 3 / neumann msk 6 variants sharing its subgrid;
+  `compare`: against each other, the HPC run and the neighbours' interior solves, and the fsf sweep re-selected).
+  Plan:
+  1. `wall_effect.py` over all 1,500 tiles and 1,306 overlaps of calibration_roughness_SFINCS (~5 h on 3 local
+     workers; HPC better), outputs to `<data_root>/investigations/sfincs_domain_walls/`, then the summary: the share
+     of tiles and of SFINCS flood a wall touches, the influence length (SFINCS minus eikonal near-far difference
+     by distance), and whether wall masks move the selected fsf/rate (`selection_by_mask.csv`).
+  2. `boundary_runs.py` on 3-5 tiles whose wet walls lie inside a neighbour's interior (1453 first, then 1452):
+     which side condition reproduces the interior solve (~1 h per variant locally, 21 min on the HPC for 1453).
+  3. Decide the new-grid calibration's treatment: (a) halo, SFINCS and the flood models on the tile plus H km of
+     its partners' inputs (windows of one input set, as `studies/tile_exchange/run_exchange_test.py`), score
+     the tile only, H from step 1; (b) open land walls with the condition step 2 picks; (c) bracket, a second
+     (outflow) run only on tiles whose walls SFINCS wets, cells wet in one bracket only not scored, depth error
+     to the interval; (d) score-side mask only, wall-reaching patches within d km dropped. A dry wall is exact
+     (no water at the side, no retention), so a tile whose walls stay dry needs nothing.
+  4. The RP test (#75) the same way: floods reach the sides more at RP500 (`edge_rp500_pct`), so unmasked RP
+     shifts confound retention with the RP effect.
+  5. The overlapping run as it stands: score each place by the tile where it lies farthest from a wall
+     instead of 1 / n (`sfincs_tiles/sfincs_grid.py:90` `coverage_weight`); no reruns.
+  Steps 1, 2 and 5 read calibration_roughness_SFINCS, which `hpc/plans/data_root_cleanup.yml:110` deletes.
+
 - [ ] **#30** `docs/methods_02_flood_depth.md:78`: "optima are the same with and without the volume cap" comes from
   the six-ring cap's calibration runs; recheck after the sweep with the entry-cell cap.
 

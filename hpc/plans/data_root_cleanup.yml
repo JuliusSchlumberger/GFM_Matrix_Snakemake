@@ -1,8 +1,9 @@
 # One-off reorganisation of <data_root> into the config-derived layout (docs/layout.md),
 # before the full rerun (full_rerun.yml, then case_studies_rerun.yml). Order: sizes -> copies of what
 # stays -> moves of the inputs the rerun reuses -> deletions of old-grid outputs, closed studies and
-# superseded copies -> sizes. Every step that moves or deletes data is destructive and runs only with
-# --allow-destructive; a run without it does the sizes and the copies only. Delete this plan once it ran.
+# superseded copies, shared by four 1-vcpu jobs -> sizes. Every step that moves or deletes data is destructive
+# and runs only with --allow-destructive; a run without it does the sizes and the copies only. Delete this
+# plan once it ran.
 #   python hpc/harness.py run --plan hpc/plans/data_root_cleanup.yml --allow-destructive
 name: data_root_cleanup
 max_cores: 4
@@ -24,6 +25,9 @@ preamble: |
   # mv that refuses to overwrite and says what it did.
   move() { [ -e "$1" ] || { echo "missing: $1"; return 0; }; [ ! -e "$2" ] || { echo "exists, not moved: $2"; exit 1; }
            mkdir -p "$(dirname "$2")"; echo "mv $1 $2"; mv -- "$1" "$2"; }
+  # Remove the entries of delete_lists' part_$1: NUL-separated paths under <data_root>.
+  delete_part() { local p="${GFM_HARNESS_STATE_DIR:?}/delete/part_$1"
+                  echo "$(tr -cd '\0' < "$p" | wc -c) entries in $p"; xargs -0 -r rm -rf -- < "$p"; echo "done: $p"; }
 
 steps:
   - id: sizes_before
@@ -57,14 +61,8 @@ steps:
       move processed_inputs/mask/domain_tiles_global.gpkg processed_inputs/tiling/tile_grid.gpkg
       move processed_inputs/mask/rebuild processed_inputs/tiling/build
       # Production's per-tile inputs (dem, mask, friction, ...); the rerun adds lake_river_surface.tif and
-      # boundaries.gpkg. What else model_outputs held goes: hpc_jobs, markers, results.
+      # boundaries.gpkg. What else model_outputs held goes (delete_lists): hpc_jobs, markers, results.
       move model_outputs processed_inputs/tiling/tile_inputs
-      T=processed_inputs/tiling/tile_inputs
-      if [ -d "$T" ]; then
-        gone "$T/hpc_jobs" "$T/run_timings" "$T/skipped_tiles" "$T/oom_tiles"
-        find "$T" -mindepth 2 -maxdepth 2 -name results -type d -exec rm -rf {} +
-        find "$T" -path '*/inputs/boundaries_RP*_SLR_*.gpkg' -delete
-      fi
       F=processed_inputs/tilings_fine; V=processed_inputs/mask/validation
       move "$V/england_fine_tiles_all_england.gpkg" "$F/england_all_england/tile_grid.gpkg"
       move "$V/england_fine_dem_source_manifest_all_england.csv" "$F/england_all_england/dem_source_manifest.csv"
@@ -74,7 +72,7 @@ steps:
       move "$V/sf_bay_fine_dem_source_manifest_alameda.csv" "$F/san_francisco_bay_alameda/dem_source_manifest.csv"
 
   # The local-input runs keep their 1 m / 2 m tile inputs; their results are redone by
-  # local_validation.yml / local_rerun.yml. Station caches and per-scenario boundaries are rebuilt.
+  # local_validation.yml / local_rerun.yml. Station caches and per-scenario boundaries are rebuilt (delete_lists).
   - id: move_case_studies
     after: [move_tiling]
     destructive: true
@@ -84,49 +82,122 @@ steps:
       move england_local_input/all_england "$C/england/all_england/local_input"
       move wales_local_input/all_wales "$C/wales/all_wales/local_input"
       move sf_bay_local_input/model_outputs "$C/san_francisco_bay/alameda/local_input/model_outputs"
-      for d in "$C/england/all_england/local_input" "$C/wales/all_wales/local_input" "$C/san_francisco_bay/alameda/local_input"; do
-        [ -d "$d" ] || continue
-        gone "$d/processed_inputs/WL_scenarios_cache" "$d/model_outputs/run_timings" "$d/model_outputs/skipped_tiles" \
-             "$d/model_outputs/oom_tiles" "$d/model_outputs/hpc_jobs" "$d/merged_results" "$d/validation" "$d/hpc_jobs"
-        if [ -d "$d/model_outputs" ]; then
-          find "$d/model_outputs" -mindepth 2 -maxdepth 2 -name results -type d -exec rm -rf {} +
-          find "$d/model_outputs" -path '*/inputs/boundaries_RP*_SLR_*.gpkg' -delete
-        fi
-      done
 
-  # ── deletions ──
-  - id: delete_outputs
+  # The boundary-forcing study's figures, next to its data; before the deletions, so a refused move deletes nothing.
+  - id: move_figures
     after: [move_case_studies]
     destructive: true
-    run: |
-      # The boundary-forcing study's figures, next to its data; first, so a refused move deletes nothing.
-      move figures/input_forcing_qa/other investigations/boundary_forcing/figures
-      # Old tile grid (Bangkok, deltas, global-input twins), old local runs and their variants.
-      gone bangkok_chao_phraya deltas_floodmaps england_global_input wales_global_input sf_bay_global_input \
-           local_vs_global_exposure england_local_input wales_local_input sf_bay_local_input scotland_local_input \
-           merged_results
-      # Closed studies and the SFINCS trees (the sweep's tables were copied by keep_results).
-      gone england_hop_test fundy_extreme_forcing_experiment input_analysis sfincs_calibration_bline \
-           calibration_channel_test calibration_window_test calibration_roughness_SFINCS \
-           calibration_roughness_SFINCS_dedup calibration_roughness_SFINCS_sweeps calibration_roughness_SFINCS_dedup_sweeps
-      gone figures/main_production figures/validation figures/500_tiles figures/sfincs_runs
-      # Superseded copies and caches; the old grid's subsets, build files and debug output.
-      gone processed_inputs/storm_tide_product_median processed_inputs/storm_tide_product_rebuild \
-           processed_inputs/WL_scenarios_cache processed_inputs/mask
-      find processed_inputs -name '*.before_rebuild' -print -delete
+    run: move figures/input_forcing_qa/other investigations/boundary_forcing/figures
 
-  - id: delete_raw_duplicates
-    after: [delete_outputs]
-    destructive: true
+  # ── deletions, shared by four 1-vcpu jobs ──
+  # What goes, as four lists of about equal length: the entries two levels below each folder that goes (and the
+  # files one level below), the files that go, and the old results and per-scenario boundaries of the tiles
+  # kept; round robin over the sorted entries, none inside another. delete_rest removes the emptied folders.
+  - id: delete_lists
+    after: [move_figures]
     run: |
+      D="${GFM_HARNESS_STATE_DIR:?}/delete"
+      rm -rf "$D" && mkdir -p "$D"
+      T=processed_inputs/tiling/tile_inputs
+      MODEL_DIRS=("$T")
+      # From the tiles kept: their run bookkeeping.
+      GONE=("$T/hpc_jobs" "$T/run_timings" "$T/skipped_tiles" "$T/oom_tiles")
+      for d in case_studies/england/all_england/local_input case_studies/wales/all_wales/local_input \
+               case_studies/san_francisco_bay/alameda/local_input; do
+        MODEL_DIRS+=("$d/model_outputs")
+        GONE+=("$d/processed_inputs/WL_scenarios_cache" "$d/model_outputs/run_timings" "$d/model_outputs/skipped_tiles"
+               "$d/model_outputs/oom_tiles" "$d/model_outputs/hpc_jobs" "$d/merged_results" "$d/validation" "$d/hpc_jobs")
+      done
+      # Old tile grid (Bangkok, deltas, global-input twins), old local runs and their variants.
+      GONE+=(bangkok_chao_phraya deltas_floodmaps england_global_input wales_global_input sf_bay_global_input
+             local_vs_global_exposure england_local_input wales_local_input sf_bay_local_input scotland_local_input
+             merged_results)
+      # Closed studies and the SFINCS trees (the sweep's tables were copied by keep_results).
+      GONE+=(england_hop_test fundy_extreme_forcing_experiment input_analysis sfincs_calibration_bline
+             calibration_channel_test calibration_window_test calibration_roughness_SFINCS
+             calibration_roughness_SFINCS_dedup calibration_roughness_SFINCS_sweeps calibration_roughness_SFINCS_dedup_sweeps)
+      GONE+=(figures/main_production figures/validation figures/500_tiles figures/sfincs_runs)
+      # Superseded copies and caches; the old grid's subsets, build files and debug output.
+      GONE+=(processed_inputs/storm_tide_product_median processed_inputs/storm_tide_product_rebuild
+             processed_inputs/WL_scenarios_cache processed_inputs/mask)
       # Production reads Copernicus LC100, not ESA WorldCover; the tile cache is refetched on demand;
       # both zips sit next to their extracted copies; the CNES-CLS22 mean sea surface had one reader,
       # the closed vertical datum check (the MDTs beside it stay).
-      gone inputs/ESA_worldcover inputs/validation/England/_tile_cache inputs/fes2014.zip inputs/XGM2019e_2159.zip \
-           inputs/Aviso/mss_cnes_cls_2022.nc
+      GONE+=(inputs/ESA_worldcover inputs/validation/England/_tile_cache inputs/fes2014.zip inputs/XGM2019e_2159.zip
+             inputs/Aviso/mss_cnes_cls_2022.nc)
+      printf '%s\n' "${GONE[@]}" > "$D/folders"
+      {
+        for p in "${GONE[@]}"; do
+          if [ -d "$p" ] && [ ! -L "$p" ]; then
+            find "$p" -mindepth 1 -maxdepth 1 ! -type d -print0
+            find "$p" -mindepth 2 -maxdepth 2 -print0
+          elif [ -e "$p" ]; then
+            printf '%s\0' "$p"
+          fi
+        done
+        for m in "${MODEL_DIRS[@]}"; do
+          [ -d "$m" ] || continue
+          find "$m" -mindepth 2 -maxdepth 2 -name results -type d -print0
+          # A tile's results folder goes whole, so the walks skip it.
+          find "$m" -path "$m/*/results" ! -path "$m/*/*/results" -type d -prune \
+            -o -path '*/inputs/boundaries_RP*_SLR_*.gpkg' -print0
+        done
+        find processed_inputs -path "$T/*/results" ! -path "$T/*/*/results" -type d -prune \
+          -o -name '*.before_rebuild' -print0
+      } > "$D/all"
+      "$PY" - "$D" <<'EOF'
+      import sys
+      from pathlib import Path
+
+      out = Path(sys.argv[1])
+      kept = set()
+      for entry in sorted({e for e in (out / "all").read_bytes().split(b"\0") if e}):
+          parts = entry.split(b"/")
+          if not any(b"/".join(parts[:i]) in kept for i in range(1, len(parts))):
+              kept.add(entry)
+      entries = sorted(kept)
+      for n in range(4):
+          (out / f"part_{n + 1}").write_bytes(b"".join(e + b"\0" for e in entries[n::4]))
+      print(f"{len(entries)} entries in 4 lists in {out}")
+      EOF
+
+  - id: delete_1
+    after: [delete_lists]
+    destructive: true
+    job: {profile: default}
+    run: delete_part 1
+    resume: delete_part 1
+
+  - id: delete_2
+    after: [delete_lists]
+    destructive: true
+    job: {profile: default}
+    run: delete_part 2
+    resume: delete_part 2
+
+  - id: delete_3
+    after: [delete_lists]
+    destructive: true
+    job: {profile: default}
+    run: delete_part 3
+    resume: delete_part 3
+
+  - id: delete_4
+    after: [delete_lists]
+    destructive: true
+    job: {profile: default}
+    run: delete_part 4
+    resume: delete_part 4
+
+  - id: delete_rest
+    after: [delete_1, delete_2, delete_3, delete_4]
+    destructive: true
+    run: |
+      mapfile -t FOLDERS < "${GFM_HARNESS_STATE_DIR:?}/delete/folders"
+      gone "${FOLDERS[@]}"
 
   - id: references
-    after: [delete_outputs]
+    after: [move_figures]
     destructive: true
     run: |
       mkdir -p references
@@ -136,7 +207,7 @@ steps:
 
   # The full rerun starts every plan from scratch: earlier plan states (and their logs) go aside.
   - id: archive_harness_states
-    after: [delete_outputs]
+    after: [move_figures]
     destructive: true
     run: |
       for p in hydrax_rerun local_validation local_rerun sf_bay_local sfincs_rerun smoke; do
@@ -144,5 +215,5 @@ steps:
       done
 
   - id: sizes_after
-    after: [delete_raw_duplicates, references, archive_harness_states]
+    after: [delete_rest, references, archive_harness_states]
     run: sizes
