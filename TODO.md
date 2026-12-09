@@ -37,6 +37,14 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   monitor (needs a step -> pipeline/scenario mapping in the plan).
 - [ ] **#13** Harness (`hpc/harness.py:521`): only TIMEOUT starts a step's `resume`; NODE_FAIL or PREEMPTED fail
   the step (`retry` resumes it). Should they resume too?
+- [ ] **#101** Harness (`hpc/harness.py:416`): `apply_requests` sets a gate done at once, and the gate's dependants
+  wait only on it (`rp_test.yml:45` phase_b, `full_rerun.yml:121,136`), so marking a gate before the step it reviews
+  has ended starts them early: phase B would overwrite phase A's tile lists in `sfincs_rp_test/_jobs/tiles/` and
+  queue its unfinished runs again. Hold a gate's mark-done request until the gate's own `after` steps are done.
+- [ ] **#102** RP test: tile 119 has no runs at RP10, RP100 and RP500 (a one-pixel lake without a water surface
+  on the SFINCS subgrid, which `_fill_from_native` fills: `sfincs_tiles/run_calibration_models.py:155`). Once
+  phase B has ended and Hydrax has that code, `python hpc/harness.py retry --plan hpc/plans/rp_test.yml phase_b`
+  runs its three runs and the phase's comparison again, over all 500 tiles.
 - [ ] **#14** HPC jobs that read the tile grid unstaged on a compute node:
   `snakemake_workflow/scripts/generate_hpc_preprocess_job.py:202` (dispatch -> `gfm_hpc run simulate`),
   `generate_hpc_simulation_jobs.py:226` (`check-run`); stage it (`stage_tile_grid_locally`) as the waves do.

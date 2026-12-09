@@ -1,7 +1,8 @@
-"""Report progress of the SFINCS calibration chain (generate_calibration_jobs.py).
+"""Report progress of a SFINCS calibration or return-period test (generate_calibration_jobs.py).
 
 Usage:
     python check_calibration_progress.py [--base-dir-name sfincs_comparison] [--list-failed] [--watch 600]
+    python check_calibration_progress.py --base-dir-name sfincs_rp_test [--list-failed] [--watch 600]
 """
 
 from __future__ import annotations
@@ -12,49 +13,83 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from calibration_paths import BASE_DIR_NAME, JOBS_DIR  # noqa: E402
+from calibration_paths import BASE_DIR_NAME, JOBS_DIR, parse_scenario  # noqa: E402
 from gfm_config import read_root  # noqa: E402
+
+STATES = ("done", "failed", "running", "pending")
 
 
 def _ids(p: Path) -> list[str]:
     return [t.strip() for t in p.read_text().split() if t.strip()] if p.exists() else []
 
 
+def _scenario(tile_list: Path) -> str:
+    # A return-period test's lists are tiles_<job>_<scenario label>.txt, their tiles in <base>/<label>/;
+    # a calibration's are tiles_<job>[_x<lanes>_<lane>].txt, their tiles in <base>/.
+    parts = tile_list.stem.split("_", 2)
+    label = parts[2] if len(parts) == 3 else ""
+    try:
+        parse_scenario(label)
+    except ValueError:
+        return ""
+    return label
+
+
+def _tile_state(out: Path) -> tuple[str, str]:
+    if (out / "calibration_run.done").exists():
+        return "done", ""
+    if (out / "calibration_run.step").exists():
+        return "running", (out / "calibration_run.step").read_text().strip()
+    if (out / "calibration_run.failed").exists():
+        last = (out / "calibration_run.failed").read_text(errors="ignore").strip().splitlines()
+        return "failed", last[-1] if last else ""
+    return "pending", ""
+
+
+def _count_progress(base: Path, tile_lists: list[Path]) -> dict:
+    rows: dict[str, dict[str, int]] = {}
+    scenarios: dict[str, dict[str, int]] = {}
+    current: dict[str, str] = {}
+    failed: list[tuple[str, str]] = []
+    for tile_list in tile_lists:
+        label = _scenario(tile_list)
+        row, tiles_dir = tile_list.stem.replace("tiles", "final"), base
+        if label:
+            row, tiles_dir = row.removesuffix(f"_{label}"), base / label
+        counts = rows.setdefault(row, dict.fromkeys(STATES, 0))
+        for tile in _ids(tile_list):
+            state, detail = _tile_state(tiles_dir / tile / "outputs")
+            counts[state] += 1
+            if label:
+                scenarios.setdefault(label, dict.fromkeys(STATES, 0))[state] += 1
+            name = f"{label} {tile}" if label else tile
+            if state == "running":
+                current[row] = f"{name}: {detail}"
+            elif state == "failed":
+                failed.append((name, detail))
+    return {"rows": rows, "current": current, "failed": failed,
+            "scenarios": {label: scenarios[label] for label in sorted(scenarios, key=parse_scenario)}}
+
+
 def tile_progress(base: Path, list_failed: bool) -> None:
-    """Print the tiles' done/failed/running/pending counts per tile list of the tile jobs."""
+    """Print the tile counts per state of each tile job, then of each test scenario."""
     jobs = sorted((base / JOBS_DIR).glob("tiles_*.txt"))
     print(f"tile_ids.txt {'present (' + str(len(_ids(base / 'tile_ids.txt'))) + ' tiles)' if (base / 'tile_ids.txt').exists() else 'not yet'}, "
           f"tile jobs {'written (' + str(len(jobs)) + ' tile lists)' if jobs else 'not yet'}")
     if not jobs:
         return
-    totals = {"done": 0, "failed": 0, "running": 0, "pending": 0}
-    failed = []
+    progress = _count_progress(base, jobs)
     print("tile job   done  failed  running  pending  total   current")
-    for j in jobs:
-        n = {"done": 0, "failed": 0, "running": 0, "pending": 0}
-        current = ""
-        for t in _ids(j):
-            out = base / t / "outputs"
-            if (out / "calibration_run.done").exists():
-                n["done"] += 1
-            elif (out / "calibration_run.step").exists():
-                n["running"] += 1
-                current = f"{t}: {(out / 'calibration_run.step').read_text().strip()}"
-            elif (out / "calibration_run.failed").exists():
-                n["failed"] += 1
-                last = (out / "calibration_run.failed").read_text(errors="ignore").strip().splitlines()
-                failed.append((t, last[-1] if last else ""))
-            else:
-                n["pending"] += 1
-        for k in totals:
-            totals[k] += n[k]
-        print(f"{j.stem.replace('tiles', 'final'):9s} {n['done']:5d} {n['failed']:7d} {n['running']:8d} "
-              f"{n['pending']:8d} {sum(n.values()):6d}   {current}")
-    print(f"{'total':9s} {totals['done']:5d} {totals['failed']:7d} {totals['running']:8d} {totals['pending']:8d} "
-          f"{sum(totals.values()):6d}")
-    if list_failed and failed:
+    for row, n in progress["rows"].items():
+        print(f"{row:9s} {n['done']:5d} {n['failed']:7d} {n['running']:8d} "
+              f"{n['pending']:8d} {sum(n.values()):6d}   {progress['current'].get(row, '')}")
+    totals = {state: sum(n[state] for n in progress["rows"].values()) for state in STATES}
+    for label, n in {"total": totals, **progress["scenarios"]}.items():
+        print(f"{label:9s} {n['done']:5d} {n['failed']:7d} {n['running']:8d} {n['pending']:8d} "
+              f"{sum(n.values()):6d}")
+    if list_failed and progress["failed"]:
         print("\nfailed:")
-        for t, msg in failed:
+        for t, msg in progress["failed"]:
             print(f"  {t}: {msg}")
 
 

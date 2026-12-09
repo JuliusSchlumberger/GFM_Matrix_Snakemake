@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 import rasterio
 from rasterio.transform import from_origin
 
@@ -14,6 +15,7 @@ import run_calibration_models as rcm  # noqa: E402
 from calibration_paths import DEFAULT_RETURN_PERIOD, WATERLEVEL_NAME, read_waterdepth, run_path  # noqa: E402
 from subgrid_coast import native_mask_on_grid  # noqa: E402
 from config_utils import materialize_config  # noqa: E402
+from lake_river_surface import LAKE_CODE  # noqa: E402
 from process_pool import process_pool  # noqa: E402
 
 RUNS = [("eikonal_landcover", 0.35), ("eikonal_uniform", 0.125), ("bathtub", None)]
@@ -61,6 +63,23 @@ def test_tile_water_surface_puts_ocean_on_local_msl_and_every_lake_river_cell_on
     assert np.isfinite(ground[river]).all() and (ground[river] >= 0.3 - 1e-5).all()
     rows, cols = np.nonzero(river)
     assert ground[river][cols > np.percentile(cols, 90)].min() > ground[river][cols < np.percentile(cols, 10)].max()
+
+
+def test_a_lake_cell_without_a_surface_on_the_grid_takes_the_nearest_native_surface_within_one_pixel() -> None:
+    # Grid and native pixels coincide, so grid cell (r, c) centres on native pixel (r, c).
+    tr, crs = from_origin(500000.0, 4000000.0, 30.0, 30.0), "EPSG:32631"
+    mask = np.full((9, 9), rcm.OCEAN_CODE, dtype=np.int8)
+    mask[[1, 4, 7], [1, 4, 7]] = LAKE_CODE
+    native = np.full(mask.shape, np.nan, dtype=np.float32)
+    native[1, 1], native[0, 0] = 1.0, 9.0  # its own pixel and a diagonal neighbour
+    native[3, 5] = 2.0  # a diagonal neighbour only
+    native[7, 5] = 3.0  # two pixels away
+    on_grid = np.full(mask.shape, np.nan, dtype=np.float32)
+    rcm._fill_from_native(on_grid, mask, tr, crs, native, tr, crs)
+    assert on_grid[1, 1] == 1.0 and on_grid[4, 4] == 2.0 and np.isnan(on_grid[7, 7])
+    assert np.isnan(on_grid[mask == rcm.OCEAN_CODE]).all()
+    with pytest.raises(ValueError, match="1 lake/river cell"):
+        rcm.water_surface(np.zeros(mask.shape, dtype=np.float32), mask, on_grid)
 
 
 def _depths(out_dir: Path) -> dict[str, np.ndarray]:

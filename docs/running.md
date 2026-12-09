@@ -106,7 +106,10 @@ python hpc/monitor/check_preprocess_progress.py [--config <config.yml>] [--watch
 python hpc/monitor/check_simulation_progress.py [--config <config.yml>] [--watch SECONDS]
 python hpc/monitor/check_postprocess_progress.py [--config <config.yml>] [--watch SECONDS]
 python sfincs_tiles/check_calibration_progress.py [--list-failed] [--watch SECONDS]
+python sfincs_tiles/check_calibration_progress.py --base-dir-name sfincs_rp_test [--list-failed] [--watch SECONDS]
 ```
+
+The last one reports the return-period test: its tile jobs, then its runs per scenario (RP10, RP100, ...).
 
 ## 4. Bangkok / Chao Phraya case study
 

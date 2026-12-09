@@ -1,5 +1,6 @@
 """The return-period comparison of the SFINCS calibration: crossings, shifts, scored tiles, bootstrap."""
 
+import re
 import sys
 from pathlib import Path
 
@@ -181,6 +182,20 @@ def test_csi_loss_is_zero_at_the_reference_and_positive_where_the_best_parameter
     assert (s.loc[s["scenario"] != REFERENCE, "CSI_loss"] > 0).all()
 
 
+def test_tile_csi_loss_is_its_best_csi_minus_its_csi_at_its_own_reference_best_parameter(per_tile, comparison) -> None:
+    f = comparison.per_tile_factors
+    f = f[f["scored"]].set_index(["variant", "tile_id", "scenario"])
+    assert (f.xs(REFERENCE, level="scenario")["CSI_loss"] == 0).all()
+    csi = per_tile.dropna(subset=["parameter"]).set_index(["scenario", "variant", "tile_id", "parameter"])["CSI"]
+    for (variant, tile, scenario), r in f.drop(REFERENCE, level="scenario").iterrows():
+        reference_best = f.at[(variant, tile, REFERENCE), "best_CSI_parameter"]
+        assert r["CSI_loss"] == pytest.approx(r["best_CSI"] - csi[scenario, variant, tile, reference_best], abs=TOLERANCE)
+        assert (r["CSI_loss"] > 0) == (r["best_CSI_parameter"] != reference_best)
+    shifts = comparison.tile_shifts.set_index(["variant", "scenario"])
+    loss = f.xs(("eikonal_uniform", "RP10"), level=("variant", "scenario"))["CSI_loss"]
+    assert shifts.at[("eikonal_uniform", "RP10"), "CSI_loss_median"] == pytest.approx(loss.median())
+
+
 def test_main_writes_the_four_tables_and_the_figure_with_an_slr_scenario(tmp_path, monkeypatch) -> None:
     root = tmp_path / "root"
     for label, rp in (*((f"RP{rp}", rp) for rp in RPS), ("RP100_SLR_1000", 500)):
@@ -203,8 +218,10 @@ def test_main_writes_the_four_tables_and_the_figure_with_an_slr_scenario(tmp_pat
     figure = root / "figures" / "sfincs_runs" / "rp_test" / "rp_factor_comparison"
     for suffix in (".png", ".pdf", ".txt"):
         assert figure.with_suffix(suffix).exists(), suffix
-    caption = figure.with_suffix(".txt").read_text(encoding="utf-8").splitlines()[0]
-    assert "0.3 at RP100" in caption and "0.35 at RP100, SLR +1 m" in caption
+    caption = figure.with_suffix(".txt").read_text(encoding="utf-8").splitlines()
+    # The crossing with its bootstrap interval, e.g. "0.3 [0.29-0.31] at RP100".
+    assert re.search(r"0\.3 \[\S+\] at RP100\b", caption[0]) and re.search(r"0\.35 \[\S+\] at RP100, SLR \+1 m", caption[0])
+    assert any(line.startswith("(c, f) Per tile, the CSI lost") for line in caption)
     summary = pd.read_csv(analysis / "rp_factor_summary.csv")
     assert set(summary["scenario"]) == {"RP10", "RP100", "RP500", "RP100_SLR_1000"}
 

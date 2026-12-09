@@ -142,10 +142,12 @@ def main() -> None:
             f"invalid STEP(s): {', '.join(invalid)} (choose from: {', '.join(ALL_STEPS)})"
         )
 
+    # force: an import has already configured the root logger (at WARNING), which would make this a no-op.
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s  %(levelname)-8s  %(message)s",
         datefmt="%H:%M:%S",
+        force=True,
     )
 
     config_path = Path(args.config).resolve()

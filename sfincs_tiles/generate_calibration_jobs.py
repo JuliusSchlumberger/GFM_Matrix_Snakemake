@@ -4,7 +4,9 @@ run: a calibration without tile_ids.txt starts by selecting every hop-0 tile
 (select_calibration_tiles.py) and writing resolved_config.yml with its sweep grid. Its unfinished
 tiles are spread over --n-jobs jobs, longest first (`tile_cost`), plus the post jobs (afterany):
 POST_SHARDS jobs for the tile drivers, then the analysis (variant_selection.json, figures) and
-the exposure/depth assessment of the best variant's run (_analysis/exposure_depth/).
+the exposure/depth assessment of the best variant's run (_analysis/exposure_depth/). A tile at the
+scenario of --adopt-sfincs-from's calibration (default: the return-period test's RP100) takes its SFINCS
+runs where they were made from the same inputs and settings (adopt_sfincs_run.py).
 A job runs up to --max-lanes tiles at once (default: one per core), each on an equal share of its
 cores and memory, as many as a tile's subgrid fits (calibration_paths.SOLVE_BYTES_PER_CELL; before
 its build the subgrid is estimated from the tile's area); larger tiles run with fewer lanes after them.
@@ -153,10 +155,6 @@ def _stored_config(base: Path) -> dict:
 
     path = base / "resolved_config.yml"
     return yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-def _stored_sweep(base: Path) -> SweepGrid:
-    return sweep_grid(_stored_config(base))
 
 
 def _hpc_view(config: str | Path, profile_sets: list[str] | None) -> dict:
@@ -375,19 +373,24 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
     Tiles go to --n-jobs jobs, longest first, by `tile_cost` of their subgrid (the built one, else
     estimated from the footprint); a job's --time is its tiles' minutes x --time-margin. Each job
     runs its tiles grouped by lane count, the most lanes first. None when every tile is done.
+    A tile done in --adopt-sfincs-from's calibration at this one's scenario is packed without its build
+    and SFINCS run, which it takes from there where they match; its job's --time still counts them.
     """
     from hpc_common import lpt_pack, resolve_profile
 
     linux_config = _hpc_view(args.config, args.profile_set)
-    base = read_root(Path(args.config)) / args.base_dir_name
+    root = read_root(Path(args.config))
+    base = root / args.base_dir_name
     ids = [t.strip() for t in (base / "tile_ids.txt").read_text().split() if t.strip()]
     profile = resolve_profile(linux_config["hpc"], "sfincs_tile")
     cpus, memory = int(profile["cpus_per_task"]), _memory_bytes(profile["mem"])
     max_lanes = getattr(args, "max_lanes", None) or cpus
     estimated = estimated_subgrid_cells(base)
-    grid = _stored_sweep(base)
+    stored = _stored_config(base)
+    grid = sweep_grid(stored)
     solves = solves_per_family(grid)
-    cost, lanes, n_done = {}, {}, 0
+    adopt_from = _adoption(root, args).get((calibration_return_period(stored), calibration_waterlevel_name(stored)))
+    cost, limit, lanes, adopted, n_done = {}, {}, {}, [], 0
     for tid in ids:
         if (base / tid / "outputs" / DONE_MARKER).exists():
             n_done += 1
@@ -395,7 +398,10 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
         cells = subgrid_cells(base / tid) or estimated.get(tid)
         lanes[tid] = lane_count(cells, cpus, memory, max_lanes)
         mcells = cells / 1e6 if cells else FALLBACK_SUBGRID_MCELLS
-        cost[tid] = tile_cost(mcells, lanes[tid], cpus, solves, work)
+        limit[tid] = cost[tid] = tile_cost(mcells, lanes[tid], cpus, solves, work)
+        if adopt_from and (root / adopt_from / tid / "outputs" / DONE_MARKER).exists():
+            adopted.append(tid)
+            cost[tid] = tile_cost(mcells, lanes[tid], cpus, solves, work._replace(build=False, sfincs=False))
     if not cost:
         print(f"Nothing to do: {n_done} tile(s) already done.")
         return None
@@ -409,13 +415,14 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
     exports = {"GFM_DATA_ROOT": linux_config["paths"]["root"], "GFM_CODE_ROOT": linux_config["paths"]["code_root"],
                "CONTAINER_CMD": hpc["container"]["cmd"], "SFINCS_IMAGE": hpc["container"]["sfincs_image"],
                "SFINCS_TIMEOUT_S": hpc["sfincs_timeout_s"]}
-    run = (f'BASE_DIR_NAME="{args.base_dir_name}" '
+    adopt = f'ADOPT_SFINCS_FROM="{adopt_from}" ' if adopt_from else ""
+    run = (f'{adopt}BASE_DIR_NAME="{args.base_dir_name}" '
            f'bash "{linux_config["paths"]["code_root"]}/sfincs_tiles/run_final_tile.sh"')
     loads = []
     for j, tids in enumerate(lpt_pack(cost, min(args.n_jobs, len(cost)))):
         job_min = sum(cost[t] for t in tids)
         loads.append(job_min)
-        hours = max(1, math.ceil(job_min * args.time_margin / 60.0))
+        hours = max(1, math.ceil(sum(limit[t] for t in tids) * args.time_margin / 60.0))
         body = []
         tile_lists = []
         lane_counts = sorted({lanes[t] for t in tids}, reverse=True)
@@ -451,6 +458,9 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
     submit = chain.write_submit("submit_all.sh")
     loads.sort()
     print(f"{len(cost)} tile(s) to run ({n_done} already done) over {len(loads)} job(s)")
+    if adopt_from:
+        print(f"{len(adopted)} of them done in {adopt_from}: they take its SFINCS runs where those match "
+              "(estimated without the build and SFINCS run; their job's --time counts them)")
     print(f"sweep grid: {grid.describe()}")
     print("tiles per lane count: " + ", ".join(f"{n} at once: {sum(v == n for v in lanes.values())}"
                                                 for n in sorted(set(lanes.values()), reverse=True)))
@@ -760,10 +770,11 @@ def _add_rp_post_job(chain, linux_config: dict, base_dir_name: str, after: list[
 
 def _adoption(root: Path, args) -> dict[tuple[int, str], str]:
     # {(return period, SLR scenario): base dir name} of the calibration whose SFINCS runs a tile may take.
-    if not args.adopt_sfincs_from:
+    source = getattr(args, "adopt_sfincs_from", None)
+    if not source:
         return {}
-    stored = _stored_config(root / args.adopt_sfincs_from)
-    return {(calibration_return_period(stored), calibration_waterlevel_name(stored)): args.adopt_sfincs_from}
+    stored = _stored_config(root / source)
+    return {(calibration_return_period(stored), calibration_waterlevel_name(stored)): source}
 
 
 def write_rp_test_jobs(args, tile_ids: list[str]) -> str | None:
@@ -872,6 +883,14 @@ def _add_sweep_arguments(parser: argparse.ArgumentParser, default: str) -> None:
                         help=f"land-cover friction scale factors to run and score ({default})")
 
 
+def _add_adopt_arguments(parser: argparse.ArgumentParser, default: str, own: str) -> None:
+    parser.add_argument("--adopt-sfincs-from", default=default, metavar="BASE_DIR_NAME",
+                        help="the calibration whose SFINCS runs a tile at its scenario takes where they were made "
+                             f"from the same inputs and settings (default {default})")
+    parser.add_argument("--no-adopt", dest="adopt_sfincs_from", action="store_const", const=None,
+                        help=f"run every SFINCS model of the {own} itself")
+
+
 def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
     """Add the options of `command` (run, post, rerun, sweep, rp-characteristics, rp-test) to `parser`."""
     from hpc_common import add_profile_set_argument
@@ -904,6 +923,7 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
         parser.add_argument("--return-period", type=int, default=None, metavar="YEARS",
                             help=f"a new calibration's return period (default {DEFAULT_RETURN_PERIOD}); "
                                  "a started one keeps its own")
+        _add_adopt_arguments(parser, rp_test_base_name(RP_TEST_DIR_NAME, DEFAULT_RETURN_PERIOD), "calibration")
     if command == "rerun":
         parser.add_argument("--part", choices=["models", "eikonal", "sfincs"], required=True)
         parser.add_argument("--reset-runs", action="store_true",
@@ -926,11 +946,7 @@ def add_arguments(parser: argparse.ArgumentParser, command: str) -> None:
         parser.add_argument("--seed", type=int, default=RP_TEST_SEED, help="seed of a new test's draw")
         parser.add_argument("--exclude-tiles", type=Path, default=None, metavar="FILE",
                             help="tile ids a new test's draw leaves out (one per line, # comments)")
-        parser.add_argument("--adopt-sfincs-from", default=BASE_DIR_NAME, metavar="BASE_DIR_NAME",
-                            help="the calibration whose SFINCS runs a tile at its return period takes where "
-                                 "they were made from the same inputs and settings")
-        parser.add_argument("--no-adopt", dest="adopt_sfincs_from", action="store_const", const=None,
-                            help="run every SFINCS model of the test itself")
+        _add_adopt_arguments(parser, BASE_DIR_NAME, "test")
         parser.add_argument("--no-inputs", dest="inputs", action="store_false",
                             help="no job building the tiles' boundaries.gpkg before the tile jobs")
 

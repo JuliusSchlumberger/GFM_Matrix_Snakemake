@@ -1,6 +1,7 @@
 """hpc/gfm_hpc.py and hpc_common: profiles, packers, scenario names, the dispatch gate, rerun, validate, plan."""
 
 import math
+import re
 import shlex
 import sys
 from argparse import Namespace
@@ -655,6 +656,45 @@ def test_simulation_monitor_counts_first_solves_and_finals_per_hop(tmp_path) -> 
     assert report[1] == {"n_tiles": 2, "n_tiles_complete": 1, "n_solves": 4, "n_finals": 4, "n_expected": 8, "n_oom": 1}
 
 
+def _tile_lists(base: Path, lists: dict[str, str], markers: list[tuple[str, str, str]]) -> list[Path]:
+    # lists: file name -> tile ids; markers: (tile dir under base, marker, text) for run_final_tile.sh's markers.
+    jobs = base / sfincs.JOBS_DIR
+    jobs.mkdir(parents=True)
+    for name, tiles in lists.items():
+        (jobs / name).write_text(tiles)
+    for tile_dir, marker, text in markers:
+        (base / tile_dir / "outputs").mkdir(parents=True, exist_ok=True)
+        (base / tile_dir / "outputs" / f"calibration_run.{marker}").write_text(text)
+    return sorted(jobs.glob("tiles_*.txt"))
+
+
+def test_sfincs_monitor_counts_a_return_period_tests_runs_per_job_and_scenario(tmp_path) -> None:
+    import check_calibration_progress as monitor
+
+    lists = _tile_lists(tmp_path, {"tiles_000_RP10.txt": "1\n2\n", "tiles_000_RP100.txt": "1\n",
+                                   "tiles_001_RP10.txt": "3\n", "tiles_001_RP100_SLR_1000.txt": "3\n"},
+                        [("RP10/1", "done", ""), ("RP10/2", "step", "run_sfincs\n"),
+                         ("RP100/1", "failed", "first\nlast\n"), ("RP100_SLR_1000/3", "done", "")])
+    report = monitor._count_progress(tmp_path, lists)
+    assert report["rows"] == {"final_000": {"done": 1, "failed": 1, "running": 1, "pending": 0},
+                              "final_001": {"done": 1, "failed": 0, "running": 0, "pending": 1}}
+    assert report["scenarios"] == {"RP10": {"done": 1, "failed": 0, "running": 1, "pending": 1},
+                                   "RP100": {"done": 0, "failed": 1, "running": 0, "pending": 0},
+                                   "RP100_SLR_1000": {"done": 1, "failed": 0, "running": 0, "pending": 0}}
+    assert list(report["scenarios"]) == ["RP10", "RP100", "RP100_SLR_1000"]
+    assert report["current"] == {"final_000": "RP10 2: run_sfincs"} and report["failed"] == [("RP100 1", "last")]
+
+
+def test_sfincs_monitor_keeps_one_row_per_calibration_tile_list_with_tiles_in_the_base_dir(tmp_path) -> None:
+    import check_calibration_progress as monitor
+
+    lists = _tile_lists(tmp_path, {"tiles_000.txt": "1\n2\n", "tiles_001_x4_0.txt": "3\n"}, [("1", "done", "")])
+    report = monitor._count_progress(tmp_path, lists)
+    assert report["rows"] == {"final_000": {"done": 1, "failed": 0, "running": 0, "pending": 1},
+                              "final_001_x4_0": {"done": 0, "failed": 0, "running": 0, "pending": 1}}
+    assert report["scenarios"] == {}
+
+
 def test_failure_report_reads_every_wave_jobs_failed_items_with_their_stage(tmp_path, capsys, monkeypatch) -> None:
     import csv
 
@@ -779,6 +819,36 @@ def test_a_calibration_keeps_the_return_period_it_started_with(tmp_path, submitt
     sfincs.run("rerun", parse(["sfincs", "rerun", "--config", str(cfg), "--base-dir-name", "cal_rp10",
                                "--part", "models", "--n-jobs", "1", "--no-post"]))
     assert yaml.safe_load(resolved.read_text())["calibration_return_period"] == 10
+
+
+def test_a_calibration_takes_the_sfincs_runs_of_the_rp_tests_calibration_at_its_scenario(tmp_path, submitted,
+                                                                                            capsys) -> None:
+    cfg = fx.make_fixture(tmp_path)
+    parse = gfm_hpc.build_parser().parse_args
+    root = sfincs.read_root(cfg)
+    source = sfincs.rp_test_base_name(sfincs.RP_TEST_DIR_NAME, 100)
+    (root / source / "1" / "outputs").mkdir(parents=True)
+    (root / source / "1" / "outputs" / sfincs.DONE_MARKER).write_text("done")
+    (root / source / "resolved_config.yml").write_text(yaml.safe_dump({"calibration_return_period": 100}))
+    argv = ["sfincs", "run", "--config", str(cfg), "--n-jobs", "1", "--no-post"]
+    script = root / sfincs.BASE_DIR_NAME / sfincs.JOBS_DIR / "final_000.sbatch"
+
+    def estimate_and_limit() -> tuple[float, str]:
+        text = script.read_text()
+        return float(re.search(r"estimated ([\d.]+) h", text).group(1)), re.search(r"--time=(\S+)", text).group(1)
+
+    sfincs.run("run", parse([*argv, "--no-adopt"]))
+    assert "ADOPT_SFINCS_FROM" not in script.read_text()
+    own = estimate_and_limit()
+    sfincs.run("run", parse(argv))
+    assert f'ADOPT_SFINCS_FROM="{source}" BASE_DIR_NAME="{sfincs.BASE_DIR_NAME}"' in script.read_text()
+    assert f"1 of them done in {source}" in capsys.readouterr().out
+    adopted = estimate_and_limit()
+    # Tile 1 is packed without its build and SFINCS run; its job's --time still counts them.
+    assert adopted[0] < own[0] and adopted[1] == own[1]
+
+    sfincs.run("run", parse([*argv, "--base-dir-name", "cal_rp10", "--return-period", "10"]))
+    assert "ADOPT_SFINCS_FROM" not in (root / "cal_rp10" / sfincs.JOBS_DIR / "final_000.sbatch").read_text()
 
 
 def _rp_characteristics(top: Path) -> None:

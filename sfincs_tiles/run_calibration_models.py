@@ -147,8 +147,31 @@ def tile_water_surface(
         if rows.size:
             nearest = np.argmin((rows + r0 - r) ** 2 + (cols + c0 - c) ** 2)
             on_grid[r, c] = window[rows[nearest], cols[nearest]]
+    _fill_from_native(on_grid, mask, transform, crs, native, native_transform, native_crs)
     return water_surface(local_msl_grid(mask.shape, transform, *msl, k=k, idw_power=idw_power, crs=crs), mask,
                          on_grid)
+
+
+def _fill_from_native(on_grid: np.ndarray, mask: np.ndarray, transform, crs, native: np.ndarray,
+                      native_transform, native_crs) -> None:
+    # A lake/river cell with no surface within 2 cells (tile 119: a one-pixel lake off the Mississippi delta)
+    # takes the native surface nearest its centre within one native pixel. The surface's warp (NaN nodata)
+    # and the mask's pick different native pixels only for centres within ~0.12 px of a pixel edge, so the
+    # mask's water is the centre's pixel or a neighbour (tile 119: 263 and 4 of 267 such cells); a cell left
+    # without a surface makes water_surface raise.
+    rows, cols = np.nonzero(lake_river_cells(mask) & ~np.isfinite(on_grid))
+    if not rows.size:
+        return
+    xs, ys = rasterio.transform.xy(transform, rows, cols)
+    xs, ys = Transformer.from_crs(crs, native_crs, always_xy=True).transform(np.asarray(xs), np.asarray(ys))
+    native_cols, native_rows = ~native_transform * (xs, ys)
+    for r, c, nr, nc in zip(rows, cols, native_rows, native_cols):
+        r0, c0 = max(int(np.floor(nr)) - 1, 0), max(int(np.floor(nc)) - 1, 0)
+        window = native[r0:int(np.floor(nr)) + 2, c0:int(np.floor(nc)) + 2]
+        wr, wc = np.nonzero(np.isfinite(window))
+        if wr.size:
+            nearest = np.argmin((wr + r0 + 0.5 - nr) ** 2 + (wc + c0 + 0.5 - nc) ** 2)
+            on_grid[r, c] = window[wr[nearest], wc[nearest]]
 
 
 def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: int, idw_power: float,

@@ -87,7 +87,7 @@ build_model() {  # build the model in $WORK (scratch), then put its kept files i
   tile_steps install "$WORK" "$SM" || fail "installing the model's kept files failed"
 }
 
-# ADOPT_SFINCS_FROM (a base dir under GFM_DATA_ROOT, set by generate_calibration_jobs.py rp-test): take that
+# ADOPT_SFINCS_FROM (a base dir under GFM_DATA_ROOT, set by generate_calibration_jobs.py run and rp-test): take that
 # calibration's SFINCS model, run and downscale of this tile where they were made from the same inputs and
 # settings (adopt_sfincs_run.py), so the steps below skip them.
 if [ -n "${ADOPT_SFINCS_FROM:-}" ] && ! current sfincs_run "${RUN_SETTINGS[@]}"; then
