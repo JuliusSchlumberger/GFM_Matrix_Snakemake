@@ -203,8 +203,7 @@ def test_rerun_models_keeps_runs_and_clears_stale_job_files(tmp_path, submitted)
     assert not (jobs / "final_007.sbatch").exists() and not (jobs / "tiles_007.txt").exists()
     assert submitted == [submit]
     names = list(fx.jobs(jobs / "submit_all.sh"))
-    assert names == ["cal_final_000", "cal_final_001", *(f"cal_post_sweep_shard{k}" for k in range(sfincs.POST_SHARDS)),
-                     "cal_post_sweep"]
+    assert names == ["cal_final_000", "cal_final_001", "cal_post_sweep"]
 
 
 def test_rerun_models_reset_runs(tmp_path, submitted) -> None:
@@ -891,13 +890,16 @@ def test_rp_test_draws_from_the_characteristics_and_runs_phase_a_then_every_draw
     jobs = fx.jobs(jobs_dir / "submit_all.sh")
     finals = [n for n in jobs if n.startswith("cal_final_")]
     assert finals and all(jobs[n]["after"] == ["cal_inputs"] and jobs[n]["needs_success"] for n in finals)
-    posts = [f"cal_post_rp_{label}" for label in RP_TEST_SCENARIOS]
-    assert [n for n in jobs if n.startswith("cal_post")] == [*posts, "cal_post_rp_compare"]
-    assert jobs["cal_post_rp_compare"]["after"] == posts
-    post = (jobs_dir / "post_rp_RP10.sbatch").read_text()
-    assert "compute_variant_metrics.py" in post and "run_calibration_sweep_analysis" not in post
-    compare = (jobs_dir / "post_rp_compare.sbatch").read_text()
-    assert "--return-periods 10 100 500 --slr-scenarios RP100_SLR_1000" in compare
+    # One post job on one core: every scenario's run tables and diagnostics, then the comparison.
+    assert [n for n in jobs if n.startswith("cal_post")] == ["cal_post_rp"]
+    post_job = jobs["cal_post_rp"]
+    assert post_job["after"] == finals and not post_job["needs_success"]
+    assert (post_job["profile"], post_job["partition"], post_job["cpus_per_task"]) == ("sfincs_summary", "1vcpu", 1)
+    post = (jobs_dir / "post_rp.sbatch").read_text()
+    steps = [line.split()[1] for line in post.splitlines() if line.startswith('"$GFM_PY"')]
+    assert steps == [*("compute_variant_metrics.py", "collect_solver_diagnostics.py") * len(RP_TEST_SCENARIOS),
+                     "compare_return_periods.py"]
+    assert "--return-periods 10 100 500 --slr-scenarios RP100_SLR_1000 || rc=1" in post and post.endswith("exit $rc\n")
     assert {f.stem.split("_", 2)[2] for f in jobs_dir.glob("tiles_*.txt")} == set(RP_TEST_SCENARIOS)
     scripts = "".join(f.read_text() for f in jobs_dir.glob("final_*.sbatch"))
     # Only the RP100 runs at SLR_0, the sweep's scenario, may take the sweep's SFINCS runs.

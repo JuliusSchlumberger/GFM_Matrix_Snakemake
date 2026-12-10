@@ -401,12 +401,10 @@ def _sfincs_run(tmp_path: Path, **kw) -> tuple[Path, dict[str, dict]]:
 
 def test_sfincs_run_lpt_and_post(tmp_path) -> None:
     base, jobs = _sfincs_run(tmp_path, profile_set=["sfincs_post.mem=120G"])
-    shards = [f"cal_post_sweep_shard{k}" for k in range(sfincs.POST_SHARDS)]
-    assert list(jobs) == ["cal_final_000", "cal_final_001", *shards, "cal_post_sweep"]
+    assert list(jobs) == ["cal_final_000", "cal_final_001", "cal_post_sweep"]
     out = base / "_jobs" / "tiles"
     assert [(out / f"tiles_00{j}.txt").read_text().split() for j in (0, 1)] == [["3"], ["1", "2"]]
-    assert all(jobs[s]["after"] == ["cal_final_000", "cal_final_001"] for s in shards)
-    assert jobs["cal_post_sweep"]["after"] == shards
+    assert jobs["cal_post_sweep"]["after"] == ["cal_final_000", "cal_final_001"]
     assert jobs["cal_post_sweep"]["mem"] == "120G"
     analysis = (out / "post_models_sweep.sbatch").read_text()
     steps = ["run_calibration_sweep_analysis.py", "exposure_depth_pass.py select --config",
@@ -414,8 +412,8 @@ def test_sfincs_run_lpt_and_post(tmp_path) -> None:
     assert [analysis.index(s) for s in steps] == sorted(analysis.index(s) for s in steps)
     assert "--fsf" not in analysis
     assert f'--config "{fx.LINUX_ROOT}/{base.name}/resolved_config.yml" --base-dir-name "{base.name}"' in analysis
-    shard2 = (out / "post_sweep_shard2.sbatch").read_text()
-    assert "compute_tile_drivers.py" in shard2 and f"--shard 2/{sfincs.POST_SHARDS}" in shard2 and "dedup" not in shard2
+    # The analysis computes the tile drivers on the post job's own cores.
+    assert "--shard" not in analysis and "dedup" not in analysis
     final = (out / "final_000.sbatch").read_text()
     assert "SFINCS_THREADS" not in final and THREAD_ENV in final  # run_final_tile.sh: the job's cores
     for var in ("GFM_DATA_ROOT", "GFM_CODE_ROOT", "CONTAINER_CMD", "SFINCS_IMAGE", "SFINCS_TIMEOUT_S"):
@@ -511,11 +509,9 @@ def test_sfincs_post_jobs_run_every_step_and_fail_at_the_end_when_one_failed(tmp
 
     sfincs.cmd_post(Namespace(config=str(tmp_path / "config" / "config.yml"), base_dir_name=base.name,
                               submit=False, profile_set=[], rescore=True))
-    shard = base / "_jobs" / "tiles" / "post_sweep_shard1.sbatch"
-    both = ["compute_calibration_result.py --config", "compute_tile_drivers.py --config"]
-    assert _run_job(shard, tmp_path)[:2] == (0, both)
-    assert _run_job(shard, tmp_path, fail="compute_calibration_result.py*")[:2] == (1, both)
-    assert _run_job(shard, tmp_path, fail="compute_tile_drivers.py*")[:2] == (1, both)
+    rescored = ["compute_calibration_result.py --config", *every]
+    assert _run_job(post, tmp_path, selection=selection)[:2] == (0, rescored)
+    assert _run_job(post, tmp_path, fail="compute_calibration_result.py*", selection=selection)[:2] == (1, rescored)
 
 
 def test_sfincs_post_reruns_the_drivers_and_the_analysis_only(tmp_path) -> None:
@@ -525,19 +521,19 @@ def test_sfincs_post_reruns_the_drivers_and_the_analysis_only(tmp_path) -> None:
     jobs = _chain(tmp_path, sfincs.cmd_post(args))
     out = base / "_jobs" / "tiles"
     scripts = "".join(f.read_text() for f in out.glob("post_*.sbatch"))
-    assert list(jobs) == [*(f"cal_post_sweep_shard{k}" for k in range(sfincs.POST_SHARDS)), "cal_post_sweep"]
+    assert list(jobs) == ["cal_post_sweep"]
     assert "compute_calibration_result.py" not in scripts and "dedup" not in scripts
 
 
-def test_sfincs_post_rescore_scores_each_shard_before_its_drivers(tmp_path) -> None:
+def test_sfincs_post_rescore_scores_every_tile_before_the_analysis(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
     base = fx.add_sfincs_calibration(tmp_path)
     args = Namespace(config=str(cfg), base_dir_name=base.name, submit=False, profile_set=[], rescore=True)
-    _chain(tmp_path, sfincs.cmd_post(args))
-    shard1 = (base / "_jobs" / "tiles" / "post_sweep_shard1.sbatch").read_text()
-    rescore = shard1.index("compute_calibration_result.py")
-    assert f"--shard 1/{sfincs.POST_SHARDS} || rc=1" in shard1[rescore:].splitlines()[0]
-    assert rescore < shard1.index("compute_tile_drivers.py")
+    assert list(_chain(tmp_path, sfincs.cmd_post(args))) == ["cal_post_sweep"]
+    post = (base / "_jobs" / "tiles" / "post_models_sweep.sbatch").read_text()
+    rescore = post.index("compute_calibration_result.py")
+    assert post[rescore:].splitlines()[0].endswith(f'--base-dir-name "{base.name}" || rc=1') and "--shard" not in post
+    assert rescore < post.index("run_calibration_sweep_analysis.py")
 
 
 def test_snakemake_jobs_keep_the_shared_tile_grid_and_the_profile_triggers(tmp_path) -> None:

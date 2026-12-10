@@ -2,17 +2,17 @@
 
 run: a calibration without tile_ids.txt starts by selecting every hop-0 tile
 (select_calibration_tiles.py) and writing resolved_config.yml with its sweep grid. Its unfinished
-tiles are spread over --n-jobs jobs, longest first (`tile_cost`), plus the post jobs (afterany):
-POST_SHARDS jobs for the tile drivers, then the analysis (variant_selection.json, figures) and
-the exposure/depth assessment of the best variant's run (_analysis/exposure_depth/). A tile at the
+tiles are spread over --n-jobs jobs, longest first (`tile_cost`), plus one post job (afterany): the
+analysis (tile drivers, variant_selection.json, figures) and the exposure/depth assessment of the best
+variant's run (_analysis/exposure_depth/). A tile at the
 scenario of --adopt-sfincs-from's calibration (default: the return-period test's RP100) takes its SFINCS
 runs where they were made from the same inputs and settings (adopt_sfincs_run.py).
 A job runs up to --max-lanes tiles at once (default: one per core), each on an equal share of its
 cores and memory, as many as a tile's subgrid fits (calibration_paths.SOLVE_BYTES_PER_CELL; before
 its build the subgrid is estimated from the tile's area); larger tiles run with fewer lanes after them.
-A tile job exits 1 after its loop when one of its tiles is not done; a post job runs every step and
+A tile job exits 1 after its loop when one of its tiles is not done; the post job runs every step and
 exits 1 at the end when one failed.
-post: the post jobs alone (--rescore: rewrite the calibration results from the rasters first).
+post: the post job alone (--rescore: rewrite the calibration results from the rasters first).
 sweep: sets the part of the parameter grids (calibration_paths) an existing calibration runs and
 scores, in its resolved_config.yml; jobs read it when they start a tile's model runs or the
 analysis. A new calibration (run) and rerun take the same --uniform-rates-m-per-km /
@@ -31,7 +31,7 @@ rp-test: a return-period test (<root>/sfincs_rp_test): draws --sample tiles from
 --phase-a of them a balanced phase A (rp_test_sample.py), then runs a --phase's tiles as one calibration
 per scenario of RP_TEST_VARIANTS: each --return-periods at SLR_0 (<base>/RP<rp>) and each
 --slr-scenarios (<base>/RP<rp>_SLR_<mm>), their runs packed into --n-jobs jobs after a job that builds
-the tiles' boundaries.gpkg; a post job per scenario (run tables, solver diagnostics), then
+the tiles' boundaries.gpkg; then one post job: each scenario's run tables and solver diagnostics, then
 compare_return_periods.py. A tile at the scenario of --adopt-sfincs-from's calibration takes its SFINCS
 runs where they were made from the same inputs and settings (adopt_sfincs_run.py).
 
@@ -74,7 +74,6 @@ DONE_MARKER, FAILED_MARKER = "calibration_run.done", "calibration_run.failed"
 TILE_MARKERS = (DONE_MARKER, FAILED_MARKER, "calibration_run.step")
 # Steps of run_final_tile.sh (tile_steps.py) `rerun --part sfincs` redoes whether or not their inputs changed.
 SFINCS_STEPS = ("build", "sfincs_run", "downscale", "result")
-POST_SHARDS = 12  # post jobs sharing the tile drivers (and the rescore), one node each: ~1.5 min per tile and job
 DEFAULT_CONFIG = _HERE.parent / "snakemake_workflow" / "config" / "config.yml"
 # Cancels every queued or running calibration tile and post job (job names cal_final_*, cal_post_*).
 CANCEL_JOBS = """squeue -u $USER -h -o "%i %j" | awk '$2 ~ /^cal_(final|post)_/ {print $1}' | xargs -r scancel"""
@@ -204,39 +203,28 @@ def _submit(submit: str) -> None:
     submit_script(submit)
 
 
-def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str],
-                  rescore: bool = False) -> list[str]:
-    """Add the post jobs; return their names, the analysis job's last.
+def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str], rescore: bool = False) -> str:
+    """Add the post job; return its name.
 
-    POST_SHARDS jobs each compute their share of the tile drivers. Then, after all shards, one job
-    writes the progress report, the analysis (variant_selection.json, figures; it merges the
-    driver parts) and the exposure/depth assessment of the best variant's run on every tile.
-    `rescore` first rewrites every tile's calibration result from its rasters (each shard its share).
-    A post job runs every step and exits 1 at the end when one failed; the exposure/depth steps read
-    the analysis's variant_selection.json and run when this job's analysis wrote it, also when a later
-    analysis step (a figure) failed.
+    It writes the progress report, the analysis (the tile drivers on the job's cores,
+    variant_selection.json, figures) and the exposure/depth assessment of the best variant's run on
+    every tile. `rescore` first rewrites every tile's calibration result from its rasters. It runs every
+    step and exits 1 at the end when one failed; the exposure/depth steps read the analysis's
+    variant_selection.json and run when this job's analysis wrote it, also when a later analysis step
+    (a figure) failed.
     """
     root = linux_config["paths"]["root"]
     common = f'--config "{root}/{base_dir_name}/resolved_config.yml" --base-dir-name "{base_dir_name}"'
-    cd = f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1'
-    shard_names = []
-    for k in range(POST_SHARDS):
-        spec, name = f"{k}/{POST_SHARDS}", f"cal_post_sweep_shard{k}"
-        steps = [*([f'"$SFINCS_PY" compute_calibration_result.py {common} --shard {spec}'] if rescore else []),
-                 f'"$GFM_PY" compute_tile_drivers.py {common} --shard {spec}']
-        # No -e: a failed step must not skip the next one; `rc` fails the job at the end instead.
-        chain.add(name, "sfincs_post", [cd, "rc=0", *(f"{step} || rc=1" for step in steps), "exit $rc"],
-                  after=after, filename=f"post_sweep_shard{k}.sbatch", errexit=False)
-        shard_names.append(name)
-    raw = "cal_post_sweep"
+    name = "cal_post_sweep"
     exposure_steps = ("exposure_depth_pass.py select", "exposure_depth_pass.py pass --all-tiles",
                       "exposure_depth.py report --all-tiles")
     selection = selection_path(root, base_dir_name).as_posix()
     started = f"{root}/{base_dir_name}/{JOBS_DIR}/post_analysis.started"
-    # No -e, as the shards.
-    chain.add(raw, "sfincs_post", [
-        cd,
+    # No -e: a failed step must not skip the next one; `rc` fails the job at the end instead.
+    chain.add(name, "sfincs_post", [
+        f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1',
         "rc=0",
+        *([f'"$SFINCS_PY" compute_calibration_result.py {common} || rc=1'] if rescore else []),
         f'"$GFM_PY" check_calibration_progress.py {common} || rc=1',
         # Both mtimes are the file server's: the selection is this analysis's when newer than the marker.
         f'touch "{started}" || exit 1',
@@ -250,8 +238,8 @@ def _add_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str
         "  rc=1",
         "fi",
         "exit $rc",
-    ], after=shard_names, filename="post_models_sweep.sbatch", errexit=False)
-    return [*shard_names, raw]
+    ], after=after, filename="post_models_sweep.sbatch", errexit=False)
+    return name
 
 
 def _memory_bytes(spec: str) -> int:
@@ -472,7 +460,7 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
 
 
 def cmd_post(args) -> str:
-    """Write the post jobs alone and its submit script."""
+    """Write the post job alone and its submit script."""
     linux_config = _hpc_view(args.config, args.profile_set)
     base = read_root(Path(args.config)) / args.base_dir_name
     lout = f"{linux_config['paths']['root']}/{args.base_dir_name}/{JOBS_DIR}"
@@ -749,22 +737,29 @@ def rp_test_scenarios(args) -> list[tuple[int, str]]:
     return list(dict.fromkeys(scenarios))
 
 
-def _add_rp_post_job(chain, linux_config: dict, base_dir_name: str, after: list[str], tag: str) -> str:
-    """Add the post job of one scenario of a return-period test; return its name.
+def _add_rp_post_job(chain, linux_config: dict, base_dir_name: str, names: dict[tuple[int, str], str],
+                     after: list[str]) -> str:
+    """Add a return-period test's post job; return its name.
 
-    compute_variant_metrics.py (variant_runs_per_tile.csv, which compare_return_periods reads) and
-    collect_solver_diagnostics.py; it runs both and exits 1 at the end when one failed.
+    Per scenario of `names` compute_variant_metrics.py (variant_runs_per_tile.csv, which
+    compare_return_periods reads) and collect_solver_diagnostics.py, then compare_return_periods.py; it
+    runs every step and exits 1 at the end when one failed.
     """
     root = linux_config["paths"]["root"]
-    common = f'--config "{root}/{base_dir_name}/resolved_config.yml" --base-dir-name "{base_dir_name}"'
-    name = f"cal_post_rp{tag}"
+    body = [f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1', "rc=0"]
+    for scenario_dir in names.values():
+        common = f'--config "{root}/{scenario_dir}/resolved_config.yml" --base-dir-name "{scenario_dir}"'
+        body += [f'"$GFM_PY" compute_variant_metrics.py {common} || rc=1',
+                 f'"$GFM_PY" collect_solver_diagnostics.py {common} || rc=1']
+    scenarios = list(names)
+    rps = " ".join(str(rp) for rp, w in scenarios if w == WATERLEVEL_NAME)
+    slr = " ".join(scenario_label(*s) for s in scenarios if s[1] != WATERLEVEL_NAME)
+    compare = (f'"$GFM_PY" compare_return_periods.py --config "{root}/{names[scenarios[0]]}/resolved_config.yml" '
+               f'--base-dir-name "{base_dir_name}" --return-periods {rps} --slr-scenarios {slr}'.rstrip())
+    name = "cal_post_rp"
     # No -e: a failed step must not skip the next one; `rc` fails the job at the end instead.
-    chain.add(name, "sfincs_post", [
-        f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1', "rc=0",
-        f'"$GFM_PY" compute_variant_metrics.py {common} || rc=1',
-        f'"$GFM_PY" collect_solver_diagnostics.py {common} || rc=1',
-        "exit $rc",
-    ], after=after, filename=f"post_rp{tag}.sbatch", errexit=False)
+    chain.add(name, "sfincs_summary", [*body, f"{compare} || rc=1", "exit $rc"], after=after,
+              filename="post_rp.sbatch", errexit=False)
     return name
 
 
@@ -782,8 +777,8 @@ def write_rp_test_jobs(args, tile_ids: list[str]) -> str | None:
 
     The unfinished (scenario, tile) runs of `tile_ids` go to --n-jobs jobs, longest first (`tile_cost`),
     each job running one tile at a time on all its cores, the rate `tile_cost` was fitted on. Unless
-    --no-inputs, they start once the inputs job (`_add_inputs_job`) succeeded. A post job per scenario
-    follows, then compare_return_periods.py.
+    --no-inputs, they start once the inputs job (`_add_inputs_job`) succeeded. One post job follows
+    (`_add_rp_post_job`).
     """
     from hpc_common import lpt_pack, resolve_profile
 
@@ -849,16 +844,7 @@ def write_rp_test_jobs(args, tile_ids: list[str]) -> str | None:
                   filename=f"final_{j:03d}.sbatch", resources={"time": _slurm_hours(hours)}, errexit=False,
                   env="sfincs", exports=exports)
     if args.post:
-        tile_jobs = chain.names("cal_final_")
-        analyses = [_add_rp_post_job(chain, linux_config, names[s], tile_jobs, tag=f"_{scenario_label(*s)}")
-                    for s in scenarios]
-        rps = " ".join(str(rp) for rp, w in scenarios if w == WATERLEVEL_NAME)
-        slr = " ".join(scenario_label(*s) for s in scenarios if s[1] != WATERLEVEL_NAME)
-        chain.add("cal_post_rp_compare", "sfincs_post", [
-            f'cd "{code}/sfincs_tiles" || exit 1',
-            f'"$GFM_PY" compare_return_periods.py --config "{lroot}/{names[scenarios[0]]}/resolved_config.yml" '
-            f'--base-dir-name "{args.base_dir_name}" --return-periods {rps} --slr-scenarios {slr}'.rstrip(),
-        ], after=analyses, filename="post_rp_compare.sbatch")
+        _add_rp_post_job(chain, linux_config, args.base_dir_name, names, chain.names("cal_final_"))
     submit = chain.write_submit("submit_all.sh")
     loads.sort()
     print(f"{len(cost)} run(s) of {len(tile_ids)} tile(s) at {', '.join(scenario_label(*s) for s in scenarios)} to "

@@ -375,6 +375,7 @@ hpc:
     flood_totals: {}
     sfincs_tile: {}                                   # --time computed per job
     sfincs_post: {}
+    sfincs_summary: {time: "0-01:00:00"}              # one core for minutes: the return-period test's post job
     validation: {}
     product: {}
 

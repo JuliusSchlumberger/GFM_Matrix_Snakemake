@@ -41,10 +41,20 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   wait only on it (`rp_test.yml:45` phase_b, `full_rerun.yml:121,136`), so marking a gate before the step it reviews
   has ended starts them early: phase B would overwrite phase A's tile lists in `sfincs_rp_test/_jobs/tiles/` and
   queue its unfinished runs again. Hold a gate's mark-done request until the gate's own `after` steps are done.
-- [ ] **#102** RP test: tile 119 has no runs at RP10, RP100 and RP500 (a one-pixel lake without a water surface
-  on the SFINCS subgrid, which `_fill_from_native` fills: `sfincs_tiles/run_calibration_models.py:155`). Once
-  phase B has ended and Hydrax has that code, `python hpc/harness.py retry --plan hpc/plans/rp_test.yml phase_b`
-  runs its three runs and the phase's comparison again, over all 500 tiles.
+- [ ] **#103** Tile jobs read `sfincs_tiles/run_final_tile.sh` from the checkout on Hydrax's network home while they
+  run: replacing it there (a `git pull` that changes it) ends every tile in progress at its next step, silently, with
+  no done or failed marker (phase B: 30 runs). Run the tile body inside a function (bash parses it whole first) or
+  have each job copy the script to node-local scratch; until then, pull a change to it only while no tile job runs.
+- [ ] **#104** `check_calibration_progress.py` counts a tile whose script died mid-step (its `calibration_run.step` left
+  behind) as running; compare it with its job's current tile from the job log and show it as stopped.
+- [ ] **#106** A step's jobs should fill its plan's `max_cores` and all go out at once (200 cores of 4vcpu jobs: 50
+  jobs). `--n-jobs` defaults to a fixed 50 (`sfincs_tiles/generate_calibration_jobs.py:912`) and
+  `hpc/plans/rp_test.yml:34,46` set 30 (phases A and B ran on 120 of the 200 cores). Have the harness pass its budget to
+  a step's command and the generators default `--n-jobs` to budget / cores per job (a `<N>vcpu` partition counts N, as
+  the harness counts).
+- [ ] **#109** Once the running sweep's 12 post shard jobs have run (they call both): delete `--shard` and the part
+  files from `sfincs_tiles/compute_tile_drivers.py` (`_part_paths`, `_part_with_new_rows`, the parts in
+  `read_drivers`) and `--shard` from `sfincs_tiles/compute_calibration_result.py:206`; no generated job uses them.
 - [ ] **#14** HPC jobs that read the tile grid unstaged on a compute node:
   `snakemake_workflow/scripts/generate_hpc_preprocess_job.py:202` (dispatch -> `gfm_hpc run simulate`),
   `generate_hpc_simulation_jobs.py:226` (`check-run`); stage it (`stage_tile_grid_locally`) as the waves do.
@@ -363,6 +373,9 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 
 ## Not planned
 
+- [ ] **#107** Harness `release` (`hpc/harness.py:464`) counts every submitted job against the budget, also one
+  waiting on others: a sweep's post jobs (afterany on all its tile jobs) stay QUEUED until tile jobs end, though
+  they can never run alongside them. Kept: they lose no time.
 - [ ] **#76** Flood fraction in the merge pass and one merge process per chunk: would save ~35 core-hours of process
   start-up and one read per chunk (~10 minutes on the 200-core budget), but needs the exposure grid before
   the merge and restructures the postprocess DAG.

@@ -21,11 +21,11 @@ preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   R=$(gfm_hpc config production --hpc --key paths.root)
-  # SFINCS post jobs: 12 shards of the tile characteristics (and rescoring) and the
-  # analysis, on the profile's default cores; 1-day limit.
+  # The SFINCS post job: the tile drivers and the analysis (and rescoring) on the
+  # profile's cores; 1-day limit.
   SFINCS_POST="--profile-set sfincs_post.time=1-00:00:00"
-  # The unfinished tiles' jobs with the post jobs; once every tile is done, `sfincs run` writes
-  # nothing and the post jobs run alone.
+  # The unfinished tiles' jobs with the post job; once every tile is done, `sfincs run` writes
+  # nothing and the post job runs alone.
   sfincs_resume() {
     local out
     out=$(gfm_hpc sfincs run "$@")
