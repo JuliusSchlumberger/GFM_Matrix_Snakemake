@@ -66,11 +66,11 @@ COAST_HG_VARIABLE = "hydrograph_average_tide_signal"
 # Per-RP product hydrographs (storm_tide_product.export_hydrographs): (stations, return_period, time).
 GENERATOR_VARIABLE = "storm_tide_hydrograph"
 
-# Stations within this distance (deg) of the tile bounds are loaded.
+# Hydrograph points (stations and coastline nodes) within this distance (deg) of the tile bounds are loaded.
 COAST_HG_BUFFER_DEG = 1.0
 
-# Grid step (cells) on which each cell's nearest COAST-HG station is resolved; stations are
-# ~10-50 km apart.
+# Grid step (cells) on which each cell's nearest hydrograph point is resolved; stations are
+# ~10-50 km apart, the product's coastline nodes ~3 km.
 HYDROGRAPH_LOOKUP_COARSEN = 32
 
 
@@ -215,7 +215,7 @@ class VolumeCap:
         where the sea is above that surface and leaves where it is below, at the constant velocity
         over the higher one's depth on the cell's `ground` and a width of sqrt(dx dy) (flow
         direction unknown); the two levels never cross within a step. The sea at an entry cell has
-        the hydrograph of its nearest station, peaking at its nearest source's level. The budget is
+        the hydrograph of its nearest point (station or coastline node), peaking at its nearest source's level. The budget is
         the largest storage reached.
         """
         area = cell_dx_m * cell_dy_m
@@ -309,9 +309,10 @@ def load_coast_hg(
     buffer_deg: float = COAST_HG_BUFFER_DEG,
     return_period: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Return (station lonlat, series (n, t) m, dt s) of hydrograph stations near `bounds_lonlat`.
+    """Return (point lonlat, series (n, t) m, dt s) of the hydrograph points near `bounds_lonlat`.
 
-    `bounds_lonlat` = (lon_min, lat_min, lon_max, lat_max). Falls back to the nearest station
+    `bounds_lonlat` = (lon_min, lat_min, lon_max, lat_max). The product's points are its
+    stations and coastline nodes. Falls back to the nearest point
     when none lies within the buffer (tiles far from any GTSM output point). Reads COAST-HG, or
     a generator file (GENERATOR_VARIABLE) sliced at `return_period`; its samples outside a
     station's window are NaN and become -inf.

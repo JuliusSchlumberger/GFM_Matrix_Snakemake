@@ -74,3 +74,23 @@ def test_product_series_is_the_calibrations_return_period() -> None:
         assert np.isclose(np.nanmax(read_hydrographs(nc, 100)[2]), 1.2)
         with pytest.raises(KeyError):
             read_hydrographs(nc, 500)  # not in the product: no silent fallback to another return period
+
+
+def test_a_tile_reads_only_the_points_its_cells_blend_and_finds_the_same_neighbours() -> None:
+    from build_coast_forcing import _neighbours, hydrograph_rows
+    rng = np.random.default_rng(0)
+    points = np.column_stack([LON + rng.uniform(-2, 2, 200), LAT + rng.uniform(-1, 1, 200)])
+    cells = np.column_stack([LON + rng.uniform(-0.2, 0.2, 30), LAT + rng.uniform(-0.1, 0.1, 30)])
+    t = np.arange(-HALF, HALF + 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        nc = Path(tmp) / "product.nc"
+        series = np.broadcast_to(np.arange(len(points), dtype=np.float32)[:, None, None], (len(points), 1, len(t)))
+        xr.Dataset({"storm_tide_hydrograph": (("stations", "return_period", "time"), series)},
+                   coords={"station_x_coordinate": ("stations", points[:, 0]),
+                           "station_y_coordinate": ("stations", points[:, 1]),
+                           "return_period": [100], "time": t * STEP}).to_netcdf(nc)
+        rows = hydrograph_rows(nc, cells, 5)
+        lon, lat, read, _ = read_hydrographs(nc, 100, rows)
+    assert len(rows) < len(points) and (read[:, 0] == rows).all()
+    among_rows = _neighbours(cells, np.column_stack([lon, lat]), 5)[1]
+    assert (rows[among_rows] == _neighbours(cells, points, 5)[1]).all()

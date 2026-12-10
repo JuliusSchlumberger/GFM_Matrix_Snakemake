@@ -181,3 +181,17 @@ def test_high_water_window_ceiling_keeps_neighbouring_high_waters_below_the_targ
     assert window.max() < 1.28
     out = rp_hydrograph(window, gaussian_shape(8.0, 72.0), 1.28)
     assert abs(out["level"].max() - 1.28) < 1e-6 and out["amplitude_m"] > 0
+
+
+def test_k_nearest_through_water_keeps_a_targets_own_side_of_an_isthmus() -> None:
+    from along_water import k_nearest_through_water
+    water = np.ones((40, 40), bool)
+    water[20, :35] = False  # a wall open only at its east end
+    sources = np.array([[18, 5], [21, 5], [30, 10], [10, 10]])
+    target = np.array([[22, 6]])  # south of the wall, next to the source straight across it
+    idx, d = k_nearest_through_water(water, 100.0, sources, target, k=3, limit_m=2_000.0, chunk=1)
+    assert idx[0, :2].tolist() == [1, 2] and np.isfinite(d[0, :2]).all()
+    assert np.isinf(d[0, 2])  # the sources north of the wall lie beyond the 2 km limit by water
+    idx, d = k_nearest_through_water(water, 100.0, sources, target, k=3, limit_m=np.inf, chunk=2)
+    # without a limit the north side follows, round the wall's open end
+    assert idx[0, :2].tolist() == [1, 2] and idx[0, 2] in (0, 3) and np.isfinite(d[0]).all() and (np.diff(d[0]) >= 0).all()

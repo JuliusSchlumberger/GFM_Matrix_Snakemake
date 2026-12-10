@@ -114,3 +114,28 @@ def window_bounds(lon: float, lat: float, half_km: float) -> tuple[float, float,
     dlat = half_km / KM_PER_DEG
     dlon = dlat / max(np.cos(np.radians(lat)), 0.05)
     return lon - dlon, lat - dlat, lon + dlon, lat + dlat
+
+
+def k_nearest_through_water(water: np.ndarray, cell_m: float, source_rc: np.ndarray, target_rc: np.ndarray, k: int,
+                            limit_m: float, chunk: int = 16) -> tuple[np.ndarray, np.ndarray]:
+    """Each target's k nearest sources by water-path distance: (targets, k) source indices and distances (m).
+
+    Distances beyond `limit_m` or unconnected are inf (their index is any source). The shortest-path
+    search runs `chunk` sources at a time, so memory stays at chunk x water cells.
+    """
+    n_t = len(target_rc)
+    best_d = np.full((n_t, k), np.inf)
+    best_i = np.zeros((n_t, k), dtype=np.int64)
+    if not water.any() or not len(source_rc):
+        return best_i, best_d
+    graph = water_graph(water, cell_m)
+    s = _snap_to_water(water, source_rc[:, 0], source_rc[:, 1])
+    t = _snap_to_water(water, target_rc[:, 0], target_rc[:, 1])
+    for start in range(0, len(s), chunk):
+        idx = np.arange(start, min(start + chunk, len(s)))
+        d = dijkstra(graph, directed=False, indices=s[idx], limit=limit_m)[:, t]  # (chunk, targets)
+        all_d = np.concatenate([best_d, d.T], axis=1)
+        all_i = np.concatenate([best_i, np.broadcast_to(idx, (n_t, len(idx)))], axis=1)
+        keep = np.argsort(all_d, axis=1, kind="stable")[:, :k]
+        best_d, best_i = np.take_along_axis(all_d, keep, axis=1), np.take_along_axis(all_i, keep, axis=1)
+    return best_i, best_d

@@ -44,7 +44,7 @@ HMAX_NAME = "hmax_subgrid.tif"
 STEPS = ("build", "models", "sfincs_run", "downscale", "result")
 # Config entries each step depends on (dotted keys of the resolved config).
 BUILD_KEYS = ("simulation.flooding.knn", "simulation.flooding.idw_power", "simulation.flooding.lake_river_surface",
-              "boundary_conditions", "sfincs.coast_offset_cells", "sfincs.start_ramp_hr")
+              "boundary_conditions", "sfincs.coast_offset_cells", "sfincs.start_ramp_hr", "sfincs.advection")
 MODEL_KEYS = ("simulation.flooding", "boundary_conditions")
 RESULT_KEYS = ("simulation.flooding",)
 
@@ -229,8 +229,12 @@ def install_model(build_dir: Path, model_dir: Path) -> list[str]:
 
 
 def _config_value(config: dict, dotted: str):
+    # A key the config lacks (a calibration made before the key existed) reads as None: its steps are
+    # then not current and adoption declines, instead of the comparison raising.
     value = config
     for part in dotted.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return None
         value = value[part]
     return value
 

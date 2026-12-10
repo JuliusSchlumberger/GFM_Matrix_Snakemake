@@ -63,11 +63,15 @@ def read_sfincs_mask(sfincs_dir: Path) -> tuple[np.ndarray, rasterio.Affine, str
 def active_on_subgrid(sfincs_dir: Path, sg_shape: tuple, sg_transform) -> np.ndarray:
     """Expand the SFINCS active-cell mask (sfincs.msk > 0) onto a finer subgrid.
 
-    Assumes the subgrid shares the coarse grid's origin and rotation at an integer
-    fraction of its cell size; raises ValueError if it does not nest exactly.
+    Assumes the subgrid shares the coarse grid's extent and rotation at an integer
+    fraction of its cell size, in either row order; raises ValueError if it does not nest exactly.
+    The result has the subgrid's row order.
     """
     msk, tr, _ = read_sfincs_mask(sfincs_dir)
-    f = int(round(tr.a / sg_transform.a)) if tr.b == 0 else int(round(np.hypot(tr.a, tr.d) / np.hypot(sg_transform.a, sg_transform.d)))
+    if np.sign(tr.e) != np.sign(sg_transform.e):
+        # read_sfincs_mask turns an unrotated grid north-up; hmax_subgrid.tif keeps SFINCS's south-up rows.
+        msk, tr = np.flipud(msk), tr * rasterio.Affine.translation(0, msk.shape[0]) * rasterio.Affine.scale(1, -1)
+    f =int(round(tr.a / sg_transform.a)) if tr.b == 0 else int(round(np.hypot(tr.a, tr.d) / np.hypot(sg_transform.a, sg_transform.d)))
     if not (np.isclose(tr.c, sg_transform.c) and np.isclose(tr.f, sg_transform.f)
             and (msk.shape[0] * f, msk.shape[1] * f) == tuple(sg_shape)):
         raise ValueError(f"sfincs grid {msk.shape} @ {tr} does not nest into subgrid {sg_shape} @ {sg_transform}")

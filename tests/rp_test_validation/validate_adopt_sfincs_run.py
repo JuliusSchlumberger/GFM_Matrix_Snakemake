@@ -1,5 +1,6 @@
 """Test that a return-period test's tile takes the sweep's SFINCS steps only where they match."""
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -26,7 +27,7 @@ def _config(tmp_path: Path, name: str, return_period: int = 100, knn: int = 15,
            "tile_grid": {"path": "{processed_inputs_dir}/tiling/tile_grid.gpkg"},
            "simulation": {"model_outputs": "{root}/model_outputs", "preprocessing_inputs_dir": None,
                           "flooding": {"knn": knn, "idw_power": 2.0, "lake_river_surface": {"method": "msl"}}},
-           "sfincs": {"coast_offset_cells": 3, "start_ramp_hr": 12},
+           "sfincs": {"coast_offset_cells": 3, "start_ramp_hr": 12, "advection": 0},
            "boundary_conditions": {"storm_tide_source": "gfm_product",
                                    "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
                                    "station_inputs_dir": "{processed_inputs_dir}",
@@ -97,4 +98,21 @@ def test_a_tile_runs_sfincs_itself_when_anything_differs(tmp_path, sweep, change
         (from_tile / ts.MODEL_DIR / "sfincs_map.nc").write_bytes(b"a newer run")
     blocker = adopt(tile, config, from_tile, from_config, settings)
     assert blocker is not None and reason in blocker
+    assert not (tile / ts.MODEL_DIR).exists()
+
+
+def test_a_tile_runs_sfincs_itself_when_the_sweep_predates_a_build_key(tmp_path, sweep) -> None:
+    # A sweep made before sfincs.advection existed: neither its resolved_config.yml nor its stamps hold it.
+    production, from_config, from_tile = sweep
+    old = yaml.safe_load(from_config.read_text())
+    del old["sfincs"]["advection"]
+    from_config.write_text(yaml.safe_dump(old))
+    for step in ADOPTED_STEPS:
+        stamp = ts.stamp_path(from_tile, step)
+        made = json.loads(stamp.read_text(encoding="utf-8"))
+        made["config"].pop("sfincs.advection", None)
+        stamp.write_text(json.dumps(made), encoding="utf-8")
+    tile = _tile(tmp_path, "rp_test/RP100", production)
+    blocker = adopt(tile, _config(tmp_path, "test"), from_tile, from_config, RUN_SETTINGS)
+    assert blocker is not None and "not current" in blocker
     assert not (tile / ts.MODEL_DIR).exists()

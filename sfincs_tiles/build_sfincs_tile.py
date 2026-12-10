@@ -45,6 +45,12 @@ def _validate_subgrid_params(resolution_m: float, subgrid_nr_pixels: int) -> Non
         raise ValueError(f"resolution_m must be positive, got {resolution_m}")
 
 
+def _advection(value) -> int:
+    if isinstance(value, bool) or value not in (0, 1):
+        raise ValueError(f"sfincs.advection must be 0 or 1, got {value!r}")
+    return int(value)
+
+
 def _reproject_nearest_to_grid(src_path: Path, dst_transform, dst_crs, dst_shape: tuple[int, int]) -> np.ndarray:
     # Nearest, because hydromt_sfincs ignores `reproj_method` and always resamples
     # bilinear. The lon/lat source and UTM destination rectangles are rotated against
@@ -119,7 +125,7 @@ TREF = datetime(2026, 1, 1)  # only elapsed time matters
 
 def build_sfincs_tile(
     tile_id: str, root: Path, seed_rule: dict, hydrograph_nc: Path, return_period: int,
-    msl: tuple[np.ndarray, np.ndarray], start_ramp_hr: float,
+    msl: tuple[np.ndarray, np.ndarray], start_ramp_hr: float, advection: int,
     base_dir_name: str = BASE_DIR_NAME,
     coast_offset_cells: int = 0,
     model_dir: Path | None = None,
@@ -131,7 +137,8 @@ def build_sfincs_tile(
     (build_coast_forcing.py), which also writes the forcing points and hydrographs to `model_dir`.
     Every active ocean cell starts at the 2020 local MSL, production's IDW of `msl`
     (`boundaries.msl_stations`), and each boundary series is blended in from it over its first
-    `start_ramp_hr` hours. `seed_rule`: production's seeding parameters, knn and idw_power (config
+    `start_ramp_hr` hours. `advection`: sfincs.inp's momentum advection switch (0 or 1, config
+    sfincs.advection). `seed_rule`: production's seeding parameters, knn and idw_power (config
     simulation.flooding); `hydrograph_nc`: the storm-tide hydrographs
     (boundaries.storm_tide_hydrograph_path); seeds and hydrographs are the `return_period` (years) ones,
     the seeds at SLR scenario `waterlevel_name` (the ocean still starts at the 2020 local MSL).
@@ -286,7 +293,9 @@ def build_sfincs_tile(
     sf.config.set("dtmaxout", total_span_s + 3600.0)
     sf.config.set("dtmapout", total_span_s + 3600.0)
     sf.config.set("baro", 0)
-    print(f"[6/8] output config: dtmaxout=dtmapout={total_span_s + 3600.0:.0f}s (whole-run max, one zs map)")
+    sf.config.set("advection", advection)
+    print(f"[6/8] output config: dtmaxout=dtmapout={total_span_s + 3600.0:.0f}s (whole-run max, one zs map), "
+          f"advection={advection}")
 
     sf.write()
     print(f"[7/8] wrote SFINCS model to {sfincs_dir}")
@@ -314,6 +323,7 @@ def main() -> None:
     build_sfincs_tile(
         args.tile_id, root, seed_rule, storm_tide_hydrograph_path(config), calibration_return_period(config),
         msl_stations(static_level_inputs(config)), float(config["sfincs"]["start_ramp_hr"]),
+        _advection(config["sfincs"]["advection"]),
         base_dir_name=args.base_dir_name, model_dir=args.model_dir,
         coast_offset_cells=(int(config["sfincs"]["coast_offset_cells"]) if args.coast_offset_cells is None
                             else args.coast_offset_cells),

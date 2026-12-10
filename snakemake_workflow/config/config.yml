@@ -674,3 +674,7 @@ sfincs: # Used by: sfincs_tiles/build_sfincs_tile.py (run_final_tile.sh's build 
   # Every ocean cell starts at local MSL; each boundary series is blended in from it over its first
   # this many hours (half-cosine weight), so the run starts at rest without a jump, kink or overshoot.
   start_ramp_hr: 12
+  # Momentum advection in SFINCS (sfincs.inp `advection`). 0: the local-inertia equations (Bates et al.
+  # 2010); with 1, cells overshoot the forcing by metres where the tide is large
+  # (docs/findings/sfincs_instability.md).
+  advection: 0

@@ -89,8 +89,8 @@ steps:
   - id: review_rp_test
     after: [check_production_inputs]
     gate: >-
-      run hpc/plans/rp_test.yml (this plan paused meanwhile) and review it. A phase B left for after the
-      sweep takes the sweep's RP100 SFINCS runs; start it once the sweep has ended (each plan uses 200 cores).
+      run hpc/plans/rp_test.yml (this plan paused meanwhile; each plan uses 200 cores) and review
+      sfincs_rp_test/_analysis (rp_factor_summary.csv, rp_tile_shifts.csv) and rp_factor_comparison.png.
 
   # ── SFINCS calibration, every hop-0 tile: tile selection -> sweep (+ post job) ──
   # Empties the calibration but for its _archive/ (earlier sweeps), its variant_selection.json

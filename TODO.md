@@ -32,26 +32,29 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 - [ ] **#8** After the production run, score it separately (validation stays outside the plans): Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
 - [ ] **#9** `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
 - [ ] **#10** All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8,192 px blocks over a VRT of ~300 chunks; runtime unmeasured (validation profile: 2 days).
-- [ ] **#11** After the rerun: tile 891 seeds 19.10 m RP100 at the Cobequid Bay head (-63.8..-63.6 E, 45.3-45.4 N) and fed an eikonal-only patch at -64.46 E, 45.12 N over 6 km of land from an 8.87 m seed; check the station and node levels there (`docs/findings/sfincs_coast_boundary.md`, stage 1; FES head rule under Boundary forcing).
+- [ ] **#11** After the rerun: tile 891 seeds 19.10 m RP100 at the Cobequid Bay head (-63.8..-63.6 E, 45.3-45.4 N) and fed an eikonal-only patch at -64.46 E, 45.12 N over 6 km of land from an 8.87 m seed; check the station and node levels there (`docs/findings/sfincs_coast_boundary.md`, stage 1; FES head rule under Boundary forcing). The RP test shows it on the current grid: SFINCS forcing peaks of 10-20 m at RP10 at a few bay-head boundary points of 11 tiles (116 and 178 Cobequid Bay 18.4 m, 839 Frobisher Bay 19.8 m, 905 Penzhina 15.2 m; 771, 506, 80, 845, 297, 392, 782), the series swinging up to 17.5 m within one tide while the tiles' median point peaks at 1-7 m; 10 of them also overshoot in SFINCS (#110).
 - [ ] **#12** Harness `status` (`hpc/harness.py:666`): each step's progress from the matching `gfm_hpc.py progress`
   monitor (needs a step -> pipeline/scenario mapping in the plan).
 - [ ] **#13** Harness (`hpc/harness.py:521`): only TIMEOUT starts a step's `resume`; NODE_FAIL or PREEMPTED fail
   the step (`retry` resumes it). Should they resume too?
 - [ ] **#101** Harness (`hpc/harness.py:416`): `apply_requests` sets a gate done at once, and the gate's dependants
-  wait only on it (`rp_test.yml:45` phase_b, `full_rerun.yml:121,136`), so marking a gate before the step it reviews
-  has ended starts them early: phase B would overwrite phase A's tile lists in `sfincs_rp_test/_jobs/tiles/` and
-  queue its unfinished runs again. Hold a gate's mark-done request until the gate's own `after` steps are done.
+  wait only on it (`full_rerun.yml:121,136`), so marking a gate before the step it reviews has ended starts them
+  early. Hold a gate's mark-done request until the gate's own `after` steps are done.
 - [ ] **#103** Tile jobs read `sfincs_tiles/run_final_tile.sh` from the checkout on Hydrax's network home while they
   run: replacing it there (a `git pull` that changes it) ends every tile in progress at its next step, silently, with
   no done or failed marker (phase B: 30 runs). Run the tile body inside a function (bash parses it whole first) or
   have each job copy the script to node-local scratch; until then, pull a change to it only while no tile job runs.
 - [ ] **#104** `check_calibration_progress.py` counts a tile whose script died mid-step (its `calibration_run.step` left
   behind) as running; compare it with its job's current tile from the job log and show it as stopped.
-- [ ] **#106** A step's jobs should fill its plan's `max_cores` and all go out at once (200 cores of 4vcpu jobs: 50
-  jobs). `--n-jobs` defaults to a fixed 50 (`sfincs_tiles/generate_calibration_jobs.py:912`) and
-  `hpc/plans/rp_test.yml:34,46` set 30 (phases A and B ran on 120 of the 200 cores). Have the harness pass its budget to
-  a step's command and the generators default `--n-jobs` to budget / cores per job (a `<N>vcpu` partition counts N, as
-  the harness counts).
+- [ ] **#110** SFINCS advection off (`advection = 0`, `theta` stays 1) in every SFINCS run, decided 2026-12-10
+  (`docs/findings/sfincs_instability.md`: with advection on, 182 of the RP test's 1,500 runs overshoot their forcing).
+  Built: config `sfincs.advection`, written into sfincs.inp by `sfincs_tiles/build_sfincs_tile.py` and a build key
+  in `sfincs_tiles/tile_steps.py`, so every tile's build and SFINCS run go stale and adoption of advection-on runs
+  stops. Do not pull it on Hydrax while sweep tile jobs run: tiles that build after the pull would mix both settings.
+  Then: rerun the RP test's SFINCS runs and the sweep, and rescan the new runs with
+  `studies/sfincs_instability/scan_overshoot.py`. Open: whether `build_elevation.py`'s `MAX_SEABED_SLOPE`, added
+  against the same overshoot, is still needed; 839's 20 m forcing (8 cells left with advection off) waits for the
+  #33 rebuild. Fallback if overshoot remains: mask spike cells before downscaling.
 - [ ] **#109** Once the running sweep's 12 post shard jobs have run (they call both): delete `--shard` and the part
   files from `sfincs_tiles/compute_tile_drivers.py` (`_part_paths`, `_part_with_new_rows`, the parts in
   `read_drivers`) and `--shard` from `sfincs_tiles/compute_calibration_result.py:206`; no generated job uses them.
@@ -135,7 +138,27 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 
 ## SFINCS calibration
 
-- [ ] **#89** Rescan the next calibration sweep's SFINCS runs for active cells > 0.5 m above their tile's boundary peak: the seabed floor and 1:50 slope (docs/findings/sfincs_calibration.md) were tested on 3 tiles; 373 of 1,500 tiles had such cells before.
+- [ ] **#112** The worst model-over-predicting tiles of the sweep (`eikonal_landcover_cap_fsf0.25`) flood marsh
+  and cropland basins 10-30 km inland: their model-only land is wetland or crop (n 0.035-0.037) on 65 (68 %), 113
+  (60 %), 25 (66 % with grass), 270 (54 %), built-up on 717 (89 %); of it 74 100 %, 113 97 %, 65 89 %, 717 58 %,
+  270 23 % connects to the seeds only through lake/river cells (the low route past higher ground). At fsf 0.25
+  the eikonal loses 0.05 m/km on water and 0.09 m/km on marsh with no travel time or depth dependence; beyond
+  5 km SFINCS wets 1-15 % of the lake/river area (eikonal 80-100 %); the volume cap removes nothing on 74, 65,
+  717. Mirror image: SFINCS-only land on 65, 74, 25 is 69-99 % forest, on 270 85 % built (0.3 m/km in the
+  eikonal even for short steps). One scale factor cannot fit both. 270, 74, 65 are mostly inland tiles whose
+  only sea is a corner sliver (270: 1.5 km2 at Tianjin); estuaries and bays coded river (Cape Fear, Paranagua
+  Bay, Amazon north channel) are forced in neither model. Sliver tiles weigh little in the pooled score: coast
+  < 20 km (`tile_drivers.csv` coast_km) 155 tiles, 0.3 % of the pooled union, CSI 0.35; without them the best
+  fsf stays 0.25 (+0.001 CSI). A non-land-share threshold (< 10 %: 120 tiles, 10 % of the union) would drop
+  real coastal tiles (58, 25). In production they are fed by both already: 270's first solve from its sliver,
+  its update from same-hop 202 and 215 (`eikonal_runner.py:605-656`). The comparison is an emulator test of
+  the whole hop-0 coastline, so they stay (0.1 % of the coastline, 0.5 % of the SFINCS core-hours); an isolated
+  sliver tile tests its first solve, not production's neighbour-fed hinterland. Decide: report them as their own
+  stratum (scores, worst-tile panels), or force both models along the shared sides from the neighbours' runs as
+  production's update does; and whether the attenuation model needs a change. Open: why SFINCS floods more on tile 58 (Lake Maracaibo), forced at the same
+  coast.
+
+- [ ] **#89** Rescan the next calibration sweep's SFINCS runs for active cells > 0.5 m above their tile's boundary peak: the seabed floor and 1:50 slope (docs/findings/sfincs_calibration.md) were tested on 3 tiles; 373 of 1,500 tiles had such cells before. With advection off (#110) rescan with `studies/sfincs_instability/scan_overshoot.py --base-dir-name sfincs_comparison` (four stages, then `compare_scans.py`) and count the cliff-foot residue: in the local rerun advection off leaves over-limit cells only on 1117 (Tahiti), 7 cells at the head of two inlets under a 25-30 m cliff, up to 1.46 m, flood extent unchanged (docs/findings/sfincs_instability.md, "Microtidal runs"). Decide whether such cells need more than a mention.
 
 - [ ] **#92** SFINCS walls off every tile side where land, a lake or a river reaches it (msk 1 next to the grid edge or
   no-data: no flux), and scoring covers that land (`sfincs_tiles/compute_calibration_result.py:114`). Three
@@ -180,9 +203,9 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   (docs/hpc.md: `gfm_hpc sfincs rp-characteristics`, `rp-test`): 500 hop-0 tiles drawn from their
   characteristics (`rp_test_characteristics.py`, `rp_test_sample.py`), a calibration per scenario at RP10,
   RP100 and RP500 at SLR_0, each with its own levels and hydrographs (SFINCS, straight_line, eikonal_uniform,
-  eikonal_landcover; no volume cap), 30 four-core jobs per phase; phase A a balanced 100 of them (setup
-  check, #3's memory telemetry, main effects), phase B all 500; full_rerun.yml holds the SFINCS sweep at its
-  `review_rp_test` gate for the test.
+  eikonal_landcover; no volume cap), all 500 in one pass of 50 four-core jobs after `reset_rp_test` empties the
+  scenario folders (the draw's balanced phase A of 100 is not run separately); full_rerun.yml holds the SFINCS
+  sweep at its `review_rp_test` gate for the test.
   An RP100 tile at SLR_0 takes the SFINCS calibration's run of the same tile where its stamps match
   (`adopt_sfincs_run.py`). Criterion fixed beforehand: per RP, the
   factor where the pooled area bias crosses 1 (500-tile resamples of the RP100 runs: land cover 0.30-0.35,
@@ -225,15 +248,15 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 ## Boundary forcing
 
 - [ ] **#32** Open from the study's implementation plan: TC Gaussian width (fixed 8 h HWHM or scaled by the TC/ETC RP100 ratio); CHS chart datum -> CGVD2013 at Saint John and the source of N_CGG2013; QA of FES MHWS at basin heads (see the FES2022 heads item); not yet on disk: the Daigle 2020 PDF, the CAN-EWLAT bundle, UK CFB 2018.
-- [ ] **#33** FES2022 at fjord and estuary heads: a detection rule for heads where neither atlas fits (Cobequid Bay MHWS 14.5 m, Bahia Lomas 15.5-16.3 m, a Colorado-delta node 15.4 m; too high at Juneau, the Salish Sea, Port Phillip; too low in the upper St Lawrence) before FES levels go into forcing (`studies/boundary_forcing/INPUT_ANALYSIS.md` §3, §8).
+- [ ] **#33** FES2022 at fjord and estuary heads (Cobequid Bay MHWS 14.5 m, Bahia Lomas 15.5-16.3 m, a Colorado-delta node 15.4 m; `studies/boundary_forcing/INPUT_ANALYSIS.md` §3, §8.1 test 6). The version rule now decides each coastline node's atlas on the node's own MHWS (`node_atlas`, `preparation/prepare_storm_tide_product.py`), where the nodes took their nearest station's atlas (FES2022 at every head, its station 14-50 km away) and the gauge correction did not reach them (`tide_factor` 1.00; only 13 % of nodes have a usable GESLA gauge within 25 km through water). At the RP test's bay heads it fires at 21-66 nodes per head: MHWS FES2022 -> FES2014 14.5 -> 7.2 m (Cobequid Bay), 15.6 -> 4.6 (southern Baffin Island), 10.3 -> 5.0 (Ungava Bay), 11.0 -> 3.8 (Penzhina Bay), 14.1 -> 3.5 (Incheon). Open: rebuild the product on Hydrax (`gfm_hpc product --skip-existing`: the stations' levels and the nodes again; the nodes' MHWS, cached, adds ~1.5-2.5 h on 16 cores the first time), then the boundary conditions and the tiles they force (eikonal seeds, SFINCS forcing, #11, #110). Not caught by any atlas: moderate errors (too high at Juneau, the Salish Sea, Port Phillip; too low in the upper St Lawrence), and heads where FES2014 may be low as well with no gauge to check it (Penzhina Bay, Incheon). The calibration sweep's SFINCS forcing swings more than 10 m above local MSL on 21 tiles (`docs/findings/sfincs_instability.md`, `high_forcing_tiles.csv`), 11 of them outside the RP test, including SE Alaska and northern BC fjords (542 Lynn Canal 15.8 m, 505, 509, 506), where the RP test had only 506; after the rebuild, check the version rule fires there too and rerun `studies/sfincs_instability/compare_scans.py`.
 - [ ] **#34** FES version rule (`consistent_version_flag`, src/tide_prediction.py:259): apply the gauge veto to the rule itself, not only to its growth (wrong flag at the Saguenay mouth, id_coast_glob_11746); 41 flagged stations have no gauge within 150 km.
 - [ ] **#35** GTSM's tide is 7-8 % too large (S2 +20 %, M2 +6 % vs GESLA): check the GTSM v3 validation (radiational S2, SAL) and the tide run's MSL epoch (data suggest 1986-2005 plus ~2.6 mm/yr); decide how the surge part is treated before replacing only the tide (H1).
 - [ ] **#36** TC stations: STORM-forced GTSM (test 10) for the cyclone tail and TC hydrograph shapes (the product has none: donor-gauge / Gaussian shapes); COAST-RP_TC stays ~0.10 m low at RP100; rerun `studies/boundary_forcing/open_guesses.py tc_mask tc_scale` when test 10 replaces the TC part.
 - [ ] **#37** Return periods above 250 y: flag RP250-1000 as extrapolated; extend `RPS` (`studies/boundary_forcing/surge_correction.py:54`) to 1000 and compare the convolution's GPD tail with COAST-RP's.
 - [ ] **#38** Per-station 5-95 % band above RP100 (review decision 1): not built.
-- [ ] **#39** Coastline nodes have no hydrograph (the volume cap takes the nearest station's, which stays near its peak too long at estuary heads) and blend stations by distance across isthmuses (Chignecto: Fundy and Northumberland Strait): node hydrographs, node levels at the SFINCS boundary; test one Fundy tile against GeoNB.
+- [ ] **#39** Coastline nodes now get hydrographs (`storm_tide_product.node_hydrographs`): a station's method on the node's own tide, with the surge shape, negative surge and tide-at-peak share of MHWS IDW-blended from the node's stations; they follow the stations in the hydrograph file (int16 mm, ~5-7 GB), and the SFINCS coast forcing (`hydrograph_rows`) and the volume cap take the nearest point. At the Cobequid Bay head (node 107409, with #33) the RP100 hydrograph rides its own tide from -5.5 m to a 9.96 m peak, where today's SFINCS forcing stands at 16-19 m for six days. The nodes take their stations through water within 150 km (`storm_tide_product.water_neighbours`): across the Chignecto isthmus the Fundy heads had blended Northumberland Strait stations, +0.15-0.44 m at RP100 (Cobequid Bay head 9.96 -> 9.62 m, Cumberland Basin 8.26 -> 7.82 m, Hopewell Cape 9.86 -> 9.71 m). Open: rebuild the product on Hydrax (with #33; the nodes' stations through water ~30 min on 16 cores, cached); then score New Brunswick against GeoNB, whose Cumberland Basin and Petitcodiac CSI (0.007, 0.021) came from the earlier COAST-RP forcing capped near 4.8 m. The SFINCS coast forcing takes its shapes the same way (`build_coast_forcing.blended_shapes`, straight-line, within 55 km): the RP test's tile 116 forces the Cobequid Bay head with a Northumberland Strait station's tide (-0.7 to +2.4 m), the only one within reach, so its series ramps to ~17 m and stays near it for six days. The surge models a node blends (gauge ratio r, pooled GPD shape, cyclone mask) come by straight-line distance too.
 - [ ] **#40** National design levels (WBI, CFB, Daigle 2020) in the level validation, if data are available.
-- [ ] **#41** Along-water interpolation of station levels (`src/along_water.py`, used for the tide neighbours only): score it with the leave-one-out test at headlands and estuary heads before wiring it into the seeds.
+- [ ] **#41** Along-water interpolation of station levels (`src/along_water.py`): the tide neighbours and the coastline nodes' stations use it; the eikonal seeds still interpolate stations and nodes in a straight line within their ocean component. With nodes ~3 km apart a seed's nearest points are local except across isthmuses a few km wide: score it with the leave-one-out test at headlands and estuary heads before wiring it into the seeds.
 - [ ] **#42** Tide correction radius (`CORRECTION_KM` 25 km, src/tide_correction.py:34, also the through-water search limit): grow it? Needs a physical reason; on the production path the radius barely matters and 10 km is best for macrotidal coasts (docs/findings/storm_tide_product.md).
 - [ ] **#43** The 29 extreme tide factors after kriging (< 0.5 or > 2; Khepupara 3.6 next to the gauge, Moulmein, Teknaf, Requa): check against official tidal datums (NOAA, CHS, BOM) and decide per site.
 - [ ] **#44** Product hydrographs of 445 stations (RP100, north of 60 S) exceed their time-0 level by > 1 cm elsewhere in the window (max 0.86 m over all RPs), so `time_within_peak` and the common shape reference use an off-centre peak; check the high-water selection of `station_hydrographs` (src/storm_tide_product.py:632).

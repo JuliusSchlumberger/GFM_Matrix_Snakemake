@@ -23,6 +23,7 @@ sys.path.insert(0, str(SFINCS_TILES_DIR))
 from calibration_paths import BASE_DIR_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
 from run_sfincs_tile import compute_max_inundation  # noqa: E402
+from sfincs_grid import parse_sfincs_inp  # noqa: E402
 from tile_steps import INPUT_NAMES  # noqa: E402
 
 FIXTURE_BASE_DIR_NAME = BASE_DIR_NAME  # read-only
@@ -97,7 +98,10 @@ def test_build_run_postprocess_produces_plausible_output(tmp_dir: Path) -> None:
     sfincs_dir.mkdir()
     _build_model(tile_id, sfincs_dir)
     assert (sfincs_dir / "sfincs.inp").exists(), "build_sfincs_tile did not produce sfincs.inp"
-    print(f"  build: OK, tile {tile_id} from {FIXTURE_BASE_DIR_NAME}, built in {sfincs_dir}")
+    with open(CONFIG_PATH, encoding="utf-8") as f:
+        advection = yaml.safe_load(f)["sfincs"]["advection"]
+    assert int(parse_sfincs_inp(sfincs_dir / "sfincs.inp")["advection"]) == advection
+    print(f"  build: OK, tile {tile_id} from {FIXTURE_BASE_DIR_NAME}, built in {sfincs_dir}, advection={advection}")
 
     _run_sfincs(sfincs_exe, sfincs_dir)
     map_path = sfincs_dir / "sfincs_map.nc"

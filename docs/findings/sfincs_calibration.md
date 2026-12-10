@@ -62,7 +62,9 @@ and deleted tiles and is not usable.
 **Outcome:** SFINCS's advection term goes unstable where deep water meets steep land or rock: flow
 in a pocket grows to 7.7 m/s within 30 min and single cells swing metres above and below their
 neighbours. `build_elevation.py` therefore floors every pixel at local MSL - 10 m and lets the seabed
-rise to the shore no steeper than 1:50 (commit 9479a49); advection stays on.
+rise to the shore no steeper than 1:50 (commit 9479a49); advection stays on. Superseded for the
+numerics: with the coast boundary the overshoot remains in 12 % of the return-period test's runs, and
+every SFINCS run switches advection off ([sfincs_instability.md](sfincs_instability.md)).
 
 In the finished `calibration_roughness_SFINCS` run 373 of 1,500 tiles (25 %) have active cells
 peaking more than 0.5 m above the tile's highest boundary level (33,585 cells; excess p50 2.1 m,

@@ -25,7 +25,7 @@ so that the combined peak equals the return level.
 | Role in the flood models | What is used |
 |---|---|
 | Eikonal solver: coastline seed levels and static sea level | return levels (stations + coastline nodes), + MDT + 2020 offset + SLR fingerprint |
-| Storm-volume cap ("correction C") | per-RP hydrograph of the nearest station, only its shape relative to the peak |
+| Storm-volume cap ("correction C") | per-RP hydrograph of the nearest station or coastline node, only its shape relative to the peak |
 | SFINCS (calibration/validation of the eikonal solver) | RP100 hydrograph, shifted so its peak equals the tile boundary's RP100 level |
 
 ## 2. Data sources and their roles
@@ -34,7 +34,7 @@ so that the combined peak equals the return level.
 |---|---|---|
 | **GTSM-ERA5** storm-surge residual (Copernicus CDS, hourly, ~43,000 output points) | v3 reanalysis, 1950-2024 | surge time series at each station (nearest output point, all within 0.8 km): skew surges for the return levels; annual-maximum events for the hydrograph shapes. GTSM's own tide is **not** used (it is 7-8% too high on average, §5). |
 | **FES2022b** ocean tide (extrapolated grids) | - | default astronomical tide at stations, coastline nodes and gauges (34 constituents via pyTMD; Sa/Ssa removed, they belong to the surge). |
-| **FES2014b** ocean tide (extrapolated grids) | - | replaces FES2022 where FES2022 has a known artefact (version rule, §3.2): 66 stations. |
+| **FES2014b** ocean tide (extrapolated grids) | - | replaces FES2022 where FES2022 has a known artefact (version rule, §3.1): 66 stations and the coastline nodes the rule flags on their own MHWS. |
 | **GESLA-4.1** tide gauges | coastal, "no obvious issues", deduplicated at 1 km (for (b): among the usable fits; three records excluded, `tide_correction.EXCLUDED_RECORDS`) | (a) surge ratio r (gauge vs GTSM skew surge); (b) amplitude correction of the FES tide; (c) TC surge shapes; (d) veto on the FES version rule; (e) reference RP100 levels for the TC basin shift; (f) validation. |
 | **COAST-RP** (Dullaart et al., 2021) total, `_ETC`, `_TC` | - | station locations, order and IDs (the product keeps COAST-RP's layout); TC component as an exceedance rate; fallback levels at 15 stations with a broken GTSM series; classification of gauges as TC-dominated. |
 | **IBTrACS** | v04r01, all tracks | cyclone mask on the ETC fit; cyclone basin of each TC station. |
@@ -52,7 +52,9 @@ are added downstream (§3.7).
    a 0.25 m difference (so that stations a few km apart on the same FES artefact do not take
    different atlases), but never within 50 km of a gauge where FES2022 matches the gauge MHWS
    within 0.25 m. Where gauges exist, the rule picks the atlas that matches the gauge (Juneau,
-   Skagway, Port Alberni; one wrong flag at the Saguenay mouth).
+   Skagway, Port Alberni; one wrong flag at the Saguenay mouth). The rule runs on the MHWS of every
+   station and every coastline node (§3.5) separately: FES2022's artefacts sit at fjord and estuary
+   heads tens of kilometres from the nearest station, so a node does not take its station's atlas.
 2. **Seasonal constituents.** Sa and Ssa are zeroed: in FES2022 they come from altimetry and
    represent seasonal sea level, which the GTSM surge residual already carries.
 3. **Gauge correction of the tide amplitude.** Each coastal GESLA record gets a short harmonic
@@ -187,10 +189,18 @@ The shape is independent of SLR: the same hydrograph serves every SLR scenario o
 To carry tide gradients between stations (estuaries, macrotidal bays), the levels file also holds
 one node per FES2022 grid cell on the DeltaDTM coastline, that of the eikonal seeds: the open-sea
 cells next to any land, lake or river cell (docs/methods_02 §4.1). A node blends the corrected skew-surge
-models of its 5 nearest product stations (inverse distance, power 3; quantiles and GPD parameters
-averaged) and convolves them with its **own** gauge-corrected FES tide, using the atlas of its
-nearest station. TC levels are blended the same way if the nearest station has a TC part. Nodes
-have **no hydrograph**; the volume cap uses the nearest station's.
+models of the 5 product stations nearest it through water (shortest path outside the OSM land
+polygons on 500 m cells, within 150 km; inverse water distance, power 3; quantiles and GPD parameters
+averaged; in a straight line where no station lies within 150 km by water), so a Fundy head does not
+take the Northumberland Strait's surge across the Chignecto isthmus and convolves them with its **own** gauge-corrected FES tide, in the atlas the version
+rule picks on the node's own MHWS (§3.1). TC levels are blended the same way if the nearest station has a TC part.
+
+A node's **hydrograph** is built as a station's (§3.4) on the node's own 10-min tide. What a node has no
+record for comes from the same 5 stations at the same weights: the surge shape and negative surge each
+station's hydrograph used, and the tide at its events' peaks as a share of its MHWS, applied to the node's
+own MHWS. So at a macrotidal head the hydrograph rides the head's own tidal range, with the surge scaled
+to the node's RP level. Stations without a hydrograph at an RP are left out; where none is left, the
+Gaussian shape and the median share of all stations stand in.
 
 ### 3.6 Station-to-tile interpolation
 
@@ -208,10 +218,11 @@ over stations and nodes in the same ocean component. Leave-one-out at 22,670 sta
   divide the station's AR6 2100 value (total - verticallandmotion) by the area-weighted (cos
   latitude) mean of the AR6 grid, 0.556 m for SSP2-4.5 (AR6's global mean).
 - **Volume cap** (correction C): each coast-connected flood patch holds at most what it can store
-  during the nearest station's hydrograph at that RP (docs/methods_02 §2.4).
+  during the hydrograph of the nearest station or coastline node at that RP (docs/methods_02 §2.4).
 - **SFINCS** (`sfincs_tiles/build_coast_forcing.py`, docs/methods_04a): every waterlevel-boundary
   cell, 3 cells (360 m) seaward of the eikonal's coastline, gets its own series: the IDW blend
-  (k = 5, power 3) of the RP100 hydrographs of the stations within 55 km, each relative to its own
+  (k = 5, power 3) of the RP100 hydrographs of the stations and coastline nodes within 55 km (the nearest
+  nodes, ~3 km apart), each relative to its own
   peak (the nearest station's shape where none is that close), shifted so its maximum equals the
   eikonal seed level at the nearest coastline cell (stations + coastline nodes, RP100 SLR_0 incl.
   MDT and 2020 offset). SFINCS builds each boundary cell's series from its two nearest forcing
@@ -299,6 +310,7 @@ the code version:
 | `GAUSSIAN_HALF_WIDTH_HR` | 8 h | fallback surge shape |
 | `storm_tide_hydrograph.RP_WINDOW_FACTOR`, `LARGEST_EVENTS` | 2, 2 | event selection per RP |
 | `tide_correction.CORRECTION_KM` | 25 km | tide correction radius |
+| `storm_tide_product.NODE_WATER_KM`, `NODE_WATER_CELL_M`, `NODE_WATER_SUPERSAMPLE`, `NODE_BLOCK_DEG` | 150 km, 500 m, 4, 1° | a node's stations through water (sub-cells keep 125 m channels open; one window per block) |
 | `tide_prediction.VERSION_*`, `FES2022_OK_M` | 1.5, 1.25 m, 25 km, 0.25 m, 50 km; 0.25 m | FES version rule |
 
 ### 4.4 Output format
@@ -310,7 +322,8 @@ the code version:
   `node_<n>`.
 - `GFM_storm_tide_hydrographs.nc`: `storm_tide_hydrograph(stations, return_period, time)`, 10-min
   steps over ±72 h around the peak at time 0 (all NaN at a station without hydrographs), m above
-  local MSL.
+  local MSL, stored as int16 millimetres (`scale_factor` 0.001, ±32.767 m); coastline nodes appended as
+  `node_<n>`, one chunk per 128 points and return period.
 
 ## 5. Validation evidence
 
@@ -389,8 +402,8 @@ Conceptual:
    ranges above 1 m (the mild direction of error for flood volume).
 5. **TC hydrographs**: no TC shape; at strongly cyclone-dominated stations the overflow above 0.75-0.9 ×
    peak is 26-32% high (50 gauges, RP10-100), unverified beyond RP100 and in the North Indian Ocean.
-6. **Coastline nodes without hydrograph**: at estuary heads the nearest station's tide range can be
-   smaller than the node's, so the hydrograph stays near its peak too long there.
+6. **Coastline node stations**: a node takes its stations through water within 150 km; deeper in a fjord or
+   estuary, or behind a channel narrower than 125 m, it falls back to the nearest in a straight line.
 7. **SLR invariance** of the hydrograph and tide.
 8. **SFINCS forced at RP100 only** for the calibration of the eikonal friction; the volume cap uses
    the per-RP hydrographs at all RPs.

@@ -1,14 +1,14 @@
 # Return-period test (TODO #75) under one 200-core budget: characteristics of every selectable hop-0 tile ->
-# the draw and phase A (its balanced 100 tiles at RP10, RP100 and RP500 at SLR_0:
-# SFINCS, straight_line, eikonal_uniform and eikonal_landcover, no volume cap) -> decision: phase B ->
-# phase B (every drawn tile; phase A's finished runs are skipped). Each phase runs in 30 four-core jobs
-# and ends with compare_return_periods.py, pooled with the draw's design weights.
+# every drawn tile at RP10, RP100 and RP500 at SLR_0 (SFINCS, straight_line, eikonal_uniform and
+# eikonal_landcover, no volume cap) in 50 four-core jobs, ending with compare_return_periods.py, pooled
+# with the draw's design weights.
+# reset_rp_test empties the scenario folders first, so every run is redone; it keeps the draw and the
+# characteristics, and moves the scenario tables and the last comparison to sfincs_rp_test/_archive/.
 # Run it while full_rerun.yml waits at its review_rp_test gate (production's tile inputs checked, the sweep not
-# started). An RP100 tile takes the SFINCS calibration's run of the same tile where it exists and was made from
-# the same inputs and settings, so a phase B after full_rerun.yml's sfincs_sweep runs few SFINCS models at RP100.
-# A gate step stops the run until `python hpc/harness.py mark-done --plan hpc/plans/rp_test.yml <gate>`.
-# Run the harness with the gfm env's python:
-#   python hpc/harness.py run --plan hpc/plans/rp_test.yml
+# started), with no rp-test job queued or running. An RP100 tile takes the SFINCS calibration's run of the same
+# tile where it exists and was made from the same inputs and settings.
+# Steps marked destructive run only with --allow-destructive. Run the harness with the gfm env's python:
+#   python hpc/harness.py run --plan hpc/plans/rp_test.yml --allow-destructive
 name: rp_test
 max_cores: 200
 partition_cores: {}
@@ -26,22 +26,42 @@ steps:
     run: gfm_hpc sfincs rp-characteristics --submit
     resume: gfm_hpc sfincs rp-characteristics --submit
 
-  # The draw happens here, once (sfincs_rp_test/_analysis/rp_test_sample.csv); the tile inputs exist.
+  # Deletes the scenario folders (RP<rp>/, RP<rp>_SLR_<mm>/: tiles, runs, resolved_config.yml), the tile jobs and
+  # the test's figures. Kept: _analysis/'s draw (rp_test_sample.csv) and characteristics, tile_ids.txt,
+  # _jobs/characteristics/, and in _archive/<time>/ the comparison's tables and figure and each scenario's
+  # _analysis/ and resolved_config.yml.
+  - id: reset_rp_test
+    destructive: true
+    run: |
+      R=$(gfm_hpc config production --hpc --key paths.root)
+      FIGURES=$(gfm_hpc config production --hpc --key paths.figures_root)
+      T="${R:?}/sfincs_rp_test"
+      FIG="${FIGURES:?}/sfincs_runs/sfincs_rp_test"
+      shopt -s nullglob
+      if [ -d "$T" ]; then
+        A="$T/_archive/$(date +%Y%m%d_%H%M%S)"
+        mkdir -p "$A"
+        for f in rp_pooled.csv rp_factor_summary.csv rp_per_tile_factors.csv rp_tile_shifts.csv; do
+          if [ -f "$T/_analysis/$f" ]; then mv "$T/_analysis/$f" "$A/"; fi
+        done
+        for f in "$FIG"/rp_factor_comparison.*; do mv "$f" "$A/"; done
+        for d in "$T"/RP[0-9]*/; do
+          s=$(basename "$d")
+          mkdir -p "$A/$s"
+          if [ -d "$d/_analysis" ]; then mv "$d/_analysis" "$A/$s/_analysis"; fi
+          if [ -f "$d/resolved_config.yml" ]; then cp -p "$d/resolved_config.yml" "$A/$s/"; fi
+        done
+        rmdir "$A" 2>/dev/null || true
+        find "$T" -mindepth 1 -maxdepth 1 -name 'RP[0-9]*' -exec rm -rf {} +
+        rm -rf "$T/_jobs/tiles"
+      fi
+      rm -rf "$FIG"
+
+  # Every drawn tile in one pass (`--phase B`: the whole draw; phase A is only its balanced subset). The draw
+  # happens here once (sfincs_rp_test/_analysis/rp_test_sample.csv) and later runs keep it; the tile inputs exist.
   # The bare --slr-scenarios leaves out the default RP100_SLR_1000: its eikonal runs take production's static
   # level, the SLR_0 runs do not (TODO #94).
-  - id: phase_a
-    after: [characteristics]
-    run: gfm_hpc sfincs rp-test --phase A --n-jobs 30 --no-inputs --slr-scenarios --submit
-    resume: gfm_hpc sfincs rp-test --phase A --n-jobs 30 --no-inputs --slr-scenarios --submit
-
-  - id: review_phase_a
-    after: [phase_a]
-    gate: >-
-      review sfincs_rp_test/_analysis (rp_factor_summary.csv, rp_tile_shifts.csv) and
-      rp_factor_comparison.png, and the tile jobs' peak memory (sacct -o MaxRSS, TODO #3); phase B's
-      RP100 tiles take the SFINCS calibration's runs that exist when it starts.
-
-  - id: phase_b
-    after: [review_phase_a]
-    run: gfm_hpc sfincs rp-test --phase B --n-jobs 30 --no-inputs --slr-scenarios --submit
-    resume: gfm_hpc sfincs rp-test --phase B --n-jobs 30 --no-inputs --slr-scenarios --submit
+  - id: rp_test
+    after: [characteristics, reset_rp_test]
+    run: gfm_hpc sfincs rp-test --phase B --n-jobs 50 --no-inputs --slr-scenarios --submit
+    resume: gfm_hpc sfincs rp-test --phase B --n-jobs 50 --no-inputs --slr-scenarios --submit

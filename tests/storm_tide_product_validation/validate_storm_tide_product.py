@@ -21,7 +21,7 @@ from storm_tide_product import (  # noqa: E402
     BLEND_QUANTILES, FAILED_LEVEL_SOURCE, FLAG_COLUMNS, NODE_LEVEL_SOURCE, RPS, SHAPE_GRID, blended_model, export_levels, loo_basin_fit,
     model_vector, pooled_shapes, ratio_covariate, running_mean, station_basins, station_flags, station_ratio, station_ratios,
     MAX_KINK_M, kinked, smoothed_surge_parts, station_hydrographs, station_product, station_records, station_surge_model, tc_hours, tc_input_levels, trial_root)
-from storm_tide_hydrograph import shape_kink  # noqa: E402
+from storm_tide_hydrograph import gaussian_shape, shape_kink  # noqa: E402
 from tide_prediction import consistent_version_flag  # noqa: E402
 
 HOURS = np.arange(24 * 30, dtype=float)
@@ -230,8 +230,8 @@ def test_tc_dominated_station_takes_its_gtsm_event_shape() -> None:
     g = _yearly_storms(th)
     t10 = np.cos(2 * np.pi * np.arange(6 * 24 * 400) / 6 / 12.42)
     tc = np.linspace(30.0, 50.0, len(RPS))
-    base, _, info, _ = station_product({**st, "tc": None, "coast_rp": np.zeros(len(RPS))}, g, th, t10, years)
-    row, hyd, tc_info, _ = station_product({**st, "tc": tc, "coast_rp": np.zeros(len(RPS))}, g, th, t10, years)
+    base, _, info, _, _ = station_product({**st, "tc": None, "coast_rp": np.zeros(len(RPS))}, g, th, t10, years)
+    row, hyd, tc_info, _, _ = station_product({**st, "tc": tc, "coast_rp": np.zeros(len(RPS))}, g, th, t10, years)
     assert row["tc_dominant_rp100"] and row["rp100_m"] > base["rp100_m"]
     assert {i["shape_source"] for i in tc_info} == {i["shape_source"] for i in info} == {"gtsm_events"}
     assert np.nanmax(hyd, axis=1) == pytest.approx([row[f"rp{rp}_m"] for rp in RPS], abs=1e-3)
@@ -266,8 +266,9 @@ def test_long_surge_station_hydrographs_span_the_72_h_window() -> None:
     g = _yearly_storms(th) + 1.2  # the level never falls to MSL: every annual maximum outlasts +-72 h
     t10 = np.cos(2 * np.pi * np.arange(6 * 24 * 400) / 6 / 12.42)
     levels = {rp: 4.0 + 0.3 * j for j, rp in enumerate(RPS)}
-    hyd, info = station_hydrographs(st, g, th, t10, years, levels, broken_surge=False)
+    hyd, info, parts = station_hydrographs(st, g, th, t10, years, levels, broken_surge=False)
     assert hyd.shape == (len(RPS), 2 * 72 * 6 + 1) and np.isfinite(hyd).all()
+    assert parts.shape == (len(RPS), 2, hyd.shape[1]) and np.isfinite(parts).all()
     assert (hyd[:, [0, -1]] > 0).all()
     assert {i["half_window_hr"] for i in info} == {72}
     assert hyd.max(axis=1) == pytest.approx([levels[rp] for rp in RPS], abs=1e-3)
@@ -278,9 +279,9 @@ def test_events_without_surge_take_the_gaussian_and_peak_at_the_centre() -> None
     g = _yearly_storms(th)
     t10 = np.cos(2 * np.pi * np.arange(6 * 24 * 400) / 6 / 12.42)
     levels = {rp: 3.0 + 0.3 * j for j, rp in enumerate(RPS)}
-    _, info = station_hydrographs(st, g, th, t10, years, levels, broken_surge=False)
+    _, info, _ = station_hydrographs(st, g, th, t10, years, levels, broken_surge=False)
     noise = np.random.default_rng(0).normal(0.0, 0.001, len(g))  # millimetres, as at the GTSM resolution
-    hyd, noise_info = station_hydrographs(st, noise, th, t10, years, levels, broken_surge=False)
+    hyd, noise_info, noise_parts = station_hydrographs(st, noise, th, t10, years, levels, broken_surge=False)
     assert {i["shape_source"] for i in info} == {"gtsm_events"}
     assert noise_info[-1]["shape_source"] == "kink_gaussian"
     centre = hyd.shape[1] // 2
@@ -288,6 +289,8 @@ def test_events_without_surge_take_the_gaussian_and_peak_at_the_centre() -> None
         assert np.nanmax(hyd[j]) == pytest.approx(levels[i["rp"]], abs=1e-3)
         if i["shape_source"] == "kink_gaussian":
             assert abs(int(np.nanargmax(hyd[j])) - centre) <= 6
+            # the nodes blend what the hydrograph used: the Gaussian and no negative surge
+            assert np.allclose(noise_parts[j, 0], gaussian_shape(8.0, 72.0)) and (noise_parts[j, 1] == 0).all()
             assert shape_kink(hyd[j][np.isfinite(hyd[j])]) < MAX_KINK_M
 
 
@@ -452,3 +455,109 @@ def test_node_constants_cache_holds_only_for_its_own_nodes(tmp_path: Path) -> No
     assert computed == [2, 2, 3, 3]
     assert all(np.array_equal(first[a], again[a]) for a in models)
     assert more["fes2014"].shape == (3, 2) and more["fes2014"][2, 0] == 4.0
+
+
+def test_node_mhws_cache_holds_only_for_its_own_nodes(tmp_path: Path) -> None:
+    from prepare_storm_tide_product import coastline_node_mhws
+    path = tmp_path / "node_fes_mhws.npz"
+    nodes = np.array([[0.0, 50.0], [1.0, 51.0]])
+    computed = []
+
+    def mhws(bases: tuple, hc: np.ndarray, workers: int) -> np.ndarray:
+        computed.append(len(hc))
+        return hc[:, 0].real + 0.5
+
+    hc = {"fes2022": np.array([[2.0], [3.0]], dtype=complex), "fes2014": np.array([[1.0], [1.5]], dtype=complex)}
+    bases = {a: (None, None, "re", "im") for a in hc}
+    with patch("storm_tide_product.nodal_mhws", side_effect=mhws):
+        first = coastline_node_mhws(path, bases, hc, nodes, 1)
+        again = coastline_node_mhws(path, bases, hc, nodes, 1)
+        other = coastline_node_mhws(path, bases, {a: v[:1] for a, v in hc.items()}, nodes[:1], 1)
+    assert computed == [2, 2, 1, 1]
+    assert first["fes2022"].tolist() == again["fes2022"].tolist() == [2.5, 3.5] and other["fes2014"].tolist() == [1.5]
+
+
+def test_a_coastline_node_takes_fes2014_on_its_own_mhws_not_its_stations_atlas() -> None:
+    from prepare_storm_tide_product import node_atlas
+    # A basin head (Cobequid Bay: FES2022 MHWS 14.5 m, FES2014 7.2 m) and its mouth 100 km away,
+    # whose FES2022 is right: only the head switches, whatever atlas the nearest station has.
+    lonlat = np.array([[-63.5, 45.37], [-64.8, 45.1]])
+    mhws = {"fes2022": np.array([14.5, 5.0]), "fes2014": np.array([7.2, 4.8])}
+    assert node_atlas(mhws, lonlat, np.empty((0, 2))).tolist() == ["fes2014", "fes2022"]
+
+
+def test_a_coastline_node_hydrograph_rides_its_own_tide_and_peaks_at_its_level() -> None:
+    from storm_tide_product import N_STEPS, node_hydrographs
+    # A macrotidal head (amplitude 7 m) whose stations carry a Gaussian surge and a small set-down:
+    # the node keeps its own 14 m range and reaches its own RP level.
+    t10 = 7.0 * np.cos(2 * np.pi * np.arange(6 * 24 * 40) / 6 / 12.42)
+    parts = np.zeros((2, len(RPS), 2, N_STEPS))
+    parts[:, :, 0], parts[:, :, 1] = gaussian_shape(8.0, 72.0), -0.1
+    ratios, weights, fallback = np.full((2, len(RPS)), 0.9), np.array([0.7, 0.3]), np.full(len(RPS), 0.9)
+    levels = 8.0 + 0.2 * np.arange(len(RPS))
+    hyd = node_hydrographs(t10, 7.0, levels, parts, ratios, weights, fallback)
+    assert hyd.max(axis=1) == pytest.approx(levels, abs=1e-3)
+    assert (np.ptp(hyd, axis=1) > 13.0).all()
+    # Stations without a hydrograph at a return period: the Gaussian and the fallback share stand in.
+    parts[:, 3] = np.nan
+    assert node_hydrographs(t10, 7.0, levels, parts, ratios, weights, fallback)[3].max() == pytest.approx(levels[3], abs=1e-3)
+
+
+def test_hydrographs_pack_to_int16_millimetres_and_refuse_levels_beyond_the_range() -> None:
+    from storm_tide_product import HYDROGRAPH_FILL, pack_hydrographs
+    packed = pack_hydrographs(np.array([1.2344, -8.6006, np.nan]))
+    assert packed.dtype == np.int16 and packed.tolist() == [1234, -8601, HYDROGRAPH_FILL]
+    with pytest.raises(ValueError, match="int16"):
+        pack_hydrographs(np.array([40.0]))
+
+
+def test_hydrograph_file_appends_the_coastline_nodes_and_its_readers_decode_millimetres(tmp_path: Path) -> None:
+    from event_volume import load_coast_hg
+    from storm_tide_product import N_STEPS, export_hydrographs, pack_hydrographs
+    lev = pd.DataFrame({"station_id": ["a", "b"], "lon": [10.0, 10.5], "lat": [50.0, 50.2]})
+    hyd = np.full((2, len(RPS), N_STEPS), np.nan, dtype=np.float32)
+    hyd[0] = np.linspace(-1.0, 2.0, N_STEPS)  # station b has no hydrograph
+    nodes = pd.DataFrame({"lon": [10.1, 10.2, 10.3], "lat": [50.05, 50.1, 50.15]})
+    node_hyd = pack_hydrographs(np.linspace(0.0, 3.0, N_STEPS)[None, None, :] + 0.1 * np.arange(3)[:, None, None]
+                                + np.zeros((3, len(RPS), N_STEPS)))
+    dest = tmp_path / "hydrographs.nc"
+    export_hydrographs(lev, hyd, dest, nodes, node_hyd)
+    with xr.open_dataset(dest) as ds:
+        assert ds.station_id.values.tolist() == ["a", "b", "node_0", "node_1", "node_2"]
+        values = ds["storm_tide_hydrograph"].sel(return_period=100).values
+    assert np.isnan(values[1]).all() and np.abs(values[0] - hyd[0, 0]).max() <= 0.00051  # 1 mm steps, float32 decode
+    assert np.abs(values[4] - (np.linspace(0.0, 3.0, N_STEPS) + 0.2)).max() <= 0.00051
+    lonlat, series, dt_s = load_coast_hg(dest, (10.0, 50.0, 10.3, 50.15), return_period=100)
+    assert dt_s == 600.0 and len(series) == 4  # the station without a hydrograph is left out
+
+
+def test_a_coastline_node_blends_the_stations_on_its_own_side_of_an_isthmus() -> None:
+    from shapely import box
+    from storm_tide_product import water_neighbours
+    land = np.array([box(-66.0, 45.0, -62.0, 45.1)])  # a 300 km isthmus between two basins
+    stations = np.array([[-64.0, 45.15], [-64.0, 44.60], [-64.3, 44.50]])  # one across it, two on the node's side
+    node = np.array([[-64.0, 44.98]])  # 19 km from the first in a straight line, 42-58 km from the others
+    nb, km = water_neighbours(node, stations, land, 3, 1)
+    assert nb[0, :2].tolist() == [1, 2] and (km[0, :2] < 70).all()  # 42 and 58 km in a straight line
+    assert np.isinf(km[0, 2])  # the way round the isthmus is longer than NODE_WATER_KM
+
+
+def test_node_water_stations_cache_holds_only_for_its_own_nodes_and_stations(tmp_path: Path) -> None:
+    import geopandas as gpd
+    from shapely import box
+    from prepare_storm_tide_product import node_water_stations
+    land_path = tmp_path / "land.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0.0, 0.0, 1.0, 1.0)], crs=4326).to_file(land_path)
+    nodes, stations = np.array([[2.0, 0.5], [2.5, 0.5]]), np.array([[3.0, 0.5]])
+    calls = []
+
+    def neighbours(points, st, land, k, workers):
+        calls.append((len(points), len(st)))
+        return np.zeros((len(points), k), np.int64), np.ones((len(points), k))
+
+    path = tmp_path / "node_water_stations.npz"
+    with patch("storm_tide_product.water_neighbours", side_effect=neighbours):
+        node_water_stations(path, nodes, stations, land_path, 1, 1)
+        node_water_stations(path, nodes, stations, land_path, 1, 1)
+        node_water_stations(path, nodes, np.vstack([stations, [[3.5, 0.5]]]), land_path, 1, 1)
+    assert calls == [(2, 1), (2, 2)]

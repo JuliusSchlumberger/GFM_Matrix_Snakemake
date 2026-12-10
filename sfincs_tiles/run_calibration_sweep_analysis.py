@@ -7,6 +7,7 @@ area CSI (--select-by); 3 plot_worst_tiles_panel.py; 4 plot_validation_results.p
 compute_tile_drivers.py and plot_tile_plausibility.py (metric and core-second distributions, sweeps,
 attenuation requirement against tile characteristics); 6 plot_sfincs_tile_diagnostics.py forcing figures for
 the worst tiles (or all, --forcing-checks-all) into figures/forcing_checks/.
+A failed step skips only the steps that read its output; the script exits 1 at the end when one failed.
 
 Usage:
     python run_calibration_sweep_analysis.py
@@ -39,9 +40,20 @@ from gfm_config import read_figures_root, read_root  # noqa: E402
 FORCING_CHECK_WORKERS = 4  # step 6: tiles drawn at once (worker processes)
 
 
-def _run(cmd: list[str]) -> None:
+def _run(cmd: list[str]) -> bool:
     print(f"\n$ {' '.join(cmd)}", flush=True)
-    subprocess.run(cmd, check=True)
+    returncode = subprocess.run(cmd).returncode
+    if returncode:
+        print(f"FAILED (exit {returncode}): {Path(cmd[1]).name}", flush=True)
+    return returncode == 0
+
+
+def _skip(step: str, missing: list[str]) -> None:
+    print(f"\nskipped {step}: {', '.join(missing)} failed", flush=True)
+
+
+def _mtime_ns(path: Path) -> int | None:
+    return path.stat().st_mtime_ns if path.exists() else None
 
 
 def main() -> None:
@@ -60,21 +72,45 @@ def main() -> None:
                              "worst_tiles_selection_<run key>.csv from step 3)")
     args = parser.parse_args()
 
-    python = sys.executable
     root = read_root(Path(args.config))
+    fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     common = ["--config", args.config, "--base-dir-name", args.base_dir_name]
-    _run([python, str(_THIS_DIR / "compute_variant_metrics.py"), *common, "--select-by", args.select_by])
-    if (root / args.base_dir_name / ANALYSIS_DIR / DEPTH_ACCURACY_NAME).exists():
-        _run([python, str(_THIS_DIR / "plot_depth_accuracy.py"), *common])
-    _run([python, str(_THIS_DIR / "collect_solver_diagnostics.py"), *common])
-    best = _best_run(root, args)
-    _run([python, str(_THIS_DIR / "plot_worst_tiles_panel.py"), *common,
-          "--run-key", best, "--n-panel-tiles", str(args.n_panel_tiles),
-          "--min-union-km2", str(args.min_union_km2)])
-    _run([python, str(_THIS_DIR / "plot_validation_results.py"), *common, "--run-key", best])
-    _run([python, str(_THIS_DIR / "compute_tile_drivers.py"), *common])
-    _run([python, str(_THIS_DIR / "plot_tile_plausibility.py"), *common])
-    _forcing_checks(args, root, best)
+    ok: dict[str, bool] = {}
+
+    def step(script: str, *extra: str) -> None:
+        ok[script] = _run([sys.executable, str(_THIS_DIR / script), *common, *extra])
+
+    step("compute_variant_metrics.py", "--select-by", args.select_by)
+    metrics = ok["compute_variant_metrics.py"]
+    if not metrics:
+        _skip("plot_depth_accuracy.py, plot_worst_tiles_panel.py, plot_validation_results.py, "
+              "forcing figures", ["compute_variant_metrics.py"])
+    elif (root / args.base_dir_name / ANALYSIS_DIR / DEPTH_ACCURACY_NAME).exists():
+        step("plot_depth_accuracy.py")
+    step("collect_solver_diagnostics.py")
+    best = _best_run(root, args) if metrics else None
+    if best:
+        # Step 6 reads this run's worst-tile selection, which the panel step writes before drawing.
+        worst_selection = fig_dir / f"worst_tiles_selection_{best}.csv"
+        before = _mtime_ns(worst_selection)
+        step("plot_worst_tiles_panel.py", "--run-key", best, "--n-panel-tiles", str(args.n_panel_tiles),
+             "--min-union-km2", str(args.min_union_km2))
+        written = _mtime_ns(worst_selection) not in (None, before)
+        step("plot_validation_results.py", "--run-key", best)
+    step("compute_tile_drivers.py")
+    plausibility_inputs = ("compute_variant_metrics.py", "collect_solver_diagnostics.py", "compute_tile_drivers.py")
+    if all(ok[s] for s in plausibility_inputs):
+        step("plot_tile_plausibility.py")
+    else:
+        _skip("plot_tile_plausibility.py", [s for s in plausibility_inputs if not ok[s]])
+    if best and (args.forcing_checks_all or written):
+        ok["forcing figures"] = _forcing_checks(args, root, fig_dir, best)
+    elif best:
+        _skip("forcing figures", [f"plot_worst_tiles_panel.py (no new {worst_selection.name})"])
+    failed = [s for s, good in ok.items() if not good]
+    if failed:
+        print(f"\nanalysis FAILED in: {', '.join(failed)}", flush=True)
+        sys.exit(1)
 
 
 def _best_run(root: Path, args) -> str:
@@ -107,18 +143,14 @@ def _draw_forcing_checks(argv: list[str]) -> str | None:
     return None
 
 
-def _forcing_checks(args, root: Path, key: str) -> None:
-    # A failing tile is reported at the end (exit 1) instead of aborting the rest.
+def _forcing_checks(args, root: Path, fig_dir: Path, key: str) -> bool:
+    # A failing tile is reported at the end (False) instead of aborting the rest.
     base = root / args.base_dir_name
-    fig_dir = read_figures_root(Path(args.config)) / FIGURES_DIR / args.base_dir_name
     out_dir = fig_dir / "forcing_checks"
     per_tile = pd.read_csv(base / ANALYSIS_DIR / PER_TILE_NAME)
     rows = per_tile[per_tile["run_key"] == key].sort_values("tile_id")
     if not args.forcing_checks_all:
-        sel_path = fig_dir / f"worst_tiles_selection_{key}.csv"
-        if not sel_path.exists():
-            raise SystemExit(f"{sel_path} missing - run the full analysis (step 3) first, or use --forcing-checks-all")
-        rows = rows[rows["tile_id"].isin(pd.read_csv(sel_path)["tile_id"])]
+        rows = rows[rows["tile_id"].isin(pd.read_csv(fig_dir / f"worst_tiles_selection_{key}.csv")["tile_id"])]
     rows = list(rows.itertuples())
     figures = ["coastrp_forcing", "boundary_forcing"]
 
@@ -143,7 +175,7 @@ def _forcing_checks(args, root: Path, key: str) -> None:
     print(f"\nforcing figures for {len(rows) - len(failed)}/{len(rows)} tile(s) in {out_dir}")
     if failed:
         print(f"FAILED for {len(failed)} tile(s): {', '.join(failed[:50])}{' ...' if len(failed) > 50 else ''}")
-        sys.exit(1)
+    return not failed
 
 
 if __name__ == "__main__":

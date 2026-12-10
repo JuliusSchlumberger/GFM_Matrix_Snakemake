@@ -209,7 +209,8 @@ cells there are coastline. The nodes carry the local tide between the stations: 
 stations' skew-surge models and tropical-cyclone levels, combined with the node's own gauge-corrected
 FES tide. Its levels file lists the nodes after the stations (`station_id` `node_<n>`), so every later
 step uses them as stations: the scenario files, each tile's station search and the inverse-distance
-weighting onto the eikonal seeds. They have no hydrograph; the volume cap takes the nearest station's.
+weighting onto the eikonal seeds. Their hydrographs ride the node's own tide with their stations' surge
+shape (docs/storm_tide_hydrographs.md §3.5); the volume cap and the SFINCS forcing take the nearest point's.
 With `storm_tide_source: coast_rp` there are no nodes.
 
 The method and its validation against the gauges are in

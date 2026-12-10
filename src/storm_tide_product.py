@@ -22,10 +22,12 @@ station's annual maxima of the RP window, plus their median 13-h smoothed surge,
 peak is the RP level (`storm_tide_hydrograph.rp_hydrograph`), also where the TC rate dominates: the
 annual maxima keep the ERA5 cyclones, which the mask takes out of the level fit only.
 Coastline nodes (`coastline_nodes`, one per FES2022 grid cell of DeltaDTM coastline) carry the
-local tide between the stations: the inverse-distance blend of the nearest stations' corrected
-skew-surge models (quantiles and GPD parameters averaged) and TC levels, convolved with the
-node's own gauge-corrected FES tide. They have no hydrograph; the volume cap takes the
-nearest station's.
+local tide between the stations: the inverse-distance blend of the corrected skew-surge models
+(quantiles and GPD parameters averaged) and TC levels of the stations nearest them through water
+(`water_neighbours`; in a straight line where none lies within NODE_WATER_KM), convolved with the
+node's own gauge-corrected FES tide. Their hydrographs (`node_hydrographs`) are built as the
+stations' on the node's own tide, with the surge shape and the tide-at-peak share of MHWS blended
+from the same stations.
 Method and validation: studies/boundary_forcing/INPUT_ANALYSIS.md §8.3-8.5,
 studies/boundary_forcing/boundary_forcing_input_analysis.md §9. Stages are run by
 preparation/prepare_storm_tide_product.py.
@@ -39,8 +41,10 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from scipy.stats import FitError
+from shapely import STRtree, box
 from sklearn.neighbors import BallTree
 
+from along_water import k_nearest_through_water, land_water_window, window_bounds
 from event_volume import GENERATOR_VARIABLE
 from gesla import extract_record
 from gtsm_series import load_series, station_series
@@ -50,11 +54,11 @@ from skew_surge import (
     shifted, skew_level, skew_surges, surge_model, tide_peaks, total_level)
 from storm_tide_hydrograph import (
     STEPS_PER_HR, SURGE_SEARCH_HR, annual_maximum_events, gaussian_shape, high_water_indices, high_water_window,
-    median_surge_parts, rp_event_selection, rp_hydrograph, shape_kink)
+    median_surge_parts, rp_event_selection, rp_hydrograph, shape_kink, window_maxima)
 from tide_prediction import (
     FES2022_OK_M, HOURLY_END, HOURLY_START, STEP_MIN, fit_constants, hour_years, levels, on_hourly_grid, predict,
     remove_annual_means)
-from earth import EARTH_RADIUS_KM
+from earth import EARTH_RADIUS_KM, KM_PER_DEG
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +103,15 @@ GAUSSIAN_HALF_WIDTH_HR = 8.0  # surge shape where GTSM gives none (half width at
 MAX_KINK_M = 0.05
 MAX_SHAPE_KINK = 0.05
 N_STEPS = 2 * HALF_WINDOW_HR * STEPS_PER_HR + 1
+# Coastline nodes blend the stations nearest them through water, so a node does not take a surge from across
+# an isthmus (Chignecto: Fundy heads +0.15-0.44 m at RP100 from Northumberland Strait stations).
+NODE_WATER_KM = 150.0
+NODE_WATER_CELL_M, NODE_WATER_SUPERSAMPLE = 500.0, 4
+NODE_BLOCK_DEG = 1.0  # one water window per block: 6,186 blocks, ~50 nodes each
+NODE_LAND_SIMPLIFY_DEG = 0.001  # ~100 m, below the 125 m sub-cell
+# The hydrograph file stores millimetres as int16 (+-32.767 m); a node per coastline cell makes float32 ~14 GB.
+HYDROGRAPH_SCALE_M = 0.001
+HYDROGRAPH_FILL = -32768
 TASK_SIZE = 25
 # Coastline nodes
 BLEND_QUANTILES = np.linspace(0.0, 1.0, 2001)
@@ -633,7 +646,8 @@ def rp_levels(model: dict | None, corrected: dict, t10: np.ndarray, tc_levels: n
 
 def station_product(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray,
                     years: np.ndarray) -> tuple[dict, np.ndarray, list, np.ndarray]:
-    """RP levels (row), hydrographs (RP, N_STEPS), their sources and the corrected `model_vector`.
+    """RP levels (row), hydrographs (RP, N_STEPS), their sources, the corrected `model_vector` and the
+    surge parts the hydrographs use (`station_hydrographs`).
 
     `t10`: the station's FES tide, 10-min over one nodal cycle; `g`, `th`, `years` and the `st` keys
     as in `station_surge_model`, plus "tc_scale" / "tc_shift_m" applied to the COAST-RP_TC levels
@@ -649,23 +663,25 @@ def station_product(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray,
             row[f"rp{rp}_m"] = float(z)
             row[f"etc_raw_rp{rp}_m"] = row[f"etc_rp{rp}_m"] = np.nan
 
-    hyd, info = station_hydrographs(st, g, th, t10, years, {rp: row[f"rp{rp}_m"] for rp in RPS},
-                                    broken_surge=jumps >= GTSM_QA_JUMPS)
-    return row, hyd, info, model_vector(corrected)
+    hyd, info, parts = station_hydrographs(st, g, th, t10, years, {rp: row[f"rp{rp}_m"] for rp in RPS},
+                                           broken_surge=jumps >= GTSM_QA_JUMPS)
+    return row, hyd, info, model_vector(corrected), parts
 
 
 def station_hydrographs(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray, years: np.ndarray,
-                        levels_m: dict, broken_surge: bool) -> tuple[np.ndarray, list]:
-    """Hydrographs (RP, N_STEPS) peaking at `levels_m` (RP -> m above MSL) and their sources.
+                        levels_m: dict, broken_surge: bool) -> tuple[np.ndarray, list, np.ndarray]:
+    """Hydrographs (RP, N_STEPS) peaking at `levels_m` (RP -> m above MSL), their sources and surge parts.
 
-    `g`: despiked hourly surge (m); `th`, `t10`, `years` as in `station_product`. All NaN with
-    fewer than MIN_EVENTS annual maxima.
+    `g`: despiked hourly surge (m); `th`, `t10`, `years` as in `station_product`. The surge parts
+    (RP, 2, N_STEPS) are the shape and the negative surge (m) each hydrograph adds to its tide window,
+    for the coastline nodes (`node_hydrographs`). All NaN with fewer than MIN_EVENTS annual maxima.
     """
     hyd = np.full((len(RPS), N_STEPS), np.nan, dtype=np.float32)
+    parts = np.full((len(RPS), 2, N_STEPS), np.nan, dtype=np.float32)
     info = []
     ev = annual_maximum_events(g + th, years, HALF_WINDOW_HR)
     if len(ev) < MIN_EVENTS:
-        return hyd, info
+        return hyd, info, parts
     centres = ev.centre.to_numpy()
     tide_at_peak = th[centres]
     hw10 = high_water_indices(t10)
@@ -687,12 +703,14 @@ def station_hydrographs(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray
                 shape, source = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), "no_surge_gaussian"
         h = rp_hydrograph(tide_win + negative_m, shape, levels_m[rp])
         if source == "gtsm_events" and kinked(shape, h["amplitude_m"]):
-            h = rp_hydrograph(tide_win, gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), levels_m[rp])
+            shape, negative_m = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), 0.0
+            h = rp_hydrograph(tide_win, shape, levels_m[rp])
             source = "kink_gaussian"
         hyd[j] = h["level"]
+        parts[j, 0], parts[j, 1] = shape, negative_m
         info.append({"station": st["station"], "rp": rp, "half_window_hr": HALF_WINDOW_HR,
                      "tide_level_ratio": tide_level / st["mhws_m"], "n_events": len(sel), "shape_source": source})
-    return hyd, info
+    return hyd, info, parts
 
 
 def _station_task(args):
@@ -739,8 +757,9 @@ def build_profiles(todo: list[dict], stores, bases: dict, workers: int,
 
 
 def build_stations(todo: list[dict], stores, bases: dict, hyd: np.ndarray, workers: int,
-                   models: np.ndarray | None = None, start: np.datetime64 = HOURLY_START) -> tuple[list, list]:
-    """Run `station_product` for every station input in `todo`, writing hyd[row] (and models[row]) in place.
+                   models: np.ndarray | None = None, start: np.datetime64 = HOURLY_START,
+                   parts: np.ndarray | None = None) -> tuple[list, list]:
+    """Run `station_product` for every station input in `todo`, writing hyd[row] (and models[row], parts[row]) in place.
 
     `stores` (one store or several), `bases` and `start` as in `station_records`. A station whose
     numbers fail (_STATION_ERRORS) is logged and gets a row with only level_source
@@ -752,22 +771,124 @@ def build_stations(todo: list[dict], stores, bases: dict, hyd: np.ndarray, worke
         for k, (res, f) in enumerate(pool.map(_station_task, tasks)):
             rows += [{"station": s, "level_source": FAILED_LEVEL_SOURCE} for s, _ in f]
             failed += f
-            for row, h, i, vector in res:
+            for row, h, i, vector, p in res:
                 rows.append(row)
                 info += i
                 hyd[row["station"]] = h
                 if models is not None:
                     models[row["station"]] = vector
+                if parts is not None:
+                    parts[row["station"]] = p
             if k % 20 == 0:
                 logger.info("  %d/%d stations", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
     _report_failures(failed, "station", f"take COAST-RP's levels (level_source {FAILED_LEVEL_SOURCE})")
     return rows, info
 
 
-def _node_task(args) -> list[dict]:
-    chunk, models_path, bases = args
+def _water_block_task(args) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    out = []
+    for points, points_lonlat, cand, cand_lonlat, land, centre, half_km, k in args:
+        water, rc = land_water_window(land, centre[0], centre[1], half_km, NODE_WATER_CELL_M, NODE_WATER_SUPERSAMPLE)
+        i, d = k_nearest_through_water(water, NODE_WATER_CELL_M, rc(cand_lonlat), rc(points_lonlat), k,
+                                       NODE_WATER_KM * 1000.0)
+        out.append((points, cand[i], d / 1000.0))
+    return out
+
+
+def water_neighbours(points_lonlat: np.ndarray, station_lonlat: np.ndarray, land: np.ndarray, k: int,
+                     workers: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each point's k nearest stations through water: (point, k) station rows and distances (km).
+
+    Water lies outside the `land` polygons (lon/lat) on NODE_WATER_CELL_M cells, whose sub-cells keep
+    channels of NODE_WATER_CELL_M / NODE_WATER_SUPERSAMPLE open. The points of one NODE_BLOCK_DEG block
+    share a window reaching NODE_WATER_KM beyond the block, with one shortest-path search per station
+    within NODE_WATER_KM of the block's points. Distances beyond NODE_WATER_KM, or with no water path,
+    are inf.
+    """
+    nb = np.zeros((len(points_lonlat), k), dtype=np.int64)
+    km = np.full((len(points_lonlat), k), np.inf)
+    block = np.floor(points_lonlat / NODE_BLOCK_DEG).astype(np.int64)
+    keys, inverse, counts = np.unique(block, axis=0, return_inverse=True, return_counts=True)
+    groups = np.split(np.argsort(inverse.ravel(), kind="stable"), np.cumsum(counts)[:-1])
+    tree = BallTree(np.radians(station_lonlat[:, ::-1]), metric="haversine")
+    land = np.asarray(land)
+    land_tree = STRtree(land)
+    half_km = NODE_WATER_KM + NODE_BLOCK_DEG / 2 * KM_PER_DEG
+    items = []
+    for key, pts in zip(keys, groups):
+        near = tree.query_radius(np.radians(points_lonlat[pts][:, ::-1]), r=NODE_WATER_KM / EARTH_RADIUS_KM)
+        cand = np.unique(np.concatenate(near))
+        if not cand.size:
+            continue
+        centre = (key + 0.5) * NODE_BLOCK_DEG
+        window = box(*window_bounds(centre[0], centre[1], half_km))
+        items.append([(pts, points_lonlat[pts], cand, station_lonlat[cand], land[land_tree.query(window)], centre,
+                       half_km, k)])
+    logger.info("Stations through water for %d points in %d blocks", len(points_lonlat), len(items))
+    with process_pool(workers) as pool:
+        for j, res in enumerate(pool.map(_water_block_task, items)):
+            for pts, idx, d in res:
+                nb[pts], km[pts] = idx, d
+            if j % 500 == 0:
+                logger.info("  %d/%d blocks", j + 1, len(items))
+    return nb, km
+
+
+def node_hydrographs(t10: np.ndarray, mhws_m: float, levels_m: np.ndarray, parts: np.ndarray,
+                     ratios: np.ndarray, weights: np.ndarray, fallback_ratios: np.ndarray) -> np.ndarray:
+    """Hydrographs (RP, N_STEPS) of a coastline node, peaking at its RP `levels_m` (RPS, m above MSL).
+
+    As `station_hydrographs`, on the node's own 10-min tide `t10` (one nodal cycle). What a node has
+    no record for comes from its stations at their IDW `weights`: the surge shape and negative surge
+    (`parts`, (station, RP, 2, N_STEPS)) and the tide at the events' peaks as a share of MHWS
+    (`ratios`, (station, RP)), applied to the node's own MHWS `mhws_m`. Stations without a
+    hydrograph at a return period are left out; with none left, the Gaussian shape and
+    `fallback_ratios` (RPS) stand in, as at a station without surge.
+    """
+    hyd = np.full((len(RPS), N_STEPS), np.nan, dtype=np.float32)
+    hw10 = high_water_indices(t10)
+    maxima = None
+    for j, level in enumerate(levels_m):
+        if not np.isfinite(level):
+            continue
+        has = np.isfinite(parts[:, j]).all(axis=(1, 2)) & np.isfinite(ratios[:, j])
+        if has.any():
+            w = weights[has] / weights[has].sum()
+            shape, negative_m = np.einsum("k,kpt->pt", w, parts[has, j])
+            ratio = float(w @ ratios[has, j])
+        else:
+            shape, negative_m = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), 0.0
+            ratio = float(fallback_ratios[j])
+        tide_win = high_water_window(t10, hw10, ratio * mhws_m, HALF_WINDOW_HR)
+        if tide_win.max() >= level:
+            maxima = window_maxima(t10, HALF_WINDOW_HR) if maxima is None else maxima
+            tide_win = high_water_window(t10, hw10, ratio * mhws_m, HALF_WINDOW_HR, ceiling_m=level, maxima=maxima)
+        h = rp_hydrograph(tide_win + negative_m, shape, level)
+        if kinked(shape, h["amplitude_m"]):
+            h = rp_hydrograph(tide_win, gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), level)
+        hyd[j] = h["level"]
+    return hyd
+
+
+def pack_hydrographs(levels_m: np.ndarray) -> np.ndarray:
+    """Levels (m) as int16 millimetres (HYDROGRAPH_SCALE_M) for the hydrograph file; NaN -> HYDROGRAPH_FILL.
+
+    Raises ValueError beyond +-32.767 m: no storm tide reaches that, so such a level is an error upstream.
+    """
+    mm = np.rint(np.asarray(levels_m, dtype=np.float64) / HYDROGRAPH_SCALE_M)
+    finite = np.isfinite(mm)
+    if finite.any() and np.abs(mm[finite]).max() > np.iinfo(np.int16).max:
+        raise ValueError(f"hydrograph level {np.abs(levels_m[finite]).max():.2f} m beyond the file's int16 "
+                         f"range (+-{np.iinfo(np.int16).max * HYDROGRAPH_SCALE_M:.3f} m)")
+    return np.where(finite, mm, HYDROGRAPH_FILL).astype(np.int16)
+
+
+def _node_task(args) -> tuple[list[dict], list[tuple[int, np.ndarray]]]:
+    chunk, models_path, bases, parts_path, ratios_path, fallback_ratios = args
     models = np.load(models_path, mmap_mode="r")
-    rows = []
+    parts = np.load(parts_path, mmap_mode="r") if parts_path else None
+    ratios = np.load(ratios_path, mmap_mode="r") if ratios_path else None
+    rows, hyd = [], []
     for atlas in bases:
         nodes = [n for n in chunk if n["atlas"] == atlas]
         if not nodes:
@@ -776,22 +897,35 @@ def _node_task(args) -> list[dict]:
         t10_all = predict(b[0], b[1], np.vstack([n["hc"] for n in nodes]))
         for j, n in enumerate(nodes):
             m = blended_model(models[n["neighbours"]], n["weights"])
-            rows.append({"node": n["node"], "gpd_shape": m["shape"], **rp_levels(None, m, t10_all[:, j], n["tc"])})
-    return rows
+            row = {"node": n["node"], "gpd_shape": m["shape"], **rp_levels(None, m, t10_all[:, j], n["tc"])}
+            rows.append(row)
+            if parts is not None:
+                nb = n["neighbours"]
+                hyd.append((n["node"], node_hydrographs(t10_all[:, j], n["mhws_m"], np.array([row[f"rp{rp}_m"] for rp in RPS]),
+                                                        parts[nb], ratios[nb], n["weights"], fallback_ratios)))
+    return rows, hyd
 
 
-def build_nodes(todo: list[dict], models_path: Path, bases: dict, workers: int) -> pd.DataFrame:
-    """RP levels (m above local MSL) at the coastline nodes in `todo`, indexed by node.
+def build_nodes(todo: list[dict], models_path: Path, bases: dict, workers: int, parts_path: Path | None = None,
+                ratios_path: Path | None = None, hyd: np.ndarray | None = None) -> pd.DataFrame:
+    """RP levels (m above local MSL) at the coastline nodes in `todo`, indexed by node; with `hyd`, their
+    hydrographs too, packed into hyd[node] (node, RP, N_STEPS; `pack_hydrographs`).
 
     Each node: "node", "hc" (its corrected FES constants), "atlas", "neighbours" (rows of the
     `models_path` array of station `model_vector`s), "weights" (summing to 1), "tc" (COAST-RP_TC
-    levels at RPS, or None).
+    levels at RPS, or None), and for hydrographs "mhws_m" (the MHWS of its corrected tide).
+    `parts_path` / `ratios_path`: the stations' surge parts (station, RP, 2, N_STEPS) and tide-at-peak
+    shares of MHWS (station, RP) (`node_hydrographs`).
     """
-    tasks = [(todo[i:i + TASK_SIZE], str(models_path), bases) for i in range(0, len(todo), TASK_SIZE)]
+    paths = (str(parts_path), str(ratios_path)) if hyd is not None else (None, None)
+    fallback = np.nanmedian(np.load(ratios_path), axis=0) if hyd is not None else None
+    tasks = [(todo[i:i + TASK_SIZE], str(models_path), bases, *paths, fallback) for i in range(0, len(todo), TASK_SIZE)]
     rows = []
     with process_pool(workers) as pool:
-        for k, res in enumerate(pool.map(_node_task, tasks)):
+        for k, (res, node_hyd) in enumerate(pool.map(_node_task, tasks)):
             rows += res
+            for node, h in node_hyd:
+                hyd[node] = pack_hydrographs(h)
             if k % 200 == 0:
                 logger.info("  %d/%d nodes", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
     return pd.DataFrame(rows).set_index("node").sort_index()
@@ -855,22 +989,41 @@ def export_levels(lev: pd.DataFrame, coast_rp_path: Path, dest: Path, nodes: pd.
                 dest.name, len(lev), int((source == "coast_rp").sum()), n_nodes)
 
 
-def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path) -> None:
+def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path, nodes: pd.DataFrame | None = None,
+                       node_hyd: np.ndarray | None = None) -> None:
     """Write `storm_tide_hydrograph` (stations, return_period, time): 10-min steps over
-    +-HALF_WINDOW_HR around the peak at time 0, all NaN at a station without hydrographs
-    (`event_volume.load_coast_hg` reads it)."""
+    +-HALF_WINDOW_HR around the peak at time 0, m above local MSL as int16 millimetres
+    (`pack_hydrographs`), all NaN at a point without hydrographs (`event_volume.load_coast_hg`,
+    `build_coast_forcing.read_hydrographs`). The coastline `nodes` (lon, lat) and their packed
+    hydrographs `node_hyd` follow the stations, station_id "node_<n>", as in `export_levels`. A chunk
+    holds one return period, as every reader takes one.
+    """
+    n_nodes = 0 if nodes is None else len(nodes)
     half = hyd.shape[2] // 2
-    step = np.timedelta64(600, "s")
-    ds = xr.Dataset({GENERATOR_VARIABLE: (("stations", "return_period", "time"), hyd,
-                                               {"units": "m", "vertical_reference": "local mean sea level"})},
-                    coords={"station_id": ("stations", lev.station_id.to_numpy()),
-                            "station_x_coordinate": ("stations", lev.lon.to_numpy()),
-                            "station_y_coordinate": ("stations", lev.lat.to_numpy()),
+    ids = list(lev.station_id.astype(str)) + ([f"node_{n}" for n in nodes.index] if n_nodes else [])
+    lon = np.concatenate([lev.lon.to_numpy(dtype=float), nodes.lon.to_numpy(dtype=float) if n_nodes else []])
+    lat = np.concatenate([lev.lat.to_numpy(dtype=float), nodes.lat.to_numpy(dtype=float) if n_nodes else []])
+    ds = xr.Dataset(coords={"station_id": ("stations", np.array(ids, dtype=object)),
+                            "station_x_coordinate": ("stations", lon), "station_y_coordinate": ("stations", lat),
                             "return_period": list(RPS),
-                            "time": (np.arange(-half, half + 1) * step).astype("timedelta64[ns]")},
+                            "time": (np.arange(-half, half + 1) * np.timedelta64(600, "s")).astype("timedelta64[ns]")},
                     attrs={"title": "GFM per-RP storm-tide hydrographs", "source": "src/storm_tide_product.py"})
-    enc = {GENERATOR_VARIABLE: {"zlib": True, "complevel": 1, "chunksizes": (64, len(RPS), hyd.shape[2])}}
     tmp = dest.with_suffix(".nc.part")
-    ds.to_netcdf(tmp, encoding=enc)
+    ds.to_netcdf(tmp)
+    with netCDF4.Dataset(tmp, "a") as nc:
+        var = nc.createVariable(GENERATOR_VARIABLE, "i2", ("stations", "return_period", "time"), zlib=True,
+                                complevel=1, chunksizes=(min(128, len(ids)), 1, hyd.shape[2]),
+                                fill_value=HYDROGRAPH_FILL)
+        var.setncatts({"units": "m", "vertical_reference": "local mean sea level", "scale_factor": HYDROGRAPH_SCALE_M,
+                       "add_offset": 0.0, "coordinates": "station_id station_x_coordinate station_y_coordinate"})
+        var.set_auto_maskandscale(False)
+        block = 4096
+        for i in range(0, len(lev), block):
+            packed = pack_hydrographs(hyd[i:i + block])
+            var[i:i + len(packed)] = packed
+        for i in range(0, n_nodes, block):
+            packed = np.asarray(node_hyd[i:i + block])
+            var[len(lev) + i:len(lev) + i + len(packed)] = packed
     tmp.replace(dest)
-    logger.info("%s: %s", dest.name, hyd.shape)
+    logger.info("%s: %d stations and %d coastline nodes x %d return periods x %d steps", dest.name, len(lev), n_nodes,
+                len(RPS), hyd.shape[2])

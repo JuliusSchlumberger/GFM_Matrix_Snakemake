@@ -150,22 +150,36 @@ def choose_points(cell_xy: np.ndarray, rows: np.ndarray, cols: np.ndarray, serie
     raise RuntimeError(f"forcing points did not converge in {MAX_DENSIFY_ROUNDS} rounds")
 
 
-def read_hydrographs(nc_path: Path, return_period: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def read_hydrographs(nc_path: Path, return_period: int,
+                     rows: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return (lon, lat, series (n, t) m above local MSL, hours from the storm peak (t,)).
 
-    Product: the `return_period` (years) series, +-72 h around the peak (all NaN at a station
-    without hydrographs). COAST-HG (one shape for every return period): 149 h, every station's peak
-    at the same step.
+    Product: the `return_period` (years) series, +-72 h around the peak (all NaN at a point without
+    hydrographs), of its stations and coastline nodes. COAST-HG (one shape for every return period):
+    149 h, every station's peak at the same step. `rows` (`hydrograph_rows`) reads only those points.
     """
     with retry_transient_io(xr.open_dataset, nc_path) as ds:
         lon, lat = ds.station_x_coordinate.values, ds.station_y_coordinate.values
+        rows = np.arange(len(lon)) if rows is None else rows
         if GENERATOR_VARIABLE not in ds:
-            series, times = ds[COAST_HG_VARIABLE].values, ds.time.values
+            series, times = ds[COAST_HG_VARIABLE].isel(stations=rows).values, ds.time.values
             times = times - times[int(np.nanargmax(np.nanmean(series, axis=0)))]
         else:
-            series = ds[GENERATOR_VARIABLE].sel(return_period=return_period).values.astype(np.float64)
+            series = ds[GENERATOR_VARIABLE].sel(return_period=return_period).isel(stations=rows).values
+            series = series.astype(np.float64)
             times = ds.time.values.astype("timedelta64[m]")  # xarray versions differ in decoding it
-    return lon, lat, series, times / np.timedelta64(1, "h")
+    return lon[rows], lat[rows], series, times / np.timedelta64(1, "h")
+
+
+def hydrograph_rows(nc_path: Path, lonlat: np.ndarray, knn: int) -> np.ndarray:
+    """Rows of the hydrograph file among the `knn` nearest of any position in `lonlat`, sorted.
+
+    Every position has the same blending neighbours (`blended_shapes`) among these rows as among all,
+    so a tile reads its own few hundred of the product's ~480,000 stations and coastline nodes.
+    """
+    with retry_transient_io(xr.open_dataset, nc_path) as ds:
+        hg_lonlat = np.column_stack([ds.station_x_coordinate.values, ds.station_y_coordinate.values])
+    return np.unique(_neighbours(lonlat, hg_lonlat, knn)[1])
 
 def common_window(series: np.ndarray) -> slice:
     """Return the time steps in which every row of `series` has data.
@@ -286,9 +300,10 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
     seed_lonlat, seed_levels = production_seed_levels(tile_dir, seed_rule, return_period, waterlevel_name)
     level = level_at_nearest_seed(lonlat, seed_lonlat, seed_levels).astype(np.float64)
 
-    hg_lon, hg_lat, hg, peak_hr = read_hydrographs(hydrograph_nc, return_period)
-    hg_lonlat = np.column_stack([hg_lon, hg_lat])
     knn, power = int(seed_rule["knn"]), float(seed_rule["idw_power"])
+    hg_rows = hydrograph_rows(hydrograph_nc, lonlat, knn)
+    hg_lon, hg_lat, hg, peak_hr = read_hydrographs(hydrograph_nc, return_period, hg_rows)
+    hg_lonlat = np.column_stack([hg_lon, hg_lat])
     used = stations_used(lonlat, hg_lonlat, knn)
     window = common_window(hg[used])
     shapes = peak_relative_shapes(hg[:, window])
@@ -303,7 +318,7 @@ def coast_forcing(msk: np.ndarray, transform, crs, tile_dir: Path, seed_rule: di
     hydro.insert(0, "elapsed_hr", window_hr)
     points = gpd.GeoDataFrame(
         {"kind": "coast", "row": rows[idx], "col": cols[idx], "seed_level_m": level[idx],
-         "hydrograph_station": cell["nearest"][idx], "hydrograph_dist_km": cell["nearest_km"][idx],
+         "hydrograph_station": hg_rows[cell["nearest"][idx]], "hydrograph_dist_km": cell["nearest_km"][idx],
          "n_hydrographs": cell["n_used"][idx]},
         geometry=gpd.points_from_xy(lonlat[idx, 0], lonlat[idx, 1]), crs="EPSG:4326")
     longest = np.isfinite(hg[used]).any(axis=0)

@@ -27,7 +27,7 @@ from shapely.geometry import box  # noqa: E402
 UTM = Affine(30.0, 0, 500000.0, 0, -30.0, 6000000.0)
 
 
-def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
+def _config(tmp_path: Path, coast_offset_cells: int = 3, advection: int = 0, **flooding) -> Path:
     cfg = {"paths": {"root": str(tmp_path / "root"), "processed_inputs_dir": "{root}/processed_inputs",
                      "figures_root": "{root}/figures", "investigations_root": "{root}/investigations",
                      "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production",
@@ -37,7 +37,7 @@ def _config(tmp_path: Path, coast_offset_cells: int = 3, **flooding) -> Path:
            "simulation": {"model_outputs": "{root}/model_outputs", "preprocessing_inputs_dir": None,
                           "flooding": {"knn": 15, "idw_power": 2.0, "waterlevel_epsilon_m": 0.03,
                                        "lake_river_surface": {"method": "msl"}, **flooding}},
-           "sfincs": {"coast_offset_cells": coast_offset_cells, "start_ramp_hr": 12},
+           "sfincs": {"coast_offset_cells": coast_offset_cells, "start_ramp_hr": 12, "advection": advection},
            "boundary_conditions": {"storm_tide_source": "gfm_product",
                                    "storm_tide_product_dir": "{processed_inputs_dir}/storm_tide_product",
                                    "station_inputs_dir": "{processed_inputs_dir}",
@@ -185,6 +185,14 @@ def test_a_step_is_redone_when_its_inputs_or_settings_change(tmp_path) -> None:
     # The coast offset: the SFINCS build redoes, the flood-model runs stay.
     offset = _config(tmp_path, coast_offset_cells=2)
     assert not ts.is_current("build", tile, offset, settings) and ts.is_current("models", tile, offset, {})
+    # SFINCS's advection switch: likewise.
+    advection = _config(tmp_path, advection=1)
+    assert not ts.is_current("build", tile, advection, settings) and ts.is_current("models", tile, advection, {})
+    # A config without a build key (a calibration made before it existed): stale, not an error.
+    without = yaml.safe_load(config.read_text())
+    del without["sfincs"]["advection"]
+    config.write_text(yaml.safe_dump(without))
+    assert not ts.is_current("build", tile, config, settings) and ts.is_current("models", tile, config, {})
 
     _config(tmp_path)
     (tile / ts.MODEL_DIR / "subgrid" / "manning_subgrid.tif").unlink()
