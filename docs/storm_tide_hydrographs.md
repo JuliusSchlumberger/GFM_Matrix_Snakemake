@@ -148,9 +148,16 @@ surge" variant of `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.3.
    coasts (Baltic, Mediterranean) a quarter or more of the annual maxima still stand above MSL at
    ±72 h (18% of stations); their hydrographs end above MSL.
 4. **Tide window.** The tide level during extremes is the median FES tide at the peaks of the
-   selected events (≈ 1.2 × MHWS in the median). From the 10-min nodal-cycle tide, the high water
-   whose height is closest to that level is the window centre. If that window already exceeds the
-   RP level anywhere, only high waters whose whole window stays below the RP level qualify.
+   selected events (≈ 1.2 × MHWS in the median). From the 10-min nodal-cycle tide, of the high
+   waters within 5 cm of that level the one nearest 2011-02-13 is the window centre (the closest in
+   height where none is that close). Taking the closest in height would draw among a median 117 high
+   waters within 1 cm of the level, years apart: coastline nodes ~2 km apart took different dates in
+   77 % of pairs, with high waters around the peak differing by decimetres and up to metres in mixed
+   tides. The nearest-to-date choice gives neighbours with near-equal tides the same date (90 % of
+   pairs); 5 cm lies within the spread of the level itself, a median over as few as 2 events. On
+   2011-02-13 the lunar node is at 270°, where the M2, K1 and O1 nodal factors are ≈ 1. The
+   validation (§5) took the closest high water. If the window already exceeds the RP level anywhere,
+   only high waters whose whole window stays below the RP level qualify.
    Using the tide level of observed extremes rather than an MHWS spring tide is the main
    difference to HGRAPHER / COAST-HG, whose neighbouring high waters are 0.1-0.15 of the peak too
    low (§5).
@@ -267,6 +274,14 @@ cache (~30-45 GB) holds derived copies of raw inputs only and is reused across r
 recomputes everything else. Run time is dominated by the GTSM extraction (900 monthly files read
 in full) and two passes over the stations.
 
+`run_preparation.py storm_tide_product --hydrographs-only` ([run_hydrographs](../preparation/prepare_storm_tide_product.py);
+on the HPC `gfm_hpc.py product --hydrographs-only`, plan `hpc/plans/storm_tide_hydrographs.yml`) rebuilds
+`hydrographs.npy`, `surge_parts.npy`, `hydrograph_info.parquet`, `node_hydrographs.npy` and the hydrograph
+file of a complete build on its levels, for a change to the hydrograph generator (§3.4). It takes each
+station's and node's tide and stations from the caches through the build's own code (`station_tides`,
+`node_inputs`) and stops, replacing nothing, where they no longer give the levels' atlas, MHWS, tide factor
+or stations, or the stations' tide at the event peaks.
+
 ### 4.2 Module map
 
 | Module | Content |
@@ -308,6 +323,7 @@ the code version:
 | `MAX_KINK_M` / `MAX_SHAPE_KINK` | 0.05 m / 0.05 of the peak per 10-min step | kink of the surge; above both the Gaussian |
 | `SMOOTH_HR`, `MIN_EVENTS` | 13 h, 10 | surge smoothing; minimum annual maxima |
 | `GAUSSIAN_HALF_WIDTH_HR` | 8 h | fallback surge shape |
+| `TIDE_WINDOW_TOLERANCE_M`, `TIDE_WINDOW_REFERENCE` | 0.05 m, 2011-02-13 | tide window: the high water within the tolerance of the target nearest the reference date |
 | `storm_tide_hydrograph.RP_WINDOW_FACTOR`, `LARGEST_EVENTS` | 2, 2 | event selection per RP |
 | `tide_correction.CORRECTION_KM` | 25 km | tide correction radius |
 | `storm_tide_product.NODE_WATER_KM`, `NODE_WATER_CELL_M`, `NODE_WATER_SUPERSAMPLE`, `NODE_BLOCK_DEG` | 150 km, 500 m, 4, 1° | a node's stations through water (sub-cells keep 125 m channels open; one window per block) |

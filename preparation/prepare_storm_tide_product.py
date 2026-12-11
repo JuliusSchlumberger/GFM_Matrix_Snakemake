@@ -2,7 +2,8 @@
 """Build the storm-tide product (RP levels + per-RP hydrographs at the COAST-RP stations) from raw inputs.
 
 Entry point: run(config), via `python run_preparation.py storm_tide_product`; read when
-boundary_conditions.storm_tide_source is gfm_product. Method: src/storm_tide_product.py and
+boundary_conditions.storm_tide_source is gfm_product. run_hydrographs(config) (`--hydrographs-only`)
+rebuilds only the hydrographs of a complete build, on its levels. Method: src/storm_tide_product.py and
 studies/boundary_forcing/INPUT_ANALYSIS.md §8.4-8.5. Raw inputs: GESLA-4.1, GTSM-ERA5 surge residual,
 FES2022 and FES2014, COAST-RP (+ _ETC, _TC), IBTrACS and OSM land polygons, all from the data
 catalog.
@@ -54,6 +55,12 @@ import tide_correction as tc  # noqa: E402
 import tide_prediction as tp  # noqa: E402
 
 logger = logging.getLogger(__name__)
+
+NODE_FIELDS = ("atlas", "tide_factor", "tide_gauges", "nearest_station_km", "stations_through_water")
+# What a hydrograph rebuild takes as given from the build whose levels it keeps; it fails if its caches
+# no longer reproduce them.
+STATION_FIELDS = ("atlas", "mhws_m", "tide_factor", "tide_gauges")
+REPRODUCED_RTOL = 1e-9
 
 
 class _Paths:
@@ -275,19 +282,16 @@ def node_atlas(mhws: dict[str, np.ndarray], lonlat: np.ndarray, fes2022_ok_lonla
     return np.where(use14, "fes2014", "fes2022")
 
 
-def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev: pd.DataFrame,
-                tide_gauges: pd.DataFrame, fes2022_ok_lonlat: np.ndarray, land_path: Path,
-                workers: int) -> pd.DataFrame:
-    """RP levels at the coastline nodes from the stations' surge models (`stp.build_nodes`), and their
-    hydrographs packed into `paths.node_hydrographs` (`stp.node_hydrographs`).
+def node_inputs(config: dict, paths: _Paths, models: dict, lev: pd.DataFrame, tide_gauges: pd.DataFrame,
+                fes2022_ok_lonlat: np.ndarray, land_path: Path, workers: int) -> tuple[pd.DataFrame, list[dict], dict]:
+    """The coastline nodes (lon, lat), each node's build input (`stp.build_nodes` without "tc") and its fields.
 
     A node's atlas is the version rule's on its own MHWS (`node_atlas`, the gauges in
-    `fes2022_ok_lonlat` vetoing its growth as at the stations). It takes the surge models of the
-    simulation.flooding knn product stations nearest it through water (`node_water_stations`; in a
-    straight line where none lies within stp.NODE_WATER_KM), weights water distance^-idw_power. Its TC levels are the same weighting over those of the neighbours with a
-    TC part, if the nearest has one. Its tide is corrected by the gauges around the node itself.
-    Flags: tail_uncertain and tc_coast from the node's own shape and TC part, fallback_r where any
-    of its stations takes the covariate r.
+    `fes2022_ok_lonlat` vetoing its growth as at the stations). It takes the simulation.flooding knn
+    product stations of `lev` nearest it through water (`node_water_stations`; in a straight line where
+    none lies within stp.NODE_WATER_KM), weights water distance^-idw_power. Its tide is corrected by the
+    gauges around the node itself. Fields: atlas, tide_factor, tide_gauges, nearest_station_km and
+    stations_through_water per node, and neighbours (node, knn; rows of `lev`).
     """
     if not paths.coastline_nodes.exists():
         catalog = load_data_catalog(config)
@@ -320,10 +324,6 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
     neighbours = usable[nb]
     w = np.where(np.isfinite(dist), np.maximum(dist, 1e-3) ** -float(flooding["idw_power"]), 0.0)
     w /= w.sum(axis=1, keepdims=True)
-    tc_used = np.full((len(todo), len(stp.RPS)), np.nan)
-    for k, st in enumerate(todo):
-        if st["tc"] is not None:
-            tc_used[k] = stp.tc_input_levels(st)
     hc = np.empty((len(nodes), c["fes2022"].shape[1]), dtype=complex)
     factor, count = np.ones(len(nodes)), np.zeros(len(nodes), dtype=int)
     glonlat = tide_gauges[["lon", "lat"]].to_numpy(dtype=float)
@@ -335,13 +335,35 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
         factor[sel], count[sel] = tc.correction_factors(lonlat[sel], glonlat, tide_gauges[f"log_ratio_{a}"].to_numpy(),
                                                         links=links[np.flatnonzero(sel)])
         hc[sel] = h[a][sel] * factor[sel, None]
-    todo_nodes = []
-    for j in range(len(nodes)):
-        tc_nb = tc_used[neighbours[j]]
+    todo_nodes = [{"node": j, "atlas": atlas[j], "hc": hc[j], "neighbours": neighbours[j], "weights": w[j],
+                   "mhws_m": float(mhws[atlas[j]][j] * factor[j])} for j in range(len(nodes))]
+    fields = {"atlas": atlas, "tide_factor": factor, "tide_gauges": count, "nearest_station_km": dist[:, 0],
+              "stations_through_water": ~straight, "neighbours": neighbours}
+    return nodes, todo_nodes, fields
+
+
+def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev: pd.DataFrame,
+                tide_gauges: pd.DataFrame, fes2022_ok_lonlat: np.ndarray, land_path: Path,
+                workers: int) -> pd.DataFrame:
+    """RP levels at the coastline nodes from the stations' surge models (`stp.build_nodes`), and their
+    hydrographs packed into `paths.node_hydrographs` (`stp.node_hydrographs`).
+
+    The nodes and their inputs as in `node_inputs`. A node's TC levels are its stations' weighting over
+    those with a TC part, if the nearest has one. Flags: tail_uncertain and tc_coast from the node's own
+    shape and TC part, fallback_r where any of its stations takes the covariate r.
+    """
+    nodes, todo_nodes, fields = node_inputs(config, paths, models, lev, tide_gauges, fes2022_ok_lonlat, land_path,
+                                            workers)
+    tc_used = np.full((len(todo), len(stp.RPS)), np.nan)
+    for k, st in enumerate(todo):
+        if st["tc"] is not None:
+            tc_used[k] = stp.tc_input_levels(st)
+    for n in todo_nodes:
+        w = n["weights"]
+        tc_nb = tc_used[n["neighbours"]]
         has_tc = np.isfinite(tc_nb[:, 0])
-        tc_node = (w[j, has_tc] @ tc_nb[has_tc]) / w[j, has_tc].sum() if has_tc[0] else None
-        todo_nodes.append({"node": j, "atlas": atlas[j], "hc": hc[j], "neighbours": neighbours[j], "weights": w[j],
-                           "tc": tc_node, "mhws_m": float(mhws[atlas[j]][j] * factor[j])})
+        n["tc"] = (w[has_tc] @ tc_nb[has_tc]) / w[has_tc].sum() if has_tc[0] else None
+    count = fields["tide_gauges"]
     logger.info("Levels and hydrographs at %d coastline nodes (%d tide-corrected)", len(nodes), int((count > 0).sum()))
     hyd = np.lib.format.open_memmap(paths.node_hydrographs, mode="w+", dtype=np.int16,
                                     shape=(len(nodes), len(stp.RPS), stp.N_STEPS))
@@ -350,9 +372,9 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
                                      paths.tide_ratios, hyd))
     hyd.flush()
     del hyd
-    out["atlas"], out["tide_factor"], out["tide_gauges"] = atlas, factor, count
-    out["nearest_station_km"], out["stations_through_water"] = dist[:, 0], ~straight
-    fallback = lev.flag_fallback_r.to_numpy()[neighbours].any(axis=1)
+    for name in NODE_FIELDS:
+        out[name] = fields[name]
+    fallback = lev.flag_fallback_r.to_numpy()[fields["neighbours"]].any(axis=1)
     flags = stp.station_flags(out.gpd_shape.to_numpy(), [n["tc"] is not None for n in todo_nodes], fallback)
     out[list(stp.FLAG_COLUMNS)] = flags.to_numpy()
     return out
@@ -401,6 +423,17 @@ def tc_shift_fit(paths: _Paths, stations: pd.DataFrame, todo: list[dict], gauges
     logger.info("COAST-RP_TC shift (m; 'all' applied, basin rows fitted on the other basins), gauge years %d-%d:\n%s",
                 int(tcd.first_year.min()), int(tcd.last_year.max()), table.round(3).to_string(index=False))
     return all_shift
+
+
+def station_tides(stations: pd.DataFrame, atlas: dict) -> list[dict]:
+    """Each station's build input for its tide: station, gtsm_index, atlas, corrected "hc" and "mhws_m"."""
+    todo = []
+    for k, (st, s) in enumerate(stations.iterrows()):
+        a = "fes2014" if atlas["use14"][k] else "fes2022"
+        f = atlas["tide_factor"][k]
+        todo.append({"station": st, "gtsm_index": int(s.gtsm_index), "atlas": a, "hc": atlas["hc"][a][k] * f,
+                     "mhws_m": float(atlas["mhws"][a][k] * f)})
+    return todo
 
 
 def run(config: dict, force: bool = True) -> None:
@@ -457,16 +490,11 @@ def run(config: dict, force: bool = True) -> None:
     mask_hours = stp.tc_hours(stations[has_tc], len(stp.record_times()), ibtracs_path, stp.RECORD_START)
     basin = np.full(len(stations), "", dtype=object)
     basin[has_tc] = stp.station_basins(stations.loc[has_tc, ["lon", "lat"]].to_numpy(dtype=float), ibtracs_path)
-    todo = []
-    for k, (st, s) in enumerate(stations.iterrows()):
-        a = "fes2014" if atlas["use14"][k] else "fes2022"
-        f = atlas["tide_factor"][k]
-        item = {"station": st, "gtsm_index": int(s.gtsm_index), "atlas": a, "coast_rp": coast[k],
-                "hc": atlas["hc"][a][k] * f, "mhws_m": float(atlas["mhws"][a][k] * f),
-                "r_idw": float(ratios.r_idw.iloc[k]), "r_covariate": covariate, "tc": None}
+    todo = station_tides(stations, atlas)
+    for k, (item, (st, s)) in enumerate(zip(todo, stations.iterrows())):
+        item.update({"coast_rp": coast[k], "r_idw": float(ratios.r_idw.iloc[k]), "r_covariate": covariate, "tc": None})
         if has_tc[k]:
             item.update({"tc": tc_levels.loc[s.station_id].to_numpy(), "tc_hours": mask_hours.get(st)})
-        todo.append(item)
 
     if not paths.shape_profiles.exists():
         logger.info("GPD shape profiles at %d stations", len(todo))
@@ -524,6 +552,121 @@ def run(config: dict, force: bool = True) -> None:
     stp.export_hydrographs(lev, np.load(paths.hydrographs, mmap_mode="r"), paths.root / PRODUCT_HYDROGRAPHS_FILENAME,
                            nodes, np.load(paths.node_hydrographs, mmap_mode="r"))
     logger.info("Storm-tide product written to %s", paths.root)
+
+
+def _part(path: Path) -> Path:
+    return path.with_name(f"{path.stem}.part{path.suffix}")
+
+
+def _mismatches(built: pd.DataFrame, current: pd.DataFrame) -> dict[str, int]:
+    out = {}
+    for name in built.columns:
+        a, b = built[name].to_numpy(), current[name].to_numpy()
+        if a.dtype.kind == "f" and b.dtype.kind == "f":
+            # the tide factor's kriging solve differs in the last bits between machines and thread counts
+            same = np.isclose(a, b, rtol=REPRODUCED_RTOL, atol=0.0, equal_nan=True)
+        else:
+            same = (a == b) | (pd.isna(a) & pd.isna(b))
+        if not same.all():
+            out[name] = int((~same).sum())
+    return out
+
+
+def _check_unchanged(what: str, built: pd.DataFrame, current: pd.DataFrame) -> None:
+    if not built.index.equals(current.index):
+        raise ValueError(f"{what}: the caches hold {len(built)}, the levels {len(current)}; rebuild the whole product")
+    bad = _mismatches(built, current)
+    if bad:
+        raise ValueError(f"{what}: the caches no longer give the levels' inputs (mismatches per field: {bad}); "
+                         "rebuild the whole product")
+
+
+def run_hydrographs(config: dict) -> None:
+    """Rebuild the product's hydrographs on its current levels; the levels files stay as they are.
+
+    Rewrites hydrographs.npy, surge_parts.npy, hydrograph_info.parquet, node_hydrographs.npy and the
+    hydrograph file from a complete build's caches and intermediates. Raises, before replacing any file,
+    if one is missing, if they no longer give a station's STATION_FIELDS or a node's NODE_FIELDS as the
+    levels have them (floats to REPRODUCED_RTOL), or if the stations' tide-at-peak shares of MHWS (what the
+    nodes take) change. Each file is written under a temporary name and replaced once complete, the
+    hydrograph file last.
+    """
+    cfg = config["storm_tide_product"]
+    workers = int(cfg["workers"] or available_cpus())
+    paths = _Paths(Path(config["boundary_conditions"]["storm_tide_product_dir"]), Path(cfg["cache_dir"]))
+    required = [paths.stations, paths.levels, paths.node_levels, paths.tide_ratios, paths.surge_models,
+                paths.gauges / "gauges.parquet", paths.tide_gauges, paths.tide_links_stations, paths.tide_links_nodes,
+                paths.constants, paths.mhws, paths.coastline_nodes, paths.node_constants, paths.node_mhws,
+                paths.node_water_stations, paths.gtsm_stations / "series.npy", paths.gtsm_stations_early / "series.npy"]
+    missing = [str(p) for p in required if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"a hydrograph rebuild needs a complete product build; missing: {missing}")
+    catalog = load_data_catalog(config)
+    land_path = Path(catalog.get_source("land_polygons").path)
+    tp.ensure_local_fes(Path(catalog.get_source("fes2022_ocean_tide").path), paths.fes2022)
+    models = {"fes2022": tp.fes2022_model(paths.fes2022),
+              "fes2014": tp.fes2014_model(Path(catalog.get_source("fes2014_ocean_tide").path))}
+    _bases(models, paths, ("fes2022", "fes2014"))
+
+    stations = pd.read_csv(paths.stations, index_col="station")
+    tide_gauges = pd.read_parquet(paths.tide_gauges)
+    atlas = station_atlas(paths, stations, models, pd.read_parquet(paths.gauges / "gauges.parquet"), tide_gauges,
+                          land_path, workers)
+    lev = pd.read_parquet(paths.levels)
+    if not stations.index.equals(lev.index):
+        raise ValueError(f"{paths.stations.name} and {paths.levels.name} list other stations; rebuild the whole product")
+    todo = station_tides(stations, atlas)
+    built = pd.DataFrame({"atlas": [t["atlas"] for t in todo], "mhws_m": [t["mhws_m"] for t in todo],
+                          "tide_factor": atlas["tide_factor"], "tide_gauges": atlas["tide_gauges"]}, index=lev.index)
+    keep = (lev.level_source != stp.FAILED_LEVEL_SOURCE).to_numpy()
+    _check_unchanged("stations", built[keep], lev.loc[keep, list(STATION_FIELDS)])
+    todo = [{**t, "levels_m": {rp: float(lev.at[t["station"], f"rp{rp}_m"]) for rp in stp.RPS}}
+            for t, k in zip(todo, keep) if k]
+    nodes, todo_nodes, fields = node_inputs(config, paths, models, lev, tide_gauges, atlas["fes2022_ok_lonlat"],
+                                            land_path, workers)
+    current = pd.read_parquet(paths.node_levels)
+    _check_unchanged("coastline nodes", nodes[["lon", "lat"]].assign(**{k: fields[k] for k in NODE_FIELDS}),
+                     current[["lon", "lat", *NODE_FIELDS]])
+    levels = current[[f"rp{rp}_m" for rp in stp.RPS]].to_numpy()
+    for n in todo_nodes:
+        n["levels_m"] = levels[n["node"]]
+
+    logger.info("Hydrographs at %d stations on their current levels", len(todo))
+    hyd_tmp, parts_tmp, info_tmp = _part(paths.hydrographs), _part(paths.surge_parts), _part(paths.info)
+    hyd = np.lib.format.open_memmap(hyd_tmp, mode="w+", dtype=np.float32,
+                                    shape=(len(stations), len(stp.RPS), stp.N_STEPS))
+    hyd[:] = np.nan
+    parts = np.lib.format.open_memmap(parts_tmp, mode="w+", dtype=np.float32,
+                                      shape=(len(stations), len(stp.RPS), 2, stp.N_STEPS))
+    parts[:] = np.nan
+    info = stp.build_station_hydrographs(todo, (paths.gtsm_stations_early, paths.gtsm_stations), paths.station_bases,
+                                         hyd, parts, workers, stp.RECORD_START)
+    hyd.flush()
+    parts.flush()
+    del hyd, parts
+    info = pd.DataFrame(info)
+    # float32 shares: a last-bit difference in the recomputed MHWS can move one by a unit in the last place
+    if not np.allclose(tide_ratio_table(info, len(stations)), np.load(paths.tide_ratios), rtol=1e-6, atol=0.0,
+                       equal_nan=True):
+        hyd_tmp.unlink()
+        parts_tmp.unlink()
+        raise ValueError("the stations' tide-at-peak shares of MHWS differ from the build's; rebuild the whole product")
+    info.to_parquet(info_tmp)
+    for tmp, dest in ((hyd_tmp, paths.hydrographs), (parts_tmp, paths.surge_parts), (info_tmp, paths.info)):
+        tmp.replace(dest)
+
+    logger.info("Hydrographs at %d coastline nodes on their current levels", len(todo_nodes))
+    node_tmp = _part(paths.node_hydrographs)
+    node_hyd = np.lib.format.open_memmap(node_tmp, mode="w+", dtype=np.int16,
+                                         shape=(len(nodes), len(stp.RPS), stp.N_STEPS))
+    node_hyd[:] = stp.HYDROGRAPH_FILL
+    stp.build_node_hydrographs(todo_nodes, paths.station_bases, workers, paths.surge_parts, paths.tide_ratios, node_hyd)
+    node_hyd.flush()
+    del node_hyd
+    node_tmp.replace(paths.node_hydrographs)
+    stp.export_hydrographs(lev, np.load(paths.hydrographs, mmap_mode="r"), paths.root / PRODUCT_HYDROGRAPHS_FILENAME,
+                           current, np.load(paths.node_hydrographs, mmap_mode="r"))
+    logger.info("Storm-tide hydrographs rewritten in %s; levels unchanged", paths.root)
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ Ported from notebooks by Natalia Aleksandrova (Deltares).
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -42,7 +43,7 @@ from boundaries import (  # noqa: E402
     storm_tide_source,
 )
 from config_utils import load_data_catalog, merged_waterlevel_names, retry_transient_io  # noqa: E402
-from local_msl import MDT_SHIFT_VARIABLE  # noqa: E402
+from local_msl import MDT_SHIFT_VARIABLE, MDT_STATIONS_FILENAME  # noqa: E402
 from mdt_conventions import mdt_convention_shift, mdt_reference_potential  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -150,17 +151,13 @@ def _nearest_valid_grid(
 
 
 def compute_mdt_correction(
-    ds_coastrp: xr.Dataset, mdt_path: Path, mdt_variable: str, fallback_deg: float, out_path: Path,
+    ds_coastrp: xr.Dataset, mdt_path: Path, mdt_variable: str, fallback_deg: float,
 ) -> xr.Dataset:
-    """Look up the AVISO MDT [m] nearest each COAST-RP station and cache it.
+    """Look up the AVISO MDT [m] nearest each COAST-RP station.
 
     NaN only for stations with no valid MDT cell within +/-fallback_deg
     (enclosed seas/bays/fjords; known gap from the source notebook).
     """
-    if out_path.exists():
-        logger.info("MDT-mapped station file already exists — loading.")
-        return retry_transient_io(xr.open_dataset, out_path)
-
     n_stations = int(ds_coastrp.dims["stations"])
     logger.info("Step 2: Looking up MDT for %d stations…", n_stations)
 
@@ -194,9 +191,29 @@ def compute_mdt_correction(
         },
         attrs={"title": "MDT values at COAST-RP station locations (local MSL -> geoid, as released)"},
     )
-    retry_transient_io(ds_mdt.to_netcdf, out_path)
-    logger.info("  MDT-mapped station file saved → %s", out_path)
     return ds_mdt
+
+
+def write_if_changed(ds: xr.Dataset, path: Path) -> bool:
+    """Write `ds` to `path` unless the file there holds identical data; return whether it wrote.
+
+    An unchanged file keeps its mtime, so Snakemake's mtime trigger does not rerun every rule that
+    reads it. The comparison is between both files as read back (values, coordinates, attributes).
+    """
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+    retry_transient_io(ds.to_netcdf, tmp)
+    try:
+        if path.exists():
+            with retry_transient_io(xr.open_dataset, tmp) as new, retry_transient_io(xr.open_dataset, path) as old:
+                unchanged = new.load().identical(old.load())
+            if unchanged:
+                tmp.unlink()
+                return False
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return True
 
 
 def area_mean(values: np.ndarray, lat_deg: np.ndarray) -> float:
@@ -394,7 +411,8 @@ def check_slr_component(out_dir: Path, nc_filename_template: str) -> None:
 def run(config: dict, force: bool = True) -> None:
     """Write per-(return_period, SLR) water-level NetCDFs plus cached intermediates.
 
-    force=True (default) deletes and recomputes all intermediates and outputs;
+    force=True (default) recomputes all intermediates and outputs (the MDT station file is
+    replaced only when its content changes);
     the cache-hit path once kept a wrong MDT sign in on-disk output. Pass False
     only to resume an interrupted run.
     """
@@ -446,12 +464,16 @@ def run(config: dict, force: bool = True) -> None:
 
     mdt_cfg = wl_cfg["mdt_correction"]
     mdt_path = Path(catalog.get_source("mdt_cnes_cls22").path)
-    mdt_mapped_path = proc_dir / "MDT_mapped_on_coastal_points.nc"
-    _maybe_delete(mdt_mapped_path)
-    ds_mdt = compute_mdt_correction(
-        ds_coastrp, mdt_path, mdt_cfg["mdt_variable"],
-        float(mdt_cfg["fallback_search_deg"]), mdt_mapped_path,
-    )
+    mdt_mapped_path = proc_dir / MDT_STATIONS_FILENAME
+    # Recomputed under force but not deleted: write_if_changed keeps an identical file as it is.
+    if not force and mdt_mapped_path.exists():
+        logger.info("MDT-mapped station file already exists — loading.")
+        with retry_transient_io(xr.open_dataset, mdt_mapped_path) as ds_cached:
+            ds_mdt = ds_cached.load()
+    else:
+        ds_mdt = compute_mdt_correction(
+            ds_coastrp, mdt_path, mdt_cfg["mdt_variable"], float(mdt_cfg["fallback_search_deg"]),
+        )
     convert = mdt_converted(config)
     # Stored in either case: MDT itself stays as released, for scenarios that do not convert it.
     with retry_transient_io(xr.open_dataset, mdt_path) as ds_aviso:
@@ -472,14 +494,15 @@ def run(config: dict, force: bool = True) -> None:
     )
     baseline_offset_arr = ds_slr["SLR_baseline_offset"].values.astype(np.float64)
     # The static level (boundaries.static_station_levels) reads MDT + offset from this file.
-    ds_mdt = ds_mdt.load()
-    ds_mdt.close()
     ds_mdt["SLR_baseline_offset"] = (["stations"], baseline_offset_arr,
                                      {"units": "m", "long_name": "regional SLR from the MDT epoch to 2020"})
     ds_mdt[MDT_SHIFT_VARIABLE] = (["stations"], shift, {
         "units": "m", "long_name": "add to MDT: level surface and tide system of the corrected DEM",
         "applied_to_scenario_files": int(convert)})
-    retry_transient_io(ds_mdt.to_netcdf, mdt_mapped_path)
+    if write_if_changed(ds_mdt, mdt_mapped_path):
+        logger.info("  MDT-mapped station file saved → %s", mdt_mapped_path)
+    else:
+        logger.info("  MDT-mapped station file unchanged, kept → %s", mdt_mapped_path)
 
     nc_filename_template = wl_cfg["nc_filename_template"]
     nc_variable_template = wl_cfg["nc_variable_template"]

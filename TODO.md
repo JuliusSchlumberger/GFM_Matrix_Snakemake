@@ -323,6 +323,31 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   `fes_constants.npz`, `fes_mhws.npz`) are reused whenever the files exist, while stations.csv is rebuilt on
   every forced build. A change to `stp.match_stations` would misalign them silently when the station count
   stays the same. Key them to the stations' lon/lat, as `coastline_node_constants` does for the nodes.
+- [ ] **#143** Neighbouring coastline nodes got unrelated tide windows (product of 2026-12-11, RP100,
+  514,820 node pairs <= 5 km): peaks smooth (|dpeak| median 2 mm), shapes not. Among the 82 % of pairs with
+  the same atlas and MHWS within 1 cm, the peak-relative hydrograph differed by > 10 cm RMS within +-24 h in
+  25 % of pairs, > 25 cm in 5 % (pointwise up to 6.8 m in mixed tides), because the closest high water in
+  height is a draw among a median 117 within 1 cm of the target. The tide window now takes, of the high waters
+  within `TIDE_WINDOW_TOLERANCE_M` (5 cm) of the target, the one nearest `TIDE_WINDOW_REFERENCE` (2011-02-13;
+  `storm_tide_product`, `high_water_window`), at stations and nodes. On 3,227 nodes rebuilt with it (all
+  RPs): peaks unchanged (<= 0.5 mm); near-identical-tide pairs > 10 cm 26 -> 2.2 %, > 25 cm 4.8 -> 0.5 %,
+  volume above peak - 0.5 m p90 difference 20 -> 2.2 %; Dutch coast > 10 cm 89 -> 22 %; each node's own
+  RP100 shape moves by 10 cm RMS (median, p90 32 cm); maxima off the centre by > 1 cm 1.5 -> 2.1 % (largest
+  0.68 -> 0.28 m). Open: (a) rebuild the product's hydrographs on Hydrax, levels kept
+  (`hpc/plans/storm_tide_hydrographs.yml`, `gfm_hpc product --hydrographs-only`), while no SFINCS or eikonal
+  batch reads the product: the new file reruns the SFINCS coast forcing (stamped input) and every eikonal run
+  whose volume cap reads it (with the RP test and the SFINCS sweep after it: `hpc/plans/hydrographs_rp_test_sweep.yml`); then re-measure §3.4 item 8 of docs/storm_tide_hydrographs.md (3.2 %, 2.0 cm). (b) Switches remain where
+  neighbours' targets straddle the band edge (~10 % of pairs); in mixed tides a switch moves to another
+  spring tide and jumps by decimetres (Oregon outer coast > 25 cm 22 -> 15 % of neighbours, p90 unchanged
+  at 0.35 m). Fewer switches would need a date shared over a region (e.g. per station), not per point.
+- [ ] **#144** Station hydrographs are not reproducible across machines (src/storm_tide_product.py:525,
+  src/storm_tide_hydrograph.py:121): GTSM surges sit on a 1 mm grid, so the 13-h running mean (`np.convolve`,
+  summation order CPU-dependent) ties exactly at the peak of 1-4 of a station's 75 annual maxima, and
+  `_centred_events`' `nanargmax` centres the event on whichever hour the last bit favours. Rebuilt on Windows
+  with the product's own window rule, 13 of 26 sampled product stations differ from the Hydrax build of
+  2026-12-11 at RP2-RP20 (up to 4.3 cm, shape up to 0.08 of the peak); g * (1 +- 1e-15) flips them back
+  and forth and reproduces the stored file exactly at 3 of 4 stations. Levels are unaffected. Fix (changes
+  results where ties exist): make the argmax exact, e.g. the running mean as integer-mm sums over the count.
 
 ## Local-input validation
 

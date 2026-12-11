@@ -6,7 +6,7 @@ jobs.json, and print the submit script; `--submit` also runs it. See docs/hpc.md
 
 Usage (on the cluster login node, with the gfm env's python):
     python hpc/gfm_hpc.py run preprocess|simulate|postprocess|exposure|flood-totals --scenario NAME [--submit]
-    python hpc/gfm_hpc.py product [--build-dir DIR | --skip-existing] [--submit]
+    python hpc/gfm_hpc.py product [--build-dir DIR | --skip-existing | --hydrographs-only] [--submit]
     python hpc/gfm_hpc.py sfincs run|post|rerun|sweep|rp-characteristics|rp-test [...] [--submit]
     python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
     python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch S]
@@ -223,10 +223,17 @@ def cmd_product(args) -> None:
     config = CONFIG_DIR / "config.yml"
     if args.submit:
         argv = ["product", *(["--build-dir", args.build_dir] if args.build_dir else []),
-                *(["--skip-existing"] if args.skip_existing else [])]
-        _finish(_inline_job(config, "storm_tide_product", "product", argv, args.profile_set), args)
+                *(["--skip-existing"] if args.skip_existing else []),
+                *(["--hydrographs-only"] if args.hydrographs_only else [])]
+        name = "storm_tide_hydrographs" if args.hydrographs_only else "storm_tide_product"
+        _finish(_inline_job(config, name, "product", argv, args.profile_set), args)
         return
     config = Path(args.config) if args.config else config
+    if args.hydrographs_only:
+        # The levels stay, so the boundary conditions built from them do too.
+        _python("preparation/run_preparation.py", "storm_tide_product", "--hydrographs-only", "--config",
+                hpc_view(config))
+        return
     if args.build_dir:
         # Without --skip-existing the step also deletes the cached coastline nodes.
         _python("preparation/run_preparation.py", "storm_tide_product", "--skip-existing",
@@ -434,6 +441,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="build the product into this directory only; no boundary conditions, current files untouched")
     g.add_argument("--skip-existing", action="store_true",
                    help="resume a failed build: keep the derived files it wrote, recompute the boundary conditions")
+    g.add_argument("--hydrographs-only", action="store_true",
+                   help="rebuild only the hydrographs on the current levels; levels and boundary conditions stay")
     p.add_argument("--submit", action="store_true", help="as a job (profile product)")
     add_profile_set_argument(p)
 

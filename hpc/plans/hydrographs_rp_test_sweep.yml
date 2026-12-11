@@ -1,0 +1,55 @@
+# The storm-tide hydrographs rebuilt on the product's levels (TODO #143), then the return-period test and the SFINCS
+# sweep on them, in one run: hpc/plans/storm_tide_hydrographs.yml -> hpc/plans/rp_test.yml from its reset ->
+# full_rerun.yml's sfincs_sweep, its review_rp_test gate released (the test's result does not feed the sweep:
+# review it while the sweep runs).
+# Each step runs that plan's own controller, with its own core budget and state (`status --plan <it>` shows its
+# jobs), one plan at a time; this plan queues no job itself. Start it with full_rerun.yml waiting at review_rp_test,
+# its reset_sfincs done, and no controller of these plans running.
+# Nothing else reads the hydrographs before the sweep: the levels, WL_scenarios and production's tile inputs stay,
+# and the test's tile characteristics only fed its kept draw.
+# full_rerun.yml runs only its sfincs_sweep here (--only, never --allow-destructive): its pending tile_grid stays
+# untouched. A step's resume continues its plan where it stopped; after a failed step there, `retry` that step in
+# its own plan, then `retry` this plan's step. Afterwards full_rerun.yml goes on at choose_parameters.
+#   python hpc/harness.py run --plan hpc/plans/hydrographs_rp_test_sweep.yml --allow-destructive
+name: hydrographs_rp_test_sweep
+max_cores: 0  # a job of its own would be refused: the plans it runs keep their own budgets
+partition_cores: {}
+# Gitignored site files (docs/hpc.md, "Site setup").
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  harness() { "$PY" hpc/harness.py "$@"; }
+  # Steps of plan $1 to run again at its next `run`; a step its state never held is pending anyway.
+  rearm() {
+    local plan=$1 step out
+    shift
+    for step in "$@"; do
+      if ! out=$(harness retry --plan "$plan" "$step" 2>&1); then
+        case "$out" in *"never-started step"*) ;; *) printf '%s\n' "$out" >&2; return 1 ;; esac
+      fi
+      printf '%s\n' "$out"
+    done
+  }
+
+steps:
+  - id: hydrographs
+    destructive: true
+    run: harness run --plan hpc/plans/storm_tide_hydrographs.yml --allow-destructive
+    resume: harness run --plan hpc/plans/storm_tide_hydrographs.yml --allow-destructive
+
+  # reset_rp_test archives the last comparison and deletes the test's runs, which forced SFINCS with the earlier
+  # hydrographs; the draw and the characteristics stay.
+  - id: rp_test
+    after: [hydrographs]
+    destructive: true
+    run: |
+      rearm hpc/plans/rp_test.yml reset_rp_test rp_test
+      harness run --plan hpc/plans/rp_test.yml --allow-destructive
+    resume: harness run --plan hpc/plans/rp_test.yml --allow-destructive
+
+  - id: sfincs_sweep
+    after: [rp_test]
+    run: |
+      harness mark-done --plan hpc/plans/full_rerun.yml review_rp_test
+      harness run --plan hpc/plans/full_rerun.yml --only sfincs_sweep
+    resume: harness run --plan hpc/plans/full_rerun.yml --only sfincs_sweep

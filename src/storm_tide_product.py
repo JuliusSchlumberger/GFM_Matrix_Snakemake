@@ -56,8 +56,8 @@ from storm_tide_hydrograph import (
     STEPS_PER_HR, SURGE_SEARCH_HR, annual_maximum_events, gaussian_shape, high_water_indices, high_water_window,
     median_surge_parts, rp_event_selection, rp_hydrograph, shape_kink, window_maxima)
 from tide_prediction import (
-    FES2022_OK_M, HOURLY_END, HOURLY_START, STEP_MIN, fit_constants, hour_years, levels, on_hourly_grid, predict,
-    remove_annual_means)
+    FES2022_OK_M, HOURLY_END, HOURLY_START, NODAL_START, STEP_MIN, fit_constants, hour_years, levels, on_hourly_grid,
+    predict, remove_annual_means)
 from earth import EARTH_RADIUS_KM, KM_PER_DEG
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,14 @@ HALF_WINDOW_HR = 72  # every station; a surge that outlasts the window is cut at
 SMOOTH_HR = 13  # one semidiurnal period: removes the tide-surge interaction ripple of the residual
 MIN_EVENTS = 10
 GAUSSIAN_HALF_WIDTH_HR = 8.0  # surge shape where GTSM gives none (half width at half maximum)
+# Tide window: of the nodal cycle's high waters within TIDE_WINDOW_TOLERANCE_M of the target tide level,
+# the one nearest TIDE_WINDOW_REFERENCE, so that neighbouring stations and nodes with near-equal tides take the
+# same date (the closest in height is a draw among a median 117 high waters within 1 cm, a different date for
+# 77 % of node pairs ~2 km apart). 5 cm lies within the spread of the target, the median tide at the peaks of
+# as few as 2 events. At the reference the lunar node is at 270 deg: M2, K1 and O1 nodal factors ~1.
+TIDE_WINDOW_TOLERANCE_M = 0.05
+TIDE_WINDOW_REFERENCE = np.datetime64("2011-02-13T00:00")
+TIDE_WINDOW_REFERENCE_IDX = int((TIDE_WINDOW_REFERENCE - NODAL_START) / np.timedelta64(STEP_MIN, "m"))
 # A kink larger than both limits (per 10-min step) is visible in the hydrograph and rests on events
 # with almost no surge (down to millimetres, the resolution of the GTSM series): the Gaussian replaces
 # the shape. The limit relative to the peak lets a large real surge keep its shape.
@@ -573,13 +581,18 @@ def blended_model(vectors: np.ndarray, w: np.ndarray) -> dict:
     return {"sorted": v[:q], **{k: float(x) for k, x in zip(MODEL_FIELDS, v[q:])}}
 
 
+def gtsm_jumps(g: np.ndarray) -> int:
+    """Number of hourly jumps > SPIKE_M in a raw GTSM surge series (GTSM_QA_JUMPS marks it unusable)."""
+    return int(np.sum(np.abs(np.diff(g)) > SPIKE_M))
+
+
 def etc_sample(st: dict, g: np.ndarray, th: np.ndarray, years: np.ndarray) -> tuple[np.ndarray, int, dict, np.ndarray]:
     """Skew surges of the ETC fit, their number of years, QA fields and the despiked surge of one station.
 
     Cycles in years observed below YEAR_COVERAGE and, where `st` sets "tc_hours", cycles whose high
     water falls in those hours (the cyclone mask) are left out.
     """
-    jumps = int(np.sum(np.abs(np.diff(g)) > SPIKE_M))
+    jumps = gtsm_jumps(g)
     g = despike(g)
     hw, h = high_waters(th, HW_PROMINENCE)
     skew = skew_surges(g + th, hw, h)
@@ -689,9 +702,11 @@ def station_hydrographs(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray
         sel = rp_event_selection(ev.rp_yr.to_numpy(), rp)
         sel = sel if len(sel) >= 2 else np.arange(len(ev))
         tide_level = float(np.median(tide_at_peak[sel]))
-        tide_win = high_water_window(t10, hw10, tide_level, HALF_WINDOW_HR)
+        tide_win = high_water_window(t10, hw10, tide_level, HALF_WINDOW_HR, tolerance_m=TIDE_WINDOW_TOLERANCE_M,
+                                     reference_idx=TIDE_WINDOW_REFERENCE_IDX)
         if tide_win.max() >= levels_m[rp]:
-            tide_win = high_water_window(t10, hw10, tide_level, HALF_WINDOW_HR, ceiling_m=levels_m[rp])
+            tide_win = high_water_window(t10, hw10, tide_level, HALF_WINDOW_HR, ceiling_m=levels_m[rp],
+                                         tolerance_m=TIDE_WINDOW_TOLERANCE_M, reference_idx=TIDE_WINDOW_REFERENCE_IDX)
         negative_m = 0.0
         if broken_surge:
             shape, source = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), "gtsm_qa_gaussian"
@@ -711,6 +726,49 @@ def station_hydrographs(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray
         info.append({"station": st["station"], "rp": rp, "half_window_hr": HALF_WINDOW_HR,
                      "tide_level_ratio": tide_level / st["mhws_m"], "n_events": len(sel), "shape_source": source})
     return hyd, info, parts
+
+
+def station_hydrographs_at_levels(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray,
+                                  years: np.ndarray) -> tuple[np.ndarray, list, np.ndarray]:
+    """`station_hydrographs` of a station's raw GTSM surge `g` at the levels st["levels_m"] (RP -> m above MSL).
+
+    Despiked, and a broken series (GTSM_QA_JUMPS) on the Gaussian, as in `station_product`.
+    """
+    return station_hydrographs(st, despike(g), th, t10, years, st["levels_m"],
+                               broken_surge=gtsm_jumps(g) >= GTSM_QA_JUMPS)
+
+
+def _station_hydrograph_task(args):
+    results, failed = [], []
+    for st, g, th, t10, years in station_records(*args):
+        try:
+            results.append((st["station"], *station_hydrographs_at_levels(st, g, th, t10, years)))
+        except _STATION_ERRORS as err:
+            failed.append((st["station"], _error_text(err)))
+    return results, failed
+
+
+def build_station_hydrographs(todo: list[dict], stores, bases: dict, hyd: np.ndarray, parts: np.ndarray,
+                              workers: int, start: np.datetime64 = HOURLY_START) -> list:
+    """Run `station_hydrographs_at_levels` for every station input in `todo`, writing hyd[row] and parts[row].
+
+    `stores`, `bases` and `start` as in `station_records`. Returns the hydrograph info rows. Raises
+    RuntimeError if any station fails: its levels came from the same series, so it had hydrographs.
+    """
+    tasks = [(todo[i:i + TASK_SIZE], _stores(stores), bases, start) for i in range(0, len(todo), TASK_SIZE)]
+    info, failed = [], []
+    with process_pool(workers) as pool:
+        for k, (res, f) in enumerate(pool.map(_station_hydrograph_task, tasks)):
+            failed += f
+            for station, h, i, p in res:
+                hyd[station], parts[station] = h, p
+                info += i
+            if k % 20 == 0:
+                logger.info("  %d/%d station hydrographs", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
+    if failed:
+        _report_failures(failed, "station", "have no hydrographs")
+        raise RuntimeError(f"{len(failed)} station(s) with product levels failed their hydrographs")
+    return info
 
 
 def _station_task(args):
@@ -859,10 +917,12 @@ def node_hydrographs(t10: np.ndarray, mhws_m: float, levels_m: np.ndarray, parts
         else:
             shape, negative_m = gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), 0.0
             ratio = float(fallback_ratios[j])
-        tide_win = high_water_window(t10, hw10, ratio * mhws_m, HALF_WINDOW_HR)
+        tide_win = high_water_window(t10, hw10, ratio * mhws_m, HALF_WINDOW_HR, tolerance_m=TIDE_WINDOW_TOLERANCE_M,
+                                     reference_idx=TIDE_WINDOW_REFERENCE_IDX)
         if tide_win.max() >= level:
             maxima = window_maxima(t10, HALF_WINDOW_HR) if maxima is None else maxima
-            tide_win = high_water_window(t10, hw10, ratio * mhws_m, HALF_WINDOW_HR, ceiling_m=level, maxima=maxima)
+            tide_win = high_water_window(t10, hw10, ratio * mhws_m, HALF_WINDOW_HR, ceiling_m=level, maxima=maxima,
+                                         tolerance_m=TIDE_WINDOW_TOLERANCE_M, reference_idx=TIDE_WINDOW_REFERENCE_IDX)
         h = rp_hydrograph(tide_win + negative_m, shape, level)
         if kinked(shape, h["amplitude_m"]):
             h = rp_hydrograph(tide_win, gaussian_shape(GAUSSIAN_HALF_WIDTH_HR, HALF_WINDOW_HR), level)
@@ -883,18 +943,22 @@ def pack_hydrographs(levels_m: np.ndarray) -> np.ndarray:
     return np.where(finite, mm, HYDROGRAPH_FILL).astype(np.int16)
 
 
+def _node_tides(chunk: list[dict], bases: dict):
+    for atlas in bases:
+        nodes = [n for n in chunk if n["atlas"] == atlas]
+        if not nodes:
+            continue
+        b = [np.load(p, mmap_mode="r") for p in bases[atlas][2:]]
+        yield nodes, predict(b[0], b[1], np.vstack([n["hc"] for n in nodes]))
+
+
 def _node_task(args) -> tuple[list[dict], list[tuple[int, np.ndarray]]]:
     chunk, models_path, bases, parts_path, ratios_path, fallback_ratios = args
     models = np.load(models_path, mmap_mode="r")
     parts = np.load(parts_path, mmap_mode="r") if parts_path else None
     ratios = np.load(ratios_path, mmap_mode="r") if ratios_path else None
     rows, hyd = [], []
-    for atlas in bases:
-        nodes = [n for n in chunk if n["atlas"] == atlas]
-        if not nodes:
-            continue
-        b = [np.load(p, mmap_mode="r") for p in bases[atlas][2:]]
-        t10_all = predict(b[0], b[1], np.vstack([n["hc"] for n in nodes]))
+    for nodes, t10_all in _node_tides(chunk, bases):
         for j, n in enumerate(nodes):
             m = blended_model(models[n["neighbours"]], n["weights"])
             row = {"node": n["node"], "gpd_shape": m["shape"], **rp_levels(None, m, t10_all[:, j], n["tc"])}
@@ -929,6 +993,31 @@ def build_nodes(todo: list[dict], models_path: Path, bases: dict, workers: int, 
             if k % 200 == 0:
                 logger.info("  %d/%d nodes", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
     return pd.DataFrame(rows).set_index("node").sort_index()
+
+
+def _node_hydrograph_task(args) -> list[tuple[int, np.ndarray]]:
+    chunk, bases, parts_path, ratios_path, fallback_ratios = args
+    parts, ratios = np.load(parts_path, mmap_mode="r"), np.load(ratios_path, mmap_mode="r")
+    return [(n["node"], node_hydrographs(t10_all[:, j], n["mhws_m"], n["levels_m"], parts[n["neighbours"]],
+                                         ratios[n["neighbours"]], n["weights"], fallback_ratios))
+            for nodes, t10_all in _node_tides(chunk, bases) for j, n in enumerate(nodes)]
+
+
+def build_node_hydrographs(todo: list[dict], bases: dict, workers: int, parts_path: Path, ratios_path: Path,
+                           hyd: np.ndarray) -> None:
+    """Hydrographs of the coastline nodes in `todo` at their levels, packed into hyd[node] (`pack_hydrographs`).
+
+    Each node as in `build_nodes` without "tc", plus "levels_m" (RPS, m above local MSL).
+    """
+    fallback = np.nanmedian(np.load(ratios_path), axis=0)
+    tasks = [(todo[i:i + TASK_SIZE], bases, str(parts_path), str(ratios_path), fallback)
+             for i in range(0, len(todo), TASK_SIZE)]
+    with process_pool(workers) as pool:
+        for k, node_hyd in enumerate(pool.map(_node_hydrograph_task, tasks)):
+            for node, h in node_hyd:
+                hyd[node] = pack_hydrographs(h)
+            if k % 200 == 0:
+                logger.info("  %d/%d node hydrographs", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
 
 
 def fes2022_ok_gauges(pairs: pd.DataFrame, mhws_gauge: np.ndarray, mhws_fes: np.ndarray) -> np.ndarray:

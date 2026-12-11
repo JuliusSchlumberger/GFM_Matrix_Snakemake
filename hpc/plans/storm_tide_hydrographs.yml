@@ -1,0 +1,25 @@
+# Rebuild the storm-tide product's hydrographs (stations, coastline nodes, GFM_storm_tide_hydrographs.nc) on its
+# current levels, after a change to the hydrograph generator (src/storm_tide_hydrograph.py, the hydrograph part of
+# src/storm_tide_product.py). The levels, and production's WL_scenarios built from them, stay as they are.
+# The new hydrograph file reruns the SFINCS coast forcing (a stamped input of every tile) and every capped hop-0
+# eikonal run (a Snakemake input): run it while no SFINCS or eikonal batch reads the product.
+# The step needs a complete build's files on <data_root> and fails, replacing nothing, if the caches no longer
+# give the levels' inputs; each file is replaced once complete, the hydrograph file last, and a rerun
+# rebuilds all of them. One 16-core job (profile product), ~1-1.5 h: the node caches are reused.
+#   python hpc/harness.py run --plan hpc/plans/storm_tide_hydrographs.yml --allow-destructive
+name: storm_tide_hydrographs
+max_cores: 16
+partition_cores: {}
+# Gitignored site files (docs/hpc.md, "Site setup").
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+
+steps:
+  - id: hydrographs
+    destructive: true
+    run: gfm_hpc product --hydrographs-only --submit
+    resume: gfm_hpc product --hydrographs-only --submit

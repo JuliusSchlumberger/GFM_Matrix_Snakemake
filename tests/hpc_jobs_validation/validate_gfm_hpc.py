@@ -567,6 +567,63 @@ def test_product_skip_existing_resumes_a_build_past_its_deletions_and_recomputes
         parse(["product", "--skip-existing", "--build-dir", str(tmp_path / "rebuild")])
 
 
+def test_product_hydrographs_only_keeps_the_levels_and_the_boundary_conditions(tmp_path, monkeypatch) -> None:
+    view = tmp_path / "config.yml"
+    monkeypatch.setattr(gfm_hpc, "hpc_view", lambda config: view)
+    calls, jobs = [], []
+    monkeypatch.setattr(gfm_hpc, "_python", lambda script, *args: calls.append([script, *args]))
+    monkeypatch.setattr(gfm_hpc, "_inline_job", lambda config, name, profile, argv, sets: jobs.append(
+        (name, profile, argv)) or "submit.sh")
+    monkeypatch.setattr(gfm_hpc, "_finish", lambda submit, args: None)
+    parse = gfm_hpc.build_parser().parse_args
+    gfm_hpc.cmd_product(parse(["product", "--hydrographs-only"]))
+    assert calls == [["preparation/run_preparation.py", "storm_tide_product", "--hydrographs-only", "--config", view]]
+    gfm_hpc.cmd_product(parse(["product", "--hydrographs-only", "--submit"]))
+    assert jobs == [("storm_tide_hydrographs", "product", ["product", "--hydrographs-only"])]
+    for other in (["--skip-existing"], ["--build-dir", str(tmp_path / "rebuild")]):
+        with pytest.raises(SystemExit):
+            parse(["product", "--hydrographs-only", *other])
+
+
+def test_storm_tide_hydrographs_plan_runs_one_destructive_hydrograph_rebuild() -> None:
+    plan = harness.load_plan(fx.REPO / "hpc" / "plans" / "storm_tide_hydrographs.yml")
+    step, = plan["steps"]
+    assert step["id"] == "hydrographs" and step.get("destructive") and not step.get("after")
+    assert step["run"] == step["resume"] == "gfm_hpc product --hydrographs-only --submit"
+
+
+def test_hydrographs_rp_test_sweep_plan_rearms_the_test_and_releases_only_the_sweep() -> None:
+    import re
+    plans = fx.REPO / "hpc" / "plans"
+    chain = harness.load_plan(plans / "hydrographs_rp_test_sweep.yml")
+    assert chain["max_cores"] == 0
+    assert [(s["id"], s.get("after", [])) for s in chain["steps"]] == [
+        ("hydrographs", []), ("rp_test", ["hydrographs"]), ("sfincs_sweep", ["rp_test"])]
+    calls = {(s["id"], c): re.findall(r"^\s*(harness \w[\w-]*|rearm) (?:--plan )?(\S+)(.*)$", s[c], re.M)
+             for s in chain["steps"] for c in ("run", "resume")}
+    steps_of = {}
+    for found in calls.values():
+        for _, plan_path, _ in found:
+            plan = harness.load_plan(fx.REPO / plan_path)
+            steps_of[plan_path] = {s["id"]: s for s in plan["steps"]}
+    named = [(p, sid) for found in calls.values() for verb, p, rest in found
+             for sid in (rest.split() if verb == "rearm" else
+                         [rest.split()[0]] if verb == "harness mark-done" else re.findall(r"--only (\S+)", rest))]
+    assert named and all(sid in steps_of[p] for p, sid in named), named
+    rp = "hpc/plans/rp_test.yml"
+    assert ("rearm", rp, " reset_rp_test rp_test") in calls["rp_test", "run"]
+    assert steps_of[rp]["reset_rp_test"].get("destructive") and "reset_rp_test" in steps_of[rp]["rp_test"]["after"]
+    full = "hpc/plans/full_rerun.yml"
+    assert "gate" in steps_of[full]["review_rp_test"] and "review_rp_test" in steps_of[full]["sfincs_sweep"]["after"]
+    for (sid, c), found in calls.items():
+        assert found and found[-1][0] == "harness run", (sid, c)
+        # full_rerun's pending destructive steps (tile_grid) must never start from here.
+        assert all("--allow-destructive" not in rest for _, p, rest in found if p == full), (sid, c)
+        # A resume continues its plan: re-arming or releasing again would redo a reset.
+        assert c == "run" or all(v == "harness run" for v, _, _ in found), (sid, c)
+    assert calls["sfincs_sweep", "run"][-1] == ("harness run", full, " --only sfincs_sweep")
+
+
 def test_product_job_carries_skip_existing(tmp_path, submitted, monkeypatch) -> None:
     cfg = fx.make_fixture(tmp_path)
     monkeypatch.setattr(gfm_hpc, "CONFIG_DIR", cfg.parent)

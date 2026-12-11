@@ -58,7 +58,7 @@ Run `preparation/run_preparation.py` before the first dispatch; its outputs (VRT
 python hpc/gfm_hpc.py run preprocess --scenario NAME [--preprocess-only | --fuse] [--submit]
 python hpc/gfm_hpc.py run simulate|postprocess|exposure --scenario NAME [--resume] [--submit]
 python hpc/gfm_hpc.py run flood-totals --scenario NAME [--submit]
-python hpc/gfm_hpc.py product [--build-dir DIR | --skip-existing] [--submit]
+python hpc/gfm_hpc.py product [--build-dir DIR | --skip-existing | --hydrographs-only] [--submit]
 python hpc/gfm_hpc.py sfincs run|post|rerun|sweep|rp-characteristics|rp-test [...] [--submit]
 python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
 python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch SECONDS]
@@ -72,6 +72,7 @@ A command stops when a materialized file differs from what `materialize_configs.
 A generator writes its job scripts, a submit script and `<submit script>.jobs.json` (jobs, resources, dependencies) and prints the submit script; `--submit` also runs it.
 `product` and `validate` run in place, or with `--submit` as one job.
 `product --skip-existing` resumes a failed `product`: it keeps the derived files that run wrote and recomputes the boundary conditions; while both product files are still in place (`product` deletes them first) it rebuilds in full.
+`product --hydrographs-only` rebuilds the hydrographs of a complete product (stations, coastline nodes, the hydrograph file) on its levels, which stay, as do the boundary conditions; it fails, replacing nothing, where the caches no longer give the levels' inputs. `hpc/plans/storm_tide_hydrographs.yml` runs it. The new hydrograph file reruns the SFINCS coast forcing and the capped hop-0 eikonal runs.
 `config --hpc` writes the compute nodes' view to `<hpc.state_root>/configs/` and prints its path, for scripts called directly; `--key` prints one value.
 
 ## The pipeline chain

@@ -561,3 +561,149 @@ def test_node_water_stations_cache_holds_only_for_its_own_nodes_and_stations(tmp
         node_water_stations(path, nodes, stations, land_path, 1, 1)
         node_water_stations(path, nodes, np.vstack([stations, [[3.5, 0.5]]]), land_path, 1, 1)
     assert calls == [(2, 1), (2, 2)]
+
+
+class _InlinePool:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def map(self, fn, items):
+        return map(fn, items)
+
+
+def test_station_hydrographs_at_the_product_levels_are_the_builds() -> None:
+    from storm_tide_product import station_hydrographs_at_levels
+    st, _, th, years = _synthetic_station()
+    st = {**st, "tc": None, "coast_rp": np.full(len(RPS), 3.0)}
+    t10 = np.cos(2 * np.pi * np.arange(6 * 24 * 400) / 6 / 12.42)
+    clean = _yearly_storms(th)
+    broken = clean + np.where(np.arange(len(clean)) % 1000 == 0, 2.5, 0.0)  # GTSM_QA jumps: COAST-RP, Gaussian
+    for g, sources in ((clean, {"gtsm_events"}), (broken, {"gtsm_qa_gaussian"})):
+        row, hyd, info, _, parts = station_product(st, g, th, t10, years)
+        levels = {rp: row[f"rp{rp}_m"] for rp in RPS}
+        again, again_info, again_parts = station_hydrographs_at_levels({**st, "levels_m": levels}, g, th, t10, years)
+        assert {i["shape_source"] for i in info} == sources and again_info == info
+        assert np.array_equal(again, hyd, equal_nan=True) and np.array_equal(again_parts, parts, equal_nan=True)
+
+
+def test_node_hydrographs_on_given_levels_land_on_their_rows_for_both_atlases(tmp_path: Path) -> None:
+    import storm_tide_product as stp
+    steps = np.arange(6 * 24 * 40)
+    bases = {}
+    for a in ("fes2022", "fes2014"):
+        bases[a] = (None, None, tmp_path / f"{a}_re.npy", tmp_path / f"{a}_im.npy")
+        np.save(bases[a][2], np.cos(2 * np.pi * steps / 6 / 12.42)[:, None])
+        np.save(bases[a][3], np.sin(2 * np.pi * steps / 6 / 12.42)[:, None])
+    parts = np.zeros((2, len(RPS), 2, stp.N_STEPS))
+    parts[:, :, 0] = gaussian_shape(8.0, 72.0)
+    np.save(tmp_path / "parts.npy", parts)
+    np.save(tmp_path / "ratios.npy", np.full((2, len(RPS)), 0.9))
+    todo = [{"node": k, "atlas": a, "hc": np.array([amp + 0j]), "neighbours": np.array([0, 1]),
+             "weights": np.array([0.5, 0.5]), "mhws_m": amp, "levels_m": 1.5 * amp + 0.1 * np.arange(len(RPS))}
+            for k, (a, amp) in enumerate((("fes2014", 3.0), ("fes2022", 1.0), ("fes2014", 2.0)))]
+    hyd = np.full((3, len(RPS), stp.N_STEPS), stp.HYDROGRAPH_FILL, dtype=np.int16)
+    with patch("storm_tide_product.process_pool", lambda workers: _InlinePool()):
+        stp.build_node_hydrographs(todo, bases, 1, tmp_path / "parts.npy", tmp_path / "ratios.npy", hyd)
+    for n in todo:
+        h = hyd[n["node"]] / 1000.0
+        assert h.max(axis=1) == pytest.approx(n["levels_m"], abs=1e-3)
+        assert (np.ptp(h, axis=1) > 1.9 * n["mhws_m"]).all()  # each node rides its own tide
+
+
+def _hydrograph_rebuild(tmp_path: Path, station_factor: float = 1.0, ratio: float = 0.9, node_factor: float = 1.0):
+    """Run run_hydrographs on a two-station (one failed), three-node product with the heavy steps stubbed."""
+    import prepare_storm_tide_product as prep
+    import storm_tide_product as stp
+    paths = prep._Paths(tmp_path / "product", tmp_path / "cache")
+    paths.gauges.mkdir(parents=True)
+    paths.cache.mkdir()
+    rp_cols = {f"rp{rp}_m": [2.0 + 0.1 * j, np.nan] for j, rp in enumerate(RPS)}
+    pd.DataFrame({"station": [0, 1], "station_id": ["a", "b"], "gtsm_index": [3, 4], "lon": [0.0, 1.0],
+                  "lat": [50.0, 51.0]}).to_csv(paths.stations, index=False)
+    pd.DataFrame({"station_id": ["a", "b"], "lon": [0.0, 1.0], "lat": [50.0, 51.0],
+                  "level_source": ["product", FAILED_LEVEL_SOURCE], "atlas": ["fes2022", None], "mhws_m": [1.0, np.nan],
+                  "tide_factor": [1.0, 1.0], "tide_gauges": [0, 0], **rp_cols},
+                 index=pd.Index([0, 1], name="station")).to_parquet(paths.levels)
+    nodes = pd.DataFrame({"lon": [0.1, 0.2, 0.3], "lat": [50.0] * 3, "atlas": ["fes2022", "fes2014", "fes2022"],
+                          "tide_factor": [1.0, 1.1, 1.0], "tide_gauges": [0, 1, 0], "nearest_station_km": [5.0, 6.0, 7.0],
+                          "stations_through_water": [True, True, False],
+                          **{f"rp{rp}_m": [3.0 + 0.1 * j] * 3 for j, rp in enumerate(RPS)}})
+    nodes.to_parquet(paths.node_levels)
+    ratios = np.full((2, len(RPS)), np.nan, dtype=np.float32)
+    ratios[0] = 0.9
+    np.save(paths.tide_ratios, ratios)
+    np.save(paths.hydrographs, np.zeros((2, len(RPS), stp.N_STEPS), np.float32))
+    pd.DataFrame({"x": [0.0]}).to_parquet(paths.gauges / "gauges.parquet")
+    pd.DataFrame({"lon": [0.0], "lat": [50.0]}).to_parquet(paths.tide_gauges)
+    for p in (paths.surge_models, paths.tide_links_stations, paths.tide_links_nodes, paths.constants, paths.mhws,
+              paths.coastline_nodes, paths.node_constants, paths.node_mhws, paths.node_water_stations):
+        p.write_bytes(b"")
+    for store in (paths.gtsm_stations, paths.gtsm_stations_early):
+        store.mkdir(parents=True)
+        (store / "series.npy").write_bytes(b"")
+    atlas = {"hc": {a: np.ones((2, 1), complex) for a in ("fes2022", "fes2014")},
+             "mhws": {a: np.ones(2) for a in ("fes2022", "fes2014")}, "use14": np.array([False, False]),
+             "tide_factor": np.array([station_factor, 1.0]), "tide_gauges": np.array([0, 0]),
+             "fes2022_ok_lonlat": np.empty((0, 2))}
+    seen = {}
+
+    def stations_built(todo, stores, bases, hyd, parts, workers, start):
+        seen["stations"] = todo
+        for t in todo:
+            hyd[t["station"]] = t["levels_m"][100]
+            parts[t["station"]] = 0.0
+        return [{"station": t["station"], "rp": rp, "tide_level_ratio": ratio} for t in todo for rp in RPS]
+
+    def nodes_built(todo, bases, workers, parts_path, ratios_path, hyd):
+        seen["nodes"] = todo
+        for n in todo:
+            hyd[n["node"]] = stp.pack_hydrographs(np.full((len(RPS), stp.N_STEPS), n["levels_m"][:, None]))
+
+    fields = {k: nodes[k].to_numpy() for k in prep.NODE_FIELDS}
+    fields["tide_factor"] = fields["tide_factor"] * node_factor
+    node_todo = [{"node": j} for j in range(3)]
+    seen["levels"] = {p.name: p.read_bytes() for p in (paths.levels, paths.node_levels)}
+    catalog = type("Catalog", (), {"get_source": lambda self, name: type("Source", (), {"path": str(tmp_path)})()})()
+    with patch.object(prep, "load_data_catalog", return_value=catalog), \
+            patch.object(prep, "_bases"), patch.object(prep.tp, "ensure_local_fes"), \
+            patch.object(prep.tp, "fes2022_model"), patch.object(prep.tp, "fes2014_model"), \
+            patch.object(prep, "station_atlas", return_value=atlas), \
+            patch.object(prep, "node_inputs", return_value=(nodes[["lon", "lat"]], node_todo, fields)), \
+            patch.object(stp, "build_station_hydrographs", stations_built), \
+            patch.object(stp, "build_node_hydrographs", nodes_built):
+        prep.run_hydrographs({"storm_tide_product": {"workers": 1, "cache_dir": str(paths.cache)},
+                              "boundary_conditions": {"storm_tide_product_dir": str(paths.root)}})
+    return paths, seen
+
+
+def test_hydrograph_rebuild_keeps_the_levels_and_rewrites_every_hydrograph(tmp_path: Path) -> None:
+    from boundaries import PRODUCT_HYDROGRAPHS_FILENAME
+    root = tmp_path / "product"
+    paths, seen = _hydrograph_rebuild(tmp_path)
+    assert seen["levels"] == {p.name: p.read_bytes() for p in (paths.levels, paths.node_levels)}
+    assert [t["station"] for t in seen["stations"]] == [0]  # the failed station keeps no hydrographs
+    assert seen["stations"][0]["levels_m"][100] == pytest.approx(2.5)
+    assert seen["nodes"][1]["levels_m"].tolist() == pytest.approx([3.0 + 0.1 * j for j in range(len(RPS))])
+    hyd = np.load(paths.hydrographs)
+    assert (hyd[0] == pytest.approx(2.5)) and np.isnan(hyd[1]).all()
+    assert np.load(paths.node_hydrographs)[2, 5, 0] == 3500
+    with xr.open_dataset(root / PRODUCT_HYDROGRAPHS_FILENAME) as ds:
+        assert ds.sizes["stations"] == 5 and float(ds.storm_tide_hydrograph[4, 5, 0]) == pytest.approx(3.5)
+    assert not list(root.glob("*.part*"))
+
+
+def test_hydrograph_rebuild_refuses_caches_or_shares_that_no_longer_give_the_levels(tmp_path: Path) -> None:
+    from boundaries import PRODUCT_HYDROGRAPHS_FILENAME
+    with pytest.raises(ValueError, match="tide_factor"):
+        _hydrograph_rebuild(tmp_path / "factor", station_factor=1.05)
+    with pytest.raises(ValueError, match="tide-at-peak"):
+        _hydrograph_rebuild(tmp_path / "ratio", ratio=0.8)
+    with pytest.raises(ValueError, match="coastline nodes"):
+        _hydrograph_rebuild(tmp_path / "node", node_factor=1.01)
+    for case in ("factor", "ratio", "node"):
+        root = tmp_path / case / "product"
+        assert not np.load(root / "hydrographs.npy").any()  # the previous build's, untouched
+        assert not list(root.glob("*.part*")) and not (root / PRODUCT_HYDROGRAPHS_FILENAME).exists()

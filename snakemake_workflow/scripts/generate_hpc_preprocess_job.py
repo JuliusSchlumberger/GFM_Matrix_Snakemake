@@ -2,9 +2,9 @@
 
 Tile targets are split into independent `snakemake --nolock` batches. A tile's lake/river surface
 needs its lower partners' surfaces and its same-hop partners' first ones, so with several batches
-the batches build the hop-0 first surfaces and afterany jobs after them every surface, each job whole
-components (partners share one; Snakemake orders the hops). One afterany job then checks every
-target exists, generates and submits the simulation waves.
+the batches build the hop-0 first surfaces and one afterany job after them every surface (one
+Snakemake run orders the hops and fills its cores). One afterany job then checks every target
+exists, generates and submits the simulation waves.
 The submit script first builds every shared, tile-independent output (geoid-offset raster,
 GOCO06s absolute geoid when a local DEM bridges through it, cached station GeoPackages)
 synchronously on the machine that runs it: --nolock is only safe once those exist.
@@ -29,7 +29,7 @@ from config_utils import (  # noqa: E402
     merged_waterlevel_names, retry_transient_io,
 )
 from hpc_common import (  # noqa: E402
-    SNAKEMAKE, JobChain, apply_profile_sets, env_lines, even_split, lpt_pack, read_targets_lines,
+    SNAKEMAKE, JobChain, apply_profile_sets, env_lines, even_split, read_targets_lines,
     stage_configfile_lines,
 )
 from output_paths import tile_static_waterdepth, tile_waterdepth  # noqa: E402
@@ -197,24 +197,14 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         chain.add(name, "preprocess", body, helpers=("stage_config",))
         print(f"  wrote {name} ({len(batch_tiles)} tiles, {len(targets)} target files)")
     if later_surface_tiles:
-        # Whole components per job: partners share one (tiles.edge_partners), so no two --nolock jobs
-        # build the same partner surface. Up to one job per batch, balanced by tile size.
-        sizes = tile_gdf["approx_cells_M"] if "approx_cells_M" in tile_gdf.columns else [1.0] * len(tile_gdf)
-        size_of = {str(int(t)): float(s) for t, s in zip(tile_gdf["tile_id"], sizes)}
-        component_of = {str(int(t)): int(c) for t, c in zip(tile_gdf["tile_id"], tile_gdf["component_id"])}
-        members: dict[int, list[str]] = {}
-        for t in later_surface_tiles:
-            members.setdefault(component_of[t], []).append(t)
-        cost = {c: sum(size_of[t] for t in tiles) for c, tiles in members.items()}
-        batch_names = chain.names()
-        for i, components in enumerate(lpt_pack(cost, min(len(batches), len(cost)))):
-            tiles = sorted((t for c in components for t in members[c]), key=lambda t: (hop[t], int(t)))
-            name = f"preprocess_lake_river_surfaces_{i:03d}"
-            targets = [f"{linux_preprocessing_inputs_dir}/{t}/inputs/lake_river_surface.tif" for t in tiles]
-            chain.add(name, "preprocess",
-                      snakemake_body(name, f"Lake/river surfaces of {len(targets)} tiles", targets),
-                      after=batch_names, helpers=("stage_config",))
-            print(f"  wrote {name} ({len(targets)} tiles in {len(components)} component(s), after every batch)")
+        # One job, not one per batch: the surfaces are minutes of work per tile, and one Snakemake run
+        # never builds a partner surface twice.
+        name = "preprocess_lake_river_surfaces"
+        targets = [f"{linux_preprocessing_inputs_dir}/{t}/inputs/lake_river_surface.tif" for t in later_surface_tiles]
+        chain.add(name, "lake_river_surfaces",
+                  snakemake_body(name, f"Lake/river surfaces of {len(targets)} tiles", targets),
+                  after=chain.names(), helpers=("stage_config",))
+        print(f"  wrote {name} ({len(targets)} tiles, after every batch)")
 
     stale_dispatch = local_jobs_dir / "generate_jobs_and_dispatch.sbatch"
     if kind == "dispatch":

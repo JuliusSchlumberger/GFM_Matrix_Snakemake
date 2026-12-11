@@ -35,13 +35,20 @@ def window_maxima(tide10: np.ndarray, half_window_hr: float) -> np.ndarray:
 
 def high_water_window(tide10: np.ndarray, hw_idx: np.ndarray, target_m: float,
                       half_window_hr: float, ceiling_m: float | None = None,
-                      maxima: np.ndarray | None = None) -> np.ndarray:
+                      maxima: np.ndarray | None = None, tolerance_m: float | None = None,
+                      reference_idx: int | None = None) -> np.ndarray:
     """Return the tide on +-half_window_hr around the high water in `hw_idx` closest to target_m.
 
+    With `tolerance_m`, of the high waters within tolerance_m of target_m the one closest in
+    time to the 10-min step `reference_idx` (the closest in height where none is that close):
+    points with near-equal tides then share the date, where the closest in height over a long
+    series is a draw among many high waters within millimetres of the target.
     With `ceiling_m`, only high waters whose whole window stays below it qualify (all of them
     when none does), so that a surge scaled to a peak of ceiling_m sits on the centre high water.
     `maxima`: `window_maxima` of the same tide and window, when several windows are cut from it.
     """
+    if tolerance_m is not None and reference_idx is None:
+        raise ValueError("tolerance_m needs a reference_idx")
     half = int(round(half_window_hr * STEPS_PER_HR))
     valid = hw_idx[(hw_idx - half >= 0) & (hw_idx + half < len(tide10))]
     if valid.size == 0:
@@ -50,7 +57,12 @@ def high_water_window(tide10: np.ndarray, hw_idx: np.ndarray, target_m: float,
         maxima = window_maxima(tide10, half_window_hr) if maxima is None else maxima
         below = valid[maxima[valid] < ceiling_m]
         valid = below if below.size else valid
-    centre = int(valid[np.argmin(np.abs(tide10[valid] - target_m))])
+    deviation = np.abs(tide10[valid] - target_m)
+    near = valid[deviation <= tolerance_m] if tolerance_m is not None else valid[:0]
+    if near.size:
+        centre = int(near[np.argmin(np.abs(near - reference_idx))])
+    else:
+        centre = int(valid[np.argmin(deviation)])
     return tide10[centre - half: centre + half + 1]
 
 

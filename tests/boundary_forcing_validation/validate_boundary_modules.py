@@ -173,6 +173,48 @@ def test_rp_hydrograph_reaches_the_target_on_a_high_water_at_the_chosen_level() 
     assert abs(out["level"].max() - 2.5) < 1e-6 and out["amplitude_m"] > 0
 
 
+def _mixed_tide(scale: float = 1.0, days: float = 400.0) -> np.ndarray:
+    t_hr = np.arange(0, days * 24, DT_S / 3600)
+    return scale * (np.cos(2 * np.pi * t_hr / M2_HR) + 0.3 * np.cos(2 * np.pi * t_hr / S2_HR)
+                    + 0.4 * np.cos(2 * np.pi * t_hr / 23.9345) + 0.3 * np.cos(2 * np.pi * t_hr / 25.8193))
+
+
+def test_high_water_window_tolerance_gives_near_equal_tides_the_same_date() -> None:
+    a, b = _mixed_tide(), _mixed_tide(scale=1.003)
+    hw_a, hw_b = high_water_indices(a), high_water_indices(b)
+    tie_break = {"tolerance_m": 0.05, "reference_idx": len(a) // 2}
+    same_tie_break, same_closest = [], []
+    for target in np.linspace(1.2, 1.9, 36):
+        wa, wb = high_water_window(a, hw_a, target, 72.0, **tie_break), high_water_window(b, hw_b, target, 72.0, **tie_break)
+        same_tie_break.append(np.abs(wa - wb).max() < 0.02)
+        wa, wb = high_water_window(a, hw_a, target, 72.0), high_water_window(b, hw_b, target, 72.0)
+        same_closest.append(np.abs(wa - wb).max() < 0.02)
+    assert np.mean(same_tie_break) >= 0.8 and np.mean(same_closest) <= 0.3
+
+
+def test_high_water_window_tolerance_takes_the_high_water_nearest_the_reference() -> None:
+    tide = _mixed_tide()
+    hw = high_water_indices(tide)
+    half = 72 * STEPS_PER_HR
+    hw = hw[(hw - half >= 0) & (hw + half < len(tide))]
+    ref = len(tide) // 3
+    near = hw[np.abs(tide[hw] - 1.6) <= 0.05]
+    assert near.size > 1
+    centre = near[np.argmin(np.abs(near - ref))]
+    window = high_water_window(tide, hw, 1.6, 72.0, tolerance_m=0.05, reference_idx=ref)
+    assert np.array_equal(window, tide[centre - half: centre + half + 1])
+    assert abs(window[half] - 1.6) <= 0.05
+
+
+def test_high_water_window_tolerance_falls_back_to_the_closest_height() -> None:
+    tide = _mixed_tide()
+    hw = high_water_indices(tide)
+    closest = high_water_window(tide, hw, 5.0, 72.0)
+    assert np.array_equal(high_water_window(tide, hw, 5.0, 72.0, tolerance_m=0.05, reference_idx=0), closest)
+    with pytest.raises(ValueError):
+        high_water_window(tide, hw, 1.6, 72.0, tolerance_m=0.05)
+
+
 def test_high_water_window_ceiling_keeps_neighbouring_high_waters_below_the_target() -> None:
     tide = _tide()
     hw = high_water_indices(tide)

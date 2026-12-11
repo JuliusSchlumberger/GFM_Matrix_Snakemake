@@ -41,8 +41,8 @@ def _targets_tiles(path: Path) -> set[str]:
 def test_preprocess_batches_then_checked_dispatch(tmp_path) -> None:
     submit = pre.generate(fx.make_fixture(tmp_path))
     jobs = _chain(tmp_path, submit)
-    lake = ["preprocess_lake_river_surfaces_000", "preprocess_lake_river_surfaces_001"]
-    assert list(jobs) == ["preprocess_batch_000", "preprocess_batch_001", *lake, "gfm_generate_jobs_and_dispatch"]
+    lake = "preprocess_lake_river_surfaces"
+    assert list(jobs) == ["preprocess_batch_000", "preprocess_batch_001", lake, "gfm_generate_jobs_and_dispatch"]
     d = tmp_path / "root" / JOBS_DIR
     assert [_targets_tiles(d / f"preprocess_batch_00{i}_targets.txt") for i in (0, 1)] == [{"1", "2", "3"}, {"4", "5"}]
     # A batch builds its hop-0 tiles' first lake/river surfaces; every surface waits for every batch: it
@@ -52,31 +52,30 @@ def test_preprocess_batches_then_checked_dispatch(tmp_path) -> None:
     first_batch = (d / "preprocess_batch_000_targets.txt").read_text().split()
     assert [t.split("/")[-4:] for t in first_batch if "lake_river_surface" in t] == [
         [t, "inputs", "first", "lake_river_surface.tif"] for t in "123"]
-    # One surfaces job per component (tiles 1, 2, 5 and 3, 4), its tiles in hop order.
-    surfaces = [(d / f"{name}_targets.txt").read_text().split() for name in lake]
-    assert [[t.split("/")[-3:] for t in s] for s in surfaces] == [
-        [[t, "inputs", "lake_river_surface.tif"] for t in tiles] for tiles in ("125", "34")]
-    assert all(jobs[name]["after"] == ["preprocess_batch_000", "preprocess_batch_001"] for name in lake)
-    assert jobs["gfm_generate_jobs_and_dispatch"]["after"] == ["preprocess_batch_000", "preprocess_batch_001", *lake]
+    # One surfaces job for every tile, in hop order, on its own profile.
+    surfaces = (d / f"{lake}_targets.txt").read_text().split()
+    assert [t.split("/")[-3:] for t in surfaces] == [[t, "inputs", "lake_river_surface.tif"] for t in "12345"]
+    assert jobs[lake]["after"] == ["preprocess_batch_000", "preprocess_batch_001"]
+    assert jobs[lake]["profile"] == "lake_river_surfaces" and jobs[lake]["cpus_per_task"] == 16
+    assert jobs["gfm_generate_jobs_and_dispatch"]["after"] == ["preprocess_batch_000", "preprocess_batch_001", lake]
     assert jobs["gfm_generate_jobs_and_dispatch"]["cpus_per_task"] == 1
     dispatch = (d / "generate_jobs_and_dispatch.sbatch").read_text()
     assert "hpc/gfm_hpc.py check-targets" in dispatch and "preprocess_batch_001_targets.txt" in dispatch
     assert dispatch.index("check-targets") < dispatch.index("run simulate")
-    assert all(f"{name}_targets.txt" in dispatch for name in lake)
+    assert f"{lake}_targets.txt" in dispatch
     assert submit.endswith("/submit_preprocess_and_dispatch.sh")
     assert '"$GFM_PY" -m snakemake' in (d / "submit_preprocess_and_dispatch.sh").read_text()
     batch = (d / "preprocess_batch_000.sbatch").read_text()
     assert '--cores "$SLURM_CPUS_PER_TASK"' in batch and THREAD_ENV in batch
 
 
-def test_lake_river_surface_jobs_hold_whole_components_and_no_more_than_there_are(tmp_path) -> None:
+def test_one_lake_river_surface_job_follows_every_batch(tmp_path) -> None:
     jobs = _chain(tmp_path, pre.generate(fx.make_fixture(tmp_path, n_nodes=3), preprocess_only=True))
-    lake = [name for name in jobs if name.startswith("preprocess_lake_river_surfaces_")]
     d = tmp_path / "root" / JOBS_DIR
-    assert [_targets_tiles(d / f"{name}_targets.txt") for name in lake] == [{"1", "2", "5"}, {"3", "4"}]
+    assert _targets_tiles(d / "preprocess_lake_river_surfaces_targets.txt") == set("12345")
     batches = ["preprocess_batch_000", "preprocess_batch_001", "preprocess_batch_002"]
-    assert list(jobs) == [*batches, *lake]
-    assert all(jobs[name]["after"] == batches for name in lake)
+    assert list(jobs) == [*batches, "preprocess_lake_river_surfaces"]
+    assert jobs["preprocess_lake_river_surfaces"]["after"] == batches
 
 
 def test_one_preprocess_batch_builds_every_lake_river_surface_itself(tmp_path) -> None:
@@ -89,8 +88,7 @@ def test_one_preprocess_batch_builds_every_lake_river_surface_itself(tmp_path) -
 def test_preprocess_only_and_fuse(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path / "a")
     assert list(_chain(tmp_path / "a", pre.generate(cfg, preprocess_only=True))) == [
-        "preprocess_batch_000", "preprocess_batch_001", "preprocess_lake_river_surfaces_000",
-        "preprocess_lake_river_surfaces_001"]
+        "preprocess_batch_000", "preprocess_batch_001", "preprocess_lake_river_surfaces"]
     with pytest.raises(ValueError, match="hop_distance"):
         pre.generate(cfg, fuse=True)
     # All hop 0 over two batches: partners 2-5 and 3-4 would each be split between them.

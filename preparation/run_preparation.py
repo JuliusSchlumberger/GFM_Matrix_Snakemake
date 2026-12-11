@@ -27,7 +27,7 @@ CLI names and config.yml preparation.* switches):
 Usage:
     python preparation/run_preparation.py \
         [STEP ...] [--config  snakemake_workflow/config/config.yml] \
-        [--skip-existing] [--fail-fast]
+        [--skip-existing] [--fail-fast] [--hydrographs-only]
 
     With no STEP given, runs whichever steps are enabled in config.yml's
     preparation.* block, which has one switch per step (by default all but the
@@ -133,6 +133,9 @@ def main() -> None:
                              "cache to bypass")
     parser.add_argument("--fail-fast", action="store_true",
                         help="abort on first failed step")
+    parser.add_argument("--hydrographs-only", action="store_true",
+                        help="storm_tide_product: rebuild only the hydrographs of the current product, on its "
+                             "levels (needs a complete build's files)")
     args = parser.parse_args()
 
     # Not argparse choices=: with nargs="*" it rejects the empty default ("invalid choice: []").
@@ -141,6 +144,8 @@ def main() -> None:
         parser.error(
             f"invalid STEP(s): {', '.join(invalid)} (choose from: {', '.join(ALL_STEPS)})"
         )
+    if args.hydrographs_only and "storm_tide_product" not in args.steps:
+        parser.error("--hydrographs-only needs the storm_tide_product step named")
 
     # force: an import has already configured the root logger (at WARNING), which would make this a no-op.
     logging.basicConfig(
@@ -192,7 +197,12 @@ def main() -> None:
 
     product_wanted = "storm_tide_product" in args.steps or (
         "storm_tide_product" in selected and cfg["boundary_conditions"]["storm_tide_source"] == "gfm_product")
-    if product_wanted:
+    if product_wanted and args.hydrographs_only:
+        results["storm_tide_product"] = _run_step(
+            prepare_storm_tide_product.run_hydrographs, "Storm-tide product: hydrographs on the current levels",
+            args.fail_fast, config=cfg,
+        )
+    elif product_wanted:
         results["storm_tide_product"] = _run_step(
             prepare_storm_tide_product.run, "Storm-tide product (GESLA + GTSM + FES + COAST-RP)",
             args.fail_fast, config=cfg, force=args.force,
