@@ -1,7 +1,7 @@
 # Production on the full grid (every RP x SLR, postprocessing, exposure, flood totals) with the land-cover
 # eikonal, each tile at its own best friction_scale_factor against SFINCS (eikonal_landcover_best_per_tile).
 # Outputs: <data_root>/main_production__eikonal_landcover_best_per_tile and its figures folder; tile inputs:
-# production's. It starts by itself once full_rerun.yml's sfincs_sweep is done.
+# production's. It starts by itself once full_rerun.yml's sfincs_sweep has scored its tiles.
 #
 # Start it any time during the sweep, from a second checkout whose config_hpc.yml has its own paths.code_root:
 # the sweep's jobs keep running the first one's code. full_rerun's controller may wait at choose_parameters
@@ -9,6 +9,7 @@
 #   python hpc/harness.py run --plan hpc/plans/production_eikonal.yml
 name: production_eikonal
 max_cores: 200
+reserve_cores: 4  # the sweep's post job, which may still run
 partition_cores: {}
 # Gitignored site files (docs/hpc.md, "Site setup"), and this plan's code under paths.code_root.
 requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml,
@@ -21,20 +22,26 @@ preamble: |
   RUN=eikonal_landcover_best_per_tile
 
 steps:
-  # Waits on this host (no job). The sweep's step is done once every tile and the post job's analysis,
-  # which writes the calibrated values, have succeeded.
+  # Waits on this host (no job) for the calibrated values, which the sweep's post job writes first,
+  # after the last tile; its figures and exposure assessment go on meanwhile. The selection is written after
+  # the per-tile scores. tile_parameters refuses scores of an unfinished sweep.
   - id: wait_for_sweep
     run: |
       STATE="$(dirname "$GFM_HARNESS_STATE_DIR")/full_rerun/steps.json"
       [ -f "$STATE" ] || { echo "no $STATE: full_rerun.yml has not run"; exit 1; }
+      SELECTION="$(gfm_hpc config production --hpc --key paths.root)/sfincs_comparison/_analysis/variant_selection.json"
       while :; do
+        # Read before the selection: a sweep that ends in between is seen at the next round.
         STATUS=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["sfincs_sweep"]["status"])' "$STATE") \
           || STATUS=unreadable
+        if [ -f "$SELECTION" ] && "$PY" -c 'import json, sys; json.load(open(sys.argv[1]))' "$SELECTION"; then
+          echo "calibrated values written (sfincs_sweep is $STATUS)"; break
+        fi
         case "$STATUS" in
-          done) echo "sfincs_sweep is done"; break ;;
-          failed|interrupted) echo "sfincs_sweep is $STATUS: finish it (retry or mark-done), then retry this step"; exit 1 ;;
+          done|failed|interrupted)
+            echo "sfincs_sweep is $STATUS without $SELECTION: finish it (retry), then retry this step"; exit 1 ;;
         esac
-        sleep 300
+        sleep 60
       done
 
   # Tiles without a SFINCS run (hop >= 1 and the few hop-0 ones left out) get the value calibrated over all tiles.

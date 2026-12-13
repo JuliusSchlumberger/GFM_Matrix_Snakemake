@@ -532,7 +532,7 @@ def test_run_missing_resumes_only_an_incomplete_run() -> None:
                     and ("finished" in res.stdout) == ok), (name, rc, res.stdout, res.stderr)
 
 
-def test_production_eikonal_waits_for_the_sweep_and_stops_when_it_failed(tmp_path) -> None:
+def test_production_eikonal_starts_on_the_calibrated_values_and_stops_without_them(tmp_path) -> None:
     import json
     import os
     import shutil
@@ -545,17 +545,22 @@ def test_production_eikonal_waits_for_the_sweep_and_stops_when_it_failed(tmp_pat
     plan = harness.load_plan(Path(harness.__file__).parent / "plans" / "production_eikonal.yml")
     wait = next(s for s in plan["steps"] if s["id"] == "wait_for_sweep")
     state = tmp_path / "full_rerun" / "steps.json"
+    selection = tmp_path / "sfincs_comparison" / "_analysis" / "variant_selection.json"
     state.parent.mkdir()
-    # The sweep ends during the first sleep.
-    script = "\n".join([harness.STEP_SHELL, plan["preamble"],
-                        f"sleep() {{ cp '{(tmp_path / 'next.json').as_posix()}' '{state.as_posix()}'; }}", wait["run"]])
-    for last, code in (("done", 0), ("failed", 1)):
+    selection.parent.mkdir(parents=True)
+    root = f"gfm_hpc() {{ echo '{tmp_path.as_posix()}'; }}"
+    # What changes during the first sleep: the post job writes the selection, or the sweep ends without it.
+    for change, code, said in (
+            (f"echo '{{}}' > '{selection.as_posix()}'", 0, "sfincs_sweep is running"),
+            (f"cp '{(tmp_path / 'failed.json').as_posix()}' '{state.as_posix()}'", 1, "sfincs_sweep is failed")):
+        selection.unlink(missing_ok=True)
         state.write_text(json.dumps({"sfincs_sweep": {"status": "running"}}))
-        (tmp_path / "next.json").write_text(json.dumps({"sfincs_sweep": {"status": last}}))
+        (tmp_path / "failed.json").write_text(json.dumps({"sfincs_sweep": {"status": "failed"}}))
+        script = "\n".join([harness.STEP_SHELL, plan["preamble"], root, f"sleep() {{ {change}; }}", wait["run"]])
         env = {**os.environ, "GFM_HARNESS_PYTHON": Path(sys.executable).as_posix(),
                "GFM_HARNESS_STATE_DIR": (tmp_path / "production_eikonal").as_posix()}
         res = subprocess.run([bash, "-c", script], env=env, capture_output=True, text=True, timeout=60)
-        assert res.returncode == code and f"sfincs_sweep is {last}" in res.stdout, res.stderr
+        assert res.returncode == code and said in res.stdout, res.stdout + res.stderr
 
 
 def test_sfincs_resume_runs_the_post_jobs_alone_once_every_tile_is_done(tmp_path) -> None:
