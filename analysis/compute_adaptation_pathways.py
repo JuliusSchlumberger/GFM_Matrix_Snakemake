@@ -34,6 +34,7 @@ from _common import (  # noqa: E402
 )
 from pathways import CountryEAI, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
+from population_growth import GROWTH_COLUMN, growth_basis  # noqa: E402
 from analysis_figures import CONTINENTS, iso_to_continent, load_growth_matrix_csv  # noqa: E402
 
 MEASURES = ["avoid", "protect", "retreat", "protect_avoid"]
@@ -110,13 +111,15 @@ def main() -> None:
         print(f"  no exposure for {', '.join(absent)}: left out", flush=True)
     countries = [iso for iso in countries if iso in baseline_isos]
 
-    def rows_for_entity(entity: str, entity_type: str, thr: float, eai_by_ssp: dict[str, dict[tuple, np.ndarray]]):
+    def rows_for_entity(entity: str, entity_type: str, thr: float, eai_by_ssp: dict[str, dict[tuple, np.ndarray]],
+                        isos: list[str]):
         out = []
         for ssp in ssps:
+            basis = growth_basis(st.growth_df, ssp, isos)
             eai_by_block = eai_by_ssp[ssp]
             baseline_tip = _first_crossing(eai_by_block[("baseline", None)], thr, years)
             if baseline_tip is None:
-                out.append({"entity": entity, "entity_type": entity_type, "ssp": ssp, "threshold": thr,
+                out.append({"entity": entity, "entity_type": entity_type, "ssp": ssp, GROWTH_COLUMN: basis, "threshold": thr,
                            "baseline_tip_year": None, "chain": "(none needed)", "stage_years": "",
                            "outcome": "no_adaptation_needed", "final_tip_year": None})
                 continue
@@ -124,7 +127,7 @@ def main() -> None:
                 if not all(b in eai_by_block for b in chain):
                     continue
                 outcome, stage_years, final_tip = _evaluate_chain(chain, eai_by_block, thr, years, baseline_tip, to_year)
-                out.append({"entity": entity, "entity_type": entity_type, "ssp": ssp, "threshold": thr,
+                out.append({"entity": entity, "entity_type": entity_type, "ssp": ssp, GROWTH_COLUMN: basis, "threshold": thr,
                            "baseline_tip_year": f"{baseline_tip:.0f}", "chain": _chain_label(chain),
                            "stage_years": ";".join(f"{y:.0f}" for y in stage_years),
                            "outcome": outcome, "final_tip_year": final_tip})
@@ -143,7 +146,7 @@ def main() -> None:
             for ssp in ssps:
                 gp = _growth_path(ext0, ssp, iso, years) - 1.0
                 eai_by_ssp[ssp][(strat, design)] = interp.along(slr_path_p50[ssp], gp, years)
-        country_rows += rows_for_entity(iso, "country", thr, eai_by_ssp)
+        country_rows += rows_for_entity(iso, "country", thr, eai_by_ssp, [iso])
         print(f"  {iso}: done", flush=True)
 
     baseline_grid, _, _ = grids[("baseline", None)]
@@ -169,7 +172,7 @@ def main() -> None:
                     gp = _growth_path(ext0, ssp, i, years) - 1.0
                     total += interps[i].along(slr_path_p50[ssp], gp, years)
                 eai_by_ssp[ssp][(strat, design)] = total
-        continent_rows += rows_for_entity(cont, "continent", thr, eai_by_ssp)
+        continent_rows += rows_for_entity(cont, "continent", thr, eai_by_ssp, members)
         print(f"  {cont}: done ({len(members)} countries)", flush=True)
 
     country_df = pd.DataFrame(country_rows)

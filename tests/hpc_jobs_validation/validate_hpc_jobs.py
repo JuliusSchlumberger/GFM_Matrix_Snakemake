@@ -69,6 +69,26 @@ def test_preprocess_batches_then_checked_dispatch(tmp_path) -> None:
     assert '--cores "$SLURM_CPUS_PER_TASK"' in batch and THREAD_ENV in batch
 
 
+def test_a_best_per_tile_case_study_preprocesses_into_the_base_run_and_simulates_in_its_own(tmp_path) -> None:
+    import yaml
+    from config_utils import materialize_config
+    from flood_variants import variant_config
+
+    cfg = fx.make_fixture(tmp_path)
+    case = {"paths": {"run": "case_studies/deltas"}, "simulation": {"preprocessing_inputs_dir": None}}
+    merged = materialize_config(cfg, [case])
+    path = cfg.parent / "case__best_materialized.yml"
+    materialize_config(cfg, [variant_config(merged, "eikonal_landcover_best_per_tile", 0.25)], path)
+    run = "case_studies/deltas__eikonal_landcover_best_per_tile"
+    _chain(tmp_path, pre.generate(path))
+    jobs_dir = tmp_path / "root" / run / "hpc_jobs"
+    targets = [t for f in jobs_dir.glob("preprocess_*_targets.txt") for t in f.read_text().split()]
+    assert targets and all(t.startswith(f"{fx.LINUX_ROOT}/case_studies/deltas/model_outputs/") for t in targets)
+    resolved = yaml.safe_load((jobs_dir / "resolved_config.yml").read_text())
+    assert resolved["simulation"]["model_outputs"] == f"{fx.LINUX_ROOT}/{run}/model_outputs"
+    assert resolved["simulation"]["flooding"]["tile_parameters"] == f"{fx.LINUX_ROOT}/{run}/tile_parameters.csv"
+
+
 def test_one_lake_river_surface_job_follows_every_batch(tmp_path) -> None:
     jobs = _chain(tmp_path, pre.generate(fx.make_fixture(tmp_path, n_nodes=3), preprocess_only=True))
     d = tmp_path / "root" / JOBS_DIR

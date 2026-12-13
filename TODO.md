@@ -28,15 +28,11 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 
 ## Before and around the HPC rerun
 
-- [ ] **#7** choose_parameters (`hpc/plans/full_rerun.yml:78`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
-- [ ] **#145** Production runs as `eikonal_landcover_best_per_tile` (`hpc/plans/production_eikonal.yml`), not at
-  config.yml's parameters: its results lie in `main_production__eikonal_landcover_best_per_tile/`, so #7, #8,
-  full_rerun's `production_run` and everything reading `main_production/` (global-input runs, case studies) need
-  pointing at it, or dropping.
+- [ ] **#7** Before `hpc/plans/local_validation.yml` (its `materialize` stops otherwise; production does not read these values): the calibrated all-tiles parameter of `eikonal_landcover` (`variant_selection.json`) into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
 - [ ] **#146** Best-per-tile factors (`snakemake_workflow/scripts/write_tile_parameters.py`): fitted at RP100, SLR_0 and used
   for every RP and SLR; the factor jumps at tile sides, so check flood depth across the shared sides of tiles with
   very different factors; hop >= 1 tiles take the value of all tiles, not their lower-hop partner's.
-- [ ] **#8** After the production run, score it separately (validation stays outside the plans): Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
+- [ ] **#8** After the production run, score it separately (validation stays outside the plans), each script with `--config snakemake_workflow/config/production__eikonal_landcover_best_per_tile_materialized.yml`: Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
 - [ ] **#9** `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
 - [ ] **#10** All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8,192 px blocks over a VRT of ~300 chunks; runtime unmeasured (validation profile: 2 days).
 - [ ] **#11** After the rerun: tile 891 seeds 19.10 m RP100 at the Cobequid Bay head (-63.8..-63.6 E, 45.3-45.4 N) and fed an eikonal-only patch at -64.46 E, 45.12 N over 6 km of land from an 8.87 m seed; check the station and node levels there (`docs/findings/sfincs_coast_boundary.md`, stage 1; FES head rule under Boundary forcing). The RP test shows it on the current grid: SFINCS forcing peaks of 10-20 m at RP10 at a few bay-head boundary points of 11 tiles (116 and 178 Cobequid Bay 18.4 m, 839 Frobisher Bay 19.8 m, 905 Penzhina 15.2 m; 771, 506, 80, 845, 297, 392, 782), the series swinging up to 17.5 m within one tide while the tiles' median point peaks at 1-7 m; 10 of them also overshoot in SFINCS (#110).
@@ -45,7 +41,7 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 - [ ] **#13** Harness (`hpc/harness.py:521`): only TIMEOUT starts a step's `resume`; NODE_FAIL or PREEMPTED fail
   the step (`retry` resumes it). Should they resume too?
 - [ ] **#101** Harness (`hpc/harness.py:416`): `apply_requests` sets a gate done at once, and the gate's dependants
-  wait only on it (`full_rerun.yml:121,136`), so marking a gate before the step it reviews has ended starts them
+  wait only on it (`full_rerun.yml`, `review_rp_test`), so marking a gate before the step it reviews has ended starts them
   early. Hold a gate's mark-done request until the gate's own `after` steps are done.
 - [ ] **#103** Tile jobs read `sfincs_tiles/run_final_tile.sh` from the checkout on Hydrax's network home while they
   run: replacing it there (a `git pull` that changes it) ends every tile in progress at its next step, silently, with
@@ -388,13 +384,11 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 
 ## Exposure and adaptation
 
-- [ ] **#64** The flood-fraction rule never exposes saturated cells: a defence holds where an event's flood fraction
-  does not exceed the design event's (`protect_exposure_grid`, src/exposure_analysis.py:247); where the design
-  event floods the whole cell (ff = 1) nothing can exceed it, so the cell stays protected at any RP and SLR
-  (Bangkok: 33 % of the population in the design floodplain). Fix options: compare the flood volume per cell
-  (ff x mean depth, which keeps growing after the extent saturates; needs a per-cell volume raster next to the
-  flood fraction), or use the water-level rule (exists; see #65). Decide.
-- [ ] **#65** The water-level rule with a binary breach is harsh under SLR: the median RP100 standard fails every year by ~0.25 m SLR (RP1000 by ~0.4 m) and the defence then counts as fully breached (Bangkok: protecting at the +1 m design equals no adaptation from +1.5 m); add freeboard or an overtopping volume before adopting it.
+- [ ] **#65** The protection rule (`protection.rule: water_level`) breaches fully at the smallest exceedance
+  of the design level (exposure 0 -> ff x population), and SLR uses up a standard fast where the storm-tide curve is flat: RP100 lies above RP1 by 0.41 m (station median of the
+  storm-tide product, RP1 extrapolated from RP2 and RP5; 0.30 m weighted by the people within 10 km; 5-95 % of
+  stations 0.10-1.02 m), RP1000 by 0.58 m (0.48 m). Freeboard or an overtopping volume would soften it; decide
+  whether the binary breach stays as a stated assumption.
 - [ ] **#66** `analysis/compute_exposure_analysis.py:~470-489` reads the SLR trajectories and the SSP growth factors
   only when present: a missing file goes unnoticed.
 - [ ] **#67** The exposure passes take chunks_dir/flood_frac_dir and `AnalysisContext.slr_scenarios`

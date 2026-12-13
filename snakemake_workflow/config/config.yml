@@ -427,7 +427,7 @@ protection: # Used by: analysis/compute_exposure_analysis.py
   default_rp: 2 # protection where FLOPROS has neither a coastal nor a riverine standard
   # flood_fraction: a defence holds where the event floods no more of the cell than the design event.
   # water_level: it holds where the event water level at the nearest COAST-RP station is <= the design level.
-  rule: "flood_fraction"
+  rule: "water_level"
   minimum_rp: 2 # water_level rule only: lowest design RP, also for cells without a geogunit
 
 exposure: # Used by: scripts/prepare_exposure_grid_chunk.py

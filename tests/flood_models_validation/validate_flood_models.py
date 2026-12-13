@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 from affine import Affine
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / d) for d in ("src", "snakemake_workflow/scripts")]
@@ -207,3 +208,81 @@ def test_tile_parameters_take_the_best_value_and_fall_back_to_the_calibrated_one
     assert out["source"].to_dict() == {1: "best_per_tile", 2: "best_per_tile", 3: "best_per_tile", 9: "global_value"}
     with pytest.raises(ValueError, match="1 of 3 calibrated"):  # a half-scored sweep
         tile_parameters(per_tile.iloc[1:], "eikonal_uniform", 0.1, [1, 2, 3], [1, 2, 3, 9])
+
+
+def _tiles(boxes: dict, crs: str = "EPSG:4326"):
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    return gpd.GeoDataFrame({"tile_id": list(boxes)}, geometry=[box(*b) for b in boxes.values()], crs=crs)
+
+
+def test_another_scenarios_tiles_take_the_factor_of_the_production_tile_they_lie_on() -> None:
+    import pandas as pd
+    from write_tile_parameters import tile_parameters_by_location
+
+    production = _tiles({0: (0, 50, 1, 51), 1: (1, 50, 2, 51), 2: (2, 50, 3, 51)})
+    table = pd.DataFrame({"tile_id": [0, 1, 2], "parameter": [0.05, 0.4, 0.25],
+                          "source": ["best_per_tile", "best_per_tile", "global_value"]})
+    # A fine tiling reuses ids 0 and 1 elsewhere; 2 straddles a side, 3 only touches the grid.
+    fine = _tiles({0: (1.2, 50.2, 1.3, 50.3), 1: (2.2, 50.2, 2.3, 50.3), 2: (0.9, 50.2, 1.3, 50.3), 3: (3, 50, 3.1, 50.1)})
+    for crs in ("EPSG:4326", "EPSG:32631"):
+        out = tile_parameters_by_location(fine.to_crs(crs), production, table, 0.3).set_index("tile_id")
+        assert out["parameter"].to_dict() == {0: 0.4, 1: 0.25, 2: 0.4, 3: 0.3}, crs
+        assert out["source"].tolist() == ["best_per_tile", "global_value", "best_per_tile", "global_value"]
+        assert out["production_tile_id"].dropna().to_dict() == {0: 1, 1: 2, 2: 1}
+    # A subset of production's tiles, touching each other, keeps every tile's own value.
+    subset = tile_parameters_by_location(production.iloc[[2, 0]], production, table, 0.3)
+    assert subset["production_tile_id"].tolist() == subset["tile_id"].tolist() == [0, 2]
+    assert subset["parameter"].tolist() == [0.05, 0.25]
+    with pytest.raises(ValueError, match="no parameter for 1 of its"):
+        tile_parameters_by_location(fine, production, table.iloc[:2], 0.3)
+
+
+def test_the_tile_parameter_table_of_a_scenario_needs_productions(tmp_path, monkeypatch) -> None:
+    import pandas as pd
+    import write_tile_parameters as wtp
+
+    def config(run: str, grid: str, name: str = "eikonal_landcover_best_per_tile") -> str:
+        root = tmp_path.as_posix()
+        path = tmp_path / f"{run.replace('/', '_')}__{name}.yml"
+        path.write_text(yaml.safe_dump({
+            "paths": {"root": root, "run": f"{run}__{name}", "production_run": "main_production"},
+            "tile_grid": {"path": f"{root}/{grid}"},
+            "simulation": {"model_outputs": f"{root}/{run}__{name}/model_outputs",
+                           "flooding": {"model": "eikonal", "friction_source": "landcover", "volume_cap": {"enabled": False},
+                                        "friction_scale_factor": 0.3,
+                                        "tile_parameters": f"{root}/{run}__{name}/tile_parameters.csv"}}}))
+        return str(path)
+
+    def write(*argv: str) -> None:
+        monkeypatch.setattr("sys.argv", ["write_tile_parameters.py", *argv])
+        wtp.main()
+
+    monkeypatch.setattr(wtp, "load_config", lambda p: yaml.safe_load(Path(p).read_text()))
+    _tiles({0: (0, 50, 1, 51), 1: (1, 50, 2, 51)}).to_file(tmp_path / "grid.gpkg")
+    _tiles({0: (1.2, 50.2, 1.3, 50.3)}).to_file(tmp_path / "fine.gpkg")
+    production, case = config("main_production", "grid.gpkg"), config("case/local_input__cosmos", "fine.gpkg")
+    with pytest.raises(SystemExit, match="production-config is for every scenario but production"):
+        write("--config", case)
+    with pytest.raises(SystemExit, match="production-config is for every scenario but production"):
+        write("--config", production, "--production-config", production)
+    with pytest.raises(SystemExit, match="must be production's"):
+        write("--config", case, "--production-config",
+              config("main_production", "grid.gpkg", "eikonal_uniform_best_per_tile"))
+    with pytest.raises(SystemExit, match="writes it first"):
+        write("--config", case, "--production-config", production)
+    table = tmp_path / "main_production__eikonal_landcover_best_per_tile" / "tile_parameters.csv"
+    table.parent.mkdir()
+    table.write_text("tile_id,parameter,source\n0,0.05,best_per_tile\n1,0.4,best_per_tile\n")
+    write("--config", case, "--production-config", production)
+    run = tmp_path / "case" / "local_input__cosmos__eikonal_landcover_best_per_tile"
+    assert pd.read_csv(run / "tile_parameters.csv")["parameter"].tolist() == [0.4]
+    # A changed factor: refused on top of results, taken once they are cleared.
+    table.write_text("tile_id,parameter,source\n0,0.05,best_per_tile\n1,0.6,best_per_tile\n")
+    (run / "model_outputs" / "0" / "results").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="clear those first"):
+        write("--config", case, "--production-config", production)
+    (run / "model_outputs" / "0" / "results").rmdir()
+    write("--config", case, "--production-config", production)
+    assert pd.read_csv(run / "tile_parameters.csv")["parameter"].tolist() == [0.6]

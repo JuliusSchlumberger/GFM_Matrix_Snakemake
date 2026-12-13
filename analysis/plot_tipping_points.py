@@ -37,7 +37,10 @@ from config_utils import load_config, load_data_catalog, retry_transient_io  # n
 from land_motion import PERCENTILE_BOUND  # noqa: E402
 from pathways import CountryEAI, matrix_interpolator, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
-from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
+from population_growth import (  # noqa: E402
+    GROWTH_COLUMN, _build_name_to_iso, growth_basis, interpolate_growth_factor,
+    load_ssp_growth_factors,
+)
 from analysis_figures import (  # noqa: E402
     _DEFAULT_SSP_LINESTYLES, build_growth_matrix_from_grid, load_growth_matrix_csv,
     load_slr_trajectories,
@@ -133,7 +136,7 @@ def main() -> None:
                                               slr_paths[(ssp, "p50")])
                         yrs[(v, p)] = _first_crossing(eai, thr, years)
                     rows.append({"ISO": iso, "threshold": thr, "strategy": strat, "design_intensity": design,
-                                 "ssp": ssp, "population_after_2100": v,
+                                 "ssp": ssp, GROWTH_COLUMN: growth_basis(growth_df, ssp, [iso]), "population_after_2100": v,
                                  **{f"year_{p}": yrs[(v, p)] for p in ("p17", "p50", "p83")}})
                     t = yrs[(v, "p50")]
                     if t is not None and v == v0:

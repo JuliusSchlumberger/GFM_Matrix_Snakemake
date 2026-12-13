@@ -507,13 +507,11 @@ def test_full_rerun_plan_keeps_its_step_ids() -> None:
     steps = {s["id"]: s for s in plan["steps"]}
     assert list(steps) == [
         "check_proj", "tile_grid", "product", "materialize", "production_preprocess", "check_production_inputs",
-        "review_rp_test", "reset_sfincs", "sfincs_sweep", "choose_parameters", "rematerialize", "approve_production",
-        "production_run"]
+        "review_rp_test", "reset_sfincs", "sfincs_sweep"]
     assert steps["product"]["after"] == ["check_proj"]
     assert steps["production_preprocess"]["after"] == ["materialize", "tile_grid"]
     assert {s for s in steps if steps[s].get("destructive")} == {"tile_grid", "product", "reset_sfincs"}
-    assert {s for s in steps if "resume" in steps[s]} == {
-        "product", "production_preprocess", "sfincs_sweep", "production_run"}
+    assert {s for s in steps if "resume" in steps[s]} == {"product", "production_preprocess", "sfincs_sweep"}
     assert (steps["product"]["run"], steps["product"]["resume"]) == (
         "gfm_hpc product --submit", "gfm_hpc product --skip-existing --submit")
     assert steps["review_rp_test"]["after"] == ["check_production_inputs"] and "gate" in steps["review_rp_test"]
@@ -661,6 +659,9 @@ def test_local_validation_plan_covers_every_case_and_group() -> None:
     # Wales global reuses England's production tiles, in the base run and per variant.
     assert "run_england_global" in steps["run_wales_global"]["after"]
     assert "variants_england_global" in steps["variants_wales_global"]["after"]
+    # Nothing is cleared before the production run is complete, and its factors reach every fine tiling first.
+    assert all("check_production" in steps[s]["after"] for s in ("reset_production", "reset_local"))
+    assert all("tile_parameters" in steps[f"variants_{c}_local"]["after"] for c in ("england", "wales", "sf_bay"))
 
 
 def test_case_studies_plan_runs_each_case_study_behind_its_gate() -> None:
@@ -679,13 +680,18 @@ def test_case_studies_plan_runs_each_case_study_behind_its_gate() -> None:
     for gate, prefix in (("deltas", "deltas_"), ("bangkok", "bangkok_")):
         assert {gate_of(s) for s in steps if s.startswith(prefix) and "gate" not in steps[s]} == {gate}
     for case in ("deltas", "bangkok"):
-        chain = [f"{case}_{step}" for step in ("materialize", "subset", "run", "check", "analysis")]
+        chain = [f"{case}_{step}" for step in ("materialize", "subset", "tile_parameters", "run", "check", "analysis")]
         assert all(a in steps[b]["after"] for a, b in zip(chain, chain[1:]))
     scripts = re.findall(r"(?:analysis|case_studies/\w+|preparation|snakemake_workflow/scripts)/\w+\.py",
                          path.read_text())
     assert {"case_studies/global_deltas/compute_delta_flood_extent.py",
             "case_studies/bangkok/plot_bangkok_case_flood_map.py"} <= set(scripts)
     assert all((fx.REPO / s).exists() for s in scripts)
+    # Every run, check and analysis is of production's flood model; only the tile inputs are the base scenario's.
+    for sid in steps:
+        for line in "\n".join(steps[sid].get(c, "") for c in ("run", "resume")).splitlines():
+            if re.search(r"gfm_hpc (run|check-run)|compute_delta_flood_extent", line):
+                assert "--variant $RUN" in line, (sid, line)
 
 
 def test_every_progress_monitor_path_exists() -> None:

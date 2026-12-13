@@ -32,7 +32,10 @@ from config_utils import load_config, load_data_catalog, retry_transient_io  # n
 from land_motion import land_motion_matrix_name  # noqa: E402
 from pathways import CountryEAI, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
-from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
+from population_growth import (  # noqa: E402
+    GROWTH_COLUMN, _build_name_to_iso, growth_basis, interpolate_growth_factor,
+    load_ssp_growth_factors,
+)
 from analysis_figures import (  # noqa: E402
     CONTINENTS, build_growth_matrix_from_grid, draw_ember_panel, iso_to_continent, load_growth_matrix_csv,
     load_slr_trajectories, ssp_rcp_label,
@@ -104,7 +107,8 @@ def main() -> None:
                 for v in variants:
                     eai[(label, iso, ssp, v)] = evaluator.along(slr_paths[ssp], growth_path(iso, ssp, v), years)
     step = years % 5 == 0
-    rows = [{"strategy": l, "ISO": i, "ssp": s, "variant": v, "year": int(y), "slr_mm": slr_paths[s][k], "EAI": e[k]}
+    basis = {(i, s): growth_basis(growth_df, s, [i]) for i in isos for s in ssps}
+    rows = [{"strategy": l, "ISO": i, "ssp": s, GROWTH_COLUMN: basis[(i, s)], "variant": v, "year": int(y), "slr_mm": slr_paths[s][k], "EAI": e[k]}
             for (l, i, s, v), e in eai.items() for k, y in enumerate(years) if step[k]]
     pd.DataFrame(rows).to_csv(out_dir / "extended_pathways.csv", index=False)
 
@@ -215,6 +219,8 @@ def main() -> None:
         "Colour: adaptation strategy (see legend). Solid line: SSP population path to "
         f"{LAST_SSP_YEAR}; dashed lines and shaded band after {LAST_SSP_YEAR}: the configured "
         "population-continuation variants and their range.",
+        "Countries without an SSP population projection stay at their 2020 population "
+        f"({GROWTH_COLUMN} in extended_pathways.csv names them).",
     ])
     print(f"Written: timeseries_extended_continents.png and extended_pathways.csv -> {out_dir}")
 

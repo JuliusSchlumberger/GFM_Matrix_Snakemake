@@ -14,7 +14,8 @@ env:
 preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
-  VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
+  BEST=eikonal_landcover_best_per_tile
+  VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap $BEST"
   # Only what is missing, so a retried step repeats no finished run or solve. check-run exits 3
   # for an incomplete run; any other failure of it stops the step.
   run_missing() {
@@ -42,6 +43,7 @@ steps:
     run: |
       "$PY" snakemake_workflow/scripts/materialize_configs.py sf_bay_local_cosmos sf_bay_global_input \
         --variants $VARIANTS --calibrated --base-variant eikonal_landcover
+      "$PY" snakemake_workflow/scripts/materialize_configs.py production --variants $BEST --calibrated
 
   # The global runs against the same benchmark (9-county mosaic); they are not solved again.
   - id: validate_global
@@ -60,8 +62,18 @@ steps:
     run: gfm_hpc run preprocess --scenario sf_bay_local_cosmos --submit
     resume: gfm_hpc run preprocess --scenario sf_bay_local_cosmos --submit
 
+  # Each tile's own factor, from the production tile it overlaps most.
+  - id: tile_parameters
+    after: [materialize]
+    run: |
+      PRODUCTION=$(gfm_hpc config production --variant $BEST --hpc)
+      for s in sf_bay_local_cosmos; do
+        CONFIG=$(gfm_hpc config "$s" --variant $BEST --hpc)
+        "$PY" snakemake_workflow/scripts/write_tile_parameters.py --config "$CONFIG" --production-config "$PRODUCTION"
+      done
+
   - id: variants_local
-    after: [run_local]
+    after: [run_local, tile_parameters]
     run: run_variants sf_bay_local_cosmos
     resume: run_variants sf_bay_local_cosmos
 

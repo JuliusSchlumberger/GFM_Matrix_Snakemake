@@ -11,7 +11,7 @@ which add_slr_year_column.py and the time series add to the SLR trajectory.
 
 Usage:
     python compute_delta_flood_extent.py
-    python compute_delta_flood_extent.py --slr-projections ssp126
+    python compute_delta_flood_extent.py --slr-projections ssp126 --variant eikonal_landcover_best_per_tile
 """
 
 from __future__ import annotations
@@ -172,12 +172,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--slr-projections", nargs="+", default=SLR_PROJECTIONS_DEFAULT,
                         help="deltas_<projection> scenario configs to score")
+    parser.add_argument("--variant", default=None,
+                        help="flood-model run to score: deltas_<projection>__<variant>_materialized.yml")
     parser.add_argument("--out", default=None,
                         help="default: delta_flood_extent.csv one level above the deltas run roots")
     parser.add_argument("--delta-ids", nargs="+", type=int, default=None, help="only these delta Ids (testing)")
     args = parser.parse_args()
 
     prod_cfg = load_config(CONFIG_DIR / "config.yml")
+    suffix = f"__{args.variant}" if args.variant else ""
 
     deltas = retry_transient_io(gpd.read_file, Path(prod_cfg["paths"]["deltas_shapefile"]))
     deltas = deltas[deltas["Id"] != VOLGA_ID].reset_index(drop=True)
@@ -188,7 +191,7 @@ def main() -> None:
     deltas["centroid_lat"] = centroids.y
     print(f"{len(deltas)} delta(s) (Id={VOLGA_ID} Volga excluded - zero tile coverage)")
 
-    first_cfg = load_config(CONFIG_DIR / f"deltas_{args.slr_projections[0]}_materialized.yml")
+    first_cfg = load_config(CONFIG_DIR / f"deltas_{args.slr_projections[0]}{suffix}_materialized.yml")
     tile_grid = load_tile_grid(first_cfg["tile_grid"]["path"])
     if tile_grid.crs != deltas.crs:
         tile_grid = tile_grid.to_crs(deltas.crs)
@@ -203,7 +206,7 @@ def main() -> None:
     t_start = time.time()
     n_deltas = len(deltas)
     for slr_projection in args.slr_projections:
-        cfg = load_config(CONFIG_DIR / f"deltas_{slr_projection}_materialized.yml")
+        cfg = load_config(CONFIG_DIR / f"deltas_{slr_projection}{suffix}_materialized.yml")
         model_outputs = Path(cfg["simulation"]["model_outputs"])
         waterlevel_names = cfg["boundary_conditions"]["waterlevel_names"]
         land_motion = load_land_motion(cfg, load_data_catalog(cfg), cfg["boundary_conditions"]["return_periods"],

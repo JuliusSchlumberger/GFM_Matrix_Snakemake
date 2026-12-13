@@ -9,7 +9,7 @@
 # and the test's tile characteristics only fed its kept draw.
 # full_rerun.yml runs only its sfincs_sweep here (--only, never --allow-destructive): its pending tile_grid stays
 # untouched. A step's resume continues its plan where it stopped; after a failed step there, `retry` that step in
-# its own plan, then `retry` this plan's step. Afterwards full_rerun.yml goes on at choose_parameters.
+# its own plan, then `retry` this plan's step. Production (production_eikonal.yml) follows the sweep.
 #   python hpc/harness.py run --plan hpc/plans/hydrographs_rp_test_sweep.yml --allow-destructive
 name: hydrographs_rp_test_sweep
 max_cores: 0  # a job of its own would be refused: the plans it runs keep their own budgets

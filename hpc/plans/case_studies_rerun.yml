@@ -1,10 +1,13 @@
 # The case studies run again on the current tile grid, each behind its own gate: the global deltas
 # (ssp126, ssp245) and Bangkok / Chao Phraya; the global-input twins of England, Wales and SF Bay
-# are hpc/plans/local_validation.yml's. Per case study: materialize -> its tile subset from the
-# current tiling/tile_grid.gpkg, written over the one its config reads -> preprocess, simulate and
+# are hpc/plans/local_validation.yml's. Each runs production's flood model, eikonal_landcover_best_per_tile,
+# with production's factor of each tile (tile_parameters.csv, which hpc/plans/production_eikonal.yml writes
+# first). Per case study: materialize -> its tile subset from the
+# current tiling/tile_grid.gpkg, written over the one its config reads -> its factors -> preprocess, simulate and
 # postprocess (one gfm_hpc chain) -> check-run -> its analysis scripts. The runs write into their
-# own run roots (paths.run_root); deltas_boundary_conditions, the one destructive step, deletes and
-# rebuilds each SSP's water-level and station files under its run root.
+# own run roots (paths.run_root, with __eikonal_landcover_best_per_tile appended), their tile inputs into the
+# base scenario's; deltas_boundary_conditions, the one destructive step, deletes and
+# rebuilds each SSP's water-level and station files under its base run root.
 # A step's `resume` runs when one of its jobs hits its time limit (once) and on `retry`: a pipeline
 # chain run again skips what exists (Snakemake, current waterdepths).
 #   python hpc/harness.py run --plan hpc/plans/case_studies_rerun.yml --allow-destructive
@@ -18,8 +21,17 @@ env:
 preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
-  # One value of a scenario's config as the compute nodes see it.
+  RUN=eikonal_landcover_best_per_tile
+  # One value of a scenario's config (run: of its $RUN run) as the compute nodes see it.
   key() { gfm_hpc config "$1" --hpc --key "$2"; }
+  run_key() { gfm_hpc config "$1" --variant $RUN --hpc --key "$2"; }
+  # Scenario $1's factor of each tile, from the production run's.
+  tile_parameters() {
+    local config production
+    config=$(gfm_hpc config "$1" --variant $RUN --hpc)
+    production=$(gfm_hpc config production --variant $RUN --hpc)
+    "$PY" snakemake_workflow/scripts/write_tile_parameters.py --config "$config" --production-config "$production"
+  }
   DELTAS="deltas_ssp126 deltas_ssp245"
 
 steps:
@@ -32,7 +44,7 @@ steps:
   - id: deltas_materialize
     after: [deltas]
     run: |
-      "$PY" snakemake_workflow/scripts/materialize_configs.py $DELTAS
+      "$PY" snakemake_workflow/scripts/materialize_configs.py production $DELTAS --variants $RUN --calibrated
 
   # One subset for both SSPs.
   - id: deltas_subset
@@ -41,6 +53,11 @@ steps:
       PRODUCTION=$(gfm_hpc config production --hpc)
       SUBSET=$(key deltas_ssp126 tile_grid.path)
       "$PY" preparation/build_delta_tile_subset.py --config "$PRODUCTION" --out "$SUBSET"
+
+  - id: deltas_tile_parameters
+    after: [deltas_subset]
+    run: |
+      for s in $DELTAS; do tile_parameters "$s"; done
 
   # Each SSP's own water levels and station files (boundary_conditions.waterlevel_nc_dir and
   # station_inputs_dir, under its run root), deleted and rebuilt.
@@ -55,16 +72,16 @@ steps:
       done
 
   - id: deltas_run
-    after: [deltas_subset, deltas_boundary_conditions]
+    after: [deltas_tile_parameters, deltas_boundary_conditions]
     run: |
-      for s in $DELTAS; do gfm_hpc run preprocess --scenario "$s" --submit; done
+      for s in $DELTAS; do gfm_hpc run preprocess --scenario "$s" --variant $RUN --submit; done
     resume: |
-      for s in $DELTAS; do gfm_hpc run preprocess --scenario "$s" --submit; done
+      for s in $DELTAS; do gfm_hpc run preprocess --scenario "$s" --variant $RUN --submit; done
 
   - id: deltas_check
     after: [deltas_run]
     run: |
-      for s in $DELTAS; do gfm_hpc check-run --scenario "$s"; done
+      for s in $DELTAS; do gfm_hpc check-run --scenario "$s" --variant $RUN; done
 
   # The table and figures sit one level above the two run roots
   # (case_studies/global_deltas/delta_paths.delta_study_dirs).
@@ -72,7 +89,7 @@ steps:
     after: [deltas_check]
     job: {profile: validation, time: "1-00:00:00"}
     run: |
-      "$PY" case_studies/global_deltas/compute_delta_flood_extent.py --slr-projections ssp126 ssp245
+      "$PY" case_studies/global_deltas/compute_delta_flood_extent.py --slr-projections ssp126 ssp245 --variant $RUN
       "$PY" case_studies/global_deltas/add_slr_year_column.py
       "$PY" case_studies/global_deltas/plot_delta_flood_map.py
       "$PY" case_studies/global_deltas/plot_delta_affected_fraction_timeseries.py
@@ -87,7 +104,7 @@ steps:
   - id: bangkok_materialize
     after: [bangkok]
     run: |
-      "$PY" snakemake_workflow/scripts/materialize_configs.py bangkok_chao_phraya
+      "$PY" snakemake_workflow/scripts/materialize_configs.py production bangkok_chao_phraya --variants $RUN --calibrated
 
   # The production tiles under the case polygon, closed over hop seeding.
   - id: bangkok_subset
@@ -98,24 +115,28 @@ steps:
       CASE="$(key bangkok_chao_phraya paths.run_root)/bangkok_chao_phraya_domain.gpkg"
       "$PY" preparation/select_country_tiles.py --config "$PRODUCTION" --footprint "$CASE" --out "$SUBSET"
 
-  - id: bangkok_run
+  - id: bangkok_tile_parameters
     after: [bangkok_subset]
-    run: gfm_hpc run preprocess --scenario bangkok_chao_phraya --submit
-    resume: gfm_hpc run preprocess --scenario bangkok_chao_phraya --submit
+    run: tile_parameters bangkok_chao_phraya
+
+  - id: bangkok_run
+    after: [bangkok_tile_parameters]
+    run: gfm_hpc run preprocess --scenario bangkok_chao_phraya --variant $RUN --submit
+    resume: gfm_hpc run preprocess --scenario bangkok_chao_phraya --variant $RUN --submit
 
   - id: bangkok_check
     after: [bangkok_run]
-    run: gfm_hpc check-run --scenario bangkok_chao_phraya
+    run: gfm_hpc check-run --scenario bangkok_chao_phraya --variant $RUN
 
   # The case-polygon exposure and figures (docs/running.md §4, step 5).
   - id: bangkok_analysis
     after: [bangkok_check]
     job: {profile: validation, time: "0-12:00:00"}
     run: |
-      CFG=$(gfm_hpc config bangkok_chao_phraya --hpc)
+      CFG=$(gfm_hpc config bangkok_chao_phraya --variant $RUN --hpc)
       CASE="$(key bangkok_chao_phraya paths.run_root)/bangkok_chao_phraya_domain.gpkg"
-      EXPOSURE="$(key bangkok_chao_phraya postprocessing.merged_outputs)/exposure/bangkok_case_exposure.csv"
-      FIGURES=$(key bangkok_chao_phraya visualization.output_dir)
+      EXPOSURE="$(run_key bangkok_chao_phraya postprocessing.merged_outputs)/exposure/bangkok_case_exposure.csv"
+      FIGURES=$(run_key bangkok_chao_phraya visualization.output_dir)
       "$PY" case_studies/bangkok/compute_bangkok_case_exposure.py --config "$CFG" \
         --case-polygon-gpkg "$CASE" --case-polygon-layer bangkok_tile
       "$PY" case_studies/bangkok/plot_bangkok_exposure_vs_rp.py --exposure-csv "$EXPOSURE" --out-dir "$FIGURES"

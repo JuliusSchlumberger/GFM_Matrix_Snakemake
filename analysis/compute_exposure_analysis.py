@@ -37,7 +37,9 @@ from land_motion import (  # noqa: E402
     load_land_motion,
 )
 from output_paths import static_flood_fraction  # noqa: E402
-from population_growth import load_ssp_growth_factors, interpolate_growth_factor, isos_without_growth_factor  # noqa: E402
+from population_growth import (  # noqa: E402
+    load_ssp_growth_factors, interpolate_growth_factor, isos_without_growth_factor, write_growth_coverage,
+)
 from process_pool import available_cpus  # noqa: E402
 from validation import load_iso_lookup  # noqa: E402
 from analysis_figures import load_slr_trajectories  # noqa: E402
@@ -70,6 +72,8 @@ from exposure_analysis import (                                 # noqa: E402
 # baseline at growth <= 0) or gets the design protection (False: protect + avoid,
 # equals protect at growth <= 0).
 AVOID_VARIANTS: dict[str, bool] = {"avoid": True, "protect_avoid": False}
+
+GROWTH_COVERAGE_NAME = "population_growth_coverage.csv"  # which countries keep their 2020 population
 
 # Task kinds with growth-free files (File 1 and the static file).
 BASE_KINDS = ("baseline", "protect", "retreat")
@@ -839,6 +843,11 @@ def pass2_all_tasks(
     return totals
 
 
+def _write_growth_coverage(ctx: AnalysisContext, out_dir: Path) -> None:
+    if ctx.growth_df is not None:
+        write_growth_coverage(ctx.growth_df, ctx.ssps, ctx.iso_lookup.values(), out_dir / GROWTH_COVERAGE_NAME)
+
+
 def write_exposure_outputs(
     ctx: AnalysisContext,
     tasks: list[ExposureTask],
@@ -857,6 +866,7 @@ def write_exposure_outputs(
         raise ValueError(f"{len(missing)} pass-2 result(s) of {len(tasks)} exposure task(s) missing (parts from "
                          f"another config, or no populated chunk): {', '.join(missing)}")
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
+    _write_growth_coverage(ctx, out_dir)
     expect_ssp = ctx.growth_df is not None and ctx.slr_traj is not None
 
     for task in tasks:
@@ -941,6 +951,7 @@ def main() -> None:
 
     out_dir = Path(args.out_dir)
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
+    _write_growth_coverage(ctx, out_dir)
 
     # Ocean/unpopulated chunks have zero-byte placeholder population files.
     chunk_ids, all_chunk_ids = discover_chunk_ids(flood_frac_dir, chunks_dir)

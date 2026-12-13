@@ -16,7 +16,8 @@ preamble: |
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   LOCAL="england_local_input wales_local_input"
   GLOBAL="england_global_input wales_global_input"
-  VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
+  BEST=eikonal_landcover_best_per_tile
+  VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap $BEST"
   # Only what is missing, so a retried step repeats no finished run or solve. check-run exits 3
   # for an incomplete run; any other failure of it stops the step.
   run_missing() {
@@ -44,6 +45,7 @@ steps:
     run: |
       "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS --calibrated \
         --base-variant eikonal_landcover
+      "$PY" snakemake_workflow/scripts/materialize_configs.py production --variants $BEST --calibrated
 
   # Results, markers, merges, scores (England's with the local-vs-global exposure table) and job dirs
   # of the local scenarios and their variants. Each path must lie under the run's own run root;
@@ -68,6 +70,16 @@ steps:
         done
       done
 
+  # Each tile's own factor, from the production tile it overlaps most.
+  - id: tile_parameters
+    after: [reset_local]
+    run: |
+      PRODUCTION=$(gfm_hpc config production --variant $BEST --hpc)
+      for s in $LOCAL; do
+        CONFIG=$(gfm_hpc config "$s" --variant $BEST --hpc)
+        "$PY" snakemake_workflow/scripts/write_tile_parameters.py --config "$CONFIG" --production-config "$PRODUCTION"
+      done
+
   # The tile inputs exist, so base and variants need nothing of each other.
   - id: run_england
     after: [reset_local]
@@ -80,12 +92,12 @@ steps:
     resume: run_missing --scenario wales_local_input
 
   - id: variants_wales
-    after: [reset_local]
+    after: [tile_parameters]
     run: run_variants wales_local_input
     resume: run_variants wales_local_input
 
   - id: variants_england
-    after: [reset_local]
+    after: [tile_parameters]
     run: run_variants england_local_input
     resume: run_variants england_local_input
 

@@ -168,7 +168,7 @@ python analysis/run_analysis.py [--config <config.yml>] [--exposure-dir <dir>] [
 ## 6. Validation
 
 Soft-scored HR/FAR/CSI against the national hazard maps of Wales, Scotland, England (GBR) and New Brunswick (CAN), after `postprocess`.
-It needs model output over the benchmark regions, which no subset scenario covers, so it runs on the global grid's outputs:
+It needs model output over the benchmark regions, which no subset scenario covers, so it runs on the global grid's outputs; `--config` is the production run's, `snakemake_workflow/config/production__eikonal_landcover_best_per_tile_materialized.yml`:
 
 ```
 python validation/run_validation.py [--config <config.yml>] [--countries GBR CAN] [--skip-plots] [--fail-fast]
@@ -199,7 +199,7 @@ python case_studies/global_deltas/run_delta_floodmaps.py [--slr-projections ssp1
 The delta results are flood hazard only: no protection standards are applied. From the simulated tiles, per delta, scenario and SLR level (all RP100):
 
 ```
-python case_studies/global_deltas/compute_delta_flood_extent.py [--slr-projections ssp126 ssp245] [--delta-ids <id> ...] [--out <csv>]
+python case_studies/global_deltas/compute_delta_flood_extent.py [--slr-projections ssp126 ssp245] [--variant eikonal_landcover_best_per_tile] [--delta-ids <id> ...] [--out <csv>]
 python case_studies/global_deltas/add_slr_year_column.py [--csv <csv>]
 python case_studies/global_deltas/plot_delta_affected_fraction_timeseries.py [--csv <csv>] [--out <png>]
 python case_studies/global_deltas/plot_delta_flood_map.py [--csv <csv>] [--out-dir <dir>]

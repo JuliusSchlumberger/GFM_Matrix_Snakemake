@@ -253,6 +253,7 @@ EXPECTED_FILES = sorted(
     [f"exposure_{s}_{part}.csv" for s in BASE_SCENARIOS for part in ("base", "growth_matrix", "ssp", "static")]
     + [f"exposure_{s}_{part}.csv" for s in AVOID_SCENARIOS for part in ("growth_matrix", "ssp")]
     + LAND_MOTION_FILES)
+COVERAGE = compute_exposure_analysis.GROWTH_COVERAGE_NAME
 
 
 def _read(path: Path) -> pd.DataFrame:
@@ -261,7 +262,7 @@ def _read(path: Path) -> pd.DataFrame:
 
 
 def test_every_scenario_file_is_written_for_the_populated_countries_only(run: dict) -> None:
-    assert sorted(p.name for p in run["out"].glob("*.csv")) == EXPECTED_FILES
+    assert sorted(p.name for p in run["out"].glob("*.csv")) == sorted([*EXPECTED_FILES, COVERAGE])
     for name in EXPECTED_FILES:
         assert sorted(set(_read(run["out"] / name).index.get_level_values(0))) == ["SGP", "VNM"], name
 
@@ -322,7 +323,8 @@ def test_growth_matrix_scales_with_population_and_avoid_matches_its_reference_wi
 
 
 def test_hpc_passes_write_the_same_csvs_as_the_single_machine_run(run: dict) -> None:
-    assert sorted(p.name for p in run["hpc"].glob("*.csv")) == EXPECTED_FILES
+    assert sorted(p.name for p in run["hpc"].glob("*.csv")) == sorted([*EXPECTED_FILES, COVERAGE])
+    assert (run["hpc"] / COVERAGE).read_text() == (run["out"] / COVERAGE).read_text()
     for name in EXPECTED_FILES:
         single, hpc = (_read(d / name) for d in (run["out"], run["hpc"]))
         pd.testing.assert_frame_equal(hpc, single, check_like=True, check_exact=False, rtol=1e-9, atol=1e-12, obj=name)
@@ -366,10 +368,14 @@ def test_every_country_without_a_growth_factor_is_named_in_one_warning(
     flopros = pd.read_csv(tmp_path / "flopros.csv")
     extra = pd.DataFrame([{"FID_Aque": 5, "ISO": "XKO", "Coastal": 10.0}, {"FID_Aque": 6, "ISO": "ATA", "Coastal": 10.0}])
     pd.concat([flopros, extra]).to_csv(tmp_path / "flopros.csv", index=False)
-    compute_exposure_analysis.load_analysis_context(load_config(config))
+    ctx = compute_exposure_analysis.load_analysis_context(load_config(config))
     out = capsys.readouterr().out
     assert out.count("WARNING") == 1 and "2 FLOPROS ISO(s) have no SSP2 growth factor" in out
     assert out.rstrip().endswith(": ATA XKO")
+    compute_exposure_analysis._write_growth_coverage(ctx, tmp_path)
+    coverage = pd.read_csv(tmp_path / COVERAGE).set_index("ISO")["population_growth"].to_dict()
+    assert {iso for iso, basis in coverage.items() if basis == "constant_2020"} == {"ATA", "XKO"}
+    assert {coverage["SGP"], coverage["VNM"]} == {"ssp"}
 
 
 def test_tasks_need_every_design_share_and_the_outputs_every_task(tmp_path: Path) -> None:

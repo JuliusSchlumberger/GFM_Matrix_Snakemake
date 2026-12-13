@@ -17,7 +17,8 @@ path of its own.
 │   │   └── tile_inputs/<tid>/inputs/    per-tile inputs of every run on these tiles; first/, second/: the
 │   │                                    lake/river surface after none and one of its two same-hop rounds
 │   └── tilings_fine/<case>_<domain>/    local-input fine tilings: tile_grid.gpkg, dem_source_manifest.csv
-├── main_production/             production run root
+├── main_production__eikonal_landcover_best_per_tile/   the production run (hpc/plans/production_eikonal.yml)
+├── main_production/             run root of config.yml itself: the base flood model's global-input tiles
 ├── case_studies/<case>/<domain>/<input>/   case-study run roots
 ├── sfincs_comparison/           SFINCS calibration (sfincs_tiles/)
 ├── sfincs_rp_test/              its return-period test: RP<rp>/ per return period, _analysis/, _jobs/
@@ -57,12 +58,15 @@ and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inpu
 | `sf_bay_local_cosmos` | `case_studies/san_francisco_bay/alameda/local_input__cosmos` | `tilings_fine/san_francisco_bay_alameda/` |
 
 - **Global-input runs** use production's tile inputs and write their tile results into production's
-  `model_outputs` (`{production_run_root}{variant}/model_outputs`), so the production run keeps those
-  tiles; their merges, scores and job files stay in their own run root.
+  `model_outputs` (`{production_run_root}{variant}/model_outputs`): as `eikonal_landcover_best_per_tile`
+  they only merge the production run's tiles. Their merges, scores and job files stay in their own run root.
 - **Flood-model variants** (`materialize_configs.py --variants`) append `__<variant>` to `paths.run`:
   outputs move to `<run_root>__<variant>/`, tile inputs and station caches stay the base run's
   (`flood_variants.variant_config`).
   A best-per-tile run also holds its tiles' parameters, `<run_root>/tile_parameters.csv`.
+- **Countries without an SSP population projection** keep their 2020 population: `population_growth` is
+  `constant_2020` for them (`ssp` for the others) in `merged_results/exposure/population_growth_coverage.csv`
+  and in every country table of the figures folder; captions name the plotted ones.
 - **Cross-run outputs**: the global-deltas table `delta_flood_extent.csv` sits one level above the
   two deltas run roots, its figures one level above their figure folders; the England-Wales
   local-vs-global exposure table in `<england local_input run root>/validation/local_vs_global_exposure/`.

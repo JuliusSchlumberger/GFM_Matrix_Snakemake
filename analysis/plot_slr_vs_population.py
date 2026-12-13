@@ -28,7 +28,10 @@ from config_utils import load_config, load_data_catalog, retry_transient_io  # n
 from land_motion import PERCENTILE_BOUND, REFERENCE_YEAR, land_motion_matrix_name  # noqa: E402
 from pathways import CountryEAI  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
-from population_growth import _build_name_to_iso, interpolate_growth_factor, load_ssp_growth_factors  # noqa: E402
+from population_growth import (  # noqa: E402
+    GROWTH_COLUMN, _build_name_to_iso, constant_population_note, growth_basis, interpolate_growth_factor,
+    load_ssp_growth_factors,
+)
 from analysis_figures import (  # noqa: E402
     CONTINENTS, iso_to_continent, load_growth_matrix_csv, load_slr_trajectories,
     ssp_rcp_label,
@@ -67,7 +70,7 @@ def _decompose(evaluators, traj, ext, ssp, iso, year, variant) -> dict:
             "slr_alone": e1 - e0, "pop_alone": (p1 - 1) * e0, "interaction": (e1 - e0) * (p1 - 1)}
 
 
-def _waterfall(ref, central, band, top, names, ssp, rcp, year, to_year, variants, v0, xmax, out_path):
+def _waterfall(ref, central, band, top, names, ssp, rcp, year, to_year, variants, v0, xmax, growth_df, out_path):
     rows_df = ref.loc[top] if year == 2100 else central.loc[top]
     fig, ax = plt.subplots(figsize=(FIG_WIDTH_IN, 0.3 * len(top) + 1.6))
     y = -np.arange(len(top), dtype=float)
@@ -127,6 +130,7 @@ def _waterfall(ref, central, band, top, names, ssp, rcp, year, to_year, variants
         "17th-83rd percentile range." if year == 2100 else
         "Grey band: range of EAI across the configured post-2100 population variants, at median SLR.",
         f"Countries: the {len(top)} with the highest EAI in 2100, no adaptation.",
+        *constant_population_note(growth_df, [ssp], top, names),
     ])
     print(f"  Written: {out_path.name}")
 
@@ -194,7 +198,7 @@ def _scatter_panel(ax, d, names, label_isos, size_max, letter, ssp_label, min_ch
     ax.grid(alpha=0.25, which="major")
 
 
-def _scatter_figure(refs, names, continent, ssps, rcp, min_change, n_labels, out_path):
+def _scatter_figure(refs, names, continent, ssps, rcp, min_change, n_labels, growth_df, out_path):
     # One shared country set: those qualifying under ANY scenario.
     qualifying = {ssp: _filter_scatter(refs[ssp], continent, min_change) for ssp in ssps}
     non_empty = [d for d in qualifying.values() if not d.empty]
@@ -250,6 +254,7 @@ def _scatter_figure(refs, names, continent, ssps, rcp, min_change, n_labels, out
         "Marker colour: continent; marker size: EAI in 2100. Only the "
         f"{MAX_SCATTER_LABELS} highest-EAI countries are name-labelled; every qualifying country "
         "is plotted.",
+        *constant_population_note(growth_df, ssps, country_union, names),
     ])
     print(f"  Written: {out_path.name}")
 
@@ -274,7 +279,7 @@ def _envelope_points(evaluators, traj, ext, iso, year, variant, ssps) -> list[tu
 
 
 def _scatter_envelope(ref_by_ssp, evaluators, traj, ext, variant, names, continent,
-                      ref_ssp, env_ssps, rcp, n_labels, out_path):
+                      ref_ssp, env_ssps, rcp, n_labels, growth_df, out_path):
     # Top n_labels by ref_ssp EAI 2100. Hull over every (env_ssps x SLR p17/p50/p83) point, each
     # SSP with its own SLR band; dumbbell = lowest- and highest-EAI(2100) points, sized by EAI.
     ref = ref_by_ssp[ref_ssp].copy()
@@ -294,7 +299,8 @@ def _scatter_envelope(ref_by_ssp, evaluators, traj, ext, variant, names, contine
         pts = _envelope_points(evaluators, traj, ext, iso, 2100, variant, env_ssps)
         xy = np.array([(max(x, x_floor), y) for x, y, _ in pts])
         envelopes[iso] = xy
-        hull_polys[iso] = xy[ConvexHull(xy).vertices] if len(xy) >= 3 and not np.allclose(xy, xy[0]) else xy
+        # A population held at 2020 puts every point on the zero line, which has no hull.
+        hull_polys[iso] = xy[ConvexHull(xy).vertices] if np.linalg.matrix_rank(xy - xy[0]) == 2 else xy
         i_lo = min(range(len(pts)), key=lambda k: pts[k][2])
         i_hi = max(range(len(pts)), key=lambda k: pts[k][2])
         lower_pt[iso] = (max(pts[i_lo][0], x_floor), pts[i_lo][1], pts[i_lo][2])
@@ -374,6 +380,7 @@ def _scatter_envelope(ref_by_ssp, evaluators, traj, ext, variant, names, contine
         "between the two decomposition terms.",
         f"Only the {MAX_SCATTER_LABELS} highest-EAI countries are name-labelled; all "
         f"{len(d)} are plotted.",
+        *constant_population_note(growth_df, env_ssps, d.index, names),
     ])
     print(f"  Written: {out_path.name}")
 
@@ -415,7 +422,9 @@ def main() -> None:
 
     refs_by_ssp = {}
     for ssp in ssps:
+        basis = {iso: growth_basis(growth_df, ssp, [iso]) for iso in isos}
         d = pd.DataFrame([{"ssp": ssp, "ISO": iso, "name": names.get(iso, iso), "case": lab, "year": yr,
+                           GROWTH_COLUMN: basis[iso],
                            "population_after_2100": v if yr > 2100 else "",
                            **_decompose(evaluators, traj, ext, ssp, iso, yr, v)}
                           for iso in isos for yr, v, lab in cases])
@@ -432,17 +441,17 @@ def main() -> None:
                    (both.EAI_2020 + both.slr_alone + both.pop_alone.clip(lower=0)
                     + both.interaction.clip(lower=0)).max()) / 1e6 * 1.03
         for yr in (2100, to_year):
-            _waterfall(ref, central, band, top, names, ssp, rcp, yr, to_year, variants, v0, xmax,
+            _waterfall(ref, central, band, top, names, ssp, rcp, yr, to_year, variants, v0, xmax, growth_df,
                        out_dir / f"slr_vs_population_waterfall_{ssp}_{yr}.png")
 
     # +1: keeps a country that narrowly missed one scenario's top list in the shared label set.
-    _scatter_figure(refs_by_ssp, names, continent, ssps, rcp, min_change, n_labels + 1,
+    _scatter_figure(refs_by_ssp, names, continent, ssps, rcp, min_change, n_labels + 1, growth_df,
                     out_dir / f"slr_vs_population_scatter_{'_'.join(ssps)}_2100.png")
 
     env_ssps = ssps
     ref_ssp = "SSP2" if "SSP2" in refs_by_ssp else ssps[0]
     _scatter_envelope(refs_by_ssp, evaluators, traj, ext, v0, names, continent,
-                      ref_ssp, env_ssps, rcp, n_labels,
+                      ref_ssp, env_ssps, rcp, n_labels, growth_df,
                       out_dir / "slr_vs_population_scatter_envelope_2100.png")
 
 

@@ -15,6 +15,10 @@ import warnings
 
 logger = logging.getLogger(__name__)
 
+GROWTH_COLUMN = "population_growth"
+GROWTH_SSP = "ssp"
+GROWTH_CONSTANT = "constant_2020"
+
 
 # Countries absent from or named differently in Natural Earth lowres.
 _NAME_TO_ISO_OVERRIDES: dict[str, str] = {
@@ -147,6 +151,34 @@ def isos_without_growth_factor(growth_df: pd.DataFrame, ssps: list[str], isos) -
     scenarios = growth_df.index.get_level_values("scenario")
     have = {ssp: set(growth_df.index[scenarios == ssp].get_level_values("ISO")) for ssp in ssps}
     return sorted({iso for iso in isos for ssp in ssps if iso not in have[ssp]})
+
+
+def growth_basis(growth_df: pd.DataFrame, ssp: str, isos) -> str:
+    """Say which population path the `isos` of one table row follow under `ssp`.
+
+    "ssp": all follow the projection; "constant_2020": none does, so any change is sea-level rise
+    alone; otherwise "ssp, constant_2020 for <n> of <m>" (a continent with members without one).
+    """
+    isos = list(isos)
+    n_constant = len(isos_without_growth_factor(growth_df, [ssp], isos))
+    if n_constant == 0:
+        return GROWTH_SSP
+    return GROWTH_CONSTANT if n_constant == len(isos) else f"{GROWTH_SSP}, {GROWTH_CONSTANT} for {n_constant} of {len(isos)}"
+
+
+def write_growth_coverage(growth_df: pd.DataFrame, ssps: list[str], isos, path: Path) -> None:
+    """Write one row per ISO and SSP with its growth_basis."""
+    rows = [(iso, ssp, growth_basis(growth_df, ssp, [iso])) for iso in sorted(set(isos)) for ssp in ssps]
+    pd.DataFrame(rows, columns=["ISO", "ssp", GROWTH_COLUMN]).to_csv(path, index=False)
+
+
+def constant_population_note(growth_df: pd.DataFrame, ssps: list[str], isos, names: dict[str, str]) -> list[str]:
+    """Return the caption line naming the plotted `isos` without a projection, or no line."""
+    constant = isos_without_growth_factor(growth_df, ssps, isos)
+    if not constant:
+        return []
+    return ["No SSP population projection, population held at its 2020 value: "
+            + ", ".join(sorted(names.get(iso, iso) for iso in constant)) + "."]
 
 
 def interpolate_growth_factor(

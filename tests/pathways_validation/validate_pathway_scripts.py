@@ -14,6 +14,7 @@ import compute_adaptation_pathways  # noqa: E402
 import compute_custom_pathways  # noqa: E402
 import compute_tipping_points_summary  # noqa: E402
 import plot_custom_pathways  # noqa: E402
+import plot_slr_vs_population  # noqa: E402
 from _common import _growth_matrix_path  # noqa: E402
 from land_motion import LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN  # noqa: E402
 
@@ -38,10 +39,11 @@ def _iamc_sheet(rows: list[list]) -> pd.DataFrame:
     return pd.DataFrame([header, *rows], columns=[f"Column{i}" for i in range(1, len(header) + 1)])
 
 
-def _write_inputs(root: Path) -> tuple[Path, Path]:
+def _write_inputs(root: Path, no_projection: tuple[str, ...] = ()) -> tuple[Path, Path]:
     projections = [["million", "IIASA-WiC POP 2025", ssp, "projection", name, "Population", 1,
                     *[POP_2020_M[name] * (1 + rate) ** (yr - 2020) for yr in YEARS]]
-                   for ssp, rates in ANNUAL_GROWTH.items() for name, rate in rates.items()]
+                   for ssp, rates in ANNUAL_GROWTH.items() for name, rate in rates.items()
+                   if name not in no_projection]
     history = [["million", "Historical", "Historical Reference", "history", name, "Population", 1,
                 *[pop if yr == 2020 else None for yr in YEARS]] for name, pop in POP_2020_M.items()]
     with pd.ExcelWriter(root / "ssp_growth.xlsx") as writer:
@@ -137,6 +139,26 @@ def test_chains_switch_after_the_baseline_tips_in_year_order(fig_dir: Path) -> N
                 assert row.outcome.startswith("success_by_stage_")
                 assert len(stages) == int(row.outcome.rsplit("_", 1)[1]) - 1 <= n_measures - 1
     assert set(pd.read_csv(fig_dir / "pathways_countries.csv")["entity"]) == {"NGA", "EGY", "THA"}
+
+
+def test_a_country_without_a_population_projection_is_marked_in_every_table(fig_dir: Path, tmp_path: Path) -> None:
+    config, exp_dir = _write_inputs(tmp_path, no_projection=("Egypt",))
+    out = tmp_path / "figures"
+    io = ["--config", str(config), "--exposure-dir", str(exp_dir), "--out-dir", str(out), "--countries", *COUNTRIES]
+    _main(compute_tipping_points_summary, *io)
+    _main(compute_adaptation_pathways, *io)
+    _main(compute_custom_pathways, *io, "--ssp", "SSP2")
+    for names in (("tipping_points_countries_median.csv", "tipping_points_continents_median.csv"),
+                  ("pathways_countries.csv", "pathways_continents.csv"), ("custom_pathways_SSP2.csv",)):
+        basis, complete = (pd.concat([pd.read_csv(d / name) for name in names]).groupby("entity")["population_growth"]
+                           .unique().map(list).to_dict() for d in (out, fig_dir))
+        assert basis == {"NGA": ["ssp"], "THA": ["ssp"], "Asia": ["ssp"], "EGY": ["constant_2020"],
+                         "Africa": ["ssp, constant_2020 for 1 of 2"]}, names
+        assert set(map(tuple, complete.values())) == {("ssp",)}, names
+
+    # Its envelope lies on the zero line of the population axis: a figure without a hull, not a crash.
+    _main(plot_slr_vs_population, "--config", str(config), "--exposure-dir", str(exp_dir), "--out-dir", str(out))
+    assert "its 2020 value: Egypt." in (out / "slr_vs_population_scatter_envelope_2100.txt").read_text(encoding="utf-8")
 
 
 def test_every_custom_sequence_is_scored_per_entity(fig_dir: Path) -> None:

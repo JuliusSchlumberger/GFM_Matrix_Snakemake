@@ -4,8 +4,8 @@
 # production's. It starts by itself once full_rerun.yml's sfincs_sweep has scored its tiles.
 #
 # Start it any time during the sweep, from a second checkout whose config_hpc.yml has its own paths.code_root:
-# the sweep's jobs keep running the first one's code. full_rerun's controller may wait at choose_parameters
-# meanwhile, but the two do not share a core budget: do not go on with full_rerun before this plan has ended.
+# the sweep's jobs keep running the first one's code. The two controllers do not share a core budget. The
+# validation and case-study plans (local_validation.yml, case_studies_rerun.yml) read this run's results and factors.
 #   python hpc/harness.py run --plan hpc/plans/production_eikonal.yml
 name: production_eikonal
 max_cores: 200

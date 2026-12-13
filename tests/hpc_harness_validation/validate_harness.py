@@ -532,6 +532,97 @@ def test_run_missing_resumes_only_an_incomplete_run() -> None:
                     and ("finished" in res.stdout) == ok), (name, rc, res.stdout, res.stderr)
 
 
+def _config_table(plan_names: list[str], variants: list[str], root: Path) -> str:
+    """One "<scenario> <variant or -> <dotted key> <value>" line per path the plans ask gfm_hpc config for."""
+    sys.path.insert(0, str(harness.CONFIG.parents[2] / "src"))
+    from config_utils import load_config, materialize_config
+    from flood_variants import variant_config
+
+    local = root / "config_local.yml"
+    local.write_text(f"paths:\n  root: {root.as_posix()}\n", encoding="utf-8")
+    lines = []
+    for name in plan_names:
+        override = [] if name == "production" else [harness.CONFIG.parent / f"{name}.yml"]
+        merged = materialize_config(harness.CONFIG, [*override, local])
+        for variant in ["-", *variants]:
+            path = root / f"{name}_{variant}.yml"
+            materialize_config(harness.CONFIG, [merged if variant == "-" else variant_config(merged, variant, 0.25)], path)
+            cfg = load_config(path)
+            for key in ("paths.run_root", "simulation.model_outputs", "postprocessing.merged_outputs",
+                        "validation.output_dir", "hpc.jobs_dir"):
+                section, leaf = key.split(".")
+                lines.append(f"{name} {variant} {key} {cfg[section][leaf]}")
+    return "\n".join(lines) + "\n"
+
+
+def test_local_validation_resets_never_touch_the_production_run(tmp_path) -> None:
+    import os
+    import re
+    import shutil
+    import subprocess
+
+    import pytest
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    plan = harness.load_plan(Path(harness.__file__).parent / "plans" / "local_validation.yml")
+    steps = {s["id"]: s for s in plan["steps"]}
+    best = "eikonal_landcover_best_per_tile"
+    scenarios = " ".join(re.findall(r'^(?:LOCAL|GLOBAL)="([^"]+)"', plan["preamble"], re.M)).split()
+    variants = re.search(r'^VARIANTS="([^"]+)"', plan["preamble"], re.M).group(1).replace("$BEST", best).split()
+    table = _config_table(["production", *scenarios], variants, tmp_path)
+    (tmp_path / "table.txt").write_text(table, encoding="utf-8", newline="\n")
+    paths = {tuple(line.split()[:3]): Path(line.split()[3]) for line in table.splitlines()}
+    assert all(p.is_relative_to(tmp_path) for p in paths.values())
+    for (_, _, key), path in paths.items():
+        out = path / "7" / "results" / "waterdepth.tif" if key == "simulation.model_outputs" else path / "file.txt"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("")
+    production = tmp_path / f"main_production__{best}"
+    (production / "tile_parameters.csv").write_text("")
+    kept = sorted(p for p in production.rglob("*") if p.is_file())
+    assert paths["england_global_input", best, "simulation.model_outputs"] == production / "model_outputs"
+
+    stub = f"""gfm_hpc() {{
+      local s="$2" v=-
+      [ "$3" != --variant ] || v="$4"
+      awk -v k="$s $v ${{@: -1}}" '$1" "$2" "$3 == k {{print $4}}' '{(tmp_path / "table.txt").as_posix()}'
+    }}"""
+    for sid in ("reset_production", "reset_local"):
+        script = "\n".join([harness.STEP_SHELL, plan["preamble"], stub, steps[sid]["run"]])
+        res = subprocess.run([bash, "-c", script], env={**os.environ, "GFM_HARNESS_PYTHON": "python"},
+                             capture_output=True, text=True)
+        assert res.returncode == 0, res.stdout + res.stderr
+    assert sorted(p for p in production.rglob("*") if p.is_file()) == kept
+    # Everything else the runs of this plan write again is gone, a capped variant's global results included.
+    left = {key for key, path in paths.items() if key[2] != "paths.run_root" and key[:2] != ("production", best)
+            and path != production / "model_outputs" and not (key[0] == "production" and key[2] == "validation.output_dir")
+            and not (key[0] == "production" and key[1] != "-") and any(p.is_file() for p in path.rglob("*"))}
+    assert left == set()
+
+
+def test_local_validation_only_merges_the_production_runs_tiles(tmp_path) -> None:
+    import os
+    import shutil
+    import subprocess
+
+    import pytest
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    plan = harness.load_plan(Path(harness.__file__).parent / "plans" / "local_validation.yml")
+    best = "eikonal_landcover_best_per_tile"
+    for call in ("run_variants", "resume_variants"):
+        for scenario, stage in (("wales_local_input", "simulate"), ("wales_global_input", "postprocess")):
+            script = "\n".join([harness.STEP_SHELL, plan["preamble"],
+                                'gfm_hpc() { [ "$1" != check-run ] || return 3; echo "$*"; }', f"{call} {scenario}"])
+            res = subprocess.run([bash, "-c", script], env={**os.environ, "GFM_HARNESS_PYTHON": "python"},
+                                 capture_output=True, text=True)
+            assert res.returncode == 0, res.stderr
+            runs = {line.split("--variant ")[1].split()[0]: line.split()[1] for line in res.stdout.splitlines()}
+            assert runs.pop(best) == stage and set(runs.values()) == {"simulate"}, (call, scenario, res.stdout)
+
+
 def test_production_eikonal_starts_on_the_calibrated_values_and_stops_without_them(tmp_path) -> None:
     import json
     import os

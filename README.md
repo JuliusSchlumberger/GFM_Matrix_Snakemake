@@ -12,12 +12,12 @@ friction against the hydrodynamic model SFINCS.
 
 ## What it produces
 
-| Output | Resolution | Location (`<run_root>` = `<data_root>/main_production`; all: [layout](docs/layout.md)) |
+| Output | Resolution | Location (`<run_root>` = `<data_root>/main_production__eikonal_landcover_best_per_tile`; all: [layout](docs/layout.md)) |
 |---|---|---|
 | Flood depth per tile and per 5° chunk | ~30 m (1 arcsec, DeltaDTM grid) | `<run_root>/model_outputs/`, `<run_root>/merged_results/chunks/` |
 | Flood fraction on the population grid | ~1 km (30 arcsec) | `<run_root>/merged_results/chunks/flood_fraction/` |
 | Exposed population and expected annual impact | country / WRI geographic unit | `<run_root>/merged_results/exposure/` |
-| Adaptation pathways, tipping points, figures | country / continent / global | `<data_root>/figures/main_production/` |
+| Adaptation pathways, tipping points, figures | country / continent / global | `<data_root>/figures/main_production__eikonal_landcover_best_per_tile/` |
 | Validation scores (HR, FAR, CSI, bias) | per benchmark region | `<run_root>/validation/` |
 
 Flood depth rasters store int16 centimetres (nodata 32767, band scale 0.01, so GIS shows metres);

@@ -1,15 +1,17 @@
 # Local-input validation under one 200-core budget: England (all), Wales (all) and
 # SF Bay (Alameda), local input on fine tiles and global input on production tiles, only the
 # scored events (RP100/RP250 SLR_0; SF Bay RP100). Base flood model (config.yml: eikonal, land
-# cover) plus three variants (land cover capped, uniform, uniform capped), each at its own run in the
-# SFINCS calibration's variant_selection.json. Each run: preprocess -> simulate -> merge (local: native-CRS chunks + VRT; global:
-# EPSG:4326 chunks); a check-run gate (every output present, no out-of-memory tile) precedes the
+# cover) plus four variants: land cover capped, uniform and uniform capped, each at its own run in the
+# SFINCS calibration's variant_selection.json, and eikonal_landcover_best_per_tile, the production run's
+# own model. Its global runs are production's finished tiles: they are only merged and scored, never
+# solved or cleared; its local runs give each fine tile the factor of the production tile under it.
+# Each run: preprocess -> simulate -> merge (local: native-CRS chunks + VRT; global: EPSG:4326 chunks); a check-run gate (every output present, no out-of-memory tile) precedes the
 # scoring against the regulatory maps and the local-vs-global exposure table.
 #
-# Before: commit and push config.yml, git pull here; add profiles.simulate_packed to
-# config_hpc.yml (config_hpc.example.yml). Pause full_rerun: the two controllers do not share
-# a budget. The global-input runs fill production's model_outputs, which reset_production clears
-# first; the production run (full_rerun) keeps those tiles.
+# Before: hpc/plans/production_eikonal.yml has ended (check_production; the controllers do not share a
+# budget), and config.yml's simulation.flooding is eikonal_landcover at its calibrated parameter
+# (variant_selection.json; materialize stops otherwise), committed, pushed and pulled here.
+# The other global-input runs fill main_production*/model_outputs; reset_production clears the base run's.
 # A step's `resume` runs when one of its jobs hits its time limit (once) and on `retry`: a pipeline
 # chain run again skips what exists (Snakemake, current waterdepths); `run_missing` resumes only an
 # incomplete run.
@@ -26,20 +28,33 @@ preamble: |
   LOCAL="england_local_input wales_local_input sf_bay_local_input"
   GLOBAL="england_global_input wales_global_input sf_bay_global_input"
   # The base run is eikonal_landcover at its calibrated parameter (checked in materialize).
-  VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap"
+  BEST=eikonal_landcover_best_per_tile
+  VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap $BEST"
+  # Whether scenario $1's tile results of variant $2 are the production run's: merged here, never solved or cleared.
+  is_productions() { [ "$2" = "$BEST" ] && [[ "$1" == *_global_input ]]; }
   # Simulate (+ merge) every variant of one scenario; their tile inputs are the base run's.
-  run_variants() { for v in $VARIANTS; do gfm_hpc run simulate --scenario "$1" --variant "$v" --submit; done; }
-  # Only what is missing. check-run exits 3 for an incomplete run; any other failure of it stops the step.
+  run_variants() {
+    for v in $VARIANTS; do
+      if is_productions "$1" "$v"; then
+        gfm_hpc run postprocess --scenario "$1" --variant "$v" --submit
+      else
+        gfm_hpc run simulate --scenario "$1" --variant "$v" --submit
+      fi
+    done
+  }
+  # Only what is missing of scenario $1, variant $2. check-run exits 3 for an incomplete run; any other
+  # failure of it stops the step.
   run_missing() {
-    local rc=0
-    gfm_hpc check-run "$@" || rc=$?
+    local rc=0 stage=simulate
+    ! is_productions "$1" "$2" || stage=postprocess
+    gfm_hpc check-run --scenario "$1" --variant "$2" || rc=$?
     case $rc in
       0) ;;
-      3) gfm_hpc run simulate --resume "$@" --submit ;;
+      3) gfm_hpc run $stage --resume --scenario "$1" --variant "$2" --submit ;;
       *) return "$rc" ;;
     esac
   }
-  resume_variants() { for v in $VARIANTS; do run_missing --scenario "$1" --variant "$v"; done; }
+  resume_variants() { for v in $VARIANTS; do run_missing "$1" "$v"; done; }
   # check-run each scenario, then submit the validation job of the first one (extra args: --only ...).
   validate_after_check() {
     local v="$1" own="$2"; shift 2
@@ -55,10 +70,17 @@ steps:
     run: |
       "$PY" snakemake_workflow/scripts/materialize_configs.py $LOCAL $GLOBAL --variants $VARIANTS --calibrated \
         --base-variant eikonal_landcover
+      "$PY" snakemake_workflow/scripts/materialize_configs.py production --variants $BEST --calibrated
 
-  # run_eikonal_cli skips an existing output, so production's old results would count as done.
-  # The per-tile inputs stay.
+  # Every tile result of the production run is there before anything is cleared or solved here.
+  - id: check_production
+    after: [materialize]
+    run: gfm_hpc check-run --waterdepths --scenario production --variant $BEST
+
+  # The base run's results in main_production/ (not the production run's, which lie in its variant run
+  # root): run_eikonal_cli skips an existing output, so old ones would count as done. The per-tile inputs stay.
   - id: reset_production
+    after: [check_production]
     destructive: true
     run: |
       MO=$(gfm_hpc config production --hpc --key simulation.model_outputs)
@@ -69,13 +91,14 @@ steps:
 
   # Results, markers, merges, scores (England's with the local-vs-global exposure table) and job dirs
   # of every scenario and variant here, each under the run's own run root; a global-input variant's
-  # results lie under production's variant run root. Production's model_outputs (the global base
-  # runs') is reset_production's.
+  # results lie under production's variant run root. main_production's model_outputs (the global base
+  # runs') is reset_production's; the production run's own ($BEST) is never cleared.
   - id: reset_local
-    after: [materialize]
+    after: [check_production]
     destructive: true
     run: |
       PROD_MO=$(gfm_hpc config production --hpc --key simulation.model_outputs)
+      BEST_MO=$(gfm_hpc config production --variant $BEST --hpc --key simulation.model_outputs)
       for s in $LOCAL $GLOBAL; do
         for v in "" $VARIANTS; do
           key() { gfm_hpc config "$s" ${v:+--variant "$v"} --hpc --key "$1"; }
@@ -85,7 +108,7 @@ steps:
           for p in "${OWN[@]}"; do
             case "$p" in "${RUN:?}"/*) ;; *) echo "refusing to clear $p (not under $s's run root $RUN)"; exit 1 ;; esac
           done
-          if [ "$MO" != "$PROD_MO" ]; then
+          if [ "$MO" != "$PROD_MO" ] && [ "$MO" != "$BEST_MO" ] && ! is_productions "$s" "$v"; then
             case "$MO" in "$RUN"/*|*__"${v:-?}"/*) ;; *) echo "refusing to clear $MO (neither $s's nor a variant's)"; exit 1 ;; esac
             rm -rf "${MO:?}"/*/results "${MO:?}"/oom_tiles "${MO:?}"/skipped_tiles "${MO:?}"/run_timings
           fi
@@ -137,6 +160,16 @@ steps:
         "$PY" preparation/select_country_tiles.py --config "$PRODUCTION" --footprint "$FINE" --out "$SUBSET"
       done
 
+  # Each tile's own factor, from the production tile it overlaps most.
+  - id: tile_parameters
+    after: [reset_local, wales_tiles, england_tiles, sf_bay_tiles]
+    run: |
+      PRODUCTION=$(gfm_hpc config production --variant $BEST --hpc)
+      for s in $LOCAL; do
+        CONFIG=$(gfm_hpc config "$s" --variant $BEST --hpc)
+        "$PY" snakemake_workflow/scripts/write_tile_parameters.py --config "$CONFIG" --production-config "$PRODUCTION"
+      done
+
   # ── base runs: preprocess -> check-targets -> simulate waves -> merge, one chain each ──
   - id: run_england_local
     after: [local_station_caches, reset_local, england_tiles]
@@ -170,19 +203,19 @@ steps:
     run: gfm_hpc run preprocess --scenario sf_bay_global_input --submit
     resume: gfm_hpc run preprocess --scenario sf_bay_global_input --submit
 
-  # ── variant runs: simulate + merge on the base run's tile inputs ──
+  # ── variant runs: simulate + merge on the base run's tile inputs; $BEST's global runs: merge ──
   - id: variants_england_local
-    after: [run_england_local]
+    after: [run_england_local, tile_parameters]
     run: run_variants england_local_input
     resume: resume_variants england_local_input
 
   - id: variants_wales_local
-    after: [run_wales_local]
+    after: [run_wales_local, tile_parameters]
     run: run_variants wales_local_input
     resume: resume_variants wales_local_input
 
   - id: variants_sf_bay_local
-    after: [run_sf_bay_local]
+    after: [run_sf_bay_local, tile_parameters]
     run: run_variants sf_bay_local_input
     resume: resume_variants sf_bay_local_input
 

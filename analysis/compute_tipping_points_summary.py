@@ -33,6 +33,7 @@ from _common import (  # noqa: E402
 from land_motion import PERCENTILE_BOUND  # noqa: E402
 from pathways import CountryEAI, slr_pathway  # noqa: E402
 from population_extension import extend_growth_factors  # noqa: E402
+from population_growth import GROWTH_COLUMN, growth_basis  # noqa: E402
 from analysis_figures import CONTINENTS, iso_to_continent, load_growth_matrix_csv  # noqa: E402
 
 MEASURES = ["protect", "avoid", "retreat", "protect_avoid"]
@@ -105,6 +106,7 @@ def main() -> None:
                 country_rows.append({
                     "entity": iso, "entity_type": "country", "threshold": thr, "strategy": strat,
                     "design_intensity": design or "-", "ssp": ssp,
+                    GROWTH_COLUMN: growth_basis(st.growth_df, ssp, [iso]),
                     "n_samples_reached": f"{n_reached}/{len(samples)}", "median_tip_year": label,
                 })
         print(f"  {iso}: done", flush=True)
@@ -141,6 +143,7 @@ def main() -> None:
                 continent_rows.append({
                     "entity": cont, "entity_type": "continent", "threshold": thr, "strategy": strat,
                     "design_intensity": design or "-", "ssp": ssp, "n_countries_included": len(present),
+                    GROWTH_COLUMN: growth_basis(st.growth_df, ssp, present),
                     "n_samples_reached": f"{n_reached}/{len(samples)}", "median_tip_year": label,
                 })
         print(f"  {cont}: done ({len(members)} countries)", flush=True)

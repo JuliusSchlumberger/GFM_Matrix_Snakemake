@@ -61,8 +61,11 @@ Figure R3.
 
 ## Protection rule
 
-`protection.rule: flood_fraction | water_level` (default flood_fraction); `protection.minimum_rp`
-(2) applies to the water-level rule only. The weaknesses of both rules are open items in TODO.md.
+`protection.rule: flood_fraction | water_level` (default water_level); `protection.minimum_rp`
+(2) applies to the water-level rule only. Under both rules a failed
+defence exposes the whole flooded share. The flood-fraction rule never exposes a cell its design event
+floods completely (Bangkok: 33 % of the population in the design floodplain), so the water-level rule
+is the default; its full breach at the smallest exceedance is TODO #65.
 
 ## Permanent inundation
 
