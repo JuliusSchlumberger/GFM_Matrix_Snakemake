@@ -7,7 +7,10 @@ per comparison type (e.g. A = the physics reference) so colours mean the same.
 
 from pathlib import Path
 
+import matplotlib
 import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.colors import to_hex
 
 from config_utils import retry_transient_io
 
@@ -122,6 +125,25 @@ TIDE_NEIGHBOUR_STYLES = {
     "through OSM water": ("#0072B2", "o"),
     "similar FES amplitude": ("#CC79A7", "D"),
 }
+
+# Flood-model identity of the attenuation variants (sfincs_tiles/): (colour, marker), Okabe-Ito.
+FLOOD_MODEL_STYLES = {
+    "eikonal_landcover": ("#CC79A7", "o"),
+    "eikonal_uniform": ("#0072B2", "s"),
+    "straight_line": ("#009E73", "^"),
+}
+
+# Return-period identity: return period (years) -> position on SEQUENTIAL_CMAP, light to dark as it rises.
+RETURN_PERIOD_SHADES = {2: 0.90, 10: 0.78, 100: 0.45, 500: 0.12, 1000: 0.0}
+
+
+def return_period_color(rp_years: float) -> str:
+    """Return the fixed colour of a return period, interpolated in log(RP) between RETURN_PERIOD_SHADES.
+
+    Outside 2-1000 years: the colour of the nearest end.
+    """
+    shade = np.interp(np.log(rp_years), np.log(list(RETURN_PERIOD_SHADES)), list(RETURN_PERIOD_SHADES.values()))
+    return to_hex(matplotlib.colormaps[SEQUENTIAL_CMAP](float(shade)))
 
 
 def apply_style() -> None:

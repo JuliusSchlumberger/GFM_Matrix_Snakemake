@@ -48,9 +48,7 @@ def scenario_config(name: str, variant: str | None = None, config_dir: Path = CO
     """
     import yaml
 
-    if name == "production":
-        if variant:
-            raise SystemExit("production has no variant configs")
+    if name == "production" and not variant:
         return config_dir / "config.yml"
     stem = f"{name}__{variant}" if variant else name
     path = config_dir / f"{stem}_materialized.yml"
@@ -72,14 +70,15 @@ def _materialized_now(config_dir: Path, name: str, variant: str | None, written:
     A variant keeps the parameter `written` holds: the selection it was calibrated from is not recorded.
     """
     from config_utils import materialize_config
-    from flood_variants import PARAMETER_KEY, VARIANTS, variant_config
+    from flood_variants import PARAMETER_KEY, RUN_NAMES, VARIANTS, split_run_name, variant_config
 
-    merged = materialize_config(config_dir / "config.yml", [config_dir / f"{name}.yml"])
+    merged = materialize_config(config_dir / "config.yml",
+                                [] if name == "production" else [config_dir / f"{name}.yml"])
     if variant is None:
         return merged
-    if variant not in VARIANTS:
-        raise SystemExit(f"unknown flood-model variant {variant!r} (known: {', '.join(VARIANTS)})")
-    source = VARIANTS[variant]["friction_source"]
+    if variant not in RUN_NAMES:
+        raise SystemExit(f"unknown flood-model variant {variant!r} (known: {', '.join(RUN_NAMES)})")
+    source = VARIANTS[split_run_name(variant)[0]]["friction_source"]
     parameter = written["simulation"]["flooding"][PARAMETER_KEY[source]] if source else None
     return materialize_config(config_dir / "config.yml", [variant_config(merged, variant, parameter)])
 

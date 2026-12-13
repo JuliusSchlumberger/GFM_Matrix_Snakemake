@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from affine import Affine
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / d) for d in ("src", "snakemake_workflow/scripts")]
 from flood_model import flood_depth_dense, seed_level_idw, straight_line_level  # noqa: E402
 from flood_variants import VARIANTS, base_variant, run_key, variant_flooding  # noqa: E402
 
@@ -165,3 +165,45 @@ def test_variant_of_a_run_on_production_tiles_writes_production_variant_results(
     assert v["simulation"]["model_outputs"] == "/r/main_production__bathtub/model_outputs"
     assert v["simulation"]["preprocessing_inputs_dir"] == "/r/tiles"
     assert v["hpc"]["jobs_dir"] == "/r/case/local_input__bathtub/hpc_jobs"
+
+
+def test_best_per_tile_run_reads_each_tiles_parameter(tmp_path) -> None:
+    from flood_variants import TILE_PARAMETERS_KEY, split_run_name, tile_flooding, variant_config
+
+    assert split_run_name("eikonal_landcover_cap_best_per_tile") == ("eikonal_landcover_cap", True)
+    assert split_run_name("eikonal_uniform") == ("eikonal_uniform", False)
+    with pytest.raises(ValueError, match="unknown flood-model run"):
+        split_run_name("bathtub_best_per_tile")
+
+    config = _run_config("{run_root}/model_outputs", "{root}/tiles")
+    single = _expanded(variant_config(config, "eikonal_uniform", 0.1))["simulation"]["flooding"]
+    assert TILE_PARAMETERS_KEY not in single and tile_flooding(single, 1) is single
+    flooding = _expanded(variant_config(config, "eikonal_uniform_best_per_tile", 0.1))["simulation"]["flooding"]
+    assert flooding[TILE_PARAMETERS_KEY] == "/r/case/local_input__eikonal_uniform_best_per_tile/tile_parameters.csv"
+
+    table = tmp_path / "tile_parameters.csv"
+    table.write_text("tile_id,parameter,source\n1,0.45,best_per_tile\n2,0.1,global_value\n")
+    flooding[TILE_PARAMETERS_KEY] = str(table)
+    assert tile_flooding(flooding, "1")["uniform_attenuation_m_per_km"] == 0.45
+    assert tile_flooding(flooding, 2)["uniform_attenuation_m_per_km"] == 0.1
+    assert tile_flooding({**flooding, "friction_source": "landcover"}, 1)["friction_scale_factor"] == 0.45
+    with pytest.raises(ValueError, match="no parameter for tile 3"):
+        tile_flooding(flooding, 3)
+
+
+def test_tile_parameters_take_the_best_value_and_fall_back_to_the_calibrated_one() -> None:
+    import pandas as pd
+    from write_tile_parameters import tile_parameters
+
+    # Tile 1 is best at 0.2, tile 2 ties, tile 3 floods nowhere, tile 9 is not calibrated.
+    matched = {1: (5.0, 8.0), 2: (6.0, 6.0), 3: (0.0, 0.0)}
+    rows = [{"tile_id": t, "variant": "eikonal_uniform", "parameter": p, "run_key": f"eikonal_uniform_rate{p}",
+             "matched_km2": m, "model_only_km2": 10.0 - m if m else 0.0, "sfincs_only_km2": 0.0,
+             "CSI": m / 10.0 if m else float("nan")}
+            for t, ms in matched.items() for p, m in zip((0.1, 0.2), ms)]
+    per_tile = pd.DataFrame(rows)
+    out = tile_parameters(per_tile, "eikonal_uniform", 0.1, [1, 2, 3], [1, 2, 3, 9]).set_index("tile_id")
+    assert out["parameter"].to_dict() == {1: 0.2, 2: 0.1, 3: 0.1, 9: 0.1}
+    assert out["source"].to_dict() == {1: "best_per_tile", 2: "best_per_tile", 3: "best_per_tile", 9: "global_value"}
+    with pytest.raises(ValueError, match="1 of 3 calibrated"):  # a half-scored sweep
+        tile_parameters(per_tile.iloc[1:], "eikonal_uniform", 0.1, [1, 2, 3], [1, 2, 3, 9])

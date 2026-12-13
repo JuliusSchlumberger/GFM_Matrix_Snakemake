@@ -29,6 +29,13 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 ## Before and around the HPC rerun
 
 - [ ] **#7** choose_parameters (`hpc/plans/full_rerun.yml:78`): best variant by pooled area CSI on the calibration group into `config.yml` `simulation.flooding` (protected: model, friction_source, parameter) and `docs/methods_02_flood_depth.md:80-84` (§2.2, still the population-CSI choice 0.35 / 0.125 m/km).
+- [ ] **#145** Production runs as `eikonal_landcover_best_per_tile` (`hpc/plans/production_eikonal.yml`), not at
+  config.yml's parameters: its results lie in `main_production__eikonal_landcover_best_per_tile/`, so #7, #8,
+  full_rerun's `production_run` and everything reading `main_production/` (global-input runs, case studies) need
+  pointing at it, or dropping.
+- [ ] **#146** Best-per-tile factors (`snakemake_workflow/scripts/write_tile_parameters.py`): fitted at RP100, SLR_0 and used
+  for every RP and SLR; the factor jumps at tile sides, so check flood depth across the shared sides of tiles with
+  very different factors; hop >= 1 tiles take the value of all tiles, not their lower-hop partner's.
 - [ ] **#8** After the production run, score it separately (validation stays outside the plans): Scotland and New Brunswick (`validate_country.py --country GBR|CAN`), the England FZ2 band (RP1000, `validate_england_fz2_band.py`), `run_multi_rp_summary.py`, `build_overview_table.py`, `compare_against_published.py`.
 - [ ] **#9** `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:91`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
 - [ ] **#10** All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8,192 px blocks over a VRT of ~300 chunks; runtime unmeasured (validation profile: 2 days).
@@ -225,8 +232,9 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   - the tiles with known forcing problems (#33, #45, #83) as an `rp-test --exclude-tiles` list on the new grid;
   - the product's levels file holds no MHWS: the draw spreads over the RP10 hydrograph's range (tide plus
     surge) instead of the tidal regime;
-  - the regression of the per-tile shifts (`rp_tile_shifts.csv`) on the characteristics, signs predicted
-    beforehand: not built;
+  - `rp_mechanisms.png` takes one characteristic at a time, and they are correlated (level rise with the
+    change of the peak's duration 0.48, flatness with storage over inflow 0.80): the joint regression of the
+    tiles' changes (`rp_tile_changes.csv`) on the characteristics is not built;
   - decide: RP2.
 
 - [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:97` `_mask_on_subgrid` repeats the nearest reprojection

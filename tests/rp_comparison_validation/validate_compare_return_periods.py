@@ -12,8 +12,10 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
 import compare_return_periods as crp  # noqa: E402
+import rp_test_mechanisms as mechanisms  # noqa: E402
 from calibration_results import COUNTS, COUNTS_POP  # noqa: E402
 from flood_agreement import metrics_from_counts  # noqa: E402
+from rp_test_characteristics import CHARACTERISTIC_COLUMNS  # noqa: E402
 
 GRID = tuple(round(0.05 * i, 2) for i in range(1, 21))
 RPS = (10, 100, 500)
@@ -196,12 +198,77 @@ def test_tile_csi_loss_is_its_best_csi_minus_its_csi_at_its_own_reference_best_p
     assert shifts.at[("eikonal_uniform", "RP10"), "CSI_loss_median"] == pytest.approx(loss.median())
 
 
-def test_main_writes_the_four_tables_and_the_figure_with_an_slr_scenario(tmp_path, monkeypatch) -> None:
+def test_best_parameter_agreement_is_the_tiles_correlation_and_the_share_within_one_grid_step(comparison) -> None:
+    f = comparison.per_tile_factors
+    f = f[f["scored"] & (f["variant"] == "eikonal_landcover")]
+    best = f.pivot(index="tile_id", columns="scenario", values="best_CSI_parameter")
+    shifts = comparison.tile_shifts.set_index(["variant", "scenario"])
+    for scenario in ("RP10", "RP500"):
+        row = shifts.loc[("eikonal_landcover", scenario)]
+        assert row["best_CSI_parameter_r"] == pytest.approx(best[scenario].corr(best[REFERENCE]))
+        assert row["best_CSI_parameter_share_near"] == 1.0  # every tile moves by at most one step by construction
+        assert row["best_CSI_parameter_share_none"] < 1.0
+    stats = crp._agreement_stats(np.array([0.1, 0.1, np.nan]), np.array([0.1, 0.3, 0.2]), "x")
+    assert np.isnan(stats["x_r"]) and stats["x_share_near"] == 0.5  # one value at the reference: no correlation
+
+
+def tile_characteristics() -> pd.DataFrame:
+    rng = np.random.default_rng(1)
+    table = pd.DataFrame({c: rng.uniform(0.1, 2.0, 30) for c in CHARACTERISTIC_COLUMNS}).assign(tile_id=range(30))
+    table["level_rise_m"] = 0.05 * (1 + table["tile_id"])
+    table["friction_shift_m_per_km"] = np.where(table["tile_id"] % 5, 0.0, 0.2)
+    return table
+
+
+def tile_changes(per_tile: pd.DataFrame, comparison, characteristics: pd.DataFrame) -> pd.DataFrame:
+    factors = comparison.per_tile_factors
+    tiles = factors.loc[factors["scored"], "tile_id"].unique()
+    at_high = crp.per_tile_factors(per_tile, crp.sfincs_flood(per_tile), tiles, mechanisms.HIGH)
+    return mechanisms.tile_changes(at_high, characteristics)
+
+
+def test_tile_changes_compare_both_scenarios_at_the_best_rp500_parameter(per_tile, comparison) -> None:
+    characteristics = tile_characteristics()
+    characteristics.loc[3, "level_rise_m"] = 0.0
+    changes = tile_changes(per_tile, comparison, characteristics)
+    assert set(changes["tile_id"]) == set(range(28)) - {3}  # 28 and 29 not scored, 3 without a level rise
+    csi = per_tile.set_index(["scenario", "variant", "tile_id", "parameter"])["CSI"]
+    for r in changes.sample(10, random_state=0).itertuples():
+        at_low, at_high = (csi[s, r.variant, r.tile_id] for s in ("RP10", "RP500"))
+        assert at_high[r.parameter_high] == pytest.approx(at_high.max())
+        assert r.CSI_change_same_parameter == pytest.approx(at_low[r.parameter_high] - at_high.max())
+        assert r.CSI_gain_retuned == pytest.approx(at_low.max() - at_low[r.parameter_high])
+        assert 2**r.parameter_log2_change == pytest.approx(r.parameter_high / r.parameter_low)
+    assert (changes["CSI_gain_retuned"] >= 0).all()
+
+
+def test_panel_groups_split_by_rank_and_by_the_sign_of_the_friction_change() -> None:
+    values = pd.Series([5.0, 1.0, 1.0, 3.0, 9.0, 7.0, 2.0])
+    group = mechanisms.equal_groups(values, 3)
+    assert group.value_counts().max() - group.value_counts().min() <= 1 and set(group) == {0, 1, 2}
+    assert values[group == 0].max() <= values[group == 1].min() and values[group == 1].max() <= values[group == 2].min()
+    friction = next(p for p in mechanisms.PANELS if p.column == "friction_shift_m_per_km")
+    group, labels = mechanisms.panel_groups(pd.Series([-0.1, 0.0, 0.3]), friction)
+    assert [labels[g] for g in group] == ["lower", "equal", "higher"]
+
+
+def test_mean_interval_holds_the_mean_and_is_nan_for_an_empty_group() -> None:
+    mean, lo, hi = mechanisms.mean_interval(np.arange(20.0), n_boot=200, seed=0)
+    assert mean == 9.5 and lo < mean < hi
+    assert np.isnan(mechanisms.mean_interval(np.array([]), n_boot=200, seed=0)).all()
+
+
+@pytest.mark.parametrize("with_characteristics", [True, False])
+def test_main_writes_the_tables_and_figures_with_an_slr_scenario(tmp_path, monkeypatch, capsys,
+                                                                 with_characteristics) -> None:
     root = tmp_path / "root"
     for label, rp in (*((f"RP{rp}", rp) for rp in RPS), ("RP100_SLR_1000", 500)):
         analysis = root / "rp_test" / label / "_analysis"
         analysis.mkdir(parents=True)
         per_tile_table(rp).to_csv(analysis / "variant_runs_per_tile.csv", index=False)
+    if with_characteristics:
+        (root / "rp_test" / "_analysis").mkdir()
+        tile_characteristics().to_csv(root / "rp_test" / "_analysis" / "tile_characteristics.csv", index=False)
     paths = {"root": root.as_posix(), "processed_inputs_dir": "{root}/processed_inputs",
              "figures_root": "{root}/figures", "investigations_root": "{root}/investigations",
              "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production",
@@ -219,11 +286,23 @@ def test_main_writes_the_four_tables_and_the_figure_with_an_slr_scenario(tmp_pat
     for suffix in (".png", ".pdf", ".txt"):
         assert figure.with_suffix(suffix).exists(), suffix
     caption = figure.with_suffix(".txt").read_text(encoding="utf-8").splitlines()
-    # The crossing with its bootstrap interval, e.g. "0.3 [0.29-0.31] at RP100".
-    assert re.search(r"0\.3 \[\S+\] at RP100\b", caption[0]) and re.search(r"0\.35 \[\S+\] at RP100, SLR \+1 m", caption[0])
-    assert any(line.startswith("(c, f) Per tile, the CSI lost") for line in caption)
     summary = pd.read_csv(analysis / "rp_factor_summary.csv")
+    best = summary.set_index(["variant", "scenario"])["best_CSI_parameter"]
+    assert f"{best['eikonal_landcover', 'RP100']:g} at RP100," in caption[0]
+    assert re.search(rf"{best['eikonal_landcover', 'RP100_SLR_1000']:g} at RP100, SLR \+1 m", caption[0])
+    tiles_line = next(line for line in caption if line.startswith("(b, e) Per tile, the parameter of its highest CSI"))
+    r = pd.read_csv(analysis / "rp_tile_shifts.csv").set_index(["variant", "scenario"])["best_CSI_parameter_r"]
+    assert f"(b) r = {r['eikonal_landcover', 'RP10']:.2f} at RP10" in tiles_line
+    loss_line = next(line for line in caption if line.startswith("(c, f) Per tile, the CSI lost"))
+    factors = pd.read_csv(analysis / "rp_per_tile_factors.csv").query(
+        "scored and variant == 'eikonal_landcover' and scenario == 'RP10'")
+    assert f"(c) none in {(factors['CSI_loss'] <= TOLERANCE).mean():.0%} of the tiles" in loss_line
     assert set(summary["scenario"]) == {"RP10", "RP100", "RP500", "RP100_SLR_1000"}
+    for name in ("rp_mechanisms", "rp_same_parameter"):
+        for suffix in (".png", ".pdf", ".txt"):
+            assert figure.with_name(name + suffix).exists() == with_characteristics, name + suffix
+    assert (analysis / "rp_tile_changes.csv").exists() == with_characteristics
+    assert ("no tile characteristics in" in capsys.readouterr().out) != with_characteristics
 
 
 def test_one_cell_of_weight_one_pools_and_resamples_as_the_unweighted_comparison(per_tile, comparison) -> None:
@@ -266,3 +345,13 @@ def test_scenario_labels_parse_and_display() -> None:
     styles = crp.scenario_styles(["RP10", "RP100", "RP500", "RP100_SLR_1000"])
     assert styles["RP100_SLR_1000"][0] == styles["RP100"][0]  # its return period's colour
     assert len({(ls, m) for _, ls, m in styles.values()}) == 4  # its own line style and marker
+
+
+def test_return_period_colour_does_not_depend_on_the_scenarios_drawn() -> None:
+    from matplotlib.colors import to_rgb
+
+    every, two, one = (crp.scenario_styles(s) for s in (
+        ["RP2", "RP10", "RP25", "RP100", "RP250", "RP500", "RP1000"], ["RP10", "RP100"], ["RP100"]))
+    assert every["RP100"][0] == two["RP100"][0] == one["RP100"][0] and every["RP10"][0] == two["RP10"][0]
+    luminance = [np.dot(to_rgb(colour), (0.2126, 0.7152, 0.0722)) for colour, _, _ in every.values()]
+    assert np.all(np.diff(luminance) < 0)  # light to dark as the return period rises

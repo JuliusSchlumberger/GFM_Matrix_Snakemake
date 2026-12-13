@@ -62,6 +62,7 @@ and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inpu
 - **Flood-model variants** (`materialize_configs.py --variants`) append `__<variant>` to `paths.run`:
   outputs move to `<run_root>__<variant>/`, tile inputs and station caches stay the base run's
   (`flood_variants.variant_config`).
+  A best-per-tile run also holds its tiles' parameters, `<run_root>/tile_parameters.csv`.
 - **Cross-run outputs**: the global-deltas table `delta_flood_extent.csv` sits one level above the
   two deltas run roots, its figures one level above their figure folders; the England-Wales
   local-vs-global exposure table in `<england local_input run root>/validation/local_vs_global_exposure/`.

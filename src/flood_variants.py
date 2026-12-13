@@ -8,8 +8,9 @@ import it.
 from __future__ import annotations
 
 import copy
+import csv
 
-from config_utils import _expand_paths
+from config_utils import _expand_paths, retry_transient_io
 
 # model (flood_model.FLOOD_MODELS), friction source of the attenuation, correction C on/off.
 VARIANTS = {
@@ -27,6 +28,13 @@ VARIANTS = {
 # The config key a variant's calibrated parameter sets, by friction source.
 PARAMETER_KEY = {"landcover": "friction_scale_factor", "uniform": "uniform_attenuation_m_per_km"}
 PARAMETER_TAG = {"landcover": "fsf", "uniform": "rate"}
+
+# "<variant>_best_per_tile" runs a variant with each tile at its own best parameter (TILE_PARAMETERS_KEY).
+BEST_PER_TILE_SUFFIX = "_best_per_tile"
+RUN_NAMES = (*VARIANTS, *(f"{v}{BEST_PER_TILE_SUFFIX}" for v, spec in VARIANTS.items() if spec["friction_source"]))
+# simulation.flooding key, set only by a best-per-tile run: CSV (tile_id, parameter, source) with the
+# parameter of every tile of the grid (scripts/write_tile_parameters.py). Absent from config.yml.
+TILE_PARAMETERS_KEY = "tile_parameters"
 
 
 def base_variant(name: str) -> str:
@@ -51,6 +59,25 @@ def variant_flooding(flooding: dict, name: str, parameter: float | None = None) 
     return out
 
 
+def split_run_name(name: str) -> tuple[str, bool]:
+    """Return (variant, whether each tile has its own parameter) of a RUN_NAMES entry."""
+    if name not in RUN_NAMES:
+        raise ValueError(f"unknown flood-model run {name!r} (known: {', '.join(RUN_NAMES)})")
+    return name.removesuffix(BEST_PER_TILE_SUFFIX), name.endswith(BEST_PER_TILE_SUFFIX)
+
+
+def tile_flooding(flooding: dict, tile_id: int | str) -> dict:
+    """Return `simulation.flooding` with the tile's own parameter, or unchanged without TILE_PARAMETERS_KEY."""
+    path = flooding.get(TILE_PARAMETERS_KEY)
+    if path is None:
+        return flooding
+    with retry_transient_io(open, path, encoding="utf-8", newline="") as f:
+        values = {int(row["tile_id"]): float(row["parameter"]) for row in csv.DictReader(f)}
+    if int(tile_id) not in values:
+        raise ValueError(f"{path} has no parameter for tile {tile_id}")
+    return {**flooding, PARAMETER_KEY[flooding["friction_source"]]: values[int(tile_id)]}
+
+
 def run_key(name: str, parameter: float | None = None) -> str:
     """Return the label of one variant run, e.g. "eikonal_landcover_fsf0.25"."""
     spec = VARIANTS[name]
@@ -67,13 +94,16 @@ OUTPUT_KEYS = (("simulation", "model_outputs"), ("postprocessing", "merged_outpu
 
 
 def variant_config(config: dict, name: str, parameter: float | None = None) -> dict:
-    """Return a copy of a (materialized) scenario config running variant `name`.
+    """Return a copy of a (materialized) scenario config running `name`, one of RUN_NAMES.
 
     The run root moves to "<paths.run>__<name>" and OUTPUT_KEYS and validation.runs move with it;
     every other path keeps the base run's location, the per-tile inputs among them. The
     "{variant}" token becomes "__<name>", so {config:NAME{variant}} and the paths of other runs
     written with it follow this variant (in a base config it is empty, config_utils.path_substitutions).
+    A best-per-tile run reads its tiles' parameters from tile_parameters.csv in its run root; `parameter`
+    is then only the value write_tile_parameters.py gives tiles without a calibration.
     """
+    variant, best_per_tile = split_run_name(name)
     run = config["paths"]["run"]
     base_run = {"run_root": config["paths"]["run_root"].replace("{run}", run), "run": run, "variant": ""}
     moving = {(s, k): config[s][k] for s, k in (*OUTPUT_KEYS, ("paths", "run_root")) if (config.get(s) or {}).get(k)}
@@ -87,5 +117,7 @@ def variant_config(config: dict, name: str, parameter: float | None = None) -> d
     sim = out["simulation"]
     sim["preprocessing_inputs_dir"] = (sim["preprocessing_inputs_dir"]
                                        or _expand_paths(config["simulation"]["model_outputs"], base_run))
-    sim["flooding"] = variant_flooding(sim["flooding"], name, parameter)
+    sim["flooding"] = variant_flooding(sim["flooding"], variant, parameter)
+    if best_per_tile:
+        sim["flooding"][TILE_PARAMETERS_KEY] = "{run_root}/tile_parameters.csv"
     return _expand_paths(out, {"variant": f"__{name}"})

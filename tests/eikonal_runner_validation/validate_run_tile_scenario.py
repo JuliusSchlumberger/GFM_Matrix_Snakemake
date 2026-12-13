@@ -134,6 +134,18 @@ def _solve_and_update(root: Path, tid: int, **kw) -> np.ndarray:
     return _run(root, tid, "update", **kw)[1]
 
 
+def test_a_tiles_own_parameter_equals_a_run_at_that_value(tmp_path) -> None:
+    _setup(tmp_path)
+    table = tmp_path / "tile_parameters.csv"
+    table.write_text("tile_id,parameter,source\n1,40.0,best_per_tile\n")
+    uniform = {**FLOODING, "friction_source": "uniform", "uniform_attenuation_m_per_km": 0.2}
+    common = _run(tmp_path, 1, model_outputs="common", flooding_config=uniform)[1]
+    own = _run(tmp_path, 1, model_outputs="own", flooding_config={**uniform, "tile_parameters": str(table)})[1]
+    same = _run(tmp_path, 1, model_outputs="same",
+                flooding_config={**uniform, "uniform_attenuation_m_per_km": 40.0})[1]
+    assert np.array_equal(own, same) and not np.array_equal(own, common)
+
+
 def test_all_outcomes() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

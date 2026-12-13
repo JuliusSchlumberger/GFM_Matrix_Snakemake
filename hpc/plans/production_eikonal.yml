@@ -1,0 +1,52 @@
+# Production on the full grid (every RP x SLR, postprocessing, exposure, flood totals) with the land-cover
+# eikonal, each tile at its own best friction_scale_factor against SFINCS (eikonal_landcover_best_per_tile).
+# Outputs: <data_root>/main_production__eikonal_landcover_best_per_tile and its figures folder; tile inputs:
+# production's. It starts by itself once full_rerun.yml's sfincs_sweep is done.
+#
+# Start it any time during the sweep, from a second checkout whose config_hpc.yml has its own paths.code_root:
+# the sweep's jobs keep running the first one's code. full_rerun's controller may wait at choose_parameters
+# meanwhile, but the two do not share a core budget: do not go on with full_rerun before this plan has ended.
+#   python hpc/harness.py run --plan hpc/plans/production_eikonal.yml
+name: production_eikonal
+max_cores: 200
+partition_cores: {}
+# Gitignored site files (docs/hpc.md, "Site setup"), and this plan's code under paths.code_root.
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml,
+           snakemake_workflow/scripts/write_tile_parameters.py]
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+  RUN=eikonal_landcover_best_per_tile
+
+steps:
+  # Waits on this host (no job). The sweep's step is done once every tile and the post job's analysis,
+  # which writes the calibrated values, have succeeded.
+  - id: wait_for_sweep
+    run: |
+      STATE="$(dirname "$GFM_HARNESS_STATE_DIR")/full_rerun/steps.json"
+      [ -f "$STATE" ] || { echo "no $STATE: full_rerun.yml has not run"; exit 1; }
+      while :; do
+        STATUS=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["sfincs_sweep"]["status"])' "$STATE") \
+          || STATUS=unreadable
+        case "$STATUS" in
+          done) echo "sfincs_sweep is done"; break ;;
+          failed|interrupted) echo "sfincs_sweep is $STATUS: finish it (retry or mark-done), then retry this step"; exit 1 ;;
+        esac
+        sleep 300
+      done
+
+  # Tiles without a SFINCS run (hop >= 1 and the few hop-0 ones left out) get the value calibrated over all tiles.
+  - id: tile_parameters
+    after: [wait_for_sweep]
+    run: |
+      "$PY" snakemake_workflow/scripts/materialize_configs.py production --variants $RUN --calibrated
+      CONFIG=$(gfm_hpc config production --variant $RUN --hpc)
+      "$PY" snakemake_workflow/scripts/write_tile_parameters.py --config "$CONFIG"
+
+  # The resume solves only what is missing, then postprocesses.
+  - id: production_run
+    after: [tile_parameters]
+    run: gfm_hpc run simulate --scenario production --variant $RUN --submit
+    resume: gfm_hpc run simulate --resume --scenario production --variant $RUN --submit

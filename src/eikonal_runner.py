@@ -40,6 +40,7 @@ from flood_model import (
     static_inundation,
     static_level_grid,
 )
+from flood_variants import tile_flooding
 from hpc_common import _stage_file_locally
 from lake_river_surface import LAND_CODE, lake_river_surface, water_surface
 from merge import decode_waterdepth_array
@@ -446,7 +447,7 @@ class TileScenarioRunner:
         self.boundaries_path = boundaries_path
         self.model_outputs = model_outputs
         self.preprocessing_inputs_dir = preprocessing_inputs_dir
-        self.flooding_config = flooding_config
+        self.flooding_config = tile_flooding(flooding_config, tile_id)
         self.ocean_code = ocean_code
         self.stage_boundaries = stage_boundaries
         self.static_level_inputs = static_level_inputs

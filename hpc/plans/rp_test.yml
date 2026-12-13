@@ -28,7 +28,7 @@ steps:
 
   # Deletes the scenario folders (RP<rp>/, RP<rp>_SLR_<mm>/: tiles, runs, resolved_config.yml), the tile jobs and
   # the test's figures. Kept: _analysis/'s draw (rp_test_sample.csv) and characteristics, tile_ids.txt,
-  # _jobs/characteristics/, and in _archive/<time>/ the comparison's tables and figure and each scenario's
+  # _jobs/characteristics/, and in _archive/<time>/ the comparison's tables and figures and each scenario's
   # _analysis/ and resolved_config.yml.
   - id: reset_rp_test
     destructive: true
@@ -41,10 +41,10 @@ steps:
       if [ -d "$T" ]; then
         A="$T/_archive/$(date +%Y%m%d_%H%M%S)"
         mkdir -p "$A"
-        for f in rp_pooled.csv rp_factor_summary.csv rp_per_tile_factors.csv rp_tile_shifts.csv; do
+        for f in rp_pooled.csv rp_factor_summary.csv rp_per_tile_factors.csv rp_tile_shifts.csv rp_tile_changes.csv; do
           if [ -f "$T/_analysis/$f" ]; then mv "$T/_analysis/$f" "$A/"; fi
         done
-        for f in "$FIG"/rp_factor_comparison.*; do mv "$f" "$A/"; done
+        for f in "$FIG"/rp_{factor_comparison,mechanisms,same_parameter}.*; do mv "$f" "$A/"; done
         for d in "$T"/RP[0-9]*/; do
           s=$(basename "$d")
           mkdir -p "$A/$s"

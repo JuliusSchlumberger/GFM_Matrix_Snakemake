@@ -91,6 +91,15 @@ def test_scenario_names_and_stale_materialized_configs(tmp_path) -> None:
     gfm_hpc.scenario_config("s", "eikonal_uniform", config_dir=tmp_path)
     with pytest.raises(SystemExit, match="materialize_configs.py t"):
         gfm_hpc.scenario_config("t", config_dir=tmp_path)
+    # Production has no override file, and its variants a run root of their own.
+    run = "eikonal_uniform_best_per_tile"
+    with pytest.raises(SystemExit, match=f"materialize_configs.py production --variants {run} --calibrated"):
+        gfm_hpc.scenario_config("production", run, config_dir=tmp_path)
+    path = tmp_path / f"production__{run}_materialized.yml"
+    config = materialize_config(tmp_path / "config.yml",
+                                [variant_config(materialize_config(tmp_path / "config.yml", []), run, 0.25)], path)
+    assert gfm_hpc.scenario_config("production", run, config_dir=tmp_path) == path
+    assert config["paths"]["run"] == f"production__{run}"
 
 
 def test_config_key_refuses_a_null_value(tmp_path, capsys) -> None:
