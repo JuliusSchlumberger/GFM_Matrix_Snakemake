@@ -25,15 +25,15 @@ def test_sfincs_timing_reads_the_log_summary(tmp_path) -> None:
     log.write_text(" Total time             :    423.643\n Total simulation time  :    422.886\n"
                    " Time in momentum       :    220.864 ( 52.2%)\n Average time step (s)  :      5.920\n"
                    " ---- Using 4 of 8 available threads ----\n")
-    assert sfincs_timing(log) == {"sfincs_s": 423.643, "sfincs_mean_dt_s": 5.92, "sfincs_threads": 4}
-    assert sfincs_timing(tmp_path / "missing.log") == {"sfincs_s": None, "sfincs_mean_dt_s": None,
+    assert sfincs_timing(log) == {"sfincs_simulation_s": 422.886, "sfincs_mean_dt_s": 5.92, "sfincs_threads": 4}
+    assert sfincs_timing(tmp_path / "missing.log") == {"sfincs_simulation_s": None, "sfincs_mean_dt_s": None,
                                                        "sfincs_threads": None}
 
 
 def test_summary_has_one_row_per_variant_with_sfincs_as_its_own() -> None:
     slow = {**EIKONAL, "solve_s": 30.0}
-    table = pd.DataFrame([{**r, "sfincs_s": 400.0} for r in solver_rows("1", {"a": EIKONAL, "b": BATHTUB})]
-                         + [{**r, "sfincs_s": None} for r in solver_rows("2", {"a": slow})])
+    table = pd.DataFrame([{**r, "sfincs_simulation_s": 400.0} for r in solver_rows("1", {"a": EIKONAL, "b": BATHTUB})]
+                         + [{**r, "sfincs_simulation_s": None} for r in solver_rows("2", {"a": slow})])
     summary = summarize(table).set_index("variant")
     assert sorted(summary.index) == ["bathtub", "eikonal_landcover", "sfincs"]
     eik = summary.loc["eikonal_landcover"]

@@ -41,6 +41,8 @@ def test_report_pools_the_depth_errors_of_the_tiles_exactly(tmp_path) -> None:
         assert np.isclose(depth.at[weight, "both_flood"], w.sum())
         assert np.isclose(depth.at[weight, "MAE_m"], np.average(np.abs(err), weights=w))
         assert np.isclose(depth.at[weight, "RMSE_m"], np.sqrt(np.average(err ** 2, weights=w)))
+        assert np.isclose(depth.at[weight, "ME_m"], np.average(err, weights=w))
+        assert np.isclose(depth.at[weight, "deeper_pct"], 100 * w[err > 0].sum() / w.sum())
     assert (tmp_path / "full" / "X4_metrics_by_density_class.png").exists()
 
 
@@ -48,4 +50,12 @@ def test_report_refuses_tiles_passed_without_depth_errors(tmp_path) -> None:
     _pass_tiles(tmp_path, {"1": np.array([0.1])})
     np.savez(tmp_path / "tiles" / "1.npz", counts_area=np.zeros((4, 3)), counts_pop=np.zeros((4, 3)))
     with pytest.raises(SystemExit, match="rerun exposure_depth_pass.py pass"):
+        report(Namespace(out_dir=tmp_path, all_tiles=True))
+
+
+def test_report_refuses_tiles_passed_with_the_old_depth_error_sums(tmp_path) -> None:
+    _pass_tiles(tmp_path, {"1": np.array([0.1])})
+    arrays = dict(np.load(tmp_path / "tiles" / "1.npz"))
+    np.savez(tmp_path / "tiles" / "1.npz", **{k: v[:3] if k.startswith("depth_error") else v for k, v in arrays.items()})
+    with pytest.raises(SystemExit, match="outdated depth-error sums"):
         report(Namespace(out_dir=tmp_path, all_tiles=True))

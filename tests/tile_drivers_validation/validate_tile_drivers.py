@@ -14,8 +14,9 @@ from calibration_paths import shard, threaded_map  # noqa: E402
 from calibration_results import RESULT_NAME  # noqa: E402
 from compute_tile_drivers import DRIVER_COLUMNS, read_drivers, tile_drivers  # noqa: E402
 from plot_tile_plausibility import (  # noqa: E402
-    FEATURES, attenuation_analysis, attenuation_groups, core_seconds, distribution_table, gap_statistic, holm,
-    plot_metric_distributions,
+    FEATURES, attenuation_analysis, attenuation_groups, choice_gain_table, core_seconds, depth_sums_table,
+    distribution_table,
+    gap_statistic, holm, plot_choice_gains, plot_metric_distributions,
     plot_sweep_metrics, similarity, sweep_table,
 )
 
@@ -219,7 +220,7 @@ def _swept_runs(n: int = 40) -> tuple[pd.DataFrame, pd.DataFrame, dict, np.ndarr
                                       "sfincs_only_km2": sfincs - matched}))
         solver.append(pd.DataFrame({"tile_id": np.arange(n), "run_key": key,
                                     "runtime_s": 2.0 if np.isnan(p) else 100 * p,
-                                    "sfincs_s": np.r_[np.nan, np.full(n - 1, 600.0)], "sfincs_threads": 4}))
+                                    "sfincs_simulation_s": np.r_[np.nan, np.full(n - 1, 600.0)], "sfincs_threads": 4}))
     per_tile = pd.concat(per_tile, ignore_index=True)
     per_tile["CSI"] = per_tile.matched_km2 / (per_tile.matched_km2 + per_tile.model_only_km2 + per_tile.sfincs_only_km2)
     per_tile["HR"] = per_tile.matched_km2 / (per_tile.matched_km2 + per_tile.sfincs_only_km2)
@@ -231,24 +232,63 @@ def _swept_runs(n: int = 40) -> tuple[pd.DataFrame, pd.DataFrame, dict, np.ndarr
     return per_tile, pd.concat(solver, ignore_index=True), entries, planted
 
 
-def test_metric_distributions_pair_each_swept_variants_global_and_per_tile_best_run(tmp_path: Path) -> None:
+def _depth_sums(per_tile: pd.DataFrame, planted: np.ndarray) -> pd.DataFrame:
+    # Depth error 0.1 m at a tile's planted value, growing away from it; the bathtub 0.6 m. Weight: matched area.
+    error_m = np.where(per_tile.parameter.isna(), 0.6,
+                       0.1 + 2 * np.abs(per_tile.parameter - planted[per_tile.tile_id]))
+    return pd.DataFrame({"tile_id": per_tile.tile_id, "run_key": per_tile.run_key, "weight": per_tile.matched_km2,
+                         "abs_error": per_tile.matched_km2 * error_m,
+                         "squared_error": per_tile.matched_km2 * 2 * error_m**2,
+                         "signed_error": per_tile.matched_km2 * error_m, "deeper_weight": per_tile.matched_km2})
+
+
+def test_depth_sums_pool_to_the_area_weighted_mean_error() -> None:
+    sums = {1: {"weight": 1.0, "abs_error": 0.1, "squared_error": 0.01},
+            2: {"weight": 3.0, "abs_error": 0.9, "squared_error": 0.27}}
+    results = {t: {"runs": {"a": {"vs_sfincs": {"depth_error": {"area": d}}}, "b": {"vs_sfincs": {}}}}
+               for t, d in sums.items()}
+    depth = depth_sums_table(results)
+    assert list(depth.run_key) == ["a", "a"]  # a run without depth errors is left out
+    per_tile = pd.DataFrame({"tile_id": [1, 2], "run_key": "a", "variant": "bathtub", "parameter": np.nan,
+                             "matched_km2": [1.0, 3.0], "model_only_km2": 1.0, "sfincs_only_km2": 0.0})
+    table = distribution_table(per_tile, pd.DataFrame(columns=["tile_id", "run_key", "core_s"]), depth,
+                               {"bathtub": {"run_key": "a", "parameter": None}}, 0.0)
+    assert np.isclose(table.MAE_m_pooled[0], 1.0 / 4.0) and np.isclose(table.RMSE_m_pooled[0], np.sqrt(0.28 / 4.0))
+    assert np.isnan(table.ME_m_pooled[0])  # scored without the signed sums
+
+
+def test_metric_distributions_show_each_variant_once_at_its_selected_run(tmp_path: Path) -> None:
     per_tile, solver, entries, planted = _swept_runs()
     core, sfincs_core_s = core_seconds(solver)
-    table = distribution_table(per_tile, core, entries, 1.0)
-    assert list(table.variant) == ["bathtub", "straight_line", "straight_line", "eikonal_uniform", "eikonal_uniform",
-                                   "eikonal_landcover", "eikonal_landcover"]  # no capped variant
-    selected = table[table.run == "selected"].set_index("variant").drop("bathtub")
-    best = table[table.run == "best per tile"].set_index("variant")
-    assert (best.n_tiles == selected.n_tiles).all()
-    for p in (5, 50, 95):
-        assert (best[f"CSI_p{p}"] >= selected[f"CSI_p{p}"]).all()
-    assert np.allclose(best[["CSI_p5", "CSI_p95"]], 0.9 / 1.1)  # every tile at its planted value
-    assert np.allclose(best.core_s_mean, 100 * planted.mean()) and np.allclose(selected.core_s_mean, 10.0)
+    table = distribution_table(per_tile, core, _depth_sums(per_tile, planted), entries, 1.0)
+    assert list(table.variant) == ["bathtub", "straight_line", "eikonal_uniform", "eikonal_landcover"]  # no cap
+    assert (table.run == "selected").all() and np.allclose(table.core_s_mean[1:], 10.0)
+    assert (table.MAE_m_pooled[1:] < table.MAE_m_pooled[0]).all() and (table.RMSE_m_pooled > table.MAE_m_pooled).all()
     plot_metric_distributions(table, sfincs_core_s, 1.0, "CSI", tmp_path / "dist.png")
     caption = (tmp_path / "dist.txt").read_text()
-    assert (tmp_path / "dist.png").exists() and "2400 core-seconds per tile on average" in caption
+    assert (tmp_path / "dist.png").exists() and "SFINCS 2400 on average" in caption
     assert "n = 39 tiles" in caption and "chosen by area CSI" in caption
-    assert "Straight-line attenuation: 0.1 m/km" in caption and "Eikonal, land-cover rate: fsf 0.1" in caption
+    assert "SLAB: 0.1 m/km" in caption and "LAB: fsf 0.1" in caption
+    assert "PB: plain bathtub" in caption and "brings the depths closer to SFINCS" in caption
+
+
+def test_choice_gains_best_value_per_tile_never_lowers_pooled_csi(tmp_path: Path) -> None:
+    per_tile, _, entries, planted = _swept_runs()
+    cap = per_tile[per_tile.variant == "eikonal_landcover"].copy()
+    cap["variant"], cap["run_key"] = "eikonal_landcover_cap", "eikonal_landcover_cap_" + cap.parameter.astype(str)
+    cap["model_only_km2"] *= 0.5  # the cap trims false alarms
+    cap["CSI"] = cap.matched_km2 / (cap.matched_km2 + cap.model_only_km2 + cap.sfincs_only_km2)
+    runs = pd.concat([per_tile, cap], ignore_index=True)
+    table = choice_gain_table(runs, _depth_sums(runs, planted), entries)
+    cases = table.groupby("variant")["case"].apply(set)
+    assert "bathtub" not in cases and cases["straight_line"] == {"baseline", "best"}
+    assert cases["eikonal_landcover"] == {"baseline", "best", "cap", "best_cap"}
+    gains = table.set_index(["variant", "case"])
+    assert (gains.xs("best", level="case").CSI_change > 0).all()
+    assert gains.loc[("eikonal_landcover", "cap"), "EB_change"] < 0  # fewer false alarms
+    assert (gains.xs("best", level="case").MAE_m_change < 0).all()  # each tile at its planted value
+    plot_choice_gains(table, tmp_path / "gains.png")
+    assert (tmp_path / "gains.png").exists() and "both together raise" in (tmp_path / "gains.txt").read_text()
 
 
 GRID = (0.05, 0.075, 0.1, 0.125, 0.15, 0.2, 0.3, 0.45)

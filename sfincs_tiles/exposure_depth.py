@@ -2,7 +2,7 @@
 
 Pools the exposure_depth_pass.py tiles in --out-dir/tiles (default <base>/_analysis/exposure_depth):
 `report` writes the extent agreement by population-density class, the exposed population per tile
-and the depth MAE and RMSE on the cells both flood, area- and population-weighted.
+and the depth MAE, RMSE and mean error on the cells both flood, area- and population-weighted.
 A step of the calibration's post job (generate_calibration_jobs.py).
 
 Usage:
@@ -25,7 +25,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exposure_depth_pass import (  # noqa: E402
-    DENSITY_LABELS, PASS_ARRAYS, WEIGHTS, add_common_arguments, resolve_out_dir,
+    DENSITY_LABELS, PASS_ARRAYS, WEIGHTS, add_common_arguments, current_arrays, resolve_out_dir,
 )
 from flood_agreement import DEPTH_ERROR_KEYS, depth_errors  # noqa: E402
 
@@ -36,11 +36,11 @@ from figure_style import apply_style, panel_letters, save_figure  # noqa: E402
 def _metrics(m: float, mo: float, so: float) -> dict:
     return {"HR": m / (m + so) if m + so else np.nan, "FAR": mo / (m + mo) if m + mo else np.nan,
             "CSI": m / (m + mo + so) if m + mo + so else np.nan,
-            "exposure_bias": (m + mo) / (m + so) if m + so else np.nan}
+            "exposure_bias": (m + mo) / (m + so) if m + so else np.nan, "EB": mo / (mo + so) if mo + so else np.nan}
 
 
 def depth_table(arrays: dict[str, dict[str, np.ndarray]]) -> pd.DataFrame:
-    """Pool the tiles' depth error sums: per weight the area (km2) or people both flood, MAE_m, RMSE_m."""
+    """Pool the tiles' depth error sums: per weight the area (km2) or people both flood and DEPTH_ERROR_METRICS."""
     rows = []
     for w in WEIGHTS:
         sums = dict(zip(DEPTH_ERROR_KEYS, sum(a[f"depth_error_{w}"] for a in arrays.values())))
@@ -57,9 +57,10 @@ def report(args) -> None:
         info = json.loads((tiles_dir / f"{tid}.json").read_text())
         meta.append(info)
         arrays[info["tile_id"]] = dict(np.load(tiles_dir / f"{tid}.npz"))
-    stale = sorted(t for t, a in arrays.items() if not set(PASS_ARRAYS) <= set(a))
+    stale = sorted(t for t, a in arrays.items() if not current_arrays(a))
     if stale:
-        raise SystemExit(f"{len(stale)} tile(s) passed without {', '.join(PASS_ARRAYS)} (e.g. {stale[:5]}): "
+        raise SystemExit(f"{len(stale)} tile(s) passed without {', '.join(PASS_ARRAYS)} or with outdated depth-error "
+                         f"sums (e.g. {stale[:5]}): "
                          "rerun exposure_depth_pass.py pass")
     meta = pd.DataFrame(meta)
     run_keys = sorted(meta.run_key.unique())
@@ -104,20 +105,19 @@ def report(args) -> None:
 
 
 def plot_report(by_density: pd.DataFrame, exposed: pd.DataFrame, out: Path) -> None:
-    fig, axes = plt.subplots(1, 3, figsize=(14, 4.2))
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 4.2))
     d = by_density[by_density.density_class != "all"]
-    for ax, metric, letter in zip(axes, ("CSI", "HR", "exposure_bias"), "abc"):
+    for ax, metric, letter in zip(axes, ("CSI", "EB"), "ab"):
         x = np.arange(d.density_class.nunique())
         for off, w, color, label in ((-0.18, "area", "#9ecae1", "area-weighted"),
                                      (0.18, "pop", "#08519c", "population-weighted")):
             sub = d[d.weight == w]
             ax.bar(x + off, sub[metric], width=0.34, color=color, label=label)
         ax.set_xticks(x, [f"{c}" for c in d[d.weight == "pop"].density_class], fontsize=8)
-        ax.set(xlabel="population density of the cell (people/km2)", ylabel=metric)
-        if metric == "exposure_bias":
-            ax.axhline(1, color="#525252", lw=0.8)
-        else:
-            ax.set_ylim(0, 1)
+        ax.set(xlabel="population density of the cell (people/km2)", ylabel={"EB": "Error bias"}.get(metric, metric))
+        ax.set_ylim(0, 1)
+        if metric == "EB":
+            ax.axhline(0.5, color="#525252", lw=0.8, ls=":")
         panel_letters(ax, letter)
     axes[0].legend(frameon=False, fontsize=8)
     fig.tight_layout()

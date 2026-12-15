@@ -377,8 +377,8 @@ def _solve(name: str, parameter: float | None, outputs: list[str]) -> list[tuple
                           run_path(t["out_dir"], key, t["return_period"], t["waterlevel_name"]))
         runtime = solve_s + time.monotonic() - t1
         records.append((key, {"variant": output, "parameter": parameter,
-                              "solver": _jsonable(diag), "solve_s": round(solve_s, 1),
-                              "runtime_s": round(runtime, 1)}, int((depth > 0).sum())))
+                              "solver": _jsonable(diag), "solve_s": round(solve_s, 3),
+                              "runtime_s": round(runtime, 3)}, int((depth > 0).sum())))
     return records
 
 

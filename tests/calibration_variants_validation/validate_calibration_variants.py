@@ -102,7 +102,23 @@ def test_depth_errors_pool_exactly_over_tiles_on_the_cells_both_flood() -> None:
     for suffix, w in (("", np.concatenate(areas)), ("_pop", np.concatenate(people))):
         assert np.isclose(row[f"MAE_m{suffix}"], np.average(np.abs(err), weights=w), rtol=1e-12)
         assert np.isclose(row[f"RMSE_m{suffix}"], np.sqrt(np.average(err ** 2, weights=w)), rtol=1e-12)
-    assert row.n_tiles == 2 and row.RMSE_m >= row.MAE_m
+        assert np.isclose(row[f"ME_m{suffix}"], np.average(err, weights=w), rtol=1e-12)
+        assert np.isclose(row[f"deeper_pct{suffix}"], 100 * w[err > 0].sum() / w.sum(), rtol=1e-12)
+    assert row.n_tiles == 2 and row.RMSE_m >= row.MAE_m >= abs(row.ME_m)
+
+
+def test_tiles_scored_without_the_signed_sums_leave_mean_error_undefined_not_partial() -> None:
+    from calibration_results import pooled_depth_errors
+    from flood_agreement import depth_error_sums
+
+    cells = np.ones(3, dtype=bool)
+    new = depth_error_sums(np.array([1.0, 2.0, 3.0]), np.array([0.5, 2.5, 3.0]), cells, np.ones(3))
+    old = {k: new[k] for k in ("weight", "abs_error", "squared_error")}
+    results = {t: {"runs": {"r": {"vs_sfincs": {"depth_error": {"area": sums}}}}} for t, sums in ((1, new), (2, old))}
+    both = pooled_depth_errors(results, [(1, "r"), (2, "r")])
+    assert np.isclose(both["MAE_m"], 1.0 / 3.0) and np.isnan(both["ME_m"]) and np.isnan(both["deeper_pct"])
+    alone = pooled_depth_errors(results, [(1, "r")])
+    assert np.isclose(alone["ME_m"], 0.0) and np.isclose(alone["deeper_pct"], 100 / 3)
 
 
 def test_corrections_need_hydrographs_spanning_the_simulated_time(tmp_path) -> None:

@@ -149,7 +149,13 @@ def _passed(tiles_out: Path, tile_id: str, run_key: str) -> bool:
     if not (arrays.exists() and info.exists() and json.loads(info.read_text()).get("run_key") == run_key):
         return False
     with np.load(arrays) as npz:
-        return set(PASS_ARRAYS) <= set(npz.files)
+        return current_arrays(npz)
+
+
+def current_arrays(arrays) -> bool:
+    """Return whether a tile's pass arrays hold every PASS_ARRAYS entry and the current depth-error sums."""
+    return set(PASS_ARRAYS) <= set(arrays) and all(
+        len(arrays[f"depth_error_{w}"]) == len(DEPTH_ERROR_KEYS) for w in WEIGHTS)
 
 
 def pass_tiles(args) -> None:

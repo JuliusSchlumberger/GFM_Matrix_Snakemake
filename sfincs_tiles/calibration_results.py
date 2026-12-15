@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from calibration_paths import SweepGrid, threaded_map
-from flood_agreement import depth_errors, metrics_from_counts
+from flood_agreement import DEPTH_ERROR_METRICS, depth_errors, metrics_from_counts
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import retry_transient_io  # noqa: E402
@@ -33,9 +33,16 @@ DISPLAY_LABEL = {
     "eikonal_uniform_cap": "Eikonal, uniform rate + volume cap",
     "eikonal_landcover_cap": "Eikonal, land-cover rate + volume cap",
 }
+# manuscript abbreviations of the variants without volume cap, and what they stand for
+SHORT_LABEL = {"bathtub": "PB", "bathtub_connected": "CB", "straight_line": "SLAB", "eikonal_uniform": "UAB",
+               "eikonal_landcover": "LAB"}
+SHORT_LABEL_TEXT = {"bathtub": "plain bathtub", "bathtub_connected": "connectivity-corrected bathtub",
+                    "straight_line": "straight-line attenuation-corrected bathtub",
+                    "eikonal_uniform": "uniform attenuation-corrected bathtub",
+                    "eikonal_landcover": "land-use-based attenuation-corrected bathtub"}
 COUNTS = ("matched_km2", "model_only_km2", "sfincs_only_km2")
 COUNTS_POP = ("matched_pop", "model_only_pop", "sfincs_only_pop")  # people; absent in results without population
-DEPTH_WEIGHTS = {"area": "", "pop": "_pop"}  # depth_error weight -> suffix of its MAE_m / RMSE_m columns
+DEPTH_WEIGHTS = {"area": "", "pop": "_pop"}  # depth_error weight -> suffix of its DEPTH_ERROR_METRICS columns
 CV_BLOCK_DEG = 15.0  # side of the lon/lat blocks the blocked cross-validation keeps in one fold
 CV_FOLDS = 5  # blocks are dealt into this many folds, so a fold holds out about 1 / CV_FOLDS of the tiles
 CV_SEED = 0
@@ -135,29 +142,35 @@ def _pooled_counts(g: pd.DataFrame) -> dict:
 
 
 def depth_error_columns(sums: dict[str, dict]) -> dict[str, float]:
-    """Return MAE_m, RMSE_m (area) and MAE_m_pop, RMSE_m_pop from per-weight depth_error_sums.
+    """Return the DEPTH_ERROR_METRICS per weight (area: no suffix, pop: _pop) from per-weight depth_error_sums.
 
     NaN for a weight without sums.
     """
     out = {}
     for weight, suffix in DEPTH_WEIGHTS.items():
-        metrics = depth_errors(sums[weight]) if weight in sums else {"MAE_m": np.nan, "RMSE_m": np.nan}
+        metrics = depth_errors(sums[weight]) if weight in sums else dict.fromkeys(DEPTH_ERROR_METRICS, np.nan)
         out.update({f"{name}{suffix}": value for name, value in metrics.items()})
     return out
 
 
 def pooled_depth_errors(results: dict[int, dict], pairs: Iterable[tuple[int, str]]) -> dict[str, float]:
-    """Pool the depth errors of (tile id, run key) pairs exactly: sum their per-cell sums, then MAE / RMSE.
+    """Pool the depth errors of (tile id, run key) pairs exactly: sum their per-cell sums, then the metrics.
 
-    A pair whose result has no depth errors is left out (`tiles_without_depth_errors`).
+    A pair whose result has no depth errors is left out (`tiles_without_depth_errors`). A sum some of
+    the pairs lack (scored before it was added) is dropped, so its metric is NaN rather than partial.
     """
     total: dict[str, dict[str, float]] = {}
+    seen: dict[str, int] = {}
+    present: dict[str, dict[str, int]] = {}
     for tid, key in pairs:
         for weight, sums in (results[tid]["runs"][key]["vs_sfincs"].get("depth_error") or {}).items():
-            acc = total.setdefault(weight, dict.fromkeys(sums, 0.0))
+            seen[weight] = seen.get(weight, 0) + 1
+            acc, n = total.setdefault(weight, {}), present.setdefault(weight, {})
             for name, value in sums.items():
-                acc[name] += value
-    return depth_error_columns(total)
+                acc[name] = acc.get(name, 0.0) + value
+                n[name] = n.get(name, 0) + 1
+    complete = {w: {k: v for k, v in acc.items() if present[w][k] == seen[w]} for w, acc in total.items()}
+    return depth_error_columns(complete)
 
 
 def tiles_without_depth_errors(results: dict[int, dict]) -> list[int]:
@@ -221,7 +234,7 @@ def select_runs(pooled: pd.DataFrame, select_by: str = "CSI") -> dict:
 BEST_PER_TILE_KEY = "best_per_tile"  # run_key suffix of a variant pooled at its best run per tile
 CHOICE_COLUMNS = ("run_key", "variant", "parameter", "n_tiles_scored", *COUNTS, "HR", "FAR", "CSI", "bias",
                   "n_tiles_pop", *COUNTS_POP, "HR_pop", "FAR_pop", "CSI_pop", "bias_pop", "volume_cap_effect_CSI",
-                  "MAE_m", "RMSE_m", "MAE_m_pop", "RMSE_m_pop")
+                  *DEPTH_ERROR_METRICS, *(f"{m}_pop" for m in DEPTH_ERROR_METRICS))
 
 
 def best_runs(per_tile: pd.DataFrame, variant: str, global_key: str) -> pd.Series:

@@ -4,8 +4,8 @@ Reads each tile's model_runs.json and writes <base>/_analysis/variant_runs_solve
 summary, variant_runs_solver_summary.csv. n_wet_cells (cells the eikonal's fast marching reached
 above their ground) stays empty for the other models. solve_s is the solve alone (a capped run shares its base
 run's solve); runtime_s adds writing and the volume cap. For context every row also carries
-its tile's SFINCS run time and mean time step, from the "Total time" and "Average time step"
-lines of sfincs_model/sfincs.log, and its thread count ("Using N of M available threads"); the summary
+its tile's SFINCS simulation time (reading its inputs excluded) and mean time step, from the
+"Total simulation time" and "Average time step" lines of sfincs_model/sfincs.log, and its thread count ("Using N of M available threads"); the summary
 lists the SFINCS runs as variant "sfincs".
 
 Usage:
@@ -31,12 +31,12 @@ SOLVER_NAME = "variant_runs_solver.csv"
 SUMMARY_NAME = "variant_runs_solver_summary.csv"
 
 
-SFINCS_LOG_FIELDS = {"Total time": "sfincs_s", "Average time step (s)": "sfincs_mean_dt_s"}
+SFINCS_LOG_FIELDS = {"Total simulation time": "sfincs_simulation_s", "Average time step (s)": "sfincs_mean_dt_s"}
 SFINCS_THREADS_LINE = re.compile(r"Using (\d+) of \d+ available threads")
 
 
 def sfincs_timing(log_path: Path) -> dict[str, float | None]:
-    """Return the SFINCS run time and mean time step (s) and its thread count from its log; None where missing."""
+    """Return the SFINCS simulation time and mean time step (s) and its thread count from its log; None where missing."""
     out = {**dict.fromkeys(SFINCS_LOG_FIELDS.values()), "sfincs_threads": None}
     if not log_path.exists():
         return out
@@ -68,8 +68,9 @@ def solver_rows(tile_id: str, runs: dict) -> list[dict]:
 
 def summarize(table: pd.DataFrame) -> pd.DataFrame:
     """Per variant: runs and solve time; SFINCS as one row."""
-    tiles = table.drop_duplicates("tile_id").dropna(subset=["sfincs_s"])
-    sfincs = tiles.assign(variant="sfincs", solve_s=tiles["sfincs_s"], runtime_s=tiles["sfincs_s"])
+    tiles = table.drop_duplicates("tile_id").dropna(subset=["sfincs_simulation_s"])
+    sfincs = tiles.assign(variant="sfincs", solve_s=tiles["sfincs_simulation_s"],
+                          runtime_s=tiles["sfincs_simulation_s"])
     def one(variant: str, g: pd.DataFrame) -> dict:
         return {
             "variant": variant, "n_runs": len(g),
