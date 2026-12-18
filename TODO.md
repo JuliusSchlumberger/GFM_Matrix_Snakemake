@@ -36,16 +36,11 @@ global-input twins are local_validation.yml's).
 - [ ] **#104** `check_calibration_progress.py:41-42` counts a tile whose script died mid-step (its `calibration_run.step` left behind) as running; compare it with its job's current tile from the job log and show it as stopped.
 - [ ] **#14** HPC jobs that read the tile grid unstaged on a compute node: `snakemake_workflow/scripts/generate_hpc_preprocess_job.py:220` (dispatch -> `gfm_hpc run simulate`), `generate_hpc_simulation_jobs.py:265` (`check-run`); stage it (`stage_tile_grid_locally`) as the waves do.
 - [ ] **#17** Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
-- [ ] **#96** `check_proj` (full_rerun.yml:38) runs in the harness's job wrapper (`hpc/harness.py:382`), which
-  leaves out the site `job_env`: it passed with the submitting shell's `PROJ_DATA`, while every generated
-  job unsets `PROJ_LIB PROJ_DATA GDAL_DATA` (config_hpc.example.yml:29). On the login node,
-  `env -u PROJ_LIB -u PROJ_DATA -u GDAL_DATA python hpc/check_proj.py` checks the jobs' case. Separately, each
-  pipeline process starts with two `PROJ: proj_create_from_database: Open of <env>/share/proj failed`
-  lines (job and login logs since 2026-11-17); source unknown.
+- [ ] **#96** Each pipeline process starts with two `PROJ: proj_create_from_database: Open of <env>/share/proj failed` lines (job and login logs since 2026-11-17); source unknown. The jobs' PROJ itself works (`env -u PROJ_LIB -u PROJ_DATA -u GDAL_DATA python hpc/check_proj.py` on the login node: GDAL within 0.04 m, pyproj within 1.38 m).
 
 ## Flood model and solver
 
-- [ ] **#21** Storm tide along channels the static level floods (`static_inundation`, src/flood_model.py:220): the static level (MSL + SLR) runs up lakes and rivers whose surface lies below it without attenuation, as intended. The storm tide on top also arrives undiminished there: each static-wet cell takes its nearest coastline seed's full level, where other channels attenuate it at water friction (~3 cm/km). Bangkok 1194, RP100 / SLR_1000: channels static-wet up to 39 km inland, 139 km2 more flooded land, 84 km2 of it permanent (docs/findings/lake_river_surface.md). Alternative: only the static level passes through such channels and the storm tide above it attenuates along them. Decide after the RP test at SLR_1000 (#75), which shows which is closer.
+- [ ] **#21** Storm tide along channels the static level floods (`static_inundation`, src/flood_model.py:220): the static level (MSL + SLR) runs up lakes and rivers whose surface lies below it without attenuation, as intended. The storm tide on top also arrives undiminished there: each static-wet cell takes its nearest coastline seed's full level, where other channels attenuate it at water friction (~3 cm/km). Bangkok 1194, RP100 / SLR_1000: channels static-wet up to 39 km inland, 139 km2 more flooded land, 84 km2 of it permanent (docs/findings/lake_river_surface.md). Alternative: only the static level passes through such channels and the storm tide above it attenuates along them. An RP test at SLR_1000 (SFINCS vs eikonal) would show which is closer; not planned.
 - [ ] **#22** Tidal channels between high banks: the monotone ground follows the banks beyond `mouth_efold_m` (2 km) from the mouth (Bangkok 1194's northern inlet ~2 m above local MSL, `<data_root>/investigations/lake_river_surface/lake_river_surface_production/tile1194_monotone_surface.png`), but a tidal bed is set by the tide; look at band 2 of `lake_river_surface.tif` before choosing a remedy.
 - [ ] **#78** Touching tiles with shared-side exchange (decided as D8: hop layers, one update each; built and in
   production; docs/methods_01_tile_processing_and_waterlevels.md, `studies/tile_exchange/`). Tests (not yet in docs/findings): Ganges, Bangladesh at 3": of the lake/river
@@ -118,11 +113,10 @@ global-input twins are local_validation.yml's).
      (outflow) run only on tiles whose walls SFINCS wets, cells wet in one bracket only not scored, depth error
      to the interval; (d) score-side mask only, wall-reaching patches within d km dropped. A dry wall is exact
      (no water at the side, no retention), so a tile whose walls stay dry needs nothing.
-  4. The RP test (#75) the same way: floods reach the sides more at RP500 (`edge_rp500_pct`), so unmasked RP
+  4. The RP test (`sfincs_rp_test`) the same way: floods reach the sides more at RP500 (`edge_rp500_pct`), so unmasked RP
      shifts confound retention with the RP effect.
 
 
-- [ ] **#75** Return-period test at SLR_0 done: the RP100 factor holds at RP10 and RP500 (docs/findings/sfincs_calibration.md, "Return-period test at SLR_0"). Open: RP100 at SLR_1000 (`gfm_hpc sfincs rp-test --slr-scenarios RP100_SLR_1000` on the same tiles; separates depth from duration, #21 waits on it); the tiles with known forcing problems (#11, #33, #45, #83) as an `rp-test --exclude-tiles` list; the product's levels file holds no MHWS, so the draw spreads over the RP10 hydrograph's range instead of the tidal regime; decide RP2.
 
 - [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:103` `_mask_on_subgrid` repeats the nearest reprojection of mask.tif; use `subgrid_coast.native_mask_on_grid` as the calibration scoring does.
 - [ ] **#91** `sfincs_tiles/adopt_sfincs_run.py` imports tile_steps' private `_settings`; make it public in `sfincs_tiles/tile_steps.py:316`.

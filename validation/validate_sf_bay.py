@@ -113,7 +113,7 @@ class _Accumulator:
         d = domain
         for c, cells in _confusion_cells(model_wet, bench_wet, d).items():
             self.cells[c] += int(cells.sum())
-            self.km2[c] += float(np.broadcast_to(area_km2, d.shape)[cells].sum())
+            self.km2[c] += _area_km2(cells, area_km2)
         self.n_domain += int(d.sum())
 
         err = model_depth - bench_depth
@@ -160,6 +160,14 @@ def _confusion_columns(km2: dict[str, float], cells: dict[str, int]) -> dict:
     m = v.metrics_from_counts(*(km2[c] for c in _CONFUSION))
     return {**{f"{c}_km2": km2[c] for c in _CONFUSION}, **{f"{c}_cells": cells[c] for c in _CONFUSION},
             "HR": m["HR"], "FAR": m["FAR"], "CSI": m["CSI"], "EB": m["EB"], "bias": m["bias"]}
+
+
+def _area_km2(cells: np.ndarray, area_km2: np.ndarray | float) -> float:
+    # A projected grid's area is one number: count instead of indexing a grid-sized copy
+    # (the 2 m bay grid has ~1e9 cells).
+    if np.ndim(area_km2) == 0:
+        return float(np.count_nonzero(cells)) * float(area_km2)
+    return float(area_km2[cells].sum())
 
 
 def _pixel_area_km2(transform, shape, crs) -> np.ndarray | float:
@@ -401,7 +409,7 @@ def _read_benchmark(path: Path, bbox_4326=None):
 def _confusion_metrics(model_wet: np.ndarray, bench_wet: np.ndarray, domain: np.ndarray,
                        area_km2: np.ndarray | float) -> dict:
     cells = _confusion_cells(model_wet, bench_wet, domain)
-    km2 = {c: float(np.broadcast_to(area_km2, domain.shape)[m].sum()) for c, m in cells.items()}
+    km2 = {c: _area_km2(m, area_km2) for c, m in cells.items()}
     return {"n_domain_px": int(domain.sum()), **_confusion_columns(km2, {c: int(m.sum()) for c, m in cells.items()})}
 
 
