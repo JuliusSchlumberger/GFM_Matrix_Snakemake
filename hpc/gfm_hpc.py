@@ -284,7 +284,9 @@ def expand_run(cmd: list[str], own_config: Path) -> list[str]:
         if arg == "{config}":
             arg = str(hpc_view(own_config))
         elif arg.startswith("{config:") and arg.endswith("}"):
-            arg = str(hpc_view(scenario_config(arg[len("{config:"):-1])))
+            # {variant} filled in makes NAME "<scenario>__<variant>": the check needs them apart.
+            scenario, _, variant = arg[len("{config:"):-1].partition("__")
+            arg = str(hpc_view(scenario_config(scenario, variant or None)))
         out.append(re.sub(r"\{run_root:(\w+)\}", run_root, arg))
     return out
 

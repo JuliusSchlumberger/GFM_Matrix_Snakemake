@@ -824,7 +824,9 @@ def test_variant_token_follows_the_variant(tmp_path, monkeypatch) -> None:
         "{config:other__eikonal_uniform_cap}", "--out", "{run_root}/validation/map.png",
         "--twin", "{root}/twin__eikonal_uniform_cap/validation"]
     assert base["validation"]["runs"] is runs and "{variant}" in runs["scores"][0][2]  # base untouched
-    monkeypatch.setattr(gfm_hpc, "scenario_config", lambda name, variant=None: tmp_path / f"{name}.yml")
+    # The scenario and its variant reach scenario_config apart, as its staleness check needs them.
+    monkeypatch.setattr(gfm_hpc, "scenario_config",
+                        lambda name, variant=None: tmp_path / (f"{name}__{variant}.yml" if variant else f"{name}.yml"))
     monkeypatch.setattr(gfm_hpc, "hpc_view", lambda path: f"/view/{Path(path).name}")
     for config, suffix in ((base, ""), (v, "__eikonal_uniform_cap")):
         path = tmp_path / f"own{suffix}.yml"

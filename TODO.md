@@ -42,7 +42,6 @@ global-input twins are local_validation.yml's).
   `env -u PROJ_LIB -u PROJ_DATA -u GDAL_DATA python hpc/check_proj.py` checks the jobs' case. Separately, each
   pipeline process starts with two `PROJ: proj_create_from_database: Open of <env>/share/proj failed`
   lines (job and login logs since 2026-11-17); source unknown.
-- [ ] **#18** figS1b (fig19) and figS5 (fig27) of `<data_root>/figures/input_forcing_qa/` still show the product before its rebuild: rerun `studies/boundary_forcing/open_guesses.py despike tide_correction` on the rebuilt product (missing `despike_removed_hours.parquet`; the tide-correction scores predate the station-IDW column), then `make_boundary_forcing_figures.py --only fig19 fig27`.
 
 ## Flood model and solver
 
