@@ -347,6 +347,7 @@ def test_a_missing_flood_fraction_stops_the_exposure_and_flood_totals_runs(
 ) -> None:
     _write_chunks(tmp_path / "merged")
     _write_station_levels(tmp_path / "wl")
+    _write_ssp_inputs(tmp_path)
     config = str(_write_config(tmp_path, "flood_fraction"))
     missing = tmp_path / "merged" / "chunks" / "flood_fraction" / "flood_fraction_N10E021_RP10_SLR_500.tif"
     missing.unlink()
@@ -355,6 +356,18 @@ def test_a_missing_flood_fraction_stops_the_exposure_and_flood_totals_runs(
     with pytest.raises(SystemExit) as stop:
         _main(monkeypatch, compute_flood_totals, "--config", config, "--exposure-dir", str(tmp_path / "exposure"))
     assert stop.value.code == 1 and missing.name in capsys.readouterr().out
+
+
+def test_a_configured_slr_trajectory_file_that_is_missing_stops_the_exposure_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_chunks(tmp_path / "merged")
+    _write_station_levels(tmp_path / "wl")
+    _write_ssp_inputs(tmp_path)
+    config = str(_write_config(tmp_path, "flood_fraction"))
+    (tmp_path / "slr_trajectories.csv").unlink()
+    with pytest.raises(FileNotFoundError, match="slr_trajectories_csv"):
+        _main(monkeypatch, compute_exposure_analysis, "--config", config, "--out-dir", str(tmp_path / "exposure"))
 
 
 def test_every_country_without_a_growth_factor_is_named_in_one_warning(

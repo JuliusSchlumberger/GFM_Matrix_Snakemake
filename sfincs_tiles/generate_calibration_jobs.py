@@ -291,6 +291,13 @@ def lane_count(n_cells: int | None, cpus: int, memory_bytes: int, max_lanes: int
     return fitting[0] if fitting else 1
 
 
+def _stage_code(code_root: str) -> list[str]:
+    # Every tile of the job runs the job's copy of the code: a pull of the checkout meanwhile
+    # cannot mix code versions between a tile's steps.
+    return [f'stage_code_locally "{code_root}" || exit 1', """trap 'rm -rf "$GFM_CODE_ROOT"' EXIT""",
+            'cd "$GFM_CODE_ROOT/sfincs_tiles" || exit 1']
+
+
 def _tile_loop(tiles_file: str, run: str, share: str = "") -> list[str]:
     return ["while read -r TILE; do", '  [ -n "$TILE" ] || continue', f'  {share}{run} "$TILE" </dev/null',
             f'done < "{tiles_file}"']
@@ -404,8 +411,7 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
                "CONTAINER_CMD": hpc["container"]["cmd"], "SFINCS_IMAGE": hpc["container"]["sfincs_image"],
                "SFINCS_TIMEOUT_S": hpc["sfincs_timeout_s"]}
     adopt = f'ADOPT_SFINCS_FROM="{adopt_from}" ' if adopt_from else ""
-    run = (f'{adopt}BASE_DIR_NAME="{args.base_dir_name}" '
-           f'bash "{linux_config["paths"]["code_root"]}/sfincs_tiles/run_final_tile.sh"')
+    run = f'{adopt}BASE_DIR_NAME="{args.base_dir_name}" bash "$GFM_CODE_ROOT/sfincs_tiles/run_final_tile.sh"'
     loads = []
     for j, tids in enumerate(lpt_pack(cost, min(args.n_jobs, len(cost)))):
         job_min = sum(cost[t] for t in tids)
@@ -435,12 +441,13 @@ def write_tile_jobs(args, work: TileWork = TileWork()) -> str | None:
                          f') > "{lout}/logs/final_{j:03d}_x{n}_{k}_${{SLURM_JOB_ID}}.out" 2>&1 &']
             if n > 1:
                 body.append("wait")
-        body = [f'cd "{linux_config["paths"]["code_root"]}/sfincs_tiles" || exit 1',
+        body = [*_stage_code(linux_config["paths"]["code_root"]),
                 f"# {len(tids)} tile(s), estimated {job_min / 60:.1f} h (generate_calibration_jobs.py run)",
                 *_tile_lists_check(tile_lists), *body, *_unfinished_tiles_check(tile_lists, lb)]
         # No -e: a failed tile must not end the loop; the check after it fails the job instead.
         chain.add(f"cal_final_{j:03d}", "sfincs_tile", body, filename=f"final_{j:03d}.sbatch",
-                  resources={"time": _slurm_hours(hours)}, errexit=False, env="sfincs", exports=exports)
+                  resources={"time": _slurm_hours(hours)}, errexit=False, env="sfincs", exports=exports,
+                  helpers=("stage_code",))
     if args.post:
         _add_post_job(chain, linux_config, args.base_dir_name, chain.names())
     submit = chain.write_submit("submit_all.sh")
@@ -827,13 +834,13 @@ def write_rp_test_jobs(args, tile_ids: list[str]) -> str | None:
                 name = f"tiles_{j:03d}_{scenario_label(*scenario)}.txt"
                 (chain.local_dir / name).write_text("\n".join(tids) + "\n", newline="\n")
                 lists[scenario] = f"{lout}/{name}"
-        body = [f'cd "{code}/sfincs_tiles" || exit 1',
+        body = [*_stage_code(code),
                 f"# {len(items)} run(s), estimated {job_min / 60:.1f} h (generate_calibration_jobs.py rp-test)",
                 *_tile_lists_check(list(lists.values()))]
         for scenario, tiles_file in lists.items():
             adopted = f'ADOPT_SFINCS_FROM="{adopt[scenario]}" ' if scenario in adopt else ""
             body += _tile_loop(tiles_file, f'{adopted}BASE_DIR_NAME="{names[scenario]}" '
-                                           f'bash "{code}/sfincs_tiles/run_final_tile.sh"')
+                                           'bash "$GFM_CODE_ROOT/sfincs_tiles/run_final_tile.sh"')
         body.append('unfinished=""')
         for scenario, tiles_file in lists.items():
             body += _unfinished_loop([tiles_file], f"{lroot}/{names[scenario]}", f"{scenario_label(*scenario)}/")
@@ -842,7 +849,7 @@ def write_rp_test_jobs(args, tile_ids: list[str]) -> str | None:
         # No -e: a failed tile must not end the loop; the check after it fails the job instead.
         chain.add(f"cal_final_{j:03d}", "sfincs_tile", body, after=inputs, needs_success=bool(inputs),
                   filename=f"final_{j:03d}.sbatch", resources={"time": _slurm_hours(hours)}, errexit=False,
-                  env="sfincs", exports=exports)
+                  env="sfincs", exports=exports, helpers=("stage_code",))
     if args.post:
         _add_rp_post_job(chain, linux_config, args.base_dir_name, names, chain.names("cal_final_"))
     submit = chain.write_submit("submit_all.sh")

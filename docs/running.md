@@ -167,14 +167,16 @@ python analysis/run_analysis.py [--config <config.yml>] [--exposure-dir <dir>] [
 
 ## 6. Validation
 
-Soft-scored HR/FAR/CSI against the national hazard maps of Wales, Scotland, England (GBR) and New Brunswick (CAN), after `postprocess`.
+Soft-scored HR/FAR/CSI against the national hazard maps of Wales, Scotland, England (GBR) and New Brunswick (CAN), and depth against CoSMoS in SF Bay (USA), after `postprocess`; then the disagreement diagnostics of `validation.diagnostics`.
 It needs model output over the benchmark regions, which no subset scenario covers, so it runs on the global grid's outputs; `--config` is the production run's, `snakemake_workflow/config/production__eikonal_landcover_best_per_tile_materialized.yml`:
 
 ```
-python validation/run_validation.py [--config <config.yml>] [--countries GBR CAN] [--skip-plots] [--fail-fast]
+python validation/run_validation.py [--config <config.yml>] [--cases gbr can england sf_bay tables] [--skip-plots] [--skip-diagnostics] [--diagnostics NAME ...] [--fail-fast]
 ```
 
-Standalone scripts, all taking `--config <config.yml>`:
+It writes to `validation.output_dir` (`<run_root>/validation/`: per-country folders, `causes/`, `local_inputs/`, the summary and overview CSVs) and copies the figures to `<figures_root>/<run>/validation/`. The cases can run as separate jobs, `tables` last (`hpc/plans/production_validation.yml`); locally the whole chain takes several hours, and `--diagnostics` reruns single regions.
+
+The scripts it runs, and the ones it does not (fetching, mosaicking, redrawing, sweeps), all taking `--config <config.yml>`:
 
 | Script | Does |
 |---|---|

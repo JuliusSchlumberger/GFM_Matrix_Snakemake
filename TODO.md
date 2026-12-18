@@ -13,29 +13,15 @@ global-input twins are local_validation.yml's).
 
 ## Review leftovers
 
-- [ ] **#3** SFINCS calibration lanes: the lane count (`lane_count`, sfincs_tiles/generate_calibration_jobs.py:281) is sized for the eikonal solve and its inputs only, not for SFINCS or the model build. Peak memory (`sacct` MaxRSS, 4 cores / 30 G per job): RP test (311622-311671) 15.2-20.2 G; sweep (312867-312916, 1,284 tiles at 4 lanes) 18.9-26.4 G, 88 % of the request at most. No job failed; raise the memory or lower the lanes if the next sweep adds per-lane load.
 
 ## Before and around the HPC rerun
 
-- [ ] **#146** Best-per-tile factors (`snakemake_workflow/scripts/write_tile_parameters.py`): fitted at RP100, SLR_0 and used
-  for every RP and SLR; the factor jumps at tile sides, so check flood depth across the shared sides of tiles with
-  very different factors; hop >= 1 tiles take the value of all tiles, not their lower-hop partner's.
-- [ ] **#9** `hpc.wave_packing.solve_minutes` of the local configs are estimates (`england_local_input.yml:85`: 2.0; England's wave-0 jobs took ~3.3 core-min per solve): refit from `<model_outputs>/run_timings/*.json` (`elapsed_s`) and `sacct -o MaxRSS`; a job over `simulate_packed`'s 8 h leaves triples for `gfm_hpc run simulate --resume`.
-- [ ] **#10** All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`) is one process looping 8,192 px blocks over a VRT of ~300 chunks; runtime unmeasured (validation profile: 2 days).
+- [ ] **#10** All-England local scoring (`rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`): one process
+  looping 8,192 px blocks. Wales (180 blocks, 12,300 km2 of tiles) took 48 min for FZ3 at RP100+RP250; England
+  has 1,476 blocks and 94,500 km2 (x8), so ~6.5 h for FZ3. Add the 1 km buffer scorer's time from job 316234.
 - [ ] **#11** Bay-head forcing: on the rebuilt product the Cobequid Bay head (tile 116) peaks at 12.3 m RP100 and Frobisher Bay (839) at 10.9 m; 84 coastline nodes still have RP10 > 10 m (116: 25, 839: 43). Recheck the bay heads' SFINCS forcing and depths in the new RP test and sweep (`docs/findings/sfincs_coast_boundary.md`, stage 1; #33).
-- [ ] **#12** Harness `status` (`hpc/harness.py:666`): each step's progress from the matching `gfm_hpc.py progress`
-  monitor (needs a step -> pipeline/scenario mapping in the plan).
-- [ ] **#13** Harness (`hpc/harness.py:521`): only TIMEOUT starts a step's `resume`; NODE_FAIL or PREEMPTED fail
-  the step (`retry` resumes it). Should they resume too?
-- [ ] **#101** Harness (`hpc/harness.py:410`): `apply_requests` sets a gate done at once, and the gate's dependants wait only on it (`full_rerun.yml`, `review_rp_test`), so marking a gate before the step it reviews has ended starts them early. Hold a gate's mark-done request until the gate's own `after` steps are done.
-- [ ] **#103** Tile jobs read `sfincs_tiles/run_final_tile.sh` from the checkout on Hydrax's network home while they
-  run: replacing it there (a `git pull` that changes it) ends every tile in progress at its next step, silently, with
-  no done or failed marker (phase B: 30 runs). Run the tile body inside a function (bash parses it whole first) or
-  have each job copy the script to node-local scratch; until then, pull a change to it only while no tile job runs.
-- [ ] **#104** `check_calibration_progress.py:41-42` counts a tile whose script died mid-step (its `calibration_run.step` left behind) as running; compare it with its job's current tile from the job log and show it as stopped.
-- [ ] **#14** HPC jobs that read the tile grid unstaged on a compute node: `snakemake_workflow/scripts/generate_hpc_preprocess_job.py:220` (dispatch -> `gfm_hpc run simulate`), `generate_hpc_simulation_jobs.py:265` (`check-run`); stage it (`stage_tile_grid_locally`) as the waves do.
-- [ ] **#17** Cluster `gfm` env: install the pinned test tools, `mamba install -n gfm pytest=8.4.2 ruff=0.12.0` (environment.yml:71-72).
-- [ ] **#96** Each pipeline process starts with two `PROJ: proj_create_from_database: Open of <env>/share/proj failed` lines (job and login logs since 2026-11-17); source unknown. The jobs' PROJ itself works (`env -u PROJ_LIB -u PROJ_DATA -u GDAL_DATA python hpc/check_proj.py` on the login node: GDAL within 0.04 m, pyproj within 1.38 m).
+- [ ] **#96** Check after the next pull: a job's log has no `PROJ: proj_create_from_database: Open of <env>/share/proj
+  failed` lines (`src/hpc_common.py` ENV_DATA_LINES give each interpreter its env's PROJ_DATA and GDAL_DATA).
 
 ## Flood model and solver
 
@@ -56,6 +42,12 @@ global-input twins are local_validation.yml's).
   - no edge files: partners read each other's rasters; a SFINCS comparison of shared sides would need them;
   - `gfm_hpc check-run` checks that the final depths exist, not that they are newer than the first solves
     they come from; only `run simulate --resume` compares them.
+- [ ] **#163** Suisun Marsh (SF Bay tile 137) stays dry in production at RP100 SLR_0 (RP1000: 37 % wet), ~23 km2 CoSMoS
+  flood: the static level (0.24 m) sits just below the monotone lake/river surface of Suisun Bay (0.27-0.5 m,
+  `src/lake_river_surface.py:48`), so the static zone stops at the bay; at 0.3 m 99.5 % of the marsh connects, and
+  SLR_500 floods all of it. Holding low-bank water at the local MSL (tried, not kept) floods 0.1 of the 23 km2:
+  the RP100 storm tide attenuates across ~30 km of river/lake-coded estuary at the water rate (1.84 m at
+  Carquinez, 0.29 m by -122.0); no station, node or gauge lies east of -122.27.
 
 ## SFINCS calibration
 
@@ -116,8 +108,6 @@ global-input twins are local_validation.yml's).
 
 
 
-- [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:103` `_mask_on_subgrid` repeats the nearest reprojection of mask.tif; use `subgrid_coast.native_mask_on_grid` as the calibration scoring does.
-- [ ] **#91** `sfincs_tiles/adopt_sfincs_run.py` imports tile_steps' private `_settings`; make it public in `sfincs_tiles/tile_steps.py:316`.
 
 ## Boundary forcing
 
@@ -136,10 +126,7 @@ global-input twins are local_validation.yml's).
 - [ ] **#45** South Bay forcing nodes: FES2022 M2 is 1.5-1.6 m south of 37.52 N (NOAA 0.92-0.95 m); the 25 km median factor reached 0.83-0.96 (Dumbarton needs 0.68): check the kriged factor there; 13,905 nodes with FES2022 > 1.5 x FES2014 have no gauge within 25 km.
 - [ ] **#46** `studies/boundary_forcing/sill_experiment.py:183` and `surge_tail_check.py:64` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); regenerate fig31 from the rebuilt product's durations.
 - [ ] **#47** `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
-- [ ] **#48** `studies/boundary_forcing/site_sets.py:40-58` defines its own `GRID`/`INK`/`MUTED`/`_style`/`_save`, duplicating `src/figure_style.py`; `msl_sensitivity.py:28` imports them.
-- [ ] **#79** `preparation/prepare_boundary_conditions.py:306` names the base variable `SLR_ssp245_2100` whatever the SSP (no reader uses the name); name it after the SSP.
 - [ ] **#85** Land motion (decided and built: climate-only fingerprint in production, AR6 1-degree VLM grid added in the analysis, `src/land_motion.py`; SLR_-1000 and SLR_2500 in the level set; production run). Open: the interpolation axis `slr_interp` (`config.yml:508-511`, 0-2000 mm) vs the modelled -1000-2500 mm; the population the end levels clamp (fingerprint < 0.1 next to the ice sheets: ~0.5 M people) on the production run's exposure.
-- [ ] **#97** The stations' FES constants and MHWS (`prepare_storm_tide_product.py:186,194`, cache_dir `fes_constants.npz`, `fes_mhws.npz`) are reused whenever the files exist, while stations.csv is rebuilt on every forced build. A change to `stp.match_stations` would misalign them silently when the station count stays the same. Key them to the stations' lon/lat, as `coastline_node_constants` does for the nodes.
 - [ ] **#143** Tide windows of neighbouring coastline nodes: the window rule (`TIDE_WINDOW_REFERENCE`, `high_water_window`) is in the rebuilt product. Open: re-measure §3.4 item 8 of docs/storm_tide_hydrographs.md:190 (3.2 %, 2.0 cm) on it. Switches remain where neighbours' targets straddle the band edge (~10 % of pairs); in mixed tides a switch moves to another spring tide and jumps by decimetres (Oregon outer coast > 25 cm 22 -> 15 % of neighbours, p90 unchanged at 0.35 m). Fewer switches would need a date shared over a region (e.g. per station), not per point.
 - [ ] **#144** Station hydrographs are not reproducible across machines (src/storm_tide_product.py:525,
   src/storm_tide_hydrograph.py:121): GTSM surges sit on a 1 mm grid, so the 13-h running mean (`np.convolve`,
@@ -157,7 +144,7 @@ global-input twins are local_validation.yml's).
 - [ ] **#51** DEM resolution vs calibration: the 1 m Severn sample (factor 0.25) and the 2 m all-Wales run differ in both; compare against `hpc/plans/local_wales_sf_bay.yml`'s Wales run (2 m, production's per-tile factors), rerun the 1 m Severn and Menai samples under the current config, and score menai_strait (`wales_local_input.yml` scores `--region wales` only). Tile 294's RP100 -> RP250 jump (HR 0.034 -> 0.734) is unexplained.
 - [ ] **#52** Hybrid datum bridges (`odn_osgm15`, `navd88_geoid18`) lead to GOCO06s' absolute geoid from `compute_single_geoid_grid` (src/vertical_datum.py:42), off by +0.44 m (U0), geocentric latitude and Taylor order 2 (docs/findings/vertical_reference.md); option: bridge to EGM2008 + the XGM2019e offset. Needed for `sf_bay_local_input.yml` (USGS DEM + global levels; stops at the datum check, partial preprocess outputs under `case_studies/san_francisco_bay/alameda/local_input/model_outputs/0`) and any Scotland local case.
 - [ ] **#53** England and Wales local static level: MDT + 2020 offset in an ODN frame (`convert_conventions: false`, `england_local_input.yml:29`, `wales_local_input.yml:26`); if these scenarios overestimate systematically, check it first; `boundary_conditions.static_level_m` (`static_level_inputs`, src/boundaries.py:342) can set a local MSL.
-- [ ] **#54** SF Bay local (`sf_bay_local_cosmos.yml`, whole bay, 19 tiles, job 316235): CSI 0.534 on the model grid (HR 0.83, FAR 0.40, bias 1.38) and 0.515 at 2 m, against production's 0.340 / 0.307 (`case_studies/san_francisco_bay/bay/local_input__cosmos__eikonal_landcover_best_per_tile/validation/USA/`). Scored with the pixel-count code: rescore with the current `validate_sf_bay.py` (km2-weighted, "HR" column) after the pull. Open: the remaining overprediction (FAR 0.40; untested: levees, DEM resolution 2 m in CoSMoS vs 10 m here). `hpc/plans/sf_bay_local.yml` still describes the 54-tile Alameda run and builds no tiling: align it with `local_wales_sf_bay.yml` or drop it.
+- [ ] **#54** SF Bay local (`sf_bay_local_cosmos.yml`, whole bay, 19 tiles, job 316235): CSI 0.534 on the model grid (HR 0.83, FAR 0.40, bias 1.38) and 0.515 at 2 m, against production's 0.340 / 0.307 (`case_studies/san_francisco_bay/bay/local_input__cosmos__eikonal_landcover_best_per_tile/validation/USA/`). Scored on the HPC with the pixel-count code; the rescore with the current `validate_sf_bay.py` (km2-weighted, "HR" column; CSI 0.534 / 0.515 unchanged at 3 decimals) is in `.cleanup_baseline/sfbay_local_rescore/out/`: copy it over the run's `validation/USA/` or rescore there after the pull. Open: the remaining overprediction (FAR 0.40; untested: levees, DEM resolution 2 m in CoSMoS vs 10 m here). `hpc/plans/sf_bay_local.yml` still describes the 54-tile Alameda run and builds no tiling: align it with `local_wales_sf_bay.yml` or drop it.
 - [ ] **#55** Scotland and New Brunswick local input: paused, no local source distinct from the global levels; resume or drop (`scotland_local_input.yml` rests on the EA-levels approach). New Brunswick's `[ASSERTED]` catalog entry (`data_catalog_local_input.yml:194-221`: path, CGVD2013, licence, version) has no extraction script yet.
 - [ ] **#56** `ea_coastal_design_sea_levels` (`data_catalog_local_input.yml:76-78`): the "Copyright Associated British Ports 2010-2014" constraint may restrict redistribution of derived outputs; check.
 - [ ] **#57** Bathtub upper bound (decided, not built into the plans): score `bathtub_connected` next to the eikonal in every local-input area (`hpc/plans/local_validation.yml:26` runs only eikonal variants); so far only as a diagnostic (Wales). Thresholds stay as they are (user): scoring at `validation.primary_threshold_m` 0.01 m, exposure at `exposure.exceedance_threshold_m` 0.10 m.
@@ -165,6 +152,12 @@ global-input twins are local_validation.yml's).
 - [ ] **#59** `preparation/build_england_fine_tiles.py:91` reads `England/new_inputs/lidar_dem/`, which is no longer on the data root (the DTM is the catalog's `england_lidar_dem`, `lidar_dem_2m/`); reading it through the catalog needs England's config, but `--production-tile-id` (the one-off Isles of Scilly test) reads production's grid from the same config: drop that mode? Needs the user.
 - [ ] **#61** `snakemake_workflow/config/data_catalog_local_input.yml:35,109,156,187` (protected): `pixel_size_m` is
   unread (extract_dem sizes the gap fill from the raster); drop it and the lookup note at :34, or keep it.
+- [ ] **#164** SF Bay false alarms in both global and local input (south-east, Alviso/Coyote Creek, ~13 km2 in
+  576-600 km E, 4138-4166 km N, EPSG:26910): ground ~1.5 m connects at 2.2 m on the USGS 10 m DEM, below the
+  ~3.0 m forcing; CoSMoS keeps it dry, 35 % as low-lying disconnected. Suspected: levees under-resolved at
+  10-30 m. Unverified: which terrain CoSMoS v2.1 used (rasters posted at 2 m; ScienceBase metadata not read). Its
+  implied ground (water elevation - depth) in that box hardly correlates with the USGS 10 m DEM (r 0.03-0.10,
+  difference p10/p90 -1.4/+1.9 m), which also bears on the depth RMSE/MAE.
 
 ## Exposure and adaptation
 
@@ -173,7 +166,6 @@ global-input twins are local_validation.yml's).
   storm-tide product, RP1 extrapolated from RP2 and RP5; 0.30 m weighted by the people within 10 km; 5-95 % of
   stations 0.10-1.02 m), RP1000 by 0.58 m (0.48 m). Freeboard or an overtopping volume would soften it; decide
   whether the binary breach stays as a stated assumption.
-- [ ] **#66** `analysis/compute_exposure_analysis.py:565-570,588` reads the SLR trajectories and the SSP growth factors only when present: a missing file goes unnoticed.
 - [ ] **#67** The exposure passes still read chunks_dir/flood_frac_dir and `AnalysisContext.slr_scenarios` in `analysis/compute_exposure_analysis.py` `_load_chunk` (:211,220) and `analysis/_common.py:67-89`: switch to the merged root with src/output_paths and to `waterlevel_names`.
 - [ ] **#68** Deltas (`deltas_ssp126.yml`, `deltas_ssp245.yml`) simulate RP100 only but compute exposure: their EAI is
   the trapezoid from the static flood (p = 1) to RP100, about half the RP100 exposure (before the p = 1
@@ -184,6 +176,8 @@ global-input twins are local_validation.yml's).
 
 - [ ] **#69** `docs/methods_04a_SFINCSvalidation.md:26,50` give per-tile statistics of the 1,500-tile run (boundary cells, nearest-shape share, hydrograph windows); recount them on `sfincs_comparison`'s 1,591 tiles, and fix the tile count at :30.
 - [ ] **#70** `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:204`. Update `known_caveats` on approval.
+- [ ] **#165** 1 km false-alarm buffer: `docs/methods_04b_MapsValidation.md:63` calls the strict CSI the result and the buffered one comparison-only; `docs/findings/local_input_validation.md:65` calls the buffer the project standard. Decide which, then align both.
+- [ ] **#166** `validation/run_validation.py` scores GBR at RP100 twice (`validate_country.py`, then `run_multi_rp_summary.py`); let the multi-RP step reuse the RP100 metrics if the local run time matters.
 
 ## Figures
 
@@ -241,8 +235,6 @@ global-input twins are local_validation.yml's).
 - [ ] **#159** Snakemake `postprocess` merges local-input tiles with `merge_chunk`, which raises on their projected CRS
   (snakemake_workflow/rules/postprocessing.smk:38); locally they merge with `preparation/merge_england_local_tiles.py`
   by hand. Decide whether the rule should dispatch to the native merge when `dem_source_manifest` is set.
-- [ ] **#160** `validation/plot_sf_bay.py` and `plot_agreement_map.py` label projected panels "Longitude"/"Latitude" and
-  the SF Bay captions state EPSG:4326 (validation/plot_sf_bay.py:100, plot_agreement_map.py:208) for the local run's EPSG:26910 maps.
 
 ## Not planned
 

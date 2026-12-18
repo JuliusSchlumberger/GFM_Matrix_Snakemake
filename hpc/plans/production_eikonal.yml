@@ -57,3 +57,4 @@ steps:
     after: [tile_parameters]
     run: gfm_hpc run simulate --scenario production --variant $RUN --submit
     resume: gfm_hpc run simulate --resume --scenario production --variant $RUN --submit
+    progress: ["simulate --scenario production --variant $RUN", "postprocess --scenario production --variant $RUN"]

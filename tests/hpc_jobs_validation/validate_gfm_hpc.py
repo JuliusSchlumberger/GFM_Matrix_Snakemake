@@ -764,11 +764,12 @@ def test_sfincs_monitor_counts_a_return_period_tests_runs_per_job_and_scenario(t
                         [("RP10/1", "done", ""), ("RP10/2", "step", "run_sfincs\n"),
                          ("RP100/1", "failed", "first\nlast\n"), ("RP100_SLR_1000/3", "done", "")])
     report = monitor._count_progress(tmp_path, lists)
-    assert report["rows"] == {"final_000": {"done": 1, "failed": 1, "running": 1, "pending": 0},
-                              "final_001": {"done": 1, "failed": 0, "running": 0, "pending": 1}}
-    assert report["scenarios"] == {"RP10": {"done": 1, "failed": 0, "running": 1, "pending": 1},
-                                   "RP100": {"done": 0, "failed": 1, "running": 0, "pending": 0},
-                                   "RP100_SLR_1000": {"done": 1, "failed": 0, "running": 0, "pending": 0}}
+    assert report["rows"] == {"final_000": {"done": 1, "failed": 1, "running": 1, "stopped": 0, "pending": 0},
+                              "final_001": {"done": 1, "failed": 0, "running": 0, "stopped": 0, "pending": 1}}
+    assert report["scenarios"] == {"RP10": {"done": 1, "failed": 0, "running": 1, "stopped": 0, "pending": 1},
+                                   "RP100": {"done": 0, "failed": 1, "running": 0, "stopped": 0, "pending": 0},
+                                   "RP100_SLR_1000": {"done": 1, "failed": 0, "running": 0, "stopped": 0,
+                                                      "pending": 0}}
     assert list(report["scenarios"]) == ["RP10", "RP100", "RP100_SLR_1000"]
     assert report["current"] == {"final_000": "RP10 2: run_sfincs"} and report["failed"] == [("RP100 1", "last")]
 
@@ -778,9 +779,21 @@ def test_sfincs_monitor_keeps_one_row_per_calibration_tile_list_with_tiles_in_th
 
     lists = _tile_lists(tmp_path, {"tiles_000.txt": "1\n2\n", "tiles_001_x4_0.txt": "3\n"}, [("1", "done", "")])
     report = monitor._count_progress(tmp_path, lists)
-    assert report["rows"] == {"final_000": {"done": 1, "failed": 0, "running": 0, "pending": 1},
-                              "final_001_x4_0": {"done": 0, "failed": 0, "running": 0, "pending": 1}}
+    assert report["rows"] == {"final_000": {"done": 1, "failed": 0, "running": 0, "stopped": 0, "pending": 1},
+                              "final_001_x4_0": {"done": 0, "failed": 0, "running": 0, "stopped": 0, "pending": 1}}
     assert report["scenarios"] == {}
+
+
+def test_sfincs_monitor_shows_a_tile_whose_job_ended_mid_step_as_stopped(tmp_path) -> None:
+    import check_calibration_progress as monitor
+
+    lists = _tile_lists(tmp_path, {"tiles_000.txt": "1\n2\n3\n"},
+                        [("1", "step", "run_sfincs job 500\n"), ("2", "step", "downscale job 501\n"),
+                         ("3", "step", "run_sfincs\n")])  # a marker without its job: never shown as stopped
+    report = monitor._count_progress(tmp_path, lists, live_jobs={"501"})
+    assert report["rows"] == {"final_000": {"done": 0, "failed": 0, "running": 2, "stopped": 1, "pending": 0}}
+    assert report["failed"] == [("1", "run_sfincs job 500 (job ended mid-step)")]
+    assert monitor._count_progress(tmp_path, lists)["rows"]["final_000"]["stopped"] == 0  # no squeue: unknown
 
 
 def test_failure_report_reads_every_wave_jobs_failed_items_with_their_stage(tmp_path, capsys, monkeypatch) -> None:

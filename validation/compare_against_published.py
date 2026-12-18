@@ -36,10 +36,6 @@ PUBLISHED_CSI = [
     ("Chaudhuri et al. (2026)", "petitcodiac", 0.56),
     ("Wing et al. (2024)", "england", 0.62),
 ]
-NB_CAVEAT = (
-    "Known limitation: the COAST-RP/GTSM boundary forcing does not capture the Bay of Fundy's "
-    "extreme tidal resonance; the near-zero CSI here is attributed to that, not to a pipeline bug."
-)
 ENGLAND_FZ2_CAVEAT = (
     "Flood Zone 2 (sea) is the incremental 0.1%-0.5% AEP band (1-in-1000 to 1-in-200), not the "
     "cumulative 1-in-1000 extent, so it is compared against the model's RP1000-minus-RP100 band "
@@ -109,7 +105,7 @@ def _csi_rows(gbr_metrics: Path, can_metrics: Path, fz3_df: pd.DataFrame, englan
         rows.append({
             "study": study, "country_iso": iso, "region": region, "metric": "CSI",
             "ours": ours, "published": published, "diff": ours - published,
-            "note": NB_CAVEAT if region in ("cumberland_basin", "petitcodiac") else "",
+            "note": "",
         })
     return rows
 

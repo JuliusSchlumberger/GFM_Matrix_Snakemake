@@ -72,6 +72,7 @@ steps:
     after: [materialize, tile_grid]
     run: gfm_hpc run preprocess --scenario production --preprocess-only --submit
     resume: gfm_hpc run preprocess --scenario production --preprocess-only --submit
+    progress: "preprocess --scenario production"
 
   # Fails unless every tile has its inputs, lake_river_surface.tif and boundaries.gpkg among them:
   # the chain's target lists, checked as a full chain's dispatch job does (production is never
@@ -108,3 +109,4 @@ steps:
     after: [review_rp_test, reset_sfincs]
     run: gfm_hpc sfincs run $SFINCS_POST --submit
     resume: sfincs_resume $SFINCS_POST --submit
+    progress: sfincs

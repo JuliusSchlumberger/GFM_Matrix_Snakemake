@@ -126,8 +126,9 @@ steps:
       "$PY" preparation/cache_local_waterlevel_stations.py --config "$ENGLAND"
       "$PY" preparation/cache_local_waterlevel_stations.py --config "$WALES" --local-dem-key wales_lidar_dem
 
-  # The fine tilings: touching 5 km squares in each local DEM's CRS. Every Wales 5 km cell is read
-  # at 1 m from the 45 GB COG and every on-disk EA core in full (exact minimum); single-threaded.
+  # The fine tilings: 5 km squares in each local DEM's CRS, grouped into touching tiles of at most
+  # fine_tiling.max_cells_m M pixels. Every Wales 5 km cell is read from the COG and every on-disk EA
+  # core in full (exact minimum); single-threaded.
   - id: wales_tiles
     after: [materialize]
     job: {profile: default}
@@ -169,11 +170,13 @@ steps:
     after: [local_station_caches, reset_local, england_tiles]
     run: gfm_hpc run preprocess --scenario england_local_input --submit
     resume: gfm_hpc run preprocess --scenario england_local_input --submit
+    progress: ["preprocess --scenario england_local_input", "simulate --scenario england_local_input", "postprocess --scenario england_local_input"]
 
   - id: run_wales_local
     after: [local_station_caches, reset_local, wales_tiles]
     run: gfm_hpc run preprocess --scenario wales_local_input --submit
     resume: gfm_hpc run preprocess --scenario wales_local_input --submit
+    progress: ["preprocess --scenario wales_local_input", "simulate --scenario wales_local_input", "postprocess --scenario wales_local_input"]
 
   # England and Wales share production tiles around the Severn: Wales runs after England and
   # skips the tiles England solved.
@@ -181,11 +184,13 @@ steps:
     after: [global_tiles, reset_production, reset_local]
     run: gfm_hpc run preprocess --scenario england_global_input --submit
     resume: gfm_hpc run preprocess --scenario england_global_input --submit
+    progress: ["preprocess --scenario england_global_input", "simulate --scenario england_global_input", "postprocess --scenario england_global_input"]
 
   - id: run_wales_global
     after: [run_england_global]
     run: gfm_hpc run preprocess --scenario wales_global_input --submit
     resume: gfm_hpc run preprocess --scenario wales_global_input --submit
+    progress: ["preprocess --scenario wales_global_input", "simulate --scenario wales_global_input", "postprocess --scenario wales_global_input"]
 
   # ── variant runs: simulate + merge on the base run's tile inputs; $BEST's global runs: merge ──
   - id: variants_england_local

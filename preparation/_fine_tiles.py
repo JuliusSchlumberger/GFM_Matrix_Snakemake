@@ -100,6 +100,16 @@ def _floodable_cells(
 ANCHORS = ("sw", "se", "nw", "ne")
 
 
+def group_cells_for_config(cells: list[tuple[float, float, float, float]], config: dict,
+                           dem_path: Path) -> list[tuple[float, float, float, float]]:
+    """Group `cells` into tiles of at most the scenario's `fine_tiling.max_cells_m` M pixels of `dem_path`."""
+    max_cells_m = (config.get("fine_tiling") or {}).get("max_cells_m")
+    if max_cells_m is None:
+        raise ValueError("fine_tiling.max_cells_m is not set: a local scenario config sets it")
+    with rasterio.open(dem_path) as src:
+        return group_cells(cells, float(max_cells_m), abs(src.transform.a))
+
+
 def group_cells(cells: list[tuple[float, float, float, float]], max_cells_m: float, pixel_size_m: float,
                 anchor: str = "sw") -> list[tuple[float, float, float, float]]:
     """Group `_CELL_SIZE_M` cells into tiles of at most `max_cells_m` million pixels.

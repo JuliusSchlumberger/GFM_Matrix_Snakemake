@@ -15,6 +15,21 @@ PROFILE_FIELDS = ("partition", "account", "time", "mem", "cpus_per_task")
 # keeps N processes on N cores. SFINCS sets its own OMP_NUM_THREADS (run_final_tile.sh).
 THREAD_ENV = "export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1"
 SNAKEMAKE = '"$GFM_PY" -m snakemake'
+# Each interpreter runs with its own env's PROJ and GDAL data. With PROJ_DATA unset, fiona's and
+# pyogrio's import-time probe of PROJ's built-in path prints "proj_create_from_database: Open of
+# <env>/share/proj failed"; one exported value would hand the other env (other PROJ) its proj.db.
+# $GFM_PY and $SFINCS_PY become wrappers that set both and exec the interpreter.
+ENV_DATA_LINES = [
+    "unset PROJ_LIB",
+    'GFM_ENV_BIN=$(mktemp -d)',
+    "for var in GFM_PY SFINCS_PY; do",
+    '  py=${!var:-}; [[ $py == /*/bin/* ]] || continue',
+    '  prefix=${py%/bin/*}',
+    """  printf '#!/bin/bash\\nexport PROJ_DATA=%q GDAL_DATA=%q\\nexec %q "$@"\\n' \\""",
+    '    "$prefix/share/proj" "$prefix/share/gdal" "$py" > "$GFM_ENV_BIN/$var"',
+    '  chmod +x "$GFM_ENV_BIN/$var"; export "$var=$GFM_ENV_BIN/$var"',
+    "done",
+]
 
 
 def resolve_profile(hpc_cfg: dict, name: str, overrides: dict | None = None) -> dict:
@@ -69,8 +84,12 @@ def env_lines(hpc_cfg: dict, env: str = "gfm") -> list[str]:
     lines = [f'export GFM_PY="{python["gfm"]}"']
     if python.get("sfincs"):
         lines.append(f'export SFINCS_PY="{python["sfincs"]}"')
-    lines.append(f'export PATH="{posixpath.dirname(python[env])}:$PATH"')
-    return lines + [THREAD_ENV, *(hpc_cfg["job_env"] or [])]
+    bin_dir = posixpath.dirname(python[env])
+    prefix = posixpath.dirname(bin_dir)
+    lines.append(f'export PATH="{bin_dir}:$PATH"')
+    # After the site's job_env, so a site line that unsets these cannot undo them.
+    return lines + [THREAD_ENV, *(hpc_cfg["job_env"] or []),
+                    f'export PROJ_DATA="{prefix}/share/proj" GDAL_DATA="{prefix}/share/gdal"', *ENV_DATA_LINES]
 
 
 def sbatch_header(name: str, res: dict, log_prefix: str) -> list[str]:
@@ -106,7 +125,7 @@ def job_lines(
 
     Header from profile `profile` (+ `resources`), logs `<log_dir>/<name>_%j.out/.err`.
     `errexit` False writes `set -uo pipefail` for scripts whose later commands must run after an
-    earlier one failed. `helpers` names bash functions to define: "stage_config", "stage_tile_grid".
+    earlier one failed. `helpers` names bash functions to define: "stage_config", "stage_tile_grid", "stage_code".
     """
     res = resolve_profile(hpc_cfg, profile, resources)
     lines = sbatch_header(name, res, f"{log_dir}/{name}")
@@ -320,6 +339,23 @@ def stage_tile_grid_lines() -> list[str]:
     ]
 
 
+def stage_code_lines() -> list[str]:
+    """Bash fn copying the checkout to node-local disk and exporting GFM_CODE_ROOT as the copy.
+
+    A job's steps then run one version of the code while the checkout is pulled: the files git
+    tracks (as in the working tree) and the gitignored configs beside config.yml.
+    """
+    return [
+        "stage_code_locally() {",
+        '  local src="$1" dst',
+        '  dst=$(mktemp -d "${TMPDIR:-/tmp}/gfm_code_XXXXXX") || return 1',
+        "  (cd \"$src\" && { git ls-files -z; printf '%s\\0' snakemake_workflow/config/*.yml; } |",
+        '    tar --null --ignore-failed-read -T - -cf - | tar -xf - -C "$dst") || { rm -rf "$dst"; return 1; }',
+        '  export GFM_CODE_ROOT="$dst"',
+        "}",
+    ]
+
+
 def _stage_file_locally(src_path: str) -> str:
     # GDAL's SQLite lock on a GeoPackage on the shared data root can hang a cluster compute node
     # indefinitely; reading a node-local copy avoids it. The caller deletes the copy.
@@ -330,7 +366,8 @@ def _stage_file_locally(src_path: str) -> str:
     return dst
 
 
-_HELPERS = {"stage_config": stage_configfile_lines, "stage_tile_grid": stage_tile_grid_lines}
+_HELPERS = {"stage_config": stage_configfile_lines, "stage_tile_grid": stage_tile_grid_lines,
+            "stage_code": stage_code_lines}
 
 
 def submit_script(path: str) -> None:

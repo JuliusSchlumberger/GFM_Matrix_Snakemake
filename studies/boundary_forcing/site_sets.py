@@ -29,6 +29,7 @@ import pandas as pd  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sources_compare as sc  # noqa: E402
+from figure_style import MUTED, style_axes_muted  # noqa: E402
 
 MIN_GOOD_YEARS = 20
 MAX_DIST_KM = 10.0
@@ -37,15 +38,6 @@ T_REF_HR = 12.0
 SETS = ("tide", "extremes")
 SET_LABELS = {"tide": "tide set (harmonic quality)", "extremes": f"extremes set (>= {MIN_GOOD_YEARS} complete years)"}
 SET_COLORS = {"tide": "#2a78d6", "extremes": "#eb6834"}
-INK, MUTED, GRID = "#0b0b0b", "#898781", "#e1e0d9"
-
-
-def _style(ax) -> None:
-    ax.grid(color=GRID, linewidth=0.6)
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    ax.tick_params(colors=MUTED, labelcolor=INK)
 
 
 def _save(fig, path: Path) -> None:
@@ -149,7 +141,7 @@ def plot_durations(table: pd.DataFrame, dest: Path) -> None:
                title="GESLA annual maxima: median (dot), interquartile range (bar); dashed: 12 h")
         ax.title.set_fontsize(10)
         ax.invert_yaxis()
-        _style(ax)
+        style_axes_muted(ax)
     axes[0].legend(frameon=False, fontsize=8, loc="lower right")
     fig.tight_layout()
     _save(fig, dest / "sets_durations.png")

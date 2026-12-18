@@ -657,6 +657,26 @@ validation:
   # Commands per group that `gfm_hpc.py validate` runs for this scenario ({config}, {run_root} and
   # {config:NAME} filled in); the scenario configs set them, production scores separately.
   runs: {}
+  # Disagreement diagnostics run_validation.py runs after the scoring, one entry each:
+  # diagnose_disagreement.py (miss and false-alarm classes) and, with local_dem
+  # (data_catalog_local_input.yml), compare_local_inputs.py. A benchmark region or a bbox
+  # (W, S, E, N; degrees); benchmark "sf_bay" is the CoSMoS mosaic. RP250 brackets the ~200-year
+  # UK zones from above; whole countries at 3 arcsec to bound memory.
+  diagnostics:
+    - {name: england, benchmark: england_ea_floodzone3_sea, region: england, return_period: RP250, resolution_arcsec: 3}
+    - {name: england_humber, benchmark: england_ea_floodzone3_sea, bbox: [-1.30, 53.40, 0.25, 53.90], return_period: RP250, local_dem: england_lidar_dem}
+    - {name: england_lancashire, benchmark: england_ea_floodzone3_sea, bbox: [-3.20, 53.50, -2.70, 54.00], return_period: RP250, local_dem: england_lidar_dem}
+    - {name: england_somerset, benchmark: england_ea_floodzone3_sea, bbox: [-3.30, 50.95, -2.60, 51.40], return_period: RP250, local_dem: england_lidar_dem}
+    - {name: england_thames, benchmark: england_ea_floodzone3_sea, bbox: [-0.60, 51.35, 0.95, 51.65], return_period: RP250, local_dem: england_lidar_dem}
+    - {name: england_wash, benchmark: england_ea_floodzone3_sea, bbox: [-0.40, 52.60, 0.50, 53.20], return_period: RP250, local_dem: england_lidar_dem}
+    - {name: wales, benchmark: wales_nrw_floodzone_seas, region: wales, return_period: RP250, resolution_arcsec: 3}
+    - {name: severn_estuary, benchmark: wales_nrw_floodzone_seas, region: severn_estuary, return_period: RP250, local_dem: wales_lidar_dem}
+    - {name: menai_strait, benchmark: wales_nrw_floodzone_seas, region: menai_strait, return_period: RP250, local_dem: wales_lidar_dem}
+    - {name: scotland, benchmark: scotland_sepa_coastal_m, region: scotland, return_period: RP250, resolution_arcsec: 3}
+    - {name: firth_of_forth, benchmark: scotland_sepa_coastal_m, region: firth_of_forth, return_period: RP250}
+    - {name: cumberland_basin, benchmark: new_brunswick_present_day_1in100yr, region: cumberland_basin, return_period: RP100}
+    - {name: petitcodiac, benchmark: new_brunswick_present_day_1in100yr, region: petitcodiac, return_period: RP100}
+    - {name: sf_bay, benchmark: sf_bay, return_period: RP100, local_dem: sf_bay_lidar_dem_navd88}
   plots:
     resolution_m: 200
     dpi: 300

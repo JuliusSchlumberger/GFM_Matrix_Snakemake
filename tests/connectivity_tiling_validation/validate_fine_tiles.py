@@ -104,6 +104,18 @@ def test_grouped_cells_stay_within_the_cell_limit_and_touch_their_neighbours() -
                                               [True, False]) == [0, 1]
 
 
+def test_a_scenario_groups_by_its_fine_tiling_limit_at_its_dems_pixel_size(tmp_path) -> None:
+    dem = tmp_path / "dem.tif"
+    with rasterio.open(dem, "w", driver="GTiff", width=4, height=4, count=1, dtype="float32", crs=BNG,
+                       transform=Affine(2.0, 0, 0, 0, -2.0, 8.0)) as dst:
+        dst.write(np.zeros((1, 4, 4), dtype="float32"))
+    cells = [(x * 5000.0, 0.0, x * 5000.0 + 5000.0, 5000.0) for x in range(6)]
+    assert _fine_tiles.group_cells_for_config(cells, {"fine_tiling": {"max_cells_m": 100}}, dem) == \
+        _fine_tiles.group_cells(cells, max_cells_m=100, pixel_size_m=2.0)
+    with pytest.raises(ValueError, match="fine_tiling.max_cells_m"):
+        _fine_tiles.group_cells_for_config(cells, {}, dem)
+
+
 def test_the_anchor_corner_decides_where_the_partial_blocks_fall() -> None:
     cells = [(x * 5000.0, 0.0, x * 5000.0 + 5000.0, 5000.0) for x in range(6)]
     sw = _fine_tiles.group_cells(cells, max_cells_m=100, pixel_size_m=2.0, anchor="sw")

@@ -28,7 +28,8 @@ import pandas as pd  # noqa: E402
 from scipy.stats import spearmanr  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from site_sets import INK, MUTED, _save, _style  # noqa: E402
+from site_sets import _save  # noqa: E402
+from figure_style import INK, MUTED, style_axes_muted  # noqa: E402
 
 MEASURES = ("d_above_msl", "d_above_mhw", "d_above_mhws", "cum_above_msl", "t_within_0.1", "t_within_0.25",
             "t_within_0.5", "t_within_0.75", "surge_dur50")
@@ -101,7 +102,7 @@ def plot_profiles(ev: pd.DataFrame, prof: np.ndarray, offset: np.ndarray, dest: 
         ax.axhline(0, color=MUTED, linewidth=1)
         ax.set(xlim=(-48, 48), ylim=(-1.2, 1.05), title=f"GESLA spring range {rc} m", xlabel="hours from peak")
         ax.title.set_fontsize(10)
-        _style(ax)
+        style_axes_muted(ax)
         ax.legend(frameon=False, fontsize=7, loc="lower center")
     axes[0].set_ylabel("level / peak (local MSL = 0)")
     fig.suptitle("Median event profile (IQR shaded): GESLA/GTSM annual maxima with empirical RP >= 5 y, COAST-HG RP100",
@@ -123,7 +124,7 @@ def plot_durations(ev: pd.DataFrame, dest: Path) -> None:
         ax.axvline(T_REF_HR, color=MUTED, linestyle="--", linewidth=1)
         ax.set(xscale="log", xlim=(1, 160), xlabel="hours", ylabel="cumulative share of events", title=title)
         ax.title.set_fontsize(10)
-        _style(ax)
+        style_axes_muted(ax)
     axes[0].legend(frameon=False, fontsize=8)
     fig.suptitle("Durations per event (dashed: 12 h)", color=INK)
     fig.tight_layout()

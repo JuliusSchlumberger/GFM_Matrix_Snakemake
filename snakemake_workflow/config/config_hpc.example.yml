@@ -24,9 +24,8 @@ hpc:
     sfincs_image: "/u/schlumbe/containers/sfincs-v2.4.0-Galibier-Release.sif"
   # Harness plan state and gfm_hpc's HPC-view configs.
   state_root: "/p/11212688-004-global-floodmaps/modelling/hpc_harness"
+  # Lines every job runs after its interpreter exports (each interpreter's PROJ/GDAL data are set after them).
   job_env:
-    # No stale PROJ/GDAL data dirs from the submitting shell.
-    - unset PROJ_LIB PROJ_DATA GDAL_DATA
     # HDF5 reads (e.g. geogunit .nc) hang on Hydrax NFS with file locking.
     - export HDF5_USE_FILE_LOCKING=FALSE
 

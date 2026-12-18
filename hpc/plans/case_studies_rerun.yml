@@ -123,6 +123,7 @@ steps:
     after: [bangkok_tile_parameters]
     run: gfm_hpc run preprocess --scenario bangkok_chao_phraya --variant $RUN --submit
     resume: gfm_hpc run preprocess --scenario bangkok_chao_phraya --variant $RUN --submit
+    progress: ["preprocess --scenario bangkok_chao_phraya --variant $RUN", "simulate --scenario bangkok_chao_phraya --variant $RUN", "postprocess --scenario bangkok_chao_phraya --variant $RUN"]
 
   - id: bangkok_check
     after: [bangkok_run]

@@ -7,7 +7,7 @@ Otherwise follows build_wales_fine_tiles.py exactly: a uniform 5km candidate gri
 that script's own docstring for why 5km, not coarser), a per-cell real-coverage + exact-
 min-elevation filter against the DEM (the catalog's `sf_bay_lidar_dem` entry, EPSG:26910 -
 no reprojection needed between the benchmark's own CRS and the DEM's, unlike Wales's
-BNG<->4326 step), then writes them as touching squares like build_wales_fine_tiles.py.
+BNG<->4326 step), grouped and written as touching tiles like build_wales_fine_tiles.py.
 
 `_MAX_WATERLEVEL_M` here is derived from COAST-RP (not a local design-levels product - SF
 Bay's boundary stays global, datasource.txt): max storm_tide_rp_0250 among COAST-RP stations
@@ -17,7 +17,7 @@ real levels are far smaller, so a looser 5.0 m ceiling (comfortably covers MDT +
 amplification) is used rather than reusing England/Wales's 10.0 m by rote.
 
 Usage:
-    python build_sf_bay_fine_tiles.py --config <config.yml> [--max-cells-m 100 --anchor sw]
+    python build_sf_bay_fine_tiles.py --config <config.yml>
 """
 
 import argparse
@@ -32,7 +32,7 @@ from logs import configure_logging  # noqa: E402
 from tiles import fine_tiling_paths  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fine_tiles import ANCHORS, _floodable_cells, _write_fine_tiling, group_cells, lattice_origin  # noqa: E402
+from _fine_tiles import _floodable_cells, _write_fine_tiling, group_cells_for_config, lattice_origin  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SF_BAY_CRS = "EPSG:26910"
@@ -48,7 +48,7 @@ def output_paths(config: dict) -> tuple[Path, Path]:
     return fine_tiling_paths(config["paths"]["processed_inputs_dir"], "san_francisco_bay", "bay")
 
 
-def run(config: dict, max_cells_m: float | None = None, anchor: str = "sw") -> None:
+def run(config: dict) -> None:
     catalog = load_data_catalog(config)
     dem_path = Path(catalog["sf_bay_lidar_dem"].path)
 
@@ -62,9 +62,7 @@ def run(config: dict, max_cells_m: float | None = None, anchor: str = "sw") -> N
     cells = _floodable_cells(dem_path, region_bbox, _MAX_WATERLEVEL_M, lattice_origin(dem_path))
     if not cells:
         raise ValueError(f"no real DEM coverage or floodable cells inside {region_bbox}")
-    if max_cells_m is not None:
-        with rasterio.open(dem_path) as src:
-            cells = group_cells(cells, max_cells_m, abs(src.transform.a), anchor)
+    cells = group_cells_for_config(cells, config, dem_path)
 
     tiles_out, manifest_path = output_paths(config)
     _write_fine_tiling(config, catalog, cells, _SF_BAY_CRS, [f"cell at {cell}" for cell in cells],
@@ -75,11 +73,8 @@ def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--max-cells-m", type=float, default=None,
-                        help="group the 5 km cells into tiles of at most this many million pixels")
-    parser.add_argument("--anchor", choices=ANCHORS, default="sw", help="corner the groups are laid from")
     args = parser.parse_args()
-    run(load_config(args.config), args.max_cells_m, args.anchor)
+    run(load_config(args.config))
 
 
 if __name__ == "__main__":

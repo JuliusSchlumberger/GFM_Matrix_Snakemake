@@ -15,7 +15,10 @@
 # Site values come from the exports of the tile job's header (generate_calibration_jobs.py).
 # Usage: BASE_DIR_NAME=sfincs_comparison [SFINCS_THREADS=4] [ADOPT_SFINCS_FROM=<base dir>] bash run_final_tile.sh <tile_id>
 set -uo pipefail
-unset PROJ_LIB PROJ_DATA GDAL_DATA
+
+# The body is one function, which bash reads whole before running it: a `git pull` that replaces this
+# file while a tile runs cannot cut the run off (bash otherwise reads a script as it goes).
+main() {
 
 TILE_ID="${1:?usage: run_final_tile.sh <tile_id>}"
 BASE_DIR_NAME="${BASE_DIR_NAME:-sfincs_comparison}"
@@ -44,7 +47,8 @@ fail() {
   rm -f "$STEP"
   exit 0  # never abort the job's tile loop
 }
-step() { echo "$1" > "$STEP"; echo "--- tile $TILE_ID: $1 $(date '+%H:%M:%S')"; }
+# The marker names the job too: check_calibration_progress.py shows a step whose job has ended as stopped.
+step() { echo "$1 job ${SLURM_JOB_ID:-local}" > "$STEP"; echo "--- tile $TILE_ID: $1 $(date '+%H:%M:%S')"; }
 tile_steps() { "$GFM_PY" tile_steps.py "$@"; }
 # The settings a step's stamp records beside its inputs and config entries (tile_steps.py).
 RUN_SETTINGS=(--setting "sfincs_image=$SFINCS_IMAGE")
@@ -147,3 +151,6 @@ fi
 rm -f "$FAILED" "$STEP"
 date '+%Y-%m-%d %H:%M:%S' > "$DONE"
 echo "=== tile $TILE_ID: done $(date '+%H:%M:%S') ==="
+}
+
+main "$@"; exit $?

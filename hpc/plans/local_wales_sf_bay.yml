@@ -43,7 +43,7 @@ preamble: |
     cfg=$(gfm_hpc config wales_local_input --hpc)
     tiles=$(gfm_hpc config wales_local_input --hpc --key tile_grid.path)
     cache=$(gfm_hpc config wales_local_input --hpc --key boundary_conditions.stations_cache_dir)
-    [ -e "$tiles" ] || "$PY" preparation/build_wales_fine_tiles.py --config "$cfg" --region wales --max-cells-m 100
+    [ -e "$tiles" ] || "$PY" preparation/build_wales_fine_tiles.py --config "$cfg" --region wales
     [ -e "$cache/stations_RP250_SLR_0.gpkg" ] ||
       "$PY" preparation/cache_local_waterlevel_stations.py --config "$cfg" --local-dem-key wales_lidar_dem
     solve_and_merge wales_local_input RP100 RP250
@@ -56,7 +56,7 @@ preamble: |
     cfg=$(gfm_hpc config sf_bay_local_cosmos --hpc)
     tiles=$(gfm_hpc config sf_bay_local_cosmos --hpc --key tile_grid.path)
     cache=$(gfm_hpc config sf_bay_local_cosmos --hpc --key boundary_conditions.stations_cache_dir)
-    [ -e "$tiles" ] || "$PY" preparation/build_sf_bay_fine_tiles.py --config "$cfg" --max-cells-m 4
+    [ -e "$tiles" ] || "$PY" preparation/build_sf_bay_fine_tiles.py --config "$cfg"
     [ -e "$cache/stations_RP100_SLR_0.gpkg" ] || "$PY" preparation/cache_sf_bay_cosmos_stations.py --config "$cfg"
     solve_and_merge sf_bay_local_cosmos RP100
     vcfg=$(gfm_hpc config sf_bay_local_cosmos --variant $BEST --hpc)

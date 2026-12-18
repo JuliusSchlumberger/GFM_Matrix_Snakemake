@@ -21,7 +21,7 @@ import generate_hpc_exposure_jobs as exposure  # noqa: E402
 import generate_hpc_postprocess_job as post  # noqa: E402
 import generate_hpc_preprocess_job as pre  # noqa: E402
 import generate_hpc_simulation_jobs as sim  # noqa: E402
-from hpc_common import THREAD_ENV  # noqa: E402
+from hpc_common import THREAD_ENV, env_lines  # noqa: E402
 
 JOBS_DIR = f"{fx.RUN_ROOT}/hpc_jobs"
 
@@ -446,7 +446,10 @@ def test_sfincs_run_lpt_and_post(tmp_path) -> None:
     assert "SFINCS_THREADS" not in final and THREAD_ENV in final  # run_final_tile.sh: the job's cores
     for var in ("GFM_DATA_ROOT", "GFM_CODE_ROOT", "CONTAINER_CMD", "SFINCS_IMAGE", "SFINCS_TIMEOUT_S"):
         assert f"export {var}=" in final
-    assert f'bash "{fx.LINUX_CODE}/sfincs_tiles/run_final_tile.sh" "$TILE"' in final
+    # The tiles run the job's node-local copy of the code, not the checkout a pull may change.
+    assert f'stage_code_locally "{fx.LINUX_CODE}" || exit 1' in final and "stage_code_locally() {" in final
+    assert final.index("stage_code_locally \"") < final.index('cd "$GFM_CODE_ROOT/sfincs_tiles"') < final.index("while read")
+    assert 'bash "$GFM_CODE_ROOT/sfincs_tiles/run_final_tile.sh" "$TILE"' in final
     assert f'done < "{fx.LINUX_ROOT}/{base.name}/_jobs/tiles/tiles_000.txt"' in final
 
 
@@ -479,6 +482,7 @@ def _run_job(script: Path, tmp_path: Path, fail: str = "", failed_tiles: str = "
     if bash is None:
         pytest.skip("no bash on PATH")
     text = (script.read_text().replace(fx.LINUX_ROOT, (tmp_path / "root").as_posix())
+            .replace("stage_code_locally() {", 'stage_code_locally() { export GFM_CODE_ROOT="$1"; }\n_staged_code() {')
             .replace(f'export GFM_PY="{fx.GFM_PY}"', "export GFM_PY=py_step")
             .replace(f'export SFINCS_PY="{fx.SFINCS_PY}"', "export SFINCS_PY=py_step"))
     log = tmp_path / "steps.log"
@@ -624,3 +628,49 @@ def test_staged_tile_grid_is_read_in_place_of_the_shared_one(tmp_path, monkeypat
     monkeypatch.setenv("GFM_TILE_GRID_COPY", copy)
     assert load_tile_grid(shared)["tile_id"].tolist() == [2]
     assert load_tile_grid(other)["tile_id"].tolist() == [3]
+
+
+def test_each_interpreter_runs_with_its_own_envs_proj_and_gdal_data() -> None:
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    root = f"/tmp/gfm_env_data_{os.getpid()}"
+    cfg = {"python": {"gfm": f"{root}/envs/gfm/bin/python", "sfincs": f"{root}/envs/sfincs/bin/python"},
+           "job_env": ["unset PROJ_LIB PROJ_DATA GDAL_DATA"]}  # a site line cannot undo them
+    fake = 'echo "$1 $PROJ_DATA $GDAL_DATA"'
+    script = "\n".join([
+        "set -euo pipefail",
+        *(f'mkdir -p {root}/envs/{e}/bin && printf \'#!/bin/bash\\n{fake}\\n\' > {root}/envs/{e}/bin/python'
+          f' && chmod +x {root}/envs/{e}/bin/python' for e in ("gfm", "sfincs")),
+        *env_lines(cfg, "sfincs"),
+        '"$GFM_PY" gfm', '"$SFINCS_PY" sfincs', 'echo "job $PROJ_DATA"', f"rm -rf {root} \"$GFM_ENV_BIN\""])
+    res = subprocess.run([bash, "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.splitlines() == [
+        f"gfm {root}/envs/gfm/share/proj {root}/envs/gfm/share/gdal",
+        f"sfincs {root}/envs/sfincs/share/proj {root}/envs/sfincs/share/gdal",
+        f"job {root}/envs/sfincs/share/proj"]
+
+
+def test_staged_code_holds_the_tracked_files_and_configs_and_not_later_edits(tmp_path) -> None:
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if bash is None or git is None:
+        pytest.skip("no bash or git on PATH")
+    from hpc_common import stage_code_lines
+
+    repo = tmp_path / "code"
+    (repo / "snakemake_workflow" / "config").mkdir(parents=True)
+    (repo / "sfincs_tiles").mkdir()
+    (repo / "sfincs_tiles" / "step.py").write_text("v1\n")
+    (repo / "snakemake_workflow" / "config" / "config.yml").write_text("a: 1\n")
+    (repo / "notes.txt").write_text("untracked\n")
+    subprocess.run([git, "init", "-q", str(repo)], check=True)
+    subprocess.run([git, "-C", str(repo), "add", "sfincs_tiles", "snakemake_workflow"], check=True)
+    (repo / "snakemake_workflow" / "config" / "config_hpc.yml").write_text("site: 1\n")  # gitignored on the HPC
+    script = "\n".join(["set -euo pipefail", *stage_code_lines(), f'export TMPDIR="{tmp_path.as_posix()}"',
+                        f'stage_code_locally "{repo.as_posix()}"', f'echo v2 > "{repo.as_posix()}/sfincs_tiles/step.py"',
+                        'cd "$GFM_CODE_ROOT" && find . -type f | sort && cat sfincs_tiles/step.py'])
+    res = subprocess.run([bash, "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.split() == ["./sfincs_tiles/step.py", "./snakemake_workflow/config/config.yml",
+                                  "./snakemake_workflow/config/config_hpc.yml", "v1"]

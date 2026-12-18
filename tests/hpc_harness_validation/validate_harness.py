@@ -187,13 +187,25 @@ def test_a_step_whose_job_timed_out_runs_its_resume_command_once(tmp_path, monke
     ctl.update_steps(load_tasks(ctl.queue_dir))
     st = ctl.states["a"]
     assert (st["status"], st["command"]) == ("running", "resume") and scripts[-1].endswith("submit_missing")
-    assert "1 job(s) hit their time limit; resuming it once" in capsys.readouterr().out
+    assert "1 job(s) cut off (time limit, node failure or preemption); resuming it once" in capsys.readouterr().out
     _attempt_ended(ctl, "a", "TIMEOUT")
     ctl.update_steps(load_tasks(ctl.queue_dir))
     assert ctl.states["a"]["status"] == "failed" and len(scripts) == 2  # a second timeout: no third attempt
     assert "retry --plan <plan> a (its resume command)" in capsys.readouterr().out
     ctl.start_ready_steps()
     assert ctl.states["b"]["status"] == "pending" and len(scripts) == 2
+
+
+def test_a_node_failure_or_preemption_resumes_the_step_like_a_timeout(tmp_path, monkeypatch) -> None:
+    for state in ("NODE_FAIL", "PREEMPTED"):
+        ctl = Controller(_resume_plan(tmp_path / state), None, False, 0)
+        scripts = _launches(monkeypatch)
+        ctl.start_step(ctl.plan["steps"][0])
+        ctl.states["a"]["started"] = 1000.0
+        _attempt_ended(ctl, "a", "COMPLETED", state)
+        ctl.update_steps(load_tasks(ctl.queue_dir))
+        assert (ctl.states["a"]["status"], ctl.states["a"]["command"]) == ("running", "resume")
+        assert scripts[-1].endswith("submit_missing")
 
 
 def test_a_timeout_without_resume_or_after_a_failed_launcher_fails_the_step(tmp_path, monkeypatch) -> None:
@@ -301,6 +313,20 @@ def test_a_request_waits_for_a_running_step(tmp_path) -> None:
     assert ctl.states["a"]["status"] == "running" and harness.pending_requests(plan) == {"a": "pending"}
 
 
+def test_marking_a_gate_done_waits_for_the_steps_it_follows(tmp_path) -> None:
+    plan = {"name": "t", "max_cores": 2, "state_dir": tmp_path / "state",
+            "steps": [{"id": "a", "run": "true"}, {"id": "g", "after": ["a"], "gate": "review a"},
+                      {"id": "b", "after": ["g"], "run": "true"}]}
+    ctl = Controller(plan, None, False, 0)
+    ctl.states["a"] = {"status": "running"}
+    harness.request_status(plan, "g", "done")
+    ctl.apply_requests()
+    assert ctl.states["g"]["status"] == "pending" and harness.pending_requests(plan) == {"g": "done"}
+    ctl.states["a"] = {"status": "done"}
+    ctl.apply_requests()
+    assert ctl.states["g"]["status"] == "done" and harness.pending_requests(plan) == {}
+
+
 def test_controller_starts_a_waiting_step_before_it_stops(tmp_path, monkeypatch) -> None:
     plan = {"name": "t", "max_cores": 2, "state_dir": tmp_path / "state",
             "steps": [{"id": "a", "run": "true"}, {"id": "b", "after": ["a"], "run": "true"}]}
@@ -350,6 +376,24 @@ def test_step_needs_run_or_gate(tmp_path) -> None:
     plan.write_text(f"name: t\nmax_cores: 1\nstate_dir: {tmp_path.as_posix()}\nsteps: [{{id: a, gate: x, run: 'true'}}]\n")
     with pytest.raises(SystemExit, match="either"):
         harness.load_plan(plan)
+
+
+def test_progress_takes_monitor_arguments_and_status_runs_them_for_running_steps_only(
+        tmp_path, monkeypatch, capsys) -> None:
+    import pytest
+    plan = tmp_path / "p.yml"
+    plan.write_text(f"name: t\nmax_cores: 1\nstate_dir: {tmp_path.as_posix()}\n"
+                    "steps: [{id: a, run: 'true', progress: {x: 1}}]\n")
+    with pytest.raises(SystemExit, match="progress"):
+        harness.load_plan(plan)
+    plan.write_text(f"name: t\nmax_cores: 1\nstate_dir: {tmp_path.as_posix()}\n"
+                    "steps: [{id: a, run: 'true', progress: sfincs}, {id: b, run: 'true', progress: [sfincs]}]\n")
+    loaded = harness.load_plan(plan)
+    harness.save_step_states(loaded, {"a": {"status": "running"}, "b": {"status": "done"}})
+    asked = []
+    monkeypatch.setattr(harness, "step_progress", lambda p, s: asked.append(s["id"]) or "12 of 50 tiles done")
+    harness.print_status(loaded, progress=True)
+    assert asked == ["a"] and "      12 of 50 tiles done" in capsys.readouterr().out
 
 
 def test_missing_required_file_stops_the_run(tmp_path) -> None:

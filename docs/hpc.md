@@ -37,9 +37,13 @@ export GFM_PY="<hpc.python.gfm>"
 export SFINCS_PY="<hpc.python.sfincs>"
 export PATH="<bin dir of the job's main env>:$PATH"
 <hpc.job_env lines>
+export PROJ_DATA=... GDAL_DATA=...   # the job's main env's share/proj and share/gdal
 ```
 
-and calls `"$GFM_PY" script.py`, `"$SFINCS_PY" script.py` and `"$GFM_PY" -m snakemake`; subprocesses use `sys.executable`.
+then turns `$GFM_PY` and `$SFINCS_PY` into wrappers that set `PROJ_DATA` and `GDAL_DATA` to their own
+env's (the two envs ship different PROJ versions; with `PROJ_DATA` unset, fiona and pyogrio print
+`proj_create_from_database: Open of <env>/share/proj failed` at import). Jobs call `"$GFM_PY" script.py`,
+`"$SFINCS_PY" script.py` and `"$GFM_PY" -m snakemake`; subprocesses use `sys.executable`.
 
 ### Config layering on a cluster
 
@@ -215,6 +219,7 @@ python hpc/gfm_hpc.py validate --scenario wales_local_input [--variant eikonal_u
 
 `hpc/plans/local_validation.yml` runs England and Wales with local and global input, base and four variants, through these checks to the scores and the local-vs-global exposure table. It starts once the production run is complete: the global-input runs of `eikonal_landcover_best_per_tile` merge and score production's tile results and never solve or clear them. `hpc/plans/local_wales_sf_bay.yml` runs Wales and the whole of SF Bay with local input and production's flood model, one 4vcpu job per region: each job builds its fine tiling, station levels and tile factors where they are missing, then runs Snakemake's preprocess and simulate on its own cores, the native merge and the scores. SF Bay is always scored over all 9 counties; its job also scores production there and maps where hits, misses and false alarms change from global to local input (`validation/plot_sf_bay_change.py`).
 `<variant>_best_per_tile` is a run of its own: each tile at its best parameter against SFINCS (`simulation.flooding.tile_parameters`, the table `write_tile_parameters.py` writes into the run root), tiles without a SFINCS run at the calibrated one. Every other scenario's table takes each tile's parameter from the production tile it overlaps most (`write_tile_parameters.py --production-config`), since a fine tiling has its own tile ids. `production` takes such a `--variant` too (`materialize_configs.py production --variants ...`); `hpc/plans/production_eikonal.yml` waits for full_rerun's `sfincs_sweep` and then runs production as `eikonal_landcover_best_per_tile`.
+`hpc/plans/production_validation.yml` scores production against the regulatory flood maps with `validation/run_validation.py`, one 4vcpu job per case: England, Wales and Scotland, New Brunswick with SF Bay; the tables follow once all three are done.
 `hpc/plans/case_studies_rerun.yml` runs the case studies again on the current tile grid with production's flood model and tile parameters, each behind its own gate: tile subset, run, `check-run` and analysis for the global deltas and Bangkok.
 
 ## One core budget for several runs
@@ -231,17 +236,17 @@ The steps run in `<code_root>`, and the plan's state lives in `<hpc.state_root>/
 tmux new -s harness
 python hpc/harness.py run --plan hpc/plans/smoke.yml --poll-s 10   # once per cluster: a few minutes
 python hpc/harness.py run --plan hpc/plans/<plan>.yml [--allow-destructive] [--only STEP ...]
-python hpc/harness.py status --plan hpc/plans/<plan>.yml           # from another shell
+python hpc/harness.py status --plan hpc/plans/<plan>.yml [--progress]  # from another shell
 python hpc/harness.py retry --plan ... [<step>]                     # this step, or every failed or interrupted one
 python hpc/harness.py mark-done --plan ... <step>                   # accept a failed step as it is
 ```
 
-The plan's state (step states, queued jobs, logs) lets a stopped controller resume where it was; a launcher step whose command was still running when the controller stopped comes back as `interrupted` (retry or mark-done it); one whose command had ended keeps waiting on its jobs. `status` counts each step's jobs since the step last started, with earlier attempts as `(previous runs: ...)`.
+The plan's state (step states, queued jobs, logs) lets a stopped controller resume where it was; a launcher step whose command was still running when the controller stopped comes back as `interrupted` (retry or mark-done it); one whose command had ended keeps waiting on its jobs. `status` counts each step's jobs since the step last started, with earlier attempts as `(previous runs: ...)`; with `--progress` it also runs the progress monitors a running step names in its `progress:` key (arguments of `gfm_hpc progress`, after the plan's preamble).
 A step with a failed job has failed: the log lists its failed jobs, its dependants do not start, independent steps go on, and `run` ends with exit 1. `retry` and `mark-done` work while `run` is going.
 A job asking for more cores than the budget is refused (`TOO_BIG`), and one with an `afterok` on a failed job is never submitted (`DEP_NEVER`).
 
 ### Timeouts and retries
 
 A step may add a `resume:` command that does what its `run` left undone: a pipeline chain run again skips what exists (Snakemake targets, current waterdepths), `run_missing` resubmits only an incomplete run, `sfincs_resume` (full_rerun) writes the unfinished tiles' jobs, or the post job alone once every tile is done, and full_rerun's `product` resumes with `product --skip-existing`.
-When a job of the step ends in `TIMEOUT`, the controller runs `resume` once, after every job of the step has ended (`status` marks the step `[resume]`); a timeout of that attempt, a timeout of a step without `resume`, or any other failure fails the step and holds its dependants.
+When a job of the step ends in `TIMEOUT`, `NODE_FAIL` or `PREEMPTED` (cut off, not failed by its own work), the controller runs `resume` once, after every job of the step has ended (`status` marks the step `[resume]`); such an end of that attempt, one of a step without `resume`, or any other failure fails the step and holds its dependants.
 `retry` reruns a failed or interrupted step with its `resume` command when it has one, else with `run`; its dependants start once it is done.

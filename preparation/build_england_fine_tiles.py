@@ -4,7 +4,8 @@ Production's `tile_grid` is sized for DeltaDTM's 30 m data (tile_generation.budg
 England's LIDAR resolution its tiles would hold far too many cells (docs/findings/local_input_validation.md,
 D2). This script tiles EA's real-LIDAR 5 km OS-grid cores instead: touching squares in EPSG:27700,
 one component, hop distances from the DeltaDTM coastline across shared sides
-(`_fine_tiles._write_fine_tiling`). The cores are not split or merged.
+(`_fine_tiles._write_fine_tiling`). The kept cores are grouped into tiles of at most
+`fine_tiling.max_cells_m` M pixels (`_fine_tiles.group_cells`), as Wales's cells are.
 
 `--production-tile-id` (optional) scopes the cores to one production tile's footprint, for a
 small, cheap first test (the Isles of Scilly, docs/findings/local_input_validation.md). Omit it to
@@ -29,7 +30,7 @@ from logs import configure_logging  # noqa: E402
 from tiles import fine_tiling_paths, load_tile_grid  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fine_tiles import _BNG, _write_fine_tiling  # noqa: E402
+from _fine_tiles import _BNG, _write_fine_tiling, group_cells_for_config  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -106,12 +107,12 @@ def run(config: dict, production_tile_id: int | None) -> None:
         cores = real_tiles
         print(f"all England: {len(cores)} real EA 5km tile(s)")
 
-    squares = [tuple(row.geometry.bounds) for _, row in cores.iterrows()]
-
     catalog = load_data_catalog(config)
+    squares = group_cells_for_config([tuple(row.geometry.bounds) for _, row in cores.iterrows()], config,
+                                     Path(catalog["england_lidar_dem"].path))
     tiles_out, manifest_path = output_paths(config, production_tile_id)
-    _write_fine_tiling(config, catalog, squares, _BNG, list(cores["tile"]), tiles_out, manifest_path,
-                       "england_lidar_dem")
+    _write_fine_tiling(config, catalog, squares, _BNG, [f"cores at {square}" for square in squares], tiles_out,
+                       manifest_path, "england_lidar_dem")
 
 
 def main() -> None:

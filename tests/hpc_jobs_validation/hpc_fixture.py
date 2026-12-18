@@ -20,7 +20,7 @@ TILE_GRID = "processed_inputs/tiling/tile_grid.gpkg"
 RUN_ROOT = "main_production"
 GFM_PY = "/envs/gfm/bin/python"
 SFINCS_PY = "/envs/sfincs/bin/python"
-JOB_ENV = ["unset PROJ_LIB PROJ_DATA GDAL_DATA", "export HDF5_USE_FILE_LOCKING=FALSE"]
+JOB_ENV = ["export HDF5_USE_FILE_LOCKING=FALSE"]
 
 # Hop-0 tiles 1 and 2 share a side; hop-1 tile 5 borders 2 and hop-1 tile 4 borders 3, in another
 # component. They cover the 5-degree chunks N00E000, N00E005, N00E010 and N05E000.

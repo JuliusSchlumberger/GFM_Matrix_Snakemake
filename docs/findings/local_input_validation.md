@@ -29,11 +29,10 @@ grid replaces them.
   tiles share the DEM's lattice and exchange water across their sides as production tiles do.
   England's cores are the EA's own 5 km squares; Wales and SF Bay use a uniform 5 km grid over the
   region's bbox. A square holding the DeltaDTM coastline is hop 0 and hop distances pass across
-  shared sides; all tiles form one component; no budget split or merge. One pass over all of
-  England's cores gives each core one tile. Wales and SF Bay take `--max-cells-m N`: the kept cores
-  group into blocks of k x k cores (k the most whose square holds N M DEM pixels), laid from the
-  `--anchor` corner (default sw) of the kept cores' bbox, and a tile is the bbox of its block's
-  kept cores. At 100 M: Wales (2 m) 4 x 4 cores, 53 tiles, 43 at hop 0; SF Bay Alameda (10 m) one tile.
+  shared sides; all tiles form one component; no budget split or merge. The kept cores group
+  into blocks of k x k cores (k the most whose square holds the scenario's `fine_tiling.max_cells_m`
+  M DEM pixels), laid from the sw corner of the kept cores' bbox, and a tile is the bbox of its
+  block's kept cores (England and Wales 100, SF Bay 4). At 100 M: Wales (2 m) 4 x 4 cores, 53 tiles, 43 at hop 0; SF Bay Alameda (10 m) one tile.
 - An elevation pre-filter drops cores whose exact minimum elevation (GDAL `ComputeStatistics(0)`;
   approximate statistics under-sample small low spots: -4.17 vs -5.25 m on one tile) lies above the
   highest level of the scored RPs: England and Wales the EA t250 maximum 9.12 m (upper bound 9.54 m)

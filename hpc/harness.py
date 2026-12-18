@@ -10,11 +10,13 @@ placeholder ids. A step is done when its command and every job it queued have su
 did not, it has failed, its dependants do not start, and the rest of the plan goes on. The plan's
 `preamble` (shell) runs before every step's command. A `gate:` step runs nothing: it stops its
 dependants with its message until `mark-done`. `run` exits non-zero while a step is failed,
-interrupted or awaiting a decision.
+interrupted or awaiting a decision. A step's optional `progress:` (arguments of `gfm_hpc progress`, one
+string or a list) is what `status --progress` runs for it while it runs.
 
 A step's optional `resume` command does what its `run` command left undone. When a job of the step
-ends in TIMEOUT, the controller runs `resume` once, after every job of the step has ended; a timeout
-of that attempt, a timeout without `resume`, or any other failure fails the step. `retry` reruns a
+ends in TIMEOUT, NODE_FAIL or PREEMPTED (cut off, not failed by its own work), the controller runs
+`resume` once, after every job of the step has ended; such an end of that attempt, one without
+`resume`, or any other failure fails the step. `retry` reruns a
 step with `resume` when it has one, else with `run`.
 
 The site values come from config.yml as the compute nodes see it (config_local.yml and
@@ -23,7 +25,7 @@ in its steps), and its steps run in paths.code_root, unless the plan sets `state
 
 Usage (on the cluster login node, in tmux; GFM_REAL_SBATCH if sbatch is not /usr/bin/sbatch):
     python hpc/harness.py run --plan hpc/plans/full_rerun.yml [--allow-destructive] [--only STEP ...]
-    python hpc/harness.py status --plan hpc/plans/full_rerun.yml
+    python hpc/harness.py status --plan hpc/plans/full_rerun.yml [--progress]
     python hpc/harness.py retry --plan ... [<step>]     # this step, or every failed/interrupted one, again
     python hpc/harness.py mark-done --plan ... <step>   # accept a step without rerunning it
 `retry` and `mark-done` also work while `run` is going: it picks them up at its next poll.
@@ -56,6 +58,8 @@ FAKE_ID_MIN = 10**11  # SLURM job ids are 32-bit, so anything this large is a pl
 # Every step's shell, on the controller host or in its job: a misspelt variable is an error, not "".
 STEP_SHELL = "set -euo pipefail"
 LIVE = {"PENDING", "RUNNING", "CONFIGURING", "COMPLETING", "REQUEUED", "RESIZING", "SUSPENDED", "SUBMITTED"}
+# Ends that cut a job off rather than fail its work: the step resumes once.
+CUT_OFF_STATES = {"TIMEOUT", "NODE_FAIL", "PREEMPTED"}
 NO_VALUE_OPTIONS = {"--parsable", "--hold", "--exclusive", "--wait", "--requeue", "--no-requeue", "--test-only",
                     "--quiet", "-Q", "-H", "-W", "--overcommit", "-O", "--contiguous", "--spread-job",
                     "--use-min-nodes", "--ignore-pbs", "--no-kill", "-k"}
@@ -304,6 +308,11 @@ def load_plan(path: Path, site: dict | None = None) -> dict:
         if ("gate" in s) == ("run" in s) or "gate" in s and ("job" in s or "resume" in s):
             raise SystemExit(f"{path}: step {s['id']} needs either `run` (optionally with `job` and `resume`) "
                              f"or `gate`")
+        progress = s.get("progress", [])
+        if not isinstance(progress, (str, list)) or isinstance(progress, list) and not all(
+                isinstance(p, str) for p in progress):
+            raise SystemExit(f"{path}: step {s['id']}: `progress` takes `gfm_hpc progress` arguments, "
+                             "one string or a list of them")
         if "job" in s:
             s["resources"] = job_resources(path, s, site)
     return plan
@@ -411,10 +420,15 @@ class Controller:
         """Apply the retry / mark-done requests; one for a running step waits until it has ended.
 
         A request is the step's next status: "pending", "done", or "resume" (pending, to start
-        with its `resume` command).
+        with its `resume` command). Marking a gate done also waits until the steps it follows are
+        done, since its dependants wait only on the gate.
         """
+        steps = {s["id"]: s for s in self.plan["steps"]}
         for step, request in pending_requests(self.plan).items():
             if self.states.get(step, {}).get("status") == "running":
+                continue
+            if request == "done" and "gate" in steps.get(step, {}) and any(
+                    self.states.get(a, {}).get("status") != "done" for a in steps[step].get("after", [])):
                 continue
             resume = request == "resume"
             self.states[step] = {"status": "pending", "command": "resume"} if resume else {"status": request}
@@ -518,11 +532,12 @@ class Controller:
             if any(t.state == "QUEUED" or t.state in LIVE for t in everything):
                 continue
             failed = [t for t in mine if t.state != "COMPLETED"]
-            timed_out = [t for t in failed if t.state == "TIMEOUT"]
+            timed_out = [t for t in failed if t.state in CUT_OFF_STATES]
             # A job step's command_rc is its job's; a launcher's own failure is no timeout.
             launcher_failed = st["command_rc"] and "job_task" not in st
             if timed_out and not launcher_failed and "resume" in s and not st.get("timeout_resumed"):
-                log("\n".join([f"step {sid}: {len(timed_out)} job(s) hit their time limit; resuming it once",
+                log("\n".join([f"step {sid}: {len(timed_out)} job(s) cut off (time limit, node failure or "
+                               "preemption); resuming it once",
                                *(f"    {describe_job(t)}" for t in timed_out[:10])]))
                 self.states[sid] = {"status": "pending", "command": "resume", "timeout_resumed": True}
                 self.start_step(s)
@@ -663,7 +678,18 @@ def _state_counts(tasks: list[Task]) -> str:
     return ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
 
 
-def print_status(plan: dict) -> None:
+def step_progress(plan: dict, step: dict) -> str:
+    """Return the output of a step's `progress` monitors (`gfm_hpc progress <args>`, after the preamble)."""
+    specs = [step["progress"]] if isinstance(step["progress"], str) else step["progress"]
+    lines = [STEP_SHELL, plan.get("preamble", ""),
+             *(f'gfm_hpc progress {spec} || echo "(gfm_hpc progress {spec} exited $?)"' for spec in specs)]
+    res = subprocess.run(["bash", "-c", "\n".join(lines)], cwd=os.path.expandvars(plan.get("cwd", ".")),
+                         env=step_env(plan, step["id"]), capture_output=True, text=True, timeout=900)
+    return res.stdout + (res.stderr if res.returncode else "")
+
+
+def print_status(plan: dict, progress: bool = False) -> None:
+    """Print every step's state and job counts; with `progress`, the monitors of the running steps."""
     states = load_step_states(plan)
     tasks = load_tasks(plan["state_dir"] / "queue")
     live = sum(t.cores for t in tasks if t.state in LIVE)
@@ -682,6 +708,8 @@ def print_status(plan: dict) -> None:
         if s["id"] in requests:
             flag += f" [requested: {requests[s['id']]}]"
         print(f"  {s['id']:<28} {st['status']:<22} {jobs}{flag}")
+        if progress and st["status"] == "running" and s.get("progress"):
+            print("\n".join(f"      {line}" for line in step_progress(plan, s).rstrip().splitlines()))
         if st["status"] == "awaiting_decision":
             print(f"      DECISION NEEDED: {s['gate'].strip()}")
 
@@ -697,6 +725,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="run: only these steps (their own order and waits)")
     parser.add_argument("--allow-destructive", action="store_true", help="run: also run steps marked destructive")
     parser.add_argument("--poll-s", type=float, default=60.0)
+    parser.add_argument("--progress", action="store_true",
+                        help="status: also run the `progress` monitors of the running steps")
     return parser
 
 
@@ -713,7 +743,7 @@ def main() -> None:
         check_requires(plan)
         Controller(plan, set(args.only) if args.only else None, args.allow_destructive, args.poll_s).run()
     elif args.command == "status":
-        print_status(plan)
+        print_status(plan, args.progress)
     elif args.command == "retry":
         retry(plan, args.step)
     elif args.command == "mark-done":

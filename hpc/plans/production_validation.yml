@@ -1,0 +1,45 @@
+# Production (eikonal_landcover_best_per_tile) against the regulatory flood maps, by case, each on one
+# 4vcpu node: England (Flood Zone 3 and 2, and its diagnostics), Wales and Scotland (scores at RP100 and
+# RP250, maps, diagnostics), and New Brunswick then SF Bay in one job. The tables (cross-country
+# summary, published comparison, overview) follow once all three are done. Results go to
+# <run_root>/validation, figures to <figures_root>/<run>/validation (validation/run_validation.py).
+# A failed job leaves the others running and the tables unwritten; `retry` reruns its case.
+#   python hpc/harness.py run --plan hpc/plans/production_validation.yml
+name: production_validation
+max_cores: 12
+partition_cores: {}
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+  BEST=eikonal_landcover_best_per_tile
+  validate() { "$PY" validation/run_validation.py --config "$(gfm_hpc config production --variant $BEST --hpc)" --cases "$@"; }
+
+steps:
+  - id: materialize
+    run: |
+      "$PY" snakemake_workflow/scripts/materialize_configs.py production --variants $BEST --calibrated
+
+  - id: england
+    after: [materialize]
+    job: {profile: validation}
+    run: validate england
+    resume: validate england
+
+  - id: wales_scotland
+    after: [materialize]
+    job: {profile: validation}
+    run: validate gbr
+    resume: validate gbr
+
+  - id: new_brunswick_sf_bay
+    after: [materialize]
+    job: {profile: validation}
+    run: validate can sf_bay
+    resume: validate can sf_bay
+
+  - id: tables
+    after: [england, wales_scotland, new_brunswick_sf_bay]
+    run: validate tables

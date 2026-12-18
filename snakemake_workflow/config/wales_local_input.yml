@@ -20,6 +20,10 @@ paths:
 
 tile_grid:
   path: "{processed_inputs_dir}/tilings_fine/wales_all_wales/tile_grid.gpkg"
+# The fine tiling (preparation/build_*_fine_tiles.py) groups its 5 km cells into tiles of at most
+# this many million DEM pixels (_fine_tiles.group_cells).
+fine_tiling:
+  max_cells_m: 100  # 2 m DEM: 4 x 4 of the 5 km cells
 
 boundary_conditions:
   mdt_correction:
@@ -73,7 +77,8 @@ validation:
          "--out", "{figures_root}/local_validation{variant}/wales_severn_agreement_local_vs_global_RP250_SLR_0.png"]
       - ["validation/rescore_1km_fp_buffer.py", "--config", "{config:wales_global_input{variant}}"]
 hpc:
-  n_nodes: 6  # preprocess: 346 tiles, ~58 per 4-core job as England
-  wave_packing: {solve_minutes: 2.0, target_hours: 2.0, profile: simulate_packed}
+  n_nodes: 6  # preprocess: 53 tiles of up to 100 M cells, ~9 per 4-core job
+  # Core-minutes per solve, job overhead included: 3.5 measured (180 solves of tiles up to 100 M cells).
+  wave_packing: {solve_minutes: 3.5, target_hours: 2.0, profile: simulate_packed}
   # Fine tiles as large as England's largest (tiles 10, 731) solve in over 20 min.
   solve_timeout_min: 120

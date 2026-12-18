@@ -23,6 +23,10 @@ paths:
 
 tile_grid:
   path: "{processed_inputs_dir}/tilings_fine/england_all_england/tile_grid.gpkg"
+# The fine tiling (preparation/build_*_fine_tiles.py) groups its 5 km cells into tiles of at most
+# this many million DEM pixels (_fine_tiles.group_cells).
+fine_tiling:
+  max_cells_m: 100  # 2 m DEM: 4 x 4 of EA's 5 km cores
 
 boundary_conditions:
   mdt_correction:
@@ -81,7 +85,7 @@ validation:
          "{run_root:sf_bay_local_cosmos}{variant}/validation/USA_global"]
 hpc:
   n_nodes: 32  # preprocess: 32 x 4 cores of the plan's 200
-  # 1 m fine tiles: ~20 s per solve in earlier runs, x6 margin for the solver caps.
-  wave_packing: {solve_minutes: 2.0, target_hours: 1.2, profile: simulate_packed}
+  # Core-minutes per solve, job overhead included: England's wave-0 jobs 3.3, Wales's 2 m tiles 3.5.
+  wave_packing: {solve_minutes: 3.5, target_hours: 1.2, profile: simulate_packed}
   # The largest fine tiles (e.g. England tiles 10, 731) solve in over 20 min.
   solve_timeout_min: 120

@@ -16,6 +16,10 @@ paths:
 
 tile_grid:
   path: "{processed_inputs_dir}/tilings_fine/san_francisco_bay_bay/tile_grid.gpkg"
+# The fine tiling (preparation/build_*_fine_tiles.py) groups its 5 km cells into tiles of at most
+# this many million DEM pixels (_fine_tiles.group_cells).
+fine_tiling:
+  max_cells_m: 4
 
 boundary_conditions:
   # validate_sf_bay.py scores RP100, SLR000 only (CoSMoS).

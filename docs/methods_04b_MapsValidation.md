@@ -87,7 +87,7 @@ The `_{RP}` segment is dropped for a benchmark with several `comparison_return_p
 
 ## Multi-RP summary — `run_multi_rp_summary.py`
 
-A separate, standalone script (not called by `run_validation.py`) for the question the per-RP outputs don't answer directly: *across every return period a benchmark should be compared at, how does skill change with RP?* Only benchmarks with `meta.comparison_return_periods` set are in scope.
+Run by `run_validation.py` after the per-country loop, for the question the per-RP outputs don't answer directly: *across every return period a benchmark should be compared at, how does skill change with RP?* Only benchmarks with `meta.comparison_return_periods` set are in scope.
 
 Every listed RP must be NATIVE (a real `merged_results/chunks/waterdepth_*_{RP}_*.tif` on disk). For each one, the script re-runs the same `validate_country_national_coverage()` scoring with `validation.return_period` overridden — no new code path.
 
@@ -99,7 +99,7 @@ Output: one row per `(country, benchmark_key, return_period)` in `{validation.ou
 
 ### Flood Zone 3 rescore — `rescore_england_fz3.py`
 
-Re-scores FZ3 at the RP100/RP250 bracket only — the same two numbers `run_multi_rp_summary.py` would give, by a narrower path. It exists because the full GBR multi-RP run does not fit in memory on the dense FZ3 layer (73,821 features, `sea` plus `river and sea`): loading all GBR benchmarks at once and supersampling a full un-clipped 5° chunk in one array both exceed safe memory. The script loops chunk by chunk in fixed 8192-px row blocks (its own constant, not `postprocessing.block_size`) so the supersampled array stays bounded, and scores with the same `confusion_counts_soft`. Writes one `{validation.output_dir}/GBR/metrics_GBR_england_ea_floodzone3_sea_{RP}_{SLR}.csv` and one `agreement_GBR_england_ea_floodzone3_sea_{RP}_{SLR}.tif` per RP (built block by block at `plots.resolution_m`, `_scoring.AgreementMosaic`), then both RPs in one hit/miss/false-alarm map, `agreement_GBR_england_ea_floodzone3_sea_{SLR}.png`.
+Scores FZ3 at the RP100/RP250 bracket. `validate_country.py` and `run_multi_rp_summary.py` leave both England benchmarks to their own scripts (`--skip-benchmarks`, which `run_validation.py` passes), because the full GBR run does not fit in memory on the dense FZ3 layer (73,821 features, `sea` plus `river and sea`): loading all GBR benchmarks at once and supersampling a full un-clipped 5° chunk in one array both exceed safe memory. The script loops chunk by chunk in fixed 8192-px row blocks (its own constant, not `postprocessing.block_size`) so the supersampled array stays bounded, and scores with the same `confusion_counts_soft`. Writes one `{validation.output_dir}/GBR/metrics_GBR_england_ea_floodzone3_sea_{RP}_{SLR}.csv` and one `agreement_GBR_england_ea_floodzone3_sea_{RP}_{SLR}.tif` per RP (built block by block at `plots.resolution_m`, `_scoring.AgreementMosaic`), then both RPs in one hit/miss/false-alarm map, `agreement_GBR_england_ea_floodzone3_sea_{SLR}.png`.
 
 ### Flood Zone 2 band — `validate_england_fz2_band.py`
 
@@ -125,7 +125,7 @@ On grid A the script also writes, to `<dir>`, `agreement_USA_sf_bay_RP100_SLR_0.
 
 ## Orchestration and plots
 
-`run_validation.py` discovers every country with a coastal benchmark (or takes `--countries GBR CAN`), then per country subprocess-dispatches `validate_country.py` followed by `plot_agreement_map.py` (module isolation — one country's crash doesn't abort the rest, unless `--fail-fast`; `--skip-plots` to skip plotting). After the loop it concatenates every country's `metrics_*.csv` into one `summary_{RP}_{SLR}.csv`. England FZ2/FZ3 and SF Bay are run via the standalone scripts above.
+`run_validation.py` runs the whole chain, each script as a subprocess, grouped in cases that can run as separate jobs (`--cases`, default all, in order): per catalog country (`gbr`, `can`) `validate_country.py`, `plot_agreement_map.py` and, where its benchmarks have comparison RPs, `run_multi_rp_summary.py`; `england` `rescore_england_fz3.py` and `validate_england_fz2_band.py`; `sf_bay` `validate_sf_bay.py --out-dir <validation.output_dir>/USA`; `tables` the cross-country summary and the two reporting tables, run after the others. Each case also runs its `validation.diagnostics` entries: `diagnose_disagreement.py` (to `<validation.output_dir>/causes/`) and, where the entry names a `local_dem`, `compare_local_inputs.py` (to `<validation.output_dir>/local_inputs/`). A failed step skips only the steps of the same run that read its output; the driver exits 1 if any step failed or was skipped (`--fail-fast` stops at the first). `--skip-plots` drops the country maps, `--skip-diagnostics` or `--diagnostics NAME ...` the diagnostics. `tables` concatenates the countries' `metrics_*.csv` into `summary_{RP}_{SLR}.csv`; every run copies every figure the run wrote under `validation.output_dir`, with its caption `.txt`, to `<visualization.output_dir>/validation/` (same subfolders).
 
 `validation/plot_agreement_map.py` is pure visualization over the already-written category rasters/CSVs (no recomputation).
 

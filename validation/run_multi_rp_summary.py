@@ -33,6 +33,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
     parser.add_argument("--countries", nargs="+", default=None, help="ISO-3 codes to restrict to (default: every country with at least one comparison_return_periods benchmark)")
+    parser.add_argument("--skip-benchmarks", nargs="+", default=[],
+                        help="benchmark keys left to their own scorer (e.g. rescore_england_fz3.py)")
     args = parser.parse_args()
 
     base_cfg = load_config(args.config)
@@ -52,7 +54,7 @@ def main() -> None:
     for country_iso in countries:
         for benchmark_key in v.find_benchmark_keys(bench_catalog, [country_iso]):
             spec = v.load_benchmark_spec(bench_catalog, benchmark_key)
-            if not spec.comparison_return_periods:
+            if not spec.comparison_return_periods or benchmark_key in args.skip_benchmarks:
                 continue
             print(f"=== {country_iso} / {benchmark_key}: RPs {spec.comparison_return_periods} ===")
 
@@ -61,7 +63,8 @@ def main() -> None:
                 if (country_iso, rp_label) not in scored:
                     cfg = copy.deepcopy(base_cfg)
                     cfg["validation"]["return_period"] = rp_label
-                    df = validate_country_national_coverage(country_iso, cfg, gfm_catalog, bench_catalog)
+                    df = validate_country_national_coverage(country_iso, cfg, gfm_catalog, bench_catalog,
+                                                            skip_benchmarks=args.skip_benchmarks)
                     scored[(country_iso, rp_label)] = df
                     if not df.empty and "benchmark_key" in df.columns:
                         # plot_country() reads this file for its panel annotations.

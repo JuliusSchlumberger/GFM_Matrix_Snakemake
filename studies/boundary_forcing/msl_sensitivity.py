@@ -25,7 +25,8 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from site_sets import MUTED, _save, _style  # noqa: E402
+from site_sets import _save  # noqa: E402
+from figure_style import MUTED, style_axes_muted  # noqa: E402
 
 RP_COLORS = {10: "#2a78d6", 100: "#eb6834"}
 
@@ -76,14 +77,14 @@ def plot(t: pd.DataFrame, regions: pd.DataFrame, dest: Path) -> None:
            title="Interannual MSL in gauge extremes: median, IQR")
     ax.title.set_fontsize(10)
     ax.invert_yaxis()
-    _style(ax)
+    style_axes_muted(ax)
     ax.legend(frameon=False, fontsize=8, loc="lower right")
     ax2 = fig.add_axes([0.53, 0.1, 0.45, 0.82])
     sc = ax2.scatter(t.lon, t.lat, c=t.delta_rp100_m, s=16, cmap="RdBu_r", vmin=-0.2, vmax=0.2, linewidths=0)
     fig.colorbar(sc, ax=ax2, shrink=0.7, label="RP100 delta (m)")
     ax2.set(xlim=(-180, 180), ylim=(-60, 80), title="RP100 delta per site (extremes set)")
     ax2.title.set_fontsize(10)
-    _style(ax2)
+    style_axes_muted(ax2)
     _save(fig, dest / "msl_sensitivity.png")
 
 

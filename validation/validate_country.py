@@ -17,6 +17,7 @@ import argparse
 import math
 import sys
 from collections import defaultdict
+from collections.abc import Collection
 from functools import partial
 from pathlib import Path
 
@@ -160,6 +161,7 @@ def validate_country_national_coverage(
     cfg: dict,
     gfm_catalog,
     bench_catalog,
+    skip_benchmarks: Collection[str] = (),
 ) -> pd.DataFrame:
     """Score every national-coverage coastal benchmark for one country, chunk by chunk.
 
@@ -187,7 +189,8 @@ def validate_country_national_coverage(
         s = v.load_benchmark_spec(bench_catalog, key)
         return s.variable == "extent" and s.coverage != "partial"
 
-    benchmark_keys = [key for key in v.find_benchmark_keys(bench_catalog, [country_iso]) if _is_national_extent(key)]
+    benchmark_keys = [key for key in v.find_benchmark_keys(bench_catalog, [country_iso])
+                      if _is_national_extent(key) and key not in skip_benchmarks]
     if not benchmark_keys:
         return pd.DataFrame()
 
@@ -418,6 +421,8 @@ def main() -> None:
     parser.add_argument("--waterlevel-name", default=None,
                         help="override validation.waterlevel_name - default uses the "
                              "config's own value")
+    parser.add_argument("--skip-benchmarks", nargs="+", default=[],
+                        help="benchmark keys left to their own scorer (e.g. rescore_england_fz3.py)")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -437,7 +442,7 @@ def main() -> None:
 
     print(f"=== Validating {country_iso} (extent, national coverage) ===")
     df = validate_country_national_coverage(
-        country_iso, cfg, gfm_catalog, bench_catalog,
+        country_iso, cfg, gfm_catalog, bench_catalog, skip_benchmarks=args.skip_benchmarks,
     )
     if df.empty:
         sys.exit("No extent rows produced - nothing written.")
