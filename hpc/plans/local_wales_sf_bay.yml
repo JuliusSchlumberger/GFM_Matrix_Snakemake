@@ -1,0 +1,82 @@
+# Wales (2 m lidar, EA design levels) and SF Bay (USGS 10 m DEM, CoSMoS levels; the 9 counties) local
+# input with production's flood model (eikonal_landcover_best_per_tile: each fine tile at the factor of
+# the production tile it overlaps most), one 4vcpu job per region running its whole chain: fine tiling,
+# station levels, tile factors, preprocess, simulate, native merge, scores against the maps.
+# Tiles: Wales 20 km (at most 100 M cells, 4 x 4 cores of 5 km), SF Bay 20 km (4 M cells); a tiling,
+# station cache or factor table that exists is kept (delete it to rebuild: results built on it go stale).
+# Do not run while another run writes these run roots (a local run of the same scenarios).
+# A step's `resume` runs when its job hits its time limit (once) and on `retry`: Snakemake skips what
+# exists, the merges and scores run again.
+#   python hpc/harness.py run --plan hpc/plans/local_wales_sf_bay.yml
+name: local_wales_sf_bay
+max_cores: 8
+partition_cores: {}
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+env:
+  HDF5_USE_FILE_LOCKING: "FALSE"
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
+  BEST=eikonal_landcover_best_per_tile
+  # The job's node: 30 GB, of which Snakemake schedules 26 (a 100 M-cell solve takes ~11.5 GB).
+  snake() { GFM_CONFIG_PATH="$1" "$PY" -m snakemake "$2" --cores "${SLURM_CPUS_PER_TASK:-4}" \
+    --resources mem_mb=26000 --nolock --rerun-incomplete; }
+  # Tile factors (kept when present), preprocess, simulate and native merge of scenario $1's best-per-tile run.
+  solve_and_merge() {
+    local s="$1" cfg table production rp; shift
+    cfg=$(gfm_hpc config "$s" --variant $BEST --hpc)
+    table=$(gfm_hpc config "$s" --variant $BEST --hpc --key simulation.flooding.tile_parameters)
+    production=$(gfm_hpc config production --variant $BEST --hpc)
+    [ -e "$table" ] ||
+      "$PY" snakemake_workflow/scripts/write_tile_parameters.py --config "$cfg" --production-config "$production"
+    snake "$cfg" preprocess
+    snake "$cfg" simulate
+    for rp in "$@"; do
+      "$PY" preparation/merge_england_local_tiles.py --config "$cfg" --return-period "$rp"
+      "$PY" preparation/merge_england_local_tiles.py --config "$cfg" --return-period "$rp" --vrt
+    done
+  }
+  wales() {
+    local cfg tiles cache vcfg
+    cfg=$(gfm_hpc config wales_local_input --hpc)
+    tiles=$(gfm_hpc config wales_local_input --hpc --key tile_grid.path)
+    cache=$(gfm_hpc config wales_local_input --hpc --key boundary_conditions.stations_cache_dir)
+    [ -e "$tiles" ] || "$PY" preparation/build_wales_fine_tiles.py --config "$cfg" --region wales --max-cells-m 100
+    [ -e "$cache/stations_RP250_SLR_0.gpkg" ] ||
+      "$PY" preparation/cache_local_waterlevel_stations.py --config "$cfg" --local-dem-key wales_lidar_dem
+    solve_and_merge wales_local_input RP100 RP250
+    vcfg=$(gfm_hpc config wales_local_input --variant $BEST --hpc)
+    "$PY" validation/rescore_floodzone3_local.py --config "$vcfg" --benchmark-key wales_nrw_floodzone_seas --region wales
+    "$PY" validation/rescore_1km_fp_buffer_local.py --config "$vcfg" --benchmark-key wales_nrw_floodzone_seas --region wales
+  }
+  sf_bay() {
+    local cfg tiles cache vcfg run
+    cfg=$(gfm_hpc config sf_bay_local_cosmos --hpc)
+    tiles=$(gfm_hpc config sf_bay_local_cosmos --hpc --key tile_grid.path)
+    cache=$(gfm_hpc config sf_bay_local_cosmos --hpc --key boundary_conditions.stations_cache_dir)
+    [ -e "$tiles" ] || "$PY" preparation/build_sf_bay_fine_tiles.py --config "$cfg" --region bay --max-cells-m 4
+    [ -e "$cache/stations_RP100_SLR_0.gpkg" ] || "$PY" preparation/cache_sf_bay_cosmos_stations.py --config "$cfg"
+    solve_and_merge sf_bay_local_cosmos RP100
+    vcfg=$(gfm_hpc config sf_bay_local_cosmos --variant $BEST --hpc)
+    run=$(gfm_hpc config sf_bay_local_cosmos --variant $BEST --hpc --key paths.run_root)
+    "$PY" validation/validate_sf_bay.py --config "$vcfg" \
+      --native-merged-path "$run/merged_results/local_native/waterdepth_RP100_SLR_0.vrt" --out-dir "$run/validation/USA"
+  }
+
+steps:
+  - id: materialize
+    run: |
+      "$PY" snakemake_workflow/scripts/materialize_configs.py wales_local_input sf_bay_local_cosmos --variants $BEST --calibrated
+      "$PY" snakemake_workflow/scripts/materialize_configs.py production --variants $BEST --calibrated
+
+  - id: wales
+    after: [materialize]
+    job: {profile: preprocess}
+    run: wales
+    resume: wales
+
+  - id: sf_bay
+    after: [materialize]
+    job: {profile: preprocess}
+    run: sf_bay
+    resume: sf_bay

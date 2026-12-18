@@ -30,7 +30,10 @@ grid replaces them.
   England's cores are the EA's own 5 km squares; Wales and SF Bay use a uniform 5 km grid over the
   region's bbox. A square holding the DeltaDTM coastline is hop 0 and hop distances pass across
   shared sides; all tiles form one component; no budget split or merge. One pass over all of
-  England's cores gives each core one tile.
+  England's cores gives each core one tile. Wales and SF Bay take `--max-cells-m N`: the kept cores
+  group into blocks of k x k cores (k the most whose square holds N M DEM pixels), laid from the
+  `--anchor` corner (default sw) of the kept cores' bbox, and a tile is the bbox of its block's
+  kept cores. At 100 M: Wales (2 m) 4 x 4 cores, 53 tiles, 43 at hop 0; SF Bay Alameda (10 m) one tile.
 - An elevation pre-filter drops cores whose exact minimum elevation (GDAL `ComputeStatistics(0)`;
   approximate statistics under-sample small low spots: -4.17 vs -5.25 m on one tile) lies above the
   highest level of the scored RPs: England and Wales the EA t250 maximum 9.12 m (upper bound 9.54 m)
@@ -43,10 +46,17 @@ grid replaces them.
   (`rasters.derive_local_water_mask`, src/rasters.py:373): every valid DEM cell is land at its own
   elevation; a nodata (or `flat_fill_value`) component touching the tile edge is ocean, lake or river
   by majority vote of the global mask. Checked on the 36 hop-0 Alameda tiles of the 1 m DEM: their
-  edge-touching nodata is 92-100 % ocean-coded.
+  edge-touching nodata is 92-100 % ocean-coded. Two refinements in a projected tile: such a component's
+  cells the global mask calls land, farther than 60 m from its water, stay land (unsurveyed English
+  ground beside the Wales lidar was river at 0 m otherwise); and an enclosed component of at least
+  1 km2 that is mostly global-mask water is water too. The USGS DEM's 0 m fill splits the bay at
+  bridges and causeways into pieces (North and South Bay ~340 km2 each) that touch no edge of a tile
+  holding the whole bay, so without that rule the bay would be land at 0 m.
 - Tiles in a projected CRS merge at native resolution (`merge.merge_native_chunk`, src/merge.py:297;
   `preparation/merge_england_local_tiles.py` takes any local config); `merge_tile_rasters_chunk`
-  raises on tiles not in EPSG:4326. Scoring reprojects only the benchmark vector
+  raises on tiles not in EPSG:4326, so a local Snakemake run stops at `simulate` and merges with that
+  script (per event, then `--vrt`). Chunk sides snap to the tiles' pixel edges: the SF Bay 10 m grid
+  sits 1.9 / 0.69 m off whole metres. Scoring reprojects only the benchmark vector
   (`validation/rescore_floodzone3_local.py`, `rescore_1km_fp_buffer_local.py`,
   `plot_local_vs_global_agreement.py`; blocks of 8,192 px); reprojecting a 1 m mosaic (~479M px for
   15 tiles) is too heavy. Catalog reads per block are padded by `_READ_PAD_DEG` 0.02 deg

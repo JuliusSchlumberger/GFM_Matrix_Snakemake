@@ -1,10 +1,10 @@
 """Plot agreement maps from validate_country.py's per-region category rasters.
 
-Rasters: uint8, 0=dry, 1=agree, 2=under, 3=over, nodata=255. Per benchmark, the
+Rasters: uint8, 0=dry, 1=hit, 2=miss, 3=false alarm, nodata=255. Per benchmark, the
 largest region is the main map and the others go to a sub-region grid; benchmarks
 with comparison_return_periods get one panel per RP in one file. Panels carry
-HR/FAR/CSI/bias and no titles. The background is the same permanent-water mask
-the evaluation domain excludes.
+HR/FAR/CSI/EB/bias and no titles; each PNG gets a caption .txt. The background is the
+same permanent-water mask the evaluation domain excludes.
 
 Usage:
     python validation/plot_agreement_map.py \\
@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import math
+import re
 import string
 import sys
 from pathlib import Path
@@ -22,11 +23,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import rasterio
+import rasterio.crs
 import rasterio.enums
 from affine import Affine
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
+from rasterio.warp import transform_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
@@ -36,6 +39,7 @@ from figure_style import (  # noqa: E402
     WATER_COLOR as _WATER_COLOR,
     WATER_LABEL as _WATER_LABEL,
     panel_letters as _panel_letters,
+    write_caption,
 )
 import validation as v  # noqa: E402
 
@@ -54,7 +58,7 @@ def _load_region_metrics(metrics_csv: Path, benchmark_key: str | None = None) ->
         return {}
     if benchmark_key is not None and "benchmark_key" in df.columns:
         df = df[df["benchmark_key"] == benchmark_key]
-    cols = ["HR", "FAR", "CSI", "bias", "CSI_tol"]
+    cols = ["HR", "FAR", "CSI", "EB", "bias", "CSI_tol"]
     return {
         str(row["region"]): {c: row[c] for c in cols if c in df.columns}
         for _, row in df.iterrows()
@@ -71,7 +75,7 @@ def _format_metrics_lines(metrics: dict[str, float] | None) -> list[str]:
         return []
     return [
         f"HR={_fmt(metrics.get('HR'))}  FAR={_fmt(metrics.get('FAR'))}",
-        f"CSI={_fmt(metrics.get('CSI'))}  bias={_fmt(metrics.get('bias'))}",
+        f"CSI={_fmt(metrics.get('CSI'))}  EB={_fmt(metrics.get('EB'))}  bias={_fmt(metrics.get('bias'))}",
     ]
 
 
@@ -115,11 +119,16 @@ def _draw_background(
     gfm_catalog,
     permanent_water_source: str | None,
     permanent_water_codes: list[int] | None,
+    crs: rasterio.crs.CRS | None = None,
 ) -> None:
     if gfm_catalog is None:
         return
+    # The catalog read extent is always EPSG:4326; a projected panel reprojects into its own CRS.
+    projected = crs is not None and not crs.is_geographic
+    read_bbox = list(transform_bounds(crs, "EPSG:4326", *bbox)) if projected else bbox
     water_mask = v.read_permanent_water_mask(
-        gfm_catalog, permanent_water_source, permanent_water_codes, bbox, transform, shape,
+        gfm_catalog, permanent_water_source, permanent_water_codes, read_bbox, transform, shape,
+        dst_crs=crs if projected else "EPSG:4326",
     )
     bg = np.where(water_mask, 1, 0).astype("uint8")
     extent = (bbox[0], bbox[2], bbox[1], bbox[3])
@@ -139,6 +148,8 @@ def _draw_agreement_panel(
 ) -> tuple[float, float, float, float]:
     data, nodata, bounds, transform = read_decimated(raster_path)
     nodata = nodata if nodata is not None else _CAT_NODATA
+    with retry_transient_io(rasterio.open, raster_path) as src:
+        crs = src.crs
 
     masked = np.ma.masked_equal(data, nodata)
     cmap = ListedColormap(["none", colors["agree"], colors["under"], colors["over"]])
@@ -147,7 +158,7 @@ def _draw_agreement_panel(
 
     _draw_background(
         ax, [bounds.left, bounds.bottom, bounds.right, bounds.top], transform, data.shape,
-        gfm_catalog, permanent_water_source, permanent_water_codes,
+        gfm_catalog, permanent_water_source, permanent_water_codes, crs,
     )
     ax.imshow(masked, extent=extent, cmap=cmap, norm=norm, origin="upper", zorder=1)
     ax.set_xlim(bounds.left, bounds.right)
@@ -160,10 +171,42 @@ def _draw_agreement_panel(
 
 
 _DEFAULT_LEGEND_LABELS = {
-    "agree": "Agree (both wet)",
-    "under": "Model under-predicts",
-    "over": "Model over-predicts",
+    "agree": "Hit (both wet)",
+    "under": "Miss (benchmark wet only)",
+    "over": "False alarm (model wet only)",
 }
+
+
+_COLOR_NAMES = {"#4daf4a": "green", "#377eb8": "blue", "#e41a1c": "red"}
+
+
+def agreement_caption(
+    subject: str, panel_labels: list[str], val_cfg: dict, colors: dict[str, str], soft_scored: bool = True,
+) -> list[str]:
+    """Return the caption lines of a hit/miss/false-alarm map of `subject`."""
+    panels = "; ".join(f"({string.ascii_lowercase[i]}) {label}" for i, label in enumerate(panel_labels)) \
+        if len(panel_labels) > 1 else panel_labels[0]
+    scoring = (
+        f"Metrics are soft-scored on the native model grid, each cell weighted by the fraction the benchmark "
+        f"covers; the map shows a cell as benchmark-wet where that fraction is at least "
+        f"{val_cfg['benchmark_wet_fraction']}."
+        if soft_scored else "Metrics and map share the model grid and its wet/dry classification."
+    )
+    name = {k: _COLOR_NAMES.get(c.lower(), c) for k, c in colors.items()}
+    return [
+        f"Where the modelled flood extent hits, misses or falsely floods the benchmark extent: {subject}.",
+        f"Panels: {panels}.",
+        f"Colours: {name['agree']} hit (model and benchmark wet); {name['under']} miss (benchmark wet, "
+        f"model dry); {name['over']} false alarm (model wet, benchmark dry); grey land and pale blue "
+        f"permanent water (DeltaDTM mask), both outside the scored extents. Model wet: depth > "
+        f"{val_cfg['primary_threshold_m']} m.",
+        scoring,
+        f"Regions wider than a few thousand cells are drawn at {val_cfg['plots']['resolution_m']} m, each "
+        f"coarse cell taking its most severe category (false alarm > miss > hit), which overstates disagreement.",
+        "HR hit rate TP/(TP+FN); FAR false-alarm ratio FP/(TP+FP); CSI TP/(TP+FP+FN); EB error bias "
+        "FP/(FP+FN), below 0.5 misses dominate, above 0.5 false alarms; bias model/benchmark wet area.",
+        "CRS: EPSG:4326 (longitude/latitude).",
+    ]
 
 
 def _legend_handles(colors: dict[str, str], labels: dict[str, str]) -> list[Patch]:
@@ -177,7 +220,8 @@ def _legend_handles(colors: dict[str, str], labels: dict[str, str]) -> list[Patc
 
 
 def _sorted_rps(rp_labels) -> list[str]:
-    return sorted(rp_labels, key=lambda s: int(s[2:]))
+    # A band label ("RP100-RP1000") sorts by its first RP.
+    return sorted(rp_labels, key=lambda s: int(re.match(r"RP(\d+)", s).group(1)))
 
 
 def plot_agreement_map(
@@ -191,6 +235,7 @@ def plot_agreement_map(
     dpi: int,
     legend_labels: dict[str, str] | None = None,
     rp_metrics: dict[str, dict[str, float]] | None = None,
+    caption: list[str] | None = None,
 ) -> None:
     """Plot one region's agreement raster, one panel per RP (keys of `rp_rasters`).
 
@@ -215,7 +260,7 @@ def plot_agreement_map(
             ax.set_ylabel("Latitude")
         else:
             ax.tick_params(labelleft=False)
-        _panel_letters(ax, letters[i])
+        _panel_letters(ax, letters[i], label=f"Model {rp_label}")
         _draw_annotation_box(ax, _format_metrics_lines(rp_metrics.get(rp_label)))
 
     fig.subplots_adjust(wspace=0.04, bottom=0.17, top=0.92)  # room for rotated x-ticks
@@ -225,6 +270,8 @@ def plot_agreement_map(
     )
     fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
+    if caption:
+        write_caption(output_path, caption)
 
 
 def plot_subregions_grid(
@@ -238,6 +285,7 @@ def plot_subregions_grid(
     legend_labels: dict[str, str] | None = None,
     rp_region_metrics: dict[str, dict[str, dict[str, float]]] | None = None,
     panel_size: float = 5.0,
+    caption: list[str] | None = None,
 ) -> None:
     """Plot sub-regions as a grid: one row per region, one column per RP.
 
@@ -285,7 +333,7 @@ def plot_subregions_grid(
             else:
                 ax.tick_params(labelleft=False)
             letter = letters[panel_i] if use_letters and panel_i < len(letters) else None
-            _panel_letters(ax, letter)
+            _panel_letters(ax, letter, label=f"{region}, model {rp_label}")
             metrics = rp_region_metrics.get(rp_label, {}).get(region)
             _draw_annotation_box(ax, _format_metrics_lines(metrics))
             panel_i += 1
@@ -302,6 +350,8 @@ def plot_subregions_grid(
     )
     fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
+    if caption:
+        write_caption(output_path, caption)
 
 
 def plot_tile_coverage(
@@ -371,6 +421,26 @@ def plot_tile_coverage(
     fig.tight_layout()
     fig.savefig(output_path, dpi=dpi)
     plt.close(fig)
+
+
+def plot_standalone(
+    cfg: dict, country_iso: str, benchmark_key: str, rp_metrics: dict[str, dict[str, float]], subject: str,
+) -> Path:
+    """Plot a standalone scorer's agreement rasters, one panel per RP key of `rp_metrics`."""
+    val_cfg, plots_cfg = cfg["validation"], cfg["validation"]["plots"]
+    slr = val_cfg["waterlevel_name"]
+    rp_rasters = {rp: v.standalone_agreement_path(val_cfg["output_dir"], country_iso, benchmark_key, rp, slr)
+                  for rp in rp_metrics}
+    rp_part = "" if len(rp_rasters) > 1 else f"_{next(iter(rp_rasters))}"
+    out_path = Path(val_cfg["output_dir"]) / country_iso / f"agreement_{country_iso}_{benchmark_key}{rp_part}_{slr}.png"
+    plot_agreement_map(
+        rp_rasters, load_data_catalog(cfg), val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"],
+        out_path, colors=plots_cfg["agreement_colors"], figsize=tuple(plots_cfg["figsize"]),
+        dpi=int(plots_cfg["dpi"]), rp_metrics=rp_metrics,
+        caption=agreement_caption(subject, _sorted_rps(rp_rasters), val_cfg, plots_cfg["agreement_colors"]),
+    )
+    print(f"Written: {out_path}")
+    return out_path
 
 
 def plot_country(cfg: dict, country_iso: str) -> None:
@@ -447,6 +517,8 @@ def plot_country(cfg: dict, country_iso: str) -> None:
             main_rp_rasters, gfm_catalog, val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"],
             out_path, colors=plots_cfg["agreement_colors"], figsize=tuple(plots_cfg["figsize"]),
             dpi=int(plots_cfg["dpi"]), legend_labels=legend_labels, rp_metrics=main_rp_metrics,
+            caption=agreement_caption(f"{main_region}, benchmark {benchmark_key}", list(_sorted_rps(main_rp_rasters)),
+                                      val_cfg, plots_cfg["agreement_colors"]),
         )
         print(f"Written: {out_path}")
 
@@ -465,6 +537,11 @@ def plot_country(cfg: dict, country_iso: str) -> None:
                 sub_rp_rasters, gfm_catalog, val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"],
                 subregions_path, colors=plots_cfg["agreement_colors"], dpi=int(plots_cfg["dpi"]),
                 legend_labels=legend_labels, rp_region_metrics=sub_rp_metrics,
+                caption=agreement_caption(
+                    f"sub-regions of {main_region}, benchmark {benchmark_key}",
+                    [f"{r}, model {rp}" for r in dict.fromkeys(r for d in sub_rp_rasters.values() for r in d)
+                     for rp in _sorted_rps(sub_rp_rasters)],
+                    val_cfg, plots_cfg["agreement_colors"]),
             )
             print(f"Written: {subregions_path}")
 

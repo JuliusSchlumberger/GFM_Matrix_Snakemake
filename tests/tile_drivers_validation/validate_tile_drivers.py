@@ -16,7 +16,7 @@ from compute_tile_drivers import DRIVER_COLUMNS, read_drivers, tile_drivers  # n
 from plot_tile_plausibility import (  # noqa: E402
     FEATURES, attenuation_analysis, attenuation_groups, choice_gain_table, core_seconds, depth_sums_table,
     distribution_table,
-    gap_statistic, holm, plot_choice_gains, plot_metric_distributions,
+    gap_statistic, holm, plot_choice_gains, plot_metric_distributions, tile_score_values,
     plot_sweep_metrics, similarity, sweep_table,
 )
 
@@ -185,7 +185,8 @@ def test_sweep_pooled_csi_peaks_at_the_planted_rate_inside_its_interval(tmp_path
                     "matched_pop": 10 * matched, "model_only_pop": 10 * (model - matched),
                     "sfincs_only_pop": 10 * (sfincs - matched)}))
     table = sweep_table(pd.concat(rows), 1.0)
-    csi = table[(table.metric == "CSI") & (table.variant == "eikonal_uniform_cap") & (table.weight == "area")]
+    assert not table.variant.str.endswith("_cap").any()
+    csi = table[(table.metric == "CSI") & (table.variant == "eikonal_uniform") & (table.weight == "area")]
     assert csi.loc[csi.pooled.idxmax(), "parameter"] == best
     assert ((csi.tile_p5 <= csi.pooled) & (csi.pooled <= csi.tile_p95)).all()
     assert (csi.tile_p5 <= csi.tile_p50).all() and (csi.tile_p50 <= csi.tile_p95).all()
@@ -264,7 +265,9 @@ def test_metric_distributions_show_each_variant_once_at_its_selected_run(tmp_pat
     assert list(table.variant) == ["bathtub", "straight_line", "eikonal_uniform", "eikonal_landcover"]  # no cap
     assert (table.run == "selected").all() and np.allclose(table.core_s_mean[1:], 10.0)
     assert (table.MAE_m_pooled[1:] < table.MAE_m_pooled[0]).all() and (table.RMSE_m_pooled > table.MAE_m_pooled).all()
-    plot_metric_distributions(table, sfincs_core_s, 1.0, "CSI", tmp_path / "dist.png")
+    values = tile_score_values(per_tile, core, _depth_sums(per_tile, planted), entries, 1.0)
+    assert np.allclose(values.groupby("variant", sort=False)["CSI"].median(), table.set_index("variant")["CSI_p50"])
+    plot_metric_distributions(table, values, sfincs_core_s, 1.0, "CSI", tmp_path / "dist.png")
     caption = (tmp_path / "dist.txt").read_text()
     assert (tmp_path / "dist.png").exists() and "SFINCS 2400 on average" in caption
     assert "n = 39 tiles" in caption and "chosen by area CSI" in caption

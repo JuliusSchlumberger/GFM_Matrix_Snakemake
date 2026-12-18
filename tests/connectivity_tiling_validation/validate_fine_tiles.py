@@ -90,3 +90,23 @@ def test_a_utm_square_over_the_coast_is_coastal_and_one_inland_is_not(mask_input
     x, y = Transformer.from_crs("EPSG:4326", UTM31N, always_xy=True).transform(lon, 50.5)
     square = (x - 2500.0, y - 2500.0, x + 2500.0, y + 2500.0)
     assert _fine_tiles._square_has_coastline(square, UTM31N, *mask_inputs, CFG, {}) is coastal
+
+
+def test_grouped_cells_stay_within_the_cell_limit_and_touch_their_neighbours() -> None:
+    cells = [(x * 5000.0, y * 5000.0, x * 5000.0 + 5000.0, y * 5000.0 + 5000.0) for x in range(7) for y in range(3)]
+    cells.remove((0.0, 0.0, 5000.0, 5000.0))
+    tiles = _fine_tiles.group_cells(cells, max_cells_m=100, pixel_size_m=2.0)  # 4 x 4 cells of 2,500 px
+    assert len(tiles) == 2
+    assert all((t[2] - t[0]) * (t[3] - t[1]) / 4.0 <= 100e6 for t in tiles)
+    assert tiles[0] == (0.0, 0.0, 20000.0, 15000.0)  # the block's missing corner cell does not shrink it
+    assert tiles[1] == (20000.0, 0.0, 35000.0, 15000.0)
+    assert _fine_tiles.hops_over_shared_sides(gpd.GeoDataFrame(geometry=[box(*t) for t in tiles], crs=BNG),
+                                              [True, False]) == [0, 1]
+
+
+def test_the_anchor_corner_decides_where_the_partial_blocks_fall() -> None:
+    cells = [(x * 5000.0, 0.0, x * 5000.0 + 5000.0, 5000.0) for x in range(6)]
+    sw = _fine_tiles.group_cells(cells, max_cells_m=100, pixel_size_m=2.0, anchor="sw")
+    se = _fine_tiles.group_cells(cells, max_cells_m=100, pixel_size_m=2.0, anchor="se")
+    assert sw == [(0.0, 0.0, 20000.0, 5000.0), (20000.0, 0.0, 30000.0, 5000.0)]
+    assert sorted(se) == [(0.0, 0.0, 10000.0, 5000.0), (10000.0, 0.0, 30000.0, 5000.0)]

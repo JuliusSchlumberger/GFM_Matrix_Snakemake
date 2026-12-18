@@ -30,6 +30,18 @@ def test_shoreline_levels_are_the_water_elevation_beside_land() -> None:
     assert (out[:, 0] < 560000.0 + 100 * 10).all() and (out[:, 0] > 560000.0 + 60 * 10).all()
 
 
+def test_every_large_water_body_gives_levels_and_a_flooded_pond_none() -> None:
+    # Two bays (0 m) split by a causeway, and a 0.25 km2 pond at 0 m inside the flooded land.
+    dem = np.full((400, 400), 1.0, np.float32)
+    dem[:150, :100] = dem[160:, :100] = 0.0
+    dem[200:250, 250:300] = 0.0
+    level = np.full(dem.shape, 2.5, np.float32)
+    level[:155] = 2.0
+    level[200:250, 250:300] = 9.0
+    out = shoreline_levels(level, dem, 0.0, Affine(10.0, 0, 560000.0, 0, -10.0, 4160000.0))
+    assert set(np.round(out[:, 2], 2)) == {2.0, 2.5}
+
+
 def test_shoreline_levels_refuse_a_map_without_levels() -> None:
     dem = np.ones((50, 50), np.float32)
     dem[:, :5] = 0.0

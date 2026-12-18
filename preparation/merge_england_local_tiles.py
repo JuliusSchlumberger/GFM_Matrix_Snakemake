@@ -18,6 +18,8 @@ import argparse
 import sys
 from pathlib import Path
 
+import rasterio
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config, retry_transient_io  # noqa: E402
 from hpc_common import lpt_pack  # noqa: E402
@@ -74,8 +76,10 @@ def run(config: dict, return_period: str, waterlevel_name: str, batch: int = 0, 
     retry_transient_io((native_dir / "chunks").mkdir, parents=True, exist_ok=True)
 
     event = f"{return_period}_{waterlevel_name}"
-    plan = native_chunk_plan(native_tile_bounds(_tile_rasters(config, return_period, waterlevel_name)),
-                             float(post["native_chunk_m"]))
+    rasters = _tile_rasters(config, return_period, waterlevel_name)
+    with retry_transient_io(rasterio.open, rasters[0]) as ref:
+        ref_transform = ref.transform
+    plan = native_chunk_plan(native_tile_bounds(rasters), float(post["native_chunk_m"]), ref_transform)
     if vrt:
         chunks = [chunk_path(native_dir, "waterdepth", event, cid) for cid in plan]
         missing = [p for p in chunks if not p.exists()]

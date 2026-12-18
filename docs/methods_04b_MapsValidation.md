@@ -33,7 +33,7 @@ Processes per 5° production chunk overlapping each `regions` bbox: find every p
 Domain is always `model_domain & not_water & in_country`:
 
 - **Permanent water** (`not_water`): ocean/lake/river cells from DeltaDTM's own native mask (`permanent_water_source: deltadtm_mask`, codes `[1,2,3]`) are excluded from every domain.
-- **Country mask** (`in_country`): WRI geogunit-107 raster, selected by `geogunit_ids` (or a FLOPROS ISO lookup when unset) — exists because a `regions` bbox is a rectangle that can genuinely spill into a neighbouring territory.
+- **Country mask** (`in_country`): WRI geogunit-107 raster, selected by `geogunit_ids` (or a FLOPROS ISO lookup when unset) — exists because a `regions` bbox is a rectangle that can genuinely spill into a neighbouring territory. For a benchmark with `score_beyond_border: true` (New Brunswick, whose GeoNB extent crosses into Nova Scotia), cells beyond the border that it floods stay in scope (`window_scoring_domain`'s `benchmark_fraction`); land beyond the border it does not flood is never scored as dry.
 
 `model_wet` is classified at the single config-driven `primary_threshold_m` (no sweep — see "Metrics" below). `wet_mask_from_fraction`/`benchmark_wet_fraction` are used only for the agreement-map's own DISPLAY category raster, never for scoring.
 
@@ -75,13 +75,13 @@ The blended row is appended with `region == "ALL"` (`_BLENDED_REGION`) whenever 
 
 Written per country to `{validation.output_dir}/{country}/`:
 - `metrics_{country}_{RP}_{SLR}.csv` — one row per region plus one `"ALL"` blended row per multi-region benchmark. Strict `HR`/`FAR`/`CSI`/`EB`/`EB_ratio`/`bias` plus the tolerant-confusion columns.
-- `agreement_{country}_{region}_{RP}_{SLR}.tif` — one 4-category raster per region (`dry=0 < agree=1 < under=2 < over=3`, priority over>under>agree>dry), at `primary_threshold_m`. Written at the model's NATIVE resolution (30m) when the region stays under `_AGREEMENT_RASTER_MAX_DIM_PX` (2500px either dimension — every nested sub-area qualifies); a whole-territory region (Scotland, England) falls back to `plots.resolution_m` (200m) via `Resampling.max`. Metrics are always computed from the native-resolution grids first — the resolution choice only affects the picture.
+- `agreement_{country}_{region}_{RP}_{SLR}.tif` — one 4-category raster per region (`dry=0 < hit=1 < miss=2 < false alarm=3`, priority false alarm > miss > hit > dry), at `primary_threshold_m`. Written at the model's NATIVE resolution (30m) when the region stays under `_AGREEMENT_RASTER_MAX_DIM_PX` (2500px either dimension — every nested sub-area qualifies); a whole-territory region (Scotland, England) falls back to `plots.resolution_m` (200m) via `Resampling.max`. Metrics are always computed from the native-resolution grids first — the resolution choice only affects the picture.
 
 `plot_agreement_map.py` then writes, per country. Every region raster is first grouped by which benchmark's `meta.regions` claims it — GBR has several benchmarks sharing its `country_iso`, distinguished only by `geogunit_ids`, so each gets its own independent plots (filenames carry a `_{benchmark_key}` segment); CAN has one benchmark and no such segment.
 
 The `_{RP}` segment is dropped for a benchmark with several `comparison_return_periods`: its RPs share one figure.
 
-1. **`{metric}_{country}[_{benchmark_key}][_{RP}]_{SLR}.png`** (`plot_agreement_map()`) — the region with the most pixels as the main map, every other region in that group as a small corner inset. Every panel shows its own HR/FAR/CSI (`_load_region_metrics`, reading `metrics_{country}_{RP}_{SLR}.csv`).
+1. **`{metric}_{country}[_{benchmark_key}][_{RP}]_{SLR}.png`** (`plot_agreement_map()`) — the region with the most pixels as the main map, every other region in that group as a small corner inset. Every panel shows its own HR/FAR/CSI/EB/bias (`_load_region_metrics`, reading `metrics_{country}_{RP}_{SLR}.csv`). Every PNG gets a caption `.txt` next to it (`agreement_caption`).
 2. **`{metric}_{country}[_{benchmark_key}]_subregions[_{RP}]_{SLR}.png`** (`plot_subregions_grid()`, when a group has more than one region) — every non-main region as its own full-size panel. For Wales/Scotland this is the close-up view of the sub-areas paired with (1)'s whole-territory map.
 3. **`tile_coverage_{country}_{benchmark_key}.png`** (`plot_tile_coverage()`) — which production tiles intersect the benchmark's extent, for the largest region (`v.primary_region_name()`), tile IDs labeled.
 
@@ -99,11 +99,11 @@ Output: one row per `(country, benchmark_key, return_period)` in `{validation.ou
 
 ### Flood Zone 3 rescore — `rescore_england_fz3.py`
 
-Re-scores FZ3 at the RP100/RP250 bracket only — the same two numbers `run_multi_rp_summary.py` would give, by a narrower path. It exists because the full GBR multi-RP run does not fit in memory on the dense FZ3 layer (73,821 features, `sea` plus `river and sea`): loading all GBR benchmarks at once and supersampling a full un-clipped 5° chunk in one array both exceed safe memory. The script loops chunk by chunk in fixed 8192-px row blocks (its own constant, not `postprocessing.block_size`) so the supersampled array stays bounded, and scores with the same `confusion_counts_soft`. Writes one `{validation.output_dir}/GBR/metrics_GBR_england_ea_floodzone3_sea_{RP}_{SLR}.csv` per RP.
+Re-scores FZ3 at the RP100/RP250 bracket only — the same two numbers `run_multi_rp_summary.py` would give, by a narrower path. It exists because the full GBR multi-RP run does not fit in memory on the dense FZ3 layer (73,821 features, `sea` plus `river and sea`): loading all GBR benchmarks at once and supersampling a full un-clipped 5° chunk in one array both exceed safe memory. The script loops chunk by chunk in fixed 8192-px row blocks (its own constant, not `postprocessing.block_size`) so the supersampled array stays bounded, and scores with the same `confusion_counts_soft`. Writes one `{validation.output_dir}/GBR/metrics_GBR_england_ea_floodzone3_sea_{RP}_{SLR}.csv` and one `agreement_GBR_england_ea_floodzone3_sea_{RP}_{SLR}.tif` per RP (built block by block at `plots.resolution_m`, `_scoring.AgreementMosaic`), then both RPs in one hit/miss/false-alarm map, `agreement_GBR_england_ea_floodzone3_sea_{SLR}.png`.
 
 ### Flood Zone 2 band — `validate_england_fz2_band.py`
 
-EA Flood Zone 2 (sea) is the INCREMENTAL 0.1%-0.5% AEP band (between the ~1-in-200 Zone 3 outline and the 1-in-1000 outline), not the cumulative 1-in-1000 extent. The plain catalog comparison (`england_ea_floodzone2_sea` against the model's cumulative RP1000) is therefore a benchmark-definition mismatch. This script builds the model's own matching band — wet at RP1000 AND NOT wet at RP100 (RP100 is the nearest native RP below the benchmark's ~RP200 inner edge) — and soft-scores it against the same FZ2 polygons. Standalone rather than a `validate_country.py` code path because subtracting two RPs' wet masks is a one-off need unique to this benchmark. Writes `{validation.output_dir}/GBR/metrics_GBR_england_ea_floodzone2_sea_RP100-RP1000_{SLR}.csv`.
+EA Flood Zone 2 (sea) is the INCREMENTAL 0.1%-0.5% AEP band (between the ~1-in-200 Zone 3 outline and the 1-in-1000 outline), not the cumulative 1-in-1000 extent. The plain catalog comparison (`england_ea_floodzone2_sea` against the model's cumulative RP1000) is therefore a benchmark-definition mismatch. This script builds the model's own matching band — wet at RP1000 AND NOT wet at RP100 (RP100 is the nearest native RP below the benchmark's ~RP200 inner edge) — and soft-scores it against the same FZ2 polygons. Standalone rather than a `validate_country.py` code path because subtracting two RPs' wet masks is a one-off need unique to this benchmark. Writes `{validation.output_dir}/GBR/metrics_GBR_england_ea_floodzone2_sea_RP100-RP1000_{SLR}.csv`, its agreement raster and the hit/miss/false-alarm map `agreement_GBR_england_ea_floodzone2_sea_RP100-RP1000_{SLR}.png`.
 
 ## San Francisco Bay — `validate_sf_bay.py`
 
@@ -116,7 +116,7 @@ Standalone because CoSMoS is a continuous DEPTH raster much finer than the model
 
 Each direction gives plain confusion counts (HR, FAR, CSI, bias) at `primary_threshold_m` plus RMSE/MAE over the whole domain and over benchmark-flooded pixels only. Evaluation domain is the union of the 9 counties' rectangular raster extents (`sf_bay_county_bbox_union.gpkg`), not the raster's valid-pixel footprint: CoSMoS only carries values inside the mapped flood extent, so its footprint is ~100% wet by construction and would make FAR/bias vacuous. CoSMoS nodata inside the union is treated as "modelled, dry". Permanent water is excluded as everywhere else (CoSMoS depths include the Bay's own bathymetric depth). Results: with `--out-dir <dir>`, `<dir>/metrics_USA_sf_bay_RP100_SLR_0.csv` (below; `--out` writes a copy elsewhere). For the production scoring `<dir>` is `{validation.output_dir}/USA`, where the reporting tables and `plot_sf_bay.py` read it; the scenario configs' runs write to their own run root.
 
-On grid A the script also writes, to `<dir>`, `agreement_USA_sf_bay_RP100_SLR_0.tif` (the country rasters' codes: 0 dry, 1 agree, 2 under, 3 over; 255 outside the domain), `depth_diff_USA_sf_bay_RP100_SLR_0.tif` (model minus CoSMoS, m, NaN outside the domain and where both are dry) and `metrics_USA_sf_bay_RP100_SLR_0.csv`. `plot_sf_bay.py` maps both rasters (same colours, background and metrics box as `plot_agreement_map.py`; depth difference on a symmetric ±`--diff-range-m` scale, default 1 m).
+On grid A the script also writes, to `<dir>`, `agreement_USA_sf_bay_RP100_SLR_0.tif` (the country rasters' codes: 0 dry, 1 hit, 2 miss, 3 false alarm; 255 outside the domain), `depth_diff_USA_sf_bay_RP100_SLR_0.tif` (model minus CoSMoS, m, NaN outside the domain and where both are dry) and `metrics_USA_sf_bay_RP100_SLR_0.csv`. With `--out-dir` it then maps both rasters (`plot_sf_bay.plot_sf_bay_outputs`; `plot_sf_bay.py` redraws them from an earlier run): same colours, background and metrics box as `plot_agreement_map.py`; depth difference on a symmetric ±`--diff-range-m` scale, default 1 m.
 
 ## Reporting tables
 
@@ -128,6 +128,31 @@ On grid A the script also writes, to `<dir>`, `agreement_USA_sf_bay_RP100_SLR_0.
 `run_validation.py` discovers every country with a coastal benchmark (or takes `--countries GBR CAN`), then per country subprocess-dispatches `validate_country.py` followed by `plot_agreement_map.py` (module isolation — one country's crash doesn't abort the rest, unless `--fail-fast`; `--skip-plots` to skip plotting). After the loop it concatenates every country's `metrics_*.csv` into one `summary_{RP}_{SLR}.csv`. England FZ2/FZ3 and SF Bay are run via the standalone scripts above.
 
 `validation/plot_agreement_map.py` is pure visualization over the already-written category rasters/CSVs (no recomputation).
+
+## Classes of disagreement — `diagnose_disagreement.py`
+
+Splits one region's misses by what the model's forcing could reach, on the model's own tile DEMs, masks and boundary
+stations (`--resolution-arcsec 3` for whole countries). The forcing peak per cell is the IDW of the tile stations, as
+the coastline seeds; reach is a bathtub connectivity test from the ocean cells at that level (lake and river cells on
+their lake/river surface). A miss is either *forcing too low* - its ground stands above the peak (11), or only ground
+above the peak leads to it (12) - or *attenuation too strong*: reachable below the peak and still dry (13). False
+alarms are one class (20): attenuation too weak, forcing too high and protection the model lacks all produce them,
+and model, DEM and benchmark extent alone cannot separate them. Distance from the open sea, the ground's height above or
+below the peak and the Copernicus land cover are reported as descriptors. Benchmark-wet permanent water and benchmark-wet
+cells without a model value are reported separately, with the CSI counting the former as hits. Writes
+`causes_<region>_<RP>_<SLR>.{csv,tif,png}`, `_stats.csv` and `_land_use_km2.csv`; the map stacks the miss and
+false-alarm area by class. `--sfincs-base sfincs_comparison` (or `sfincs_rp_test/RP<rp>`) classifies SFINCS's
+downscaled peak depth (`hmax_subgrid.tif`, each calibration tile inside its own polygon, its active cells only) the
+same way, beside the production run restricted to SFINCS's domain (`_sfincs`, `_production_on_sfincs_domain`); the
+calibration's return period must match `--return-period`.
+
+`compare_local_inputs.py` puts a region's local inputs beside the global ones, class by class: the lidar DEM (EA/NRW 2 m, USGS 10 m; each cell's mean and maximum) against DeltaDTM, the local levels (EA coastal design sea levels at t<RP>, ODN; CoSMoS RP100 water elevation, 2 km bin medians, NAVD88) against the global forcing, the freeboard (level minus ground) of each setup in its own datum, and the share the sea reaches at the local level over the lidar's cell mean and cell maximum (embankments narrower than a cell). The raw ground and level differences carry the datum offset; the median ground difference on hits estimates it.
+
+`sweep_forcing_friction.py` re-solves the same window with the production solver (`flood_depth_dense`, two-component
+SLR propagation) from the tiles' own inputs: every station raised by an offset, the land-cover friction times a factor,
+or the connected bathtub. Each run is scored as above, with the share of each baseline miss class it now floods; the
+best-CSI run and named runs get a class map. One solve over the window replaces the tiles' side exchange; the
+`baseline` row (unchanged inputs) against `production` shows the difference.
 
 ## Key config (`config.yml`'s `validation:` block)
 

@@ -180,10 +180,13 @@ Standalone scripts, all taking `--config <config.yml>`:
 |---|---|
 | `validation/fetch_england_flood_zones.py` | download the EA Flood Zones 2/3 benchmark (modelled coastal sources) |
 | `validation/build_sf_bay_benchmark_mosaic.py` | mosaic the CoSMoS county depth rasters for SF Bay ([data.md](data.md#inputs-outside-the-catalogs)) |
-| `validation/validate_sf_bay.py` | score SF Bay depth against CoSMoS (RP100, no SLR); only with `--out-dir <validation.output_dir>/USA` does it write the rasters and metrics CSV that `plot_sf_bay.py` and `build_overview_table.py` read, otherwise it prints the metrics |
-| `validation/plot_sf_bay.py` | plot the SF Bay agreement and depth-difference maps |
-| `validation/rescore_england_fz3.py` | score England Flood Zone 3 in bounded memory |
-| `validation/validate_england_fz2_band.py` | score England Flood Zone 2 against the model's RP100-RP1000 band |
+| `validation/validate_sf_bay.py` | score SF Bay depth against CoSMoS (RP100, no SLR); only with `--out-dir <validation.output_dir>/USA` does it write the rasters, metrics CSV and maps (agreement, depth difference) that `build_overview_table.py` reads, otherwise it prints the metrics |
+| `validation/plot_sf_bay.py` | redraw the SF Bay agreement and depth-difference maps from an earlier run |
+| `validation/rescore_england_fz3.py` | score England Flood Zone 3 in bounded memory and map hits, misses and false alarms |
+| `validation/diagnose_disagreement.py` | split a region's misses into forcing too low and attenuation too strong; map and stack them with the false alarms; `--sfincs-base` does the same for the SFINCS calibration runs |
+| `validation/compare_local_inputs.py` | per disagreement class, compare a region's lidar DEM and local design levels with DeltaDTM and the global forcing (ground, level, freeboard, reach over the lidar) |
+| `validation/sweep_forcing_friction.py` | re-solve a region with shifted forcing, scaled friction or the connected bathtub and score each run |
+| `validation/validate_england_fz2_band.py` | score England Flood Zone 2 against the model's RP100-RP1000 band and map it |
 | `validation/compare_against_published.py` | tabulate our metrics next to published studies |
 | `validation/build_overview_table.py` | build the overview tables from the CSVs above |
 

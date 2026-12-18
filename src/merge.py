@@ -268,13 +268,16 @@ def native_tile_bounds(tile_rasters: list[str | Path]) -> dict[Path, tuple[float
 
 def native_chunk_plan(
     tile_bounds: dict[Path, tuple[float, float, float, float]], chunk_m: float,
+    ref_transform: Affine | None = None,
 ) -> dict[str, tuple[tuple[float, float, float, float], list[Path]]]:
     """Group tiles into square chunks of `chunk_m` (native CRS units), aligned to multiples of it.
 
     Returns {chunk_id: (bounds, tiles)} sorted by chunk_id. A tile goes to every chunk it
     intersects; a chunk's bounds are its square clipped to the union of its tiles, so chunks
     never overlap and no empty area is written. Chunk ids are "x<i>_y<j>", the square's
-    lower-left corner in units of `chunk_m`.
+    lower-left corner in units of `chunk_m`. With `ref_transform` (the tiles' shared pixel
+    grid) the square's sides snap to the nearest pixel edge, and a chunk left without a whole
+    pixel is dropped: its sliver lies inside the neighbouring chunk's pixels.
     """
     if chunk_m <= 0:
         raise ValueError(f"chunk_m must be positive, got {chunk_m}")
@@ -287,8 +290,11 @@ def native_chunk_plan(
     plan = {}
     for (i, j), paths in sorted(members.items()):
         ux0, uy0, ux1, uy1 = _union_bounds_of([tile_bounds[p] for p in paths])
-        bounds = (max(i * chunk_m, ux0), max(j * chunk_m, uy0),
-                  min((i + 1) * chunk_m, ux1), min((j + 1) * chunk_m, uy1))
+        sx0, sy0, sx1, sy1 = i * chunk_m, j * chunk_m, (i + 1) * chunk_m, (j + 1) * chunk_m
+        if ref_transform is not None:
+            sx0, sx1 = (_snap(v, ref_transform.c, ref_transform.a) for v in (sx0, sx1))
+            sy0, sy1 = (_snap(v, ref_transform.f, ref_transform.e) for v in (sy0, sy1))
+        bounds = (max(sx0, ux0), max(sy0, uy0), min(sx1, ux1), min(sy1, uy1))
         if bounds[0] < bounds[2] and bounds[1] < bounds[3]:
             plan[f"x{i}_y{j}"] = (bounds, paths)
     return plan
@@ -313,6 +319,10 @@ def merge_native_chunk(
         tile_rasters, chunk_bounds, waterdepth_output_path, provenance_output_path,
         block_size, raster_config,
     )
+
+
+def _snap(value: float, origin: float, step: float) -> float:
+    return origin + round((value - origin) / step) * step
 
 
 def _union_bounds_of(bounds: list[tuple[float, float, float, float]]) -> tuple[float, float, float, float]:

@@ -24,7 +24,8 @@ import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox  # noqa: E402
-from _scoring import _UK_ISO, _BenchmarkScorer, _read_band_window  # noqa: E402
+from _scoring import _UK_ISO, AgreementMosaic, _BenchmarkScorer, _read_band_window, agreement_categories  # noqa: E402
+from plot_agreement_map import plot_standalone  # noqa: E402
 
 _BENCHMARK_KEY = "england_ea_floodzone2_sea"
 _RP_INNER = "RP100"
@@ -60,6 +61,8 @@ def main() -> None:
     tp = fp = fn = tn = 0.0
     model_band_km2 = benchmark_wet_km2 = 0.0
     n_processed = 0
+    mosaic = AgreementMosaic(region_bbox, float(val_cfg["plots"]["resolution_m"]))
+    wet_fraction = float(val_cfg["benchmark_wet_fraction"])
 
     for outer_path, inner_path in zip(outer_paths, inner_paths):
         band = _read_band_window(outer_path, inner_path, region_bbox)
@@ -80,6 +83,8 @@ def main() -> None:
         fp += c_fp
         fn += c_fn
         tn += c_tn
+        mosaic.add(agreement_categories(block.model_wet, block.fraction, block.domain_mask, wet_fraction),
+                   out_transform)
 
     print(f"  {n_processed}/{len(outer_paths)} chunk(s) had real model data in both RPs.")
     metrics = v.metrics_from_counts(tp, fp, fn, tn)
@@ -92,9 +97,14 @@ def main() -> None:
         "benchmark_key": _BENCHMARK_KEY, "region": region,
         "band_inner_rp": _RP_INNER, "band_outer_rp": _RP_OUTER,
         "model_band_km2": model_band_km2, "benchmark_wet_km2": benchmark_wet_km2,
-        "HR": metrics["HR"], "FAR": metrics["FAR"], "CSI": metrics["CSI"], "bias": metrics["bias"],
+        "HR": metrics["HR"], "FAR": metrics["FAR"], "CSI": metrics["CSI"], "EB": metrics["EB"],
+        "bias": metrics["bias"],
     }
     write_result(row, val_cfg["output_dir"], slr)
+    band = f"{_RP_INNER}-{_RP_OUTER}"
+    mosaic.write(v.standalone_agreement_path(val_cfg["output_dir"], _UK_ISO, _BENCHMARK_KEY, band, slr))
+    plot_standalone(cfg, _UK_ISO, _BENCHMARK_KEY, {band: row},
+                    f"England, EA Flood Zone 2 (sea, ~RP200-RP1000 band) against the model's {band} band")
 
 
 def write_result(row: dict, output_dir: str | Path, slr: str) -> Path:

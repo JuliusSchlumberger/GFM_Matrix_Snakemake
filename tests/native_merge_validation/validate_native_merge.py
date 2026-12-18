@@ -66,6 +66,15 @@ def test_chunk_plan_tiles_cover_their_chunks_without_overlap() -> None:
         native_chunk_plan(bounds, 0.0)
 
 
+def test_chunk_edges_snap_to_an_offset_pixel_grid_and_slivers_are_dropped() -> None:
+    # A 10 m grid offset by (1.9, 0.7) m from round metres: the 1000 m chunk lines fall mid-pixel.
+    bounds = {Path("a"): (1.9, 0.7, 2001.9, 1000.7)}
+    plan = native_chunk_plan(bounds, 1000.0, Affine(10.0, 0.0, 1.9, 0.0, -10.0, 1000.7))
+    assert list(plan) == ["x0_y0", "x1_y0"]  # the 1.9 m x and 0.7 m y slivers fall away
+    assert plan["x0_y0"][0] == pytest.approx((1.9, 0.7, 1001.9, 1000.7))
+    assert plan["x1_y0"][0] == pytest.approx((1001.9, 0.7, 2001.9, 1000.7))
+
+
 def test_batches_partition_the_chunks() -> None:
     plan = {f"c{i}": ((0, 0, 1, 1), [Path(str(k)) for k in range(i + 1)]) for i in range(7)}
     batches = [driver.batch_chunks(plan, k, 3) for k in range(3)]

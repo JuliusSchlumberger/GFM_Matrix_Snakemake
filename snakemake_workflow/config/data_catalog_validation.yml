@@ -33,7 +33,7 @@ wales_nrw_floodzone_seas:
     attribute_filter: {risk: "Flood Zone 3"}
     regions:
       wales: [-5.45, 51.30, -2.55, 53.50]
-      severn_estuary: [-3.09, 51.48, -2.88, 51.69]
+      severn_estuary: [-3.09, 51.48, -2.88, 51.58]
       menai_strait: [-4.48, 53.05, -4.27, 53.26]
     description: >
       Natural Resources Wales "Flood Map for Planning: Sea Flood Zones"
@@ -78,7 +78,7 @@ scotland_sepa_coastal_m:
     comparison_return_periods: [100, 250]
     regions:
       scotland: [-8.35, 54.54, -0.70, 60.87]
-      firth_of_forth: [-3.85, 55.96, -3.64, 56.17]
+      firth_of_forth: [-3.84, 55.96, -3.64, 56.16]
     description: >
       SEPA coastal flood hazard extent, Medium likelihood (200 yr), present day,
       Flood Risk Management (Scotland) Act 2009 maps v3.0, covering the Scottish
@@ -193,6 +193,8 @@ new_brunswick_present_day_1in100yr:
     country: New Brunswick
     country_iso: CAN
     geogunit_ids: [492]
+    # The GeoNB extent crosses into Nova Scotia (Missaguash marsh): score it beyond the province border.
+    score_beyond_border: true
     hazard_type: coastal   # combined inland + coastal; no attribute separates them
     return_period: 100
     variable: extent
@@ -203,7 +205,7 @@ new_brunswick_present_day_1in100yr:
       # No whole-province region: its rasterize over the 784,805-feature file does
       # not finish (99.8 % of features fall in the province bbox).
       cumberland_basin: [-64.42, 45.85, -64.22, 46.05]
-      petitcodiac: [-64.83, 45.92, -64.42, 46.13]
+      petitcodiac: [-64.83, 45.92, -64.62, 46.13]
     description: >
       GeoNB present-day 1-in-100-year flood extent (combined inland and coastal),
       covering the New Brunswick coast and tidal rivers.

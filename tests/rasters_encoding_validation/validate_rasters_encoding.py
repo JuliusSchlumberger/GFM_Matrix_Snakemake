@@ -234,7 +234,8 @@ def test_derive_local_water_mask_edge_nodata_votes_ocean() -> None:
 
     assert np.all(mask_out[:, 0:2] == 1), f"edge nodata with majority-ocean vote should become ocean, got {mask_out}"
     assert np.all(mask_out[:, 2:] == 0), f"valid LIDAR cells must stay land, got {mask_out}"
-    assert diag == {"n_edge_components": 1, "n_defaulted_to_ocean": 0}, diag
+    assert diag == {"n_edge_components": 1, "n_defaulted_to_ocean": 0, "n_unsurveyed_land_cells": 0,
+                    "n_enclosed_water_components": 0}, diag
     print(f"PASS: mask=\n{mask_out}, diag={diag}")
     print()
 
@@ -283,7 +284,8 @@ def test_derive_local_water_mask_valid_cell_stays_land_despite_ocean_mask_vote()
     assert np.all(mask_out == 0), (
         f"valid (non-nodata) LIDAR data must be trusted as land at its own elevation, got {mask_out}"
     )
-    assert diag == {"n_edge_components": 0, "n_defaulted_to_ocean": 0}, diag
+    assert diag == {"n_edge_components": 0, "n_defaulted_to_ocean": 0, "n_unsurveyed_land_cells": 0,
+                    "n_enclosed_water_components": 0}, diag
     print(f"PASS: mask=\n{mask_out}, diag={diag}")
     print()
 
@@ -300,7 +302,8 @@ def test_derive_local_water_mask_edge_flat_fill_votes_ocean() -> None:
 
     assert np.all(mask_out[:, 0:2] == 1), f"edge flat-fill with majority-ocean vote should become ocean, got {mask_out}"
     assert np.all(mask_out[:, 2:] == 0), f"valid DEM cells must stay land, got {mask_out}"
-    assert diag == {"n_edge_components": 1, "n_defaulted_to_ocean": 0}, diag
+    assert diag == {"n_edge_components": 1, "n_defaulted_to_ocean": 0, "n_unsurveyed_land_cells": 0,
+                    "n_enclosed_water_components": 0}, diag
     print(f"PASS: mask=\n{mask_out}, diag={diag}")
     print()
 
@@ -320,6 +323,29 @@ def test_derive_local_water_mask_interior_flat_fill_stays_land() -> None:
     print()
 
 
+def test_an_enclosed_bay_the_global_mask_calls_water_is_water_and_a_pond_stays_land() -> None:
+    # 10 m cells: a 120 x 120 bay (1.44 km2) and a 20 x 20 pond (0.04 km2), neither touching the edge.
+    dem_raw = np.full((160, 160), 5.0, dtype=np.float32)
+    dem_raw[10:130, 10:130] = 0.0
+    dem_raw[140:159, 140:159] = 0.0
+    global_mask_on_grid = np.full(dem_raw.shape, 1, dtype=np.uint8)
+    global_mask_on_grid[10:30, 10:130] = 3  # partly river-coded: the majority (ocean) code wins
+
+    mask_out, diag = derive_local_water_mask(dem_raw, -9999.0, global_mask_on_grid, flat_fill_value=0.0,
+                                             pixel_size_m=10.0)
+
+    assert np.all(mask_out[10:130, 10:130] == 1)
+    assert np.all(mask_out[140:159, 140:159] == 0)
+    assert diag["n_enclosed_water_components"] == 1 and diag["n_edge_components"] == 0
+
+
+def test_without_a_pixel_size_an_enclosed_water_component_stays_land() -> None:
+    dem_raw = np.full((160, 160), 5.0, dtype=np.float32)
+    dem_raw[10:130, 10:130] = 0.0
+    mask_out, _ = derive_local_water_mask(dem_raw, -9999.0, np.full(dem_raw.shape, 1, np.uint8), flat_fill_value=0.0)
+    assert np.all(mask_out == 0)
+
+
 def test_derive_local_water_mask_flat_fill_none_ignores_zero_elevation() -> None:
     print("=== derive_local_water_mask: flat_fill_value=None (default) treats a real 0.0m cell as land ===")
     nodata = -9999.0
@@ -330,7 +356,8 @@ def test_derive_local_water_mask_flat_fill_none_ignores_zero_elevation() -> None
     mask_out, diag = derive_local_water_mask(dem_raw, nodata, global_mask_on_grid)
 
     assert np.all(mask_out == 0), f"with flat_fill_value=None, 0.0m elevation must not be treated as water, got {mask_out}"
-    assert diag == {"n_edge_components": 0, "n_defaulted_to_ocean": 0}, diag
+    assert diag == {"n_edge_components": 0, "n_defaulted_to_ocean": 0, "n_unsurveyed_land_cells": 0,
+                    "n_enclosed_water_components": 0}, diag
     print(f"PASS: mask=\n{mask_out}, diag={diag}")
     print()
 
@@ -416,3 +443,34 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def test_unsurveyed_land_beside_the_survey_stays_land_and_the_coastal_strip_stays_water() -> None:
+    nodata = -9999.0
+    dem_raw = np.full((10, 40), 5.0, dtype=np.float32)
+    dem_raw[:, :5] = nodata  # sea, unsurveyed
+    dem_raw[:, 30:] = nodata  # land beyond the survey; joined to the sea along the top row
+    dem_raw[0, :] = nodata
+    global_mask_on_grid = np.zeros(dem_raw.shape, dtype=np.uint8)
+    global_mask_on_grid[:, :3] = 1  # the global coastline lies 2 cells seaward of the survey's edge
+
+    mask_out, diag = derive_local_water_mask(dem_raw, nodata, global_mask_on_grid, pixel_size_m=10.0)
+
+    assert (mask_out[:, :5] == 1).all(), "sea and the strip within 60 m of global water stay ocean"
+    assert (mask_out[1:, 30:] == 0).all(), "unsurveyed land far from any global water stays land"
+    assert (mask_out[1:, 5:30] == 0).all(), "surveyed cells stay land"
+    assert diag["n_unsurveyed_land_cells"] > 0
+
+
+def test_without_a_pixel_size_the_whole_edge_component_takes_its_water_vote() -> None:
+    nodata = -9999.0
+    dem_raw = np.full((10, 40), 5.0, dtype=np.float32)
+    dem_raw[:, :5] = nodata
+    dem_raw[:, 30:] = nodata
+    dem_raw[0, :] = nodata
+    global_mask_on_grid = np.zeros(dem_raw.shape, dtype=np.uint8)
+    global_mask_on_grid[:, :3] = 1
+
+    mask_out, _ = derive_local_water_mask(dem_raw, nodata, global_mask_on_grid)
+
+    assert (mask_out[1:, 30:] == 1).all()

@@ -45,6 +45,9 @@ class BenchmarkSpec:
     # Extra native RPs (years, each needs merged chunks) scored by
     # validation/run_multi_rp_summary.py besides validation.return_period.
     comparison_return_periods: list[int] | None = None
+    # Keep cells beyond the country/geogunit border that the benchmark floods in scope
+    # (window_scoring_domain's benchmark_fraction); set per benchmark in the catalog.
+    score_beyond_border: bool = False
 
 
 def standalone_metrics_path(output_dir: str | Path, country_iso: str, benchmark: str, rp: str, slr: str) -> Path:
@@ -56,6 +59,11 @@ def standalone_metrics_path(output_dir: str | Path, country_iso: str, benchmark:
     from colliding with it and with each other. `rp` may be a band ("RP100-RP1000").
     """
     return Path(output_dir) / country_iso / f"metrics_{country_iso}_{benchmark}_{rp}_{slr}.csv"
+
+
+def standalone_agreement_path(output_dir: str | Path, country_iso: str, benchmark: str, rp: str, slr: str) -> Path:
+    """Path of a standalone scorer's hit/miss/false-alarm raster, next to its metrics CSV."""
+    return Path(output_dir) / country_iso / f"agreement_{country_iso}_{benchmark}_{rp}_{slr}.tif"
 
 
 def fix_catalog_meta_encoding(catalog, yml_path: str | Path) -> None:
@@ -94,6 +102,7 @@ def load_benchmark_spec(catalog, key: str) -> BenchmarkSpec:
         regions=meta.get("regions"),
         geogunit_ids=meta.get("geogunit_ids"),
         comparison_return_periods=meta.get("comparison_return_periods"),
+        score_beyond_border=bool(meta.get("score_beyond_border", False)),
     )
 
 
@@ -316,13 +325,17 @@ def window_scoring_domain(
     bbox: list[float], out_transform: Affine, model_domain: np.ndarray,
     geogunit_ids: list[int] | None = None,
     dst_crs="EPSG:4326",
+    benchmark_fraction: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return (in_scope, domain_mask) for one model window.
 
     in_scope = not permanent water and inside the country (`country_iso` or
     `geogunit_ids`, see read_country_mask), so a region bbox overlapping
     neighbouring territory does not score its flooding as false positives;
-    domain_mask = `model_domain & in_scope`. `bbox` is always EPSG:4326 (the
+    domain_mask = `model_domain & in_scope`. Beyond the border, cells the benchmark
+    floods (`benchmark_fraction` > 0) stay in scope when it is given (benchmarks with
+    `score_beyond_border`): the mapped flood extent is scored wherever it reaches, while land
+    the benchmark does not map is never scored as dry. `bbox` is always EPSG:4326 (the
     catalog read extent); `out_transform`/`dst_crs` are the window's own grid -
     EPSG:4326 by default, or a local-input source's native projected CRS
     (docs/findings/local_input_validation.md), in which case `bbox` must still be that same window reprojected
@@ -336,6 +349,8 @@ def window_scoring_domain(
         gfm_catalog, geogunit_source, iso_lookup, country_iso, bbox, out_transform, model_domain.shape,
         geogunit_ids=geogunit_ids, dst_crs=dst_crs,
     )
+    if benchmark_fraction is not None:
+        in_country = in_country | (benchmark_fraction > 0)
     in_scope = ~water_mask & in_country
     return in_scope, model_domain & in_scope
 

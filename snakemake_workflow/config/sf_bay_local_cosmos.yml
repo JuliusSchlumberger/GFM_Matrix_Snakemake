@@ -1,5 +1,6 @@
 # SF Bay local input: USGS 10 m DEM forced by the CoSMoS RP100 shoreline water elevation, as Kasmalkar et al. (2024).
-# Same tiles, flood model and scoring as sf_bay_local_input.yml. DEM and water levels are both in
+# Whole bay: the 9-county CoSMoS extent (build_sf_bay_fine_tiles.py --region bay), scored against the
+# 9-county mosaic as production is. DEM and water levels are both in
 # NAVD88 (catalog sf_bay_lidar_dem_navd88), so neither a geoid nor the MDT enters.
 # Before preprocess: preparation/cache_sf_bay_cosmos_stations.py.
 # Scenario override layer on config.yml + config_local.yml (config_utils.materialize_config).
@@ -8,13 +9,13 @@
 vertical_datum: NAVD88
 
 paths:
-  run: "case_studies/san_francisco_bay/alameda/local_input__cosmos"
+  run: "case_studies/san_francisco_bay/bay/local_input__cosmos"
   hydromt_data_catalog:
     - "snakemake_workflow/config/data_catalog_gfm.yml"
     - "snakemake_workflow/config/data_catalog_local_input.yml"
 
 tile_grid:
-  path: "{processed_inputs_dir}/tilings_fine/san_francisco_bay_alameda/tile_grid.gpkg"
+  path: "{processed_inputs_dir}/tilings_fine/san_francisco_bay_bay/tile_grid.gpkg"
 
 boundary_conditions:
   # validate_sf_bay.py scores RP100, SLR000 only (CoSMoS).
@@ -38,9 +39,9 @@ postprocessing:
 validation:
   runs:
     scores:
-      - ["validation/validate_sf_bay.py", "--config", "{config}", "--bbox", "-122.355", "37.45", "-121.99", "37.91",
+      - ["validation/validate_sf_bay.py", "--config", "{config}",
          "--native-merged-path", "{run_root}/merged_results/local_native/waterdepth_RP100_SLR_0.vrt",
-         "--out-dir", "{run_root}/validation/USA_alameda_sample"]
+         "--out-dir", "{run_root}/validation/USA"]
 hpc:
-  single_preprocess_job: true  # 54 tiles
+  single_preprocess_job: true
   wave_packing: {solve_minutes: 0.5, target_hours: 1.0, profile: simulate_packed}

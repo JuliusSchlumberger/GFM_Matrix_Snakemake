@@ -12,7 +12,8 @@ import rasterio.crs
 import rasterio.transform
 import rasterio.windows
 from affine import Affine
-from rasterio.warp import transform_bounds
+from rasterio.enums import Resampling
+from rasterio.warp import reproject, transform_bounds
 from scipy import ndimage
 from shapely.geometry import box
 
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import load_config, load_data_catalog, retry_transient_io, return_period_label  # noqa: E402
 from merge import open_depth  # noqa: E402
 import validation as v  # noqa: E402
-from earth import KM_PER_DEG  # noqa: E402
+from earth import KM_PER_DEG, M_PER_DEG  # noqa: E402
 
 # Not postprocessing.block_size (2048, tuned for raster writes): per-block catalog reads make
 # 2048 too slow. 8192 keeps benchmark_fraction_from_vector's supersampled array at ~1.7 GB.
@@ -113,6 +114,52 @@ class _Block:
     model_wet: np.ndarray
 
 
+def agreement_categories(model_wet: np.ndarray, fraction: np.ndarray, domain_mask: np.ndarray,
+                         wet_fraction: float) -> np.ndarray:
+    """Return per-cell hit/miss/false-alarm codes (_CAT_*) for display.
+
+    A cell is benchmark-wet where the benchmark covers at least `wet_fraction` of it; scoring
+    itself weights by the coverage fraction instead.
+    """
+    bench_wet = fraction >= wet_fraction
+    cat = np.full(model_wet.shape, _CAT_DRY, dtype="uint8")
+    cat[domain_mask & model_wet & bench_wet] = _CAT_AGREE
+    cat[domain_mask & ~model_wet & bench_wet] = _CAT_UNDER
+    cat[domain_mask & model_wet & ~bench_wet] = _CAT_OVER
+    return cat
+
+
+class AgreementMosaic:
+    """Accumulate agreement blocks onto one coarse EPSG:4326 grid over a bbox.
+
+    Coarse cells take the highest code inside them (false alarm > miss > hit > dry), which
+    overstates disagreement; display only, metrics come from the native blocks.
+    """
+
+    def __init__(self, bbox: list[float], resolution_m: float) -> None:
+        minx, miny, maxx, maxy = bbox
+        res_deg = resolution_m / M_PER_DEG
+        width = max(1, int(np.ceil((maxx - minx) / res_deg)))
+        height = max(1, int(np.ceil((maxy - miny) / res_deg)))
+        self.transform = Affine(res_deg, 0, minx, 0, -res_deg, maxy)
+        self.data = np.zeros((height, width), dtype="uint8")
+
+    def add(self, categories: np.ndarray, transform: Affine) -> None:
+        piece = np.zeros_like(self.data)
+        reproject(source=categories, destination=piece, src_transform=transform, src_crs="EPSG:4326",
+                  dst_transform=self.transform, dst_crs="EPSG:4326", resampling=Resampling.max)
+        np.maximum(self.data, piece, out=self.data)
+
+    def write(self, path: Path) -> None:
+        retry_transient_io(Path(path).parent.mkdir, parents=True, exist_ok=True)
+        profile = {"driver": "GTiff", "dtype": "uint8", "count": 1, "nodata": _CAT_NODATA, "crs": "EPSG:4326",
+                   "transform": self.transform, "width": self.data.shape[1], "height": self.data.shape[0],
+                   "compress": "lzw"}
+        with retry_transient_io(rasterio.open, path, "w", **profile) as dst:
+            dst.write(self.data, 1)
+        print(f"    agreement raster: {path}")
+
+
 class _BenchmarkScorer:
     """Score depth blocks against one vector benchmark, on any grid."""
 
@@ -173,6 +220,7 @@ class _BenchmarkScorer:
             self.gfm_catalog, self.val_cfg["permanent_water_source"], self.val_cfg["permanent_water_codes"],
             self.val_cfg["geogunit_source"], self.iso_lookup, self.country_iso, bbox_4326, out_transform,
             model_domain, geogunit_ids=self.spec.geogunit_ids, dst_crs=dst_crs,
+            benchmark_fraction=fraction if self.spec.score_beyond_border else None,
         )
         return fraction, not_water, domain_mask
 

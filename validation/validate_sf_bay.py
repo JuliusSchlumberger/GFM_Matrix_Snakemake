@@ -151,7 +151,7 @@ class _Accumulator:
         return {
             "n_domain_px": self.n_domain, "tp": self.tp, "fp": self.fp, "fn": self.fn, "tn": self.tn,
             # Output column is HT (hit rate); validation.py calls it HR.
-            "HT": m["HR"], "FAR": m["FAR"], "CSI": m["CSI"], "bias": m["bias"],
+            "HT": m["HR"], "FAR": m["FAR"], "CSI": m["CSI"], "EB": m["EB"], "bias": m["bias"],
             "RMSE_all_m": rmse_all, "MAE_all_m": mae_all, "n_all_px": self.n_all,
             "RMSE_flooded_m": rmse_fl, "MAE_flooded_m": mae_fl, "n_flooded_px": self.n_fl,
             **(v.exposure_columns(self.exposure) if self.exposure else {}),
@@ -411,7 +411,7 @@ def _confusion_metrics(model_wet: np.ndarray, bench_wet: np.ndarray, domain: np.
     m = v.metrics_from_counts(tp, fp, fn, tn)
     # Output column is HT (hit rate); validation.py calls it HR.
     return {"n_domain_px": int(d.sum()), "tp": tp, "fp": fp, "fn": fn, "tn": tn,
-            "HT": m["HR"], "FAR": m["FAR"], "CSI": m["CSI"], "bias": m["bias"]}
+            "HT": m["HR"], "FAR": m["FAR"], "CSI": m["CSI"], "EB": m["EB"], "bias": m["bias"]}
 
 
 def _depth_error_metrics(model_depth: np.ndarray, bench_depth: np.ndarray, domain: np.ndarray, bench_wet: np.ndarray) -> dict:
@@ -604,6 +604,9 @@ def main() -> None:
         metrics_path = out_dir / f"metrics_{OUTPUT_TAG}.csv"
         df.to_csv(metrics_path)
         print(f"\nwrote {metrics_path}")
+        # Imported here: plot_sf_bay imports this module.
+        from plot_sf_bay import plot_sf_bay_outputs
+        plot_sf_bay_outputs(load_config(Path(args.config)), out_dir)
 
     if args.out:
         df.to_csv(args.out)

@@ -383,6 +383,18 @@ def relabel_small_isolated_ocean_patches(
     return corrected, {"n_relabeled": int(to_relabel.sum()), "n_components_relabeled": int(len(small_labels))}
 
 
+# Two cells of the 1 arcsec (~30 m) DeltaDTM mask: the positional uncertainty of its land/water edge.
+UNSURVEYED_LAND_BUFFER_M = 60.0
+# Far above a pond the coarse global mask may call water (one 30 m cell is 0.001 km2); far below a bay
+# piece cut off by bridges (SF Bay's North and South Bay are ~340 km2 each at 10 m).
+ENCLOSED_WATER_MIN_KM2 = 1.0
+
+
+def _projected_pixel_size_m(da: xr.DataArray) -> float | None:
+    crs = da.raster.crs
+    return abs(float(da.raster.res[0])) if crs is not None and crs.is_projected else None
+
+
 def derive_local_water_mask(
     dem_raw: np.ndarray,
     nodata: float,
@@ -392,6 +404,7 @@ def derive_local_water_mask(
     river_code: int = RIVER_CODE,
     land_code: int = LAND_CODE,
     flat_fill_value: float | None = None,
+    pixel_size_m: float | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Classify a local DEM tile's mask from its own water footprint, not the global mask.
 
@@ -407,8 +420,11 @@ def derive_local_water_mask(
     open bay water reads exactly 0.0 m) - `flat_fill_value` (e.g. `0.0`) adds
     that value, alongside nodata, as a second water-candidate signal; `None`
     (default) keeps the original nodata-only behaviour.
-    Neither signal touching the tile edge is an ordinary small gap/flat patch
-    -> land. An edge-touching candidate component is unresolved water; its
+    A candidate component not touching the tile edge is an ordinary gap/flat patch
+    -> land, unless (with `pixel_size_m`) it covers ENCLOSED_WATER_MIN_KM2 and most of
+    its cells are global-mask water: a bay cut off by bridges or causeways in the DEM,
+    which a tile can enclose whole; it takes the majority water code. An edge-touching
+    candidate component is unresolved water; its
     *type* (ocean/lake/river) is still decided by majority vote against
     `global_mask_on_grid`, since "which kind of water body is this" stays a
     reliable question for the global mask even where "exactly which pixels are
@@ -417,22 +433,47 @@ def derive_local_water_mask(
     defaults to ocean (edge-touching unsurveyed/flat-filled water is, by
     construction, water) - `diag["n_defaulted_to_ocean"]` reports how often
     this happens.
+    With `pixel_size_m` (a projected tile), an edge-touching candidate cell the global mask
+    calls land and that lies more than `UNSURVEYED_LAND_BUFFER_M` from its nearest
+    global-mask water stays land: ground outside the survey's footprint (e.g. England beside
+    the Wales lidar), which one component spanning both it and the sea would otherwise turn
+    into open water. Nearer the global water edge the component's water code holds, so the
+    strip between the survey's edge and the coarser global coastline stays water.
     """
     is_candidate = dem_raw == nodata
     if flat_fill_value is not None:
         is_candidate = is_candidate | (dem_raw == flat_fill_value)
     mask_out = np.full(dem_raw.shape, land_code, dtype=np.uint8)
     if not is_candidate.any():
-        return mask_out, {"n_edge_components": 0, "n_defaulted_to_ocean": 0}
+        return mask_out, {"n_edge_components": 0, "n_defaulted_to_ocean": 0, "n_unsurveyed_land_cells": 0,
+                          "n_enclosed_water_components": 0}
 
     structure_8 = np.ones((3, 3), dtype=bool)
-    labels, _n = ndimage.label(is_candidate, structure=structure_8)
+    labels, n_labels = ndimage.label(is_candidate, structure=structure_8)
     edge_labels = set(np.unique(np.concatenate(
         [labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]]
     ))) - {0}
 
     water_codes = (ocean_code, lake_code, river_code)
+    n_enclosed_water = 0
+    enclosed = np.setdiff1d(np.arange(1, n_labels + 1), list(edge_labels))
+    if enclosed.size and pixel_size_m is not None:
+        size = np.bincount(labels.ravel(), minlength=n_labels + 1)
+        enclosed = enclosed[size[enclosed] * pixel_size_m**2 / 1e6 >= ENCLOSED_WATER_MIN_KM2]
+        votes = {code: np.bincount(labels.ravel(), weights=(global_mask_on_grid == code).ravel(),
+                                   minlength=n_labels + 1) for code in water_codes}
+        water_votes = sum(votes.values())
+        for lbl in enclosed[water_votes[enclosed] * 2 > size[enclosed]]:
+            mask_out[labels == lbl] = max(water_codes, key=lambda code: votes[code][lbl])
+            n_enclosed_water += 1
+    unsurveyed_land = None
+    if pixel_size_m is not None:
+        global_water = np.isin(global_mask_on_grid, water_codes)
+        far_from_water = (ndimage.distance_transform_edt(~global_water, sampling=pixel_size_m)
+                          > UNSURVEYED_LAND_BUFFER_M) if global_water.any() else np.ones(global_water.shape, bool)
+        unsurveyed_land = (global_mask_on_grid == land_code) & far_from_water
     n_defaulted = 0
+    n_unsurveyed_land = 0
     for lbl in edge_labels:
         component = labels == lbl
         votes = global_mask_on_grid[component]
@@ -444,8 +485,13 @@ def derive_local_water_mask(
             vals, counts = np.unique(votes, return_counts=True)
             code = int(vals[np.argmax(counts)])
         mask_out[component] = code
+        if unsurveyed_land is not None:
+            land_part = component & unsurveyed_land
+            mask_out[land_part] = land_code
+            n_unsurveyed_land += int(land_part.sum())
 
-    return mask_out, {"n_edge_components": len(edge_labels), "n_defaulted_to_ocean": n_defaulted}
+    return mask_out, {"n_edge_components": len(edge_labels), "n_defaulted_to_ocean": n_defaulted,
+                      "n_unsurveyed_land_cells": n_unsurveyed_land, "n_enclosed_water_components": n_enclosed_water}
 
 
 def extract_local_dem_mask(
@@ -477,6 +523,7 @@ def extract_local_dem_mask(
 
     mask_vals, diag = derive_local_water_mask(
         dem_raw_vals, da_raw.raster.nodata, global_mask_vals, flat_fill_value=flat_fill_value,
+        pixel_size_m=_projected_pixel_size_m(dem),
     )
     if diag["n_defaulted_to_ocean"]:
         logger.warning("  derive_local_water_mask: %d edge-touching water candidate component(s), %d with no "
@@ -583,6 +630,7 @@ def extract_dem(
         global_mask_vals = da_mask.raster.reproject_like(da, method="nearest").values.squeeze()
         mask_vals, diag = derive_local_water_mask(
             raw_vals_for_mask, da.raster.nodata, global_mask_vals, flat_fill_value=flat_fill_value,
+            pixel_size_m=_projected_pixel_size_m(da),
         )
         if diag["n_defaulted_to_ocean"]:
             logger.warning("  derive_local_water_mask: %d edge-touching water candidate component(s), %d with no "

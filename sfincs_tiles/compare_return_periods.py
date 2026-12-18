@@ -7,8 +7,8 @@ rp_factor_summary.csv, rp_per_tile_factors.csv and rp_tile_shifts.csv to <base>/
 rp_factor_comparison.png to <figures_root>/sfincs_runs/<base>/. With the test's draw
 (<base>/_analysis/rp_test_sample.csv, rp_test_sample.py) the pooled counts carry each tile's design
 weight and the bootstrap resamples within the draw's cells. With RP10 and RP500 and the tiles'
-characteristics (<base>/_analysis/tile_characteristics.csv) it also writes rp_tile_changes.csv,
-rp_mechanisms.png and rp_same_parameter.png (rp_test_mechanisms.py).
+characteristics (<base>/_analysis/tile_characteristics.csv) it also writes rp_tile_changes.csv and adds
+the figure's row of the CSI lost at RP10 against the peak-level difference.
 
 Usage:
     python compare_return_periods.py --base-dir-name sfincs_rp_test [--return-periods 10 100 500]
@@ -31,6 +31,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
 _THIS_DIR = Path(__file__).resolve().parent
@@ -40,22 +41,21 @@ sys.path.insert(0, str(_THIS_DIR))
 from calibration_paths import (  # noqa: E402
     ANALYSIS_DIR, FIGURES_DIR, PER_TILE_NAME, WATERLEVEL_NAME, parse_scenario, rp_test_base_name, scenario_label,
 )
-from calibration_results import COUNTS, COUNTS_POP, DISPLAY_LABEL  # noqa: E402
+from calibration_results import COUNTS, COUNTS_POP, DISPLAY_LABEL, SHORT_LABEL  # noqa: E402
 from flood_agreement import metrics_from_counts  # noqa: E402
+from scipy.stats import spearmanr  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
-from rp_test_characteristics import read_characteristics  # noqa: E402
-from rp_test_mechanisms import (  # noqa: E402
-    HIGH, LOW, MECHANISMS_FIGURE_NAME, SAME_PARAMETER_FIGURE_NAME, TABLE_NAME, plot_mechanisms, plot_same_parameter,
-    tile_changes,
-)
+from rp_test_characteristics import HIGH_RP, LOW_RP, read_characteristics  # noqa: E402
 
 sys.path.insert(0, str(_REPO_ROOT / "src"))
 from config_utils import retry_transient_io  # noqa: E402
 from rp_test_sample import MIN_ZONE_RP10_KM2, SAMPLE_NAME, design_weights, read_sample  # noqa: E402
 from figure_style import (  # noqa: E402
-    DOUBLE_COLUMN_MM, MM_PER_INCH, MUTED, apply_style, panel_letters, return_period_color, save_figure, write_caption,
+    DOUBLE_COLUMN_MM, INK, MM_PER_INCH, MUTED, apply_style, panel_letters, save_figure, write_caption,
 )
 
+LOW, HIGH = scenario_label(LOW_RP), scenario_label(HIGH_RP)  # the scenarios rp_tile_changes.csv compares
+TILE_CHANGES_NAME = "rp_tile_changes.csv"
 INTERVAL_QUANTILES = (0.05, 0.95)  # bootstrap intervals
 NO_SHIFT_ATOL = 1e-9  # parameter changes below this are float noise: the tile does not shift
 NEAR_SHIFT = 0.05  # one step of the default sweep grids
@@ -64,17 +64,23 @@ POOLED_NAME = "rp_pooled.csv"
 FACTOR_SUMMARY_NAME = "rp_factor_summary.csv"
 PER_TILE_FACTORS_NAME = "rp_per_tile_factors.csv"
 TILE_SHIFTS_NAME = "rp_tile_shifts.csv"
+POOLED_CHOICES_NAME = "rp_pooled_choices.csv"
 FIGURE_NAME = "rp_factor_comparison.png"
-FIGURE_VARIANTS = ("eikonal_landcover", "eikonal_uniform", "straight_line")  # figure rows
+FIGURE_VARIANTS = ("straight_line", "eikonal_uniform", "eikonal_landcover")  # figure rows
 PARAMETER_AXIS = {  # variant -> its parameter's axis name, short name, unit
     "eikonal_landcover": ("Friction scale factor", "Factor", ""),
     "eikonal_uniform": ("Attenuation rate", "Rate", "m/km"),
     "straight_line": ("Attenuation rate", "Rate", "m/km"),
 }
-JITTER_STEPS = 0.4  # best parameters lie on the sweep grid: the scatter spreads them by up to this share of a step
-HIGH_CSI_LOSS = 0.05  # the caption gives the share of the tiles losing more
-RP_LINESTYLES = {"-": "solid", "--": "dashed", ":": "dotted", "-.": "dash-dot"}
-RP_MARKERS = {"o": "circles", "s": "squares", "^": "triangles", "D": "diamonds", "v": "inverted triangles"}
+HIGH_CSI_LOSS = 0.05
+# classes of the CSI lost at LOW with HIGH's best parameter: none, then up to each bound, then above the last
+LOSS_CLASS_BOUNDS = (0.01, HIGH_CSI_LOSS)
+LOSS_CLASS_LABELS = ("0", "≤ 0.01", "≤ 0.05", "> 0.05")
+# pooled_choices' choice -> (legend text with {ref}, edge colour, line style of its violin)
+CHOICE_STYLES = {"own": ("Each tile's own best", INK, "-"),
+                 "reference": ("Each tile's {ref} best", INK, "--"),
+                 "global": ("One {ref} value for all tiles", MUTED, "-")}
+CHOICE_OFFSETS = (-0.27, 0.0, 0.27)  # violin positions of the three choices around their scenario
 ROUND_TICK_STEPS = (1, 2, 2.5, 5, 10)
 _SIDE_TEXT = {"below": "below the grid", "above": "above the grid", "undefined": "undefined"}
 
@@ -93,6 +99,8 @@ class RPComparison(NamedTuple):
     min_flood_km2: float
     n_boot: int
     weighting: str  # "": every tile once; "phase A" or "draw": by the inverse inclusion probability
+    pooled_choices: pd.DataFrame  # pooled CSI per scenario with three choices of the parameter (pooled_choices)
+    choice_tile_csi: pd.DataFrame  # each tile's CSI under those choices: variant, scenario, choice, tile_id, CSI
 
 
 def bias_crossings(parameter: np.ndarray, bias: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -226,6 +234,44 @@ def bootstrap_pooled_bias(per_tile: pd.DataFrame, pooled: pd.DataFrame, tiles: n
         cube = _count_cube(own, tiles, runs["run_key"].tolist())
         out[scenario, variant] = _bias(np.tensordot(weights, cube, axes=(1, 0)))
     return out
+
+
+def pooled_choices(per_tile: pd.DataFrame, factors: pd.DataFrame, summary: pd.DataFrame, tiles: np.ndarray,
+                   weights: pd.Series | None, reference: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return per variant and scenario the CSI under three choices of the parameter: pooled, and per tile.
+
+    own: each tile at its best CSI parameter in that scenario; reference: each tile at its best CSI parameter
+    in `reference`; global: every tile at the pooled best CSI parameter of `reference`. A tile without a best
+    parameter takes the global one. CSI: pooled as in pooled_table (design `weights`); CSI_tile_median and
+    CSI_tile_mean over the tiles, each counted once. The second table holds each tile's CSI.
+    """
+    w = np.ones(len(tiles)) if weights is None else weights.reindex(tiles).to_numpy(dtype=float)
+    best = factors[factors["scored"]].set_index(["scenario", "variant", "tile_id"])["best_CSI_parameter"].sort_index()
+    global_best = summary[summary["scenario"] == reference].set_index("variant")["best_CSI_parameter"]
+    runs = per_tile[per_tile["parameter"].notna() & per_tile["tile_id"].isin(tiles)]
+    rows, tile_frames = [], []
+    for (scenario, variant), g in runs.groupby(["scenario", "variant"]):
+        if variant not in global_best or (reference, variant) not in best.index.droplevel("tile_id"):
+            continue
+        grid = g.drop_duplicates("parameter").sort_values("parameter")
+        params = grid["parameter"].to_numpy(dtype=float)
+        cube = _count_cube(g, tiles, grid["run_key"].tolist())
+        choices = {"own": best.loc[(scenario, variant)].reindex(tiles).to_numpy(dtype=float),
+                   "reference": best.loc[(reference, variant)].reindex(tiles).to_numpy(dtype=float),
+                   "global": np.full(len(tiles), global_best[variant])}
+        for choice, chosen in choices.items():
+            chosen = np.where(np.isnan(chosen), global_best[variant], chosen)
+            counts = cube[np.arange(len(tiles)), np.abs(params[None, :] - chosen[:, None]).argmin(axis=1)]
+            point = w @ counts
+            union = counts.sum(axis=1)
+            tile_csi = np.divide(counts[:, 0], union, out=np.full(len(tiles), np.nan), where=union > 0)
+            rows.append({"variant": variant, "scenario": scenario, "choice": choice, "CSI": point[0] / point.sum(),
+                         "CSI_tile_median": np.nanmedian(tile_csi), "CSI_tile_mean": np.nanmean(tile_csi)})
+            tile_frames.append(pd.DataFrame({"variant": variant, "scenario": scenario, "choice": choice,
+                                             "tile_id": tiles, "CSI": tile_csi}))
+    tile_table = pd.concat(tile_frames, ignore_index=True) if tile_frames else pd.DataFrame(
+        columns=["variant", "scenario", "choice", "tile_id", "CSI"])
+    return pd.DataFrame(rows), tile_table
 
 
 def _ordinal(crossing: np.ndarray, side: np.ndarray) -> np.ndarray:
@@ -412,9 +458,10 @@ def compare_return_periods(per_tile: pd.DataFrame, scenarios: Sequence[str], ref
         band = np.nanquantile(boot_bias[scenario, variant], INTERVAL_QUANTILES, axis=0, method="inverted_cdf")
         pooled.loc[runs.index, ["bias_p5", "bias_p95"]] = band.T
     factors = per_tile_factors(compared, flood, tiles, reference)
-    return RPComparison(pooled, factor_summary(pooled, boot_bias, reference, n_tiles_flooded), factors,
-                        tile_shifts(factors, reference), scenarios, n_tiles_flooded, len(tiles), reference,
-                        min_flood_km2, n_boot, weighting)
+    summary = factor_summary(pooled, boot_bias, reference, n_tiles_flooded)
+    choices, choice_tile_csi = pooled_choices(compared, factors, summary, tiles, weights, reference)
+    return RPComparison(pooled, summary, factors, tile_shifts(factors, reference), scenarios, n_tiles_flooded,
+                        len(tiles), reference, min_flood_km2, n_boot, weighting, choices, choice_tile_csi)
 
 
 def summary_lines(result: RPComparison) -> list[str]:
@@ -449,146 +496,174 @@ def display_label(scenario: str) -> str:
     return f"RP{rp}, SLR {int(waterlevel_name.removeprefix('SLR_')) / 1000:+g} m"
 
 
-def scenario_styles(scenarios: Sequence[str]) -> dict[str, tuple[str, str, str]]:
-    """Return per scenario its colour, line style and marker, the SLR_0 scenarios first.
-
-    The colour is its return period's (`return_period_color`), whichever scenarios are drawn; line style and
-    marker follow the order.
-    """
-    order = sorted(scenarios, key=lambda s: (parse_scenario(s)[1] != WATERLEVEL_NAME, parse_scenario(s)))
-    linestyles, markers = list(RP_LINESTYLES), list(RP_MARKERS)
-    return {s: (return_period_color(parse_scenario(s)[0]), linestyles[i % len(linestyles)], markers[i % len(markers)])
-            for i, s in enumerate(order)}
-
-
 def _join(items: list[str]) -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
-def _padded_limits(values: pd.Series) -> tuple[float, float]:
-    lo, hi = float(values.min()), float(values.max())
-    pad = 0.04 * (hi - lo) if hi > lo else 0.05
-    return lo - pad, hi + pad
+def loss_classes(loss: pd.Series) -> pd.Series:
+    """Return each loss's class 0 ... len(LOSS_CLASS_LABELS) - 1 (0: no loss)."""
+    return pd.Series(np.searchsorted((NO_SHIFT_ATOL, *LOSS_CLASS_BOUNDS), loss.to_numpy(float), side="left"),
+                     index=loss.index)
 
 
-def _other_scenarios(others: list[str]) -> str:
-    return "other RPs" if all(parse_scenario(s)[1] == WATERLEVEL_NAME for s in others) else "other scenarios"
+def _changes_line(changes: pd.DataFrame, variants: list[str], row: int) -> str:
+    letters = string.ascii_lowercase[row * len(variants):(row + 1) * len(variants)]
+    rho = []
+    for letter, v in zip(letters, variants):
+        d = changes[changes["variant"] == v]
+        rank = spearmanr(d["CSI_gain_retuned"], d["level_rise_m"])
+        p_text = "p < 0.001" if rank.pvalue < 0.001 else f"p = {rank.pvalue:.2g}"
+        rho.append(f"({letter}) {rank.statistic:+.2f} ({p_text})")
+    return (f"({', '.join(letters)}) Per tile, the CSI lost at {LOW} by keeping the parameter of its highest CSI at "
+            f"{HIGH} (its highest CSI at {LOW} minus its CSI there at that parameter), in classes of that loss, "
+            f"against its {HIGH} minus {LOW} peak level, the median over its boundary "
+            "stations. Violin: the tiles' distribution in the class (kernel density from the lowest to the highest "
+            "value), its width at its widest proportional to the class's share of the tiles, the same scale in every "
+            "panel; line: median; the "
+            f"{changes['tile_id'].nunique()} scored tiles with characteristics, each counted once, without the draw's "
+            f"design weights. Spearman rank correlation of the loss with the peak-level difference: {', '.join(rho)}.")
 
 
-def _caption(result: RPComparison, variants: list[str], styles: dict, losses: dict) -> list[str]:
+def _choice_losses(result: RPComparison, choice: str) -> pd.Series:
+    """Return per variant and scenario but the reference the pooled CSI lost against each tile's own best."""
+    csi = result.pooled_choices.set_index(["variant", "scenario", "choice"])["CSI"].unstack("choice")
+    return (csi["own"] - csi[choice]).drop(result.reference, level="scenario", errors="ignore")
+
+
+def _choices_line(result: RPComparison, variants: list[str], row: int, weighted: str) -> str:
     ref = display_label(result.reference)
-    others = [s for s in styles if s != result.reference]
+    letters = ", ".join(string.ascii_lowercase[row * len(variants):(row + 1) * len(variants)])
     summary = result.factor_summary.set_index(["variant", "scenario"])
-    shifts = result.tile_shifts
-    if len(shifts):
-        shifts = shifts.set_index(["variant", "scenario"])
-    best, agreement, lost = [], [], []
-    for i, v in enumerate(variants):
-        name, _, unit = PARAMETER_AXIS[v]
-        unit = f" {unit}" if unit else ""
-        values = [f"{summary.at[(v, s), 'best_CSI_parameter']:g}{unit} at {display_label(s)}"
-                  for s in result.scenarios if (v, s) in summary.index]
-        best.append(f"{name.lower()} {_join(values)} ({DISPLAY_LABEL.get(v, v)})")
-        shown = [(s, shifts.loc[(v, s)]) for s in others if (v, s) in shifts.index]
-        agreement.append(f"({string.ascii_lowercase[3 * i + 1]}) " + ", ".join(
-            f"r = {r['best_CSI_parameter_r']:.2f} at {display_label(s)} (the same value in "
-            f"{r['best_CSI_parameter_share_none']:.0%} of {r['n_tiles_best_CSI_parameter']:.0f} tiles, within "
-            f"{NEAR_SHIFT:g}{unit} in {r['best_CSI_parameter_share_near']:.0%})" for s, r in shown))
-        lost.append(f"({string.ascii_lowercase[3 * i + 2]}) " + ", ".join(
-            f"none in {np.mean(losses[v, s] <= NO_SHIFT_ATOL):.0%} of the tiles and above {HIGH_CSI_LOSS:g} in "
-            f"{np.mean(losses[v, s] > HIGH_CSI_LOSS + NO_SHIFT_ATOL):.1%} at {display_label(s)} "
-            f"(90th percentile {r['CSI_loss_q90']:.3f})"
-            for s, r in shown))
-    letters = [", ".join(string.ascii_lowercase[3 * i + j] for i in range(len(variants))) for j in range(3)]
-    keys = ", ".join(f"{display_label(s)} {RP_LINESTYLES[ls]} with {RP_MARKERS[m]}" for s, (_, ls, m) in styles.items())
+    values = []
+    for v in variants:
+        _, short, unit = PARAMETER_AXIS[v]
+        values.append(f"{short.lower()} {summary.at[(v, result.reference), 'best_CSI_parameter']:g}"
+                      f"{' ' + unit if unit else ''} for {SHORT_LABEL[v]}")
+
+    def lost(choice: str) -> str:
+        loss = _choice_losses(result, choice)
+        return "; ".join(f"{SHORT_LABEL[v]} " + ", ".join(
+            f"{loss[v, s]:.3f} at {display_label(s)}" for s in result.scenarios if (v, s) in loss.index)
+            for v in variants)
+
+    return (f"({letters}) CSI against SFINCS in each scenario with each tile at its own best parameter in that "
+            f"scenario (black, solid), at its best {ref} parameter (black, dashed; at {ref} the same) and at one "
+            f"{ref} value for all tiles, the one with the highest pooled CSI at {ref} (grey; {', '.join(values)}). "
+            "Violin: the CSI of each tile (kernel density from the lowest to the highest tile, every violin equally "
+            "wide at its widest); line: its median; diamond: the pooled CSI, areas summed over the "
+            f"tiles{weighted}, then scored. Pooled CSI lost against each tile's own best parameter by keeping each "
+            f"tile's {ref} parameter: {lost('reference')}; by one {ref} value for all tiles: {lost('global')}.")
+
+
+def _caption(result: RPComparison, variants: list[str], rows: list[str],
+             changes: pd.DataFrame | None = None) -> list[str]:
+    ref = display_label(result.reference)
     per_tile = "phase-A tile" if result.weighting == "phase A" else "drawn tile"
     weighted = (f", each tile's areas times the eligible tiles of its draw cell per {per_tile} there (the inverse "
                 "of its inclusion probability)" if result.weighting else "")
+    message = []
+    if "choices" in rows:
+        kept, one = (_choice_losses(result, c).loc[variants].max() for c in ("reference", "global"))
+        message = [f"Keeping each tile's best {ref} parameter lowers the pooled CSI in the other scenarios by at most "
+                   f"{kept:.3f}; one {ref} value for all tiles lowers it by up to {one:.3f}."]
     return [
-        f"The parameter with the highest CSI against SFINCS, pooled over the tiles, by scenario: {'; '.join(best)}.",
-        f"Rows, top to bottom: {'; '.join(DISPLAY_LABEL.get(v, v) for v in variants)}. All panels: the "
-        f"{result.n_tiles_scored} tiles SFINCS floods by at least {result.min_flood_km2:g} km2 in every scenario.",
-        f"({letters[0]}) CSI of the flooded area against the parameter, pooled: areas summed over the tiles{weighted}, "
-        "then scored.",
-        f"({letters[1]}) Per tile, the parameter of its highest CSI in each other scenario against {ref}; grey line: 1:1, "
-        f"above it a tile needs a higher parameter than at {ref}. The parameters are values of the sweep grid: each "
-        f"point is moved at random by up to {JITTER_STEPS:g} of a grid step in x and y, so that tiles with the same "
-        "values show. A tile at either end of the grid may have its highest CSI beyond it. r: Pearson correlation "
-        f"over the tiles, of the values on the grid; {'; '.join(agreement)}.",
-        f"({letters[2]}) Per tile, the CSI lost in each other scenario by keeping the parameter of its highest CSI at "
-        f"{ref} (its highest CSI there minus its CSI at that parameter): the share of the tiles losing at most the "
-        f"value on the x axis, each tile counted once; {'; '.join(lost)}.",
-        "Scenarios: colour by return period, light to dark as it rises (viridis), a scenario with SLR in its "
-        f"return period's colour; {keys}. SLR: the global mean rise its fingerprint scales.",
+        *message,
+        f"Columns, left to right: {'; '.join(f'{SHORT_LABEL[v]}, {DISPLAY_LABEL[v].lower()}' for v in variants)}. "
+        f"All panels: the {result.n_tiles_scored} tiles SFINCS floods by at least {result.min_flood_km2:g} km2 in "
+        "every scenario, each counted once in the violins.",
+        *([_choices_line(result, variants, rows.index("choices"), weighted)] if "choices" in rows else []),
+        *([_changes_line(changes, variants, rows.index("changes"))] if "changes" in rows else []),
     ]
 
 
-def plot_factor_comparison(result: RPComparison, out: Path) -> None:
-    """Plot per variant the pooled CSI against the parameter, the tiles' best parameters and their CSI loss."""
-    pooled, reference = result.pooled, result.reference
-    scored = result.per_tile_factors[result.per_tile_factors["scored"]]
-    variants = [v for v in FIGURE_VARIANTS if (pooled["variant"] == v).any()]
+def plot_factor_comparison(result: RPComparison, out: Path, changes: pd.DataFrame | None = None) -> None:
+    """Plot per variant the pooled CSI in each scenario under three choices of the parameter.
+
+    With `changes` (tile_changes) a row of the tiles' peak-level difference from LOW to HIGH
+    in classes of the CSI lost at LOW with HIGH's best parameter.
+    """
+    reference = result.reference
+    variants = [v for v in FIGURE_VARIANTS if (result.pooled_choices.get("variant", pd.Series()) == v).any()]
     if not variants:
         print(f"no {' or '.join(FIGURE_VARIANTS)} runs: no {out.name}")
         return
-    styles = scenario_styles(result.scenarios)
-    others = [s for s in styles if s != reference]
-    fig, axes = plt.subplots(len(variants), 3, figsize=(DOUBLE_COLUMN_MM / MM_PER_INCH, 2.5 * len(variants) + 0.3),
+    if changes is not None:
+        changes = changes[changes["variant"].isin(variants)]
+        changes = changes if len(changes) else None
+    rows = ["choices", *(["changes"] if changes is not None else [])]
+    fig, axes = plt.subplots(len(rows), len(variants),
+                             figsize=(DOUBLE_COLUMN_MM / MM_PER_INCH, 2.3 * len(rows) + 0.4),
                              squeeze=False, layout="constrained")
-    for ax in axes[1:, 0]:  # CSI keeps one scale across the rows, as does the CSI loss
-        ax.sharey(axes[0, 0])
-    for ax in axes[1:, 2]:
-        ax.sharex(axes[0, 2])
-    rng = np.random.default_rng(0)
-    losses, max_loss = {}, 0.01
+    for row in range(len(rows)):  # every row keeps one y scale
+        for ax in axes[row, 1:]:
+            ax.sharey(axes[row, 0])
     for i, variant in enumerate(variants):
-        ax_csi, ax_tiles, ax_loss = axes[i]
-        runs = pooled[pooled["variant"] == variant]
-        own = scored[scored["variant"] == variant]
-        limits = _padded_limits(runs["parameter"])
-        grid = np.sort(runs["parameter"].unique())
-        jitter = JITTER_STEPS * np.diff(grid).min() if len(grid) > 1 else 0.0
-        best = own.pivot(index="tile_id", columns="scenario", values="best_CSI_parameter")
-        for scenario, (color, ls, marker) in styles.items():
-            r = runs[runs["scenario"] == scenario]
-            ax_csi.plot(r["parameter"], r["CSI"], color=color, ls=ls, marker=marker, ms=3, lw=1.0)
-            if scenario == reference:
-                continue
-            if scenario in best and reference in best:
-                both = best[[reference, scenario]].dropna().to_numpy(dtype=float)
-                x, y = (both + rng.uniform(-jitter, jitter, both.shape)).T
-                ax_tiles.scatter(x, y, s=6, color=color, marker=marker, alpha=0.5, linewidths=0)
-            loss = np.sort(own.loc[own["scenario"] == scenario, "CSI_loss"].dropna().to_numpy(dtype=float))
-            losses[variant, scenario] = loss
-            if len(loss):
-                max_loss = max(max_loss, float(loss[-1]))
-                ax_loss.step(np.r_[0.0, loss], np.r_[0.0, 100.0 * np.arange(1, len(loss) + 1) / len(loss)],
-                             where="post", color=color, ls=ls, lw=1.0)
-        ax_tiles.plot(limits, limits, color=MUTED, lw=0.6, zorder=0)
-        name, short, unit = PARAMETER_AXIS[variant]
-        units = f" ({unit})" if unit else ""
-        ax_csi.set(xlabel=f"{name}{units}", ylabel="Pooled CSI", xlim=limits)
-        ax_tiles.set(xlabel=f"Best {short.lower()}, {display_label(reference)}{units}",
-                     ylabel=f"Best {short.lower()}, {_other_scenarios(others)}{units}", xlim=limits, ylim=limits)
-        ax_loss.set(xlabel="CSI loss per tile", ylabel="Tiles with at most this loss (%)", ylim=(0, 100))
-        for j, ax in enumerate(axes[i]):
+        for j, ax in enumerate(axes[:, i]):
             ax.set_box_aspect(1)
-            panel_letters(ax, string.ascii_lowercase[3 * i + j], fontsize=8,
-                          label=DISPLAY_LABEL.get(variant, variant) if j == 0 else None)
-    # Left of 0, so the step at 0 (the tiles losing nothing) stands clear of the axis.
-    axes[0, 2].set_xlim(-0.02 * max_loss, 1.05 * max_loss)
+            panel_letters(ax, string.ascii_lowercase[j * len(variants) + i], fontsize=8,
+                          label=SHORT_LABEL[variant] if j == 0 else None)
+    _plot_pooled_choices(axes[0], result, variants, result.scenarios)
+    if changes is not None:
+        _plot_level_by_loss(axes[1], changes, variants)
+    for ax in axes[:, 1:].flat:
+        ax.tick_params(labelleft=False)
     for ax in axes.flat:
         ax.tick_params(labelsize=7)
-        for axis in (ax.xaxis, ax.yaxis):
-            axis.set_major_locator(MaxNLocator(5, steps=ROUND_TICK_STEPS))
-    handles = [Line2D([], [], color=c, ls=ls, marker=m, ms=3, lw=1.0,
-                      label=display_label(s) + (" (reference)" if s == reference else ""))
-               for s, (c, ls, m) in styles.items()]
-    fig.legend(handles=handles, loc="outside lower center", ncol=len(handles), frameon=False, fontsize=7)
+        ax.yaxis.set_major_locator(MaxNLocator(5, steps=ROUND_TICK_STEPS))
+    handles = [Patch(facecolor="white", edgecolor=edge, ls=ls, lw=0.8, label=text.format(ref=display_label(reference)))
+               for text, edge, ls in CHOICE_STYLES.values()]
+    handles += [Line2D([], [], color=INK, lw=1.0, label="Median per tile"),
+                Line2D([], [], ls="none", marker="D", ms=3.5, color=INK, label="Pooled")]
+    fig.legend(handles=handles, loc="outside lower center", ncol=3, frameon=False, fontsize=7)
     save_figure(fig, out)
     plt.close(fig)
-    write_caption(out, _caption(result, variants, styles, losses))
+    write_caption(out, _caption(result, variants, rows, changes))
     print(f"wrote {out}")
+
+
+def _violin(ax: plt.Axes, values: np.ndarray, position: float, width: float, line: float, edge: str,
+            ls: str = "-") -> None:
+    if np.unique(values).size > 1:  # a density needs spread
+        for body in ax.violinplot(values, positions=[position], widths=width, showextrema=False)["bodies"]:
+            body.set(facecolor="none", edgecolor=edge, linewidth=0.6, linestyle=ls, alpha=1.0)
+    half = max(width / 2, 0.08)
+    ax.hlines(line, position - half, position + half, color=edge, linewidth=1.0)
+
+
+def _plot_pooled_choices(axes: np.ndarray, result: RPComparison, variants: list[str], scenarios: list[str]) -> None:
+    table = result.pooled_choices.set_index(["variant", "scenario", "choice"])
+    tile_csi = result.choice_tile_csi.dropna(subset=["CSI"]).groupby(["variant", "scenario", "choice"])["CSI"]
+    for ax, variant in zip(axes, variants):
+        for k, scenario in enumerate(scenarios):
+            for (choice, (_, edge, ls)), offset in zip(CHOICE_STYLES.items(), CHOICE_OFFSETS):
+                key = (variant, scenario, choice)
+                if key not in table.index:
+                    continue
+                _violin(ax, tile_csi.get_group(key).to_numpy(dtype=float), k + offset, 0.24,
+                        table.at[key, "CSI_tile_median"], edge, ls)
+                ax.plot(k + offset, table.at[key, "CSI"], ls="none", marker="D", ms=3.5, color=edge, zorder=3)
+        ax.set_xticks(range(len(scenarios)), [display_label(s) for s in scenarios])
+        ax.set_xlim(-0.6, len(scenarios) - 0.4)
+        ax.set_xlabel("Return period" if all(parse_scenario(s)[1] == WATERLEVEL_NAME for s in scenarios)
+                      else "Scenario")
+    axes[0].set_ylim(0, 1)
+    axes[0].set_ylabel("CSI")
+
+
+def _plot_level_by_loss(axes: np.ndarray, changes: pd.DataFrame, variants: list[str]) -> None:
+    classes = {v: loss_classes(changes.loc[changes["variant"] == v, "CSI_gain_retuned"]) for v in variants}
+    top_share = max(c.value_counts(normalize=True).max() for c in classes.values())
+    for ax, variant in zip(axes, variants):
+        d = changes[changes["variant"] == variant]
+        shares = classes[variant].value_counts(normalize=True)
+        for k, rise in d["level_rise_m"].groupby(classes[variant]):
+            _violin(ax, rise.to_numpy(dtype=float), k, 0.9 * shares[k] / top_share, rise.median(), INK)
+        ax.set_xticks(range(len(LOSS_CLASS_LABELS)), LOSS_CLASS_LABELS)
+        ax.set_xlim(-0.6, len(LOSS_CLASS_LABELS) - 0.4)
+        ax.set_xlabel(f"CSI loss at {LOW}")
+    rise = changes["level_rise_m"]
+    axes[0].set_ylim(min(0.0, rise.min()), 1.03 * rise.max())
+    axes[0].set_ylabel("Peak level difference (m)")
 
 
 def read_per_tile_tables(root: Path, base_dir_name: str, scenarios: Sequence[str]) -> pd.DataFrame:
@@ -612,27 +687,43 @@ def read_per_tile_tables(root: Path, base_dir_name: str, scenarios: Sequence[str
     return pd.concat(frames, ignore_index=True)
 
 
-def write_mechanisms(per_tile: pd.DataFrame, result: RPComparison, analysis: Path, fig_dir: Path, n_boot: int,
-                     seed: int) -> None:
-    """Write rp_test_mechanisms' table and figures; only a message without its scenarios or characteristics."""
+def tile_changes(factors: pd.DataFrame, characteristics: pd.DataFrame) -> pd.DataFrame:
+    """Return per scored tile and variant the CSI lost at LOW by keeping HIGH's best parameter.
+
+    `factors`: per_tile_factors with HIGH as its reference scenario. CSI_gain_retuned: the highest CSI at LOW
+    minus the CSI there at HIGH's best parameter. level_rise_m: the tile's HIGH minus LOW peak level
+    (rp_test_characteristics). Tiles without characteristics or a level rise are left out.
+    """
+    scored = factors[factors["scored"]].set_index(["variant", "tile_id"])
+    low, high = scored[scored["scenario"] == LOW], scored[scored["scenario"] == HIGH]
+    out = pd.DataFrame({
+        "parameter_low": low["best_CSI_parameter"], "parameter_high": high["best_CSI_parameter"],
+        "CSI_low_same_parameter": low["CSI_at_reference_parameter"], "CSI_low_best": low["best_CSI"]}).dropna()
+    out["CSI_gain_retuned"] = out["CSI_low_best"] - out["CSI_low_same_parameter"]
+    rising = characteristics[characteristics["level_rise_m"] > 0]
+    return out.reset_index().merge(rising[["tile_id", "level_rise_m"]], on="tile_id", how="inner",
+                                   validate="many_to_one")
+
+
+def write_tile_changes(per_tile: pd.DataFrame, result: RPComparison, analysis: Path) -> pd.DataFrame | None:
+    """Write and return tile_changes' table; None without LOW and HIGH or the tile characteristics."""
     absent = [s for s in (LOW, HIGH) if s not in result.scenarios]
     characteristics = read_characteristics(analysis)
     if absent or characteristics.empty:
-        print(f"no {MECHANISMS_FIGURE_NAME} and {SAME_PARAMETER_FIGURE_NAME}: "
+        print(f"no {TILE_CHANGES_NAME}: "
               + (f"{' and '.join(absent)} not compared" if absent else f"no tile characteristics in {analysis}"))
-        return
+        return None
     factors = result.per_tile_factors
     tiles = factors.loc[factors["scored"], "tile_id"].unique()
     compared = per_tile[per_tile["scenario"].isin((LOW, HIGH))]
     changes = tile_changes(per_tile_factors(compared, sfincs_flood(compared), tiles, HIGH), characteristics)
     if n_left_out := len(tiles) - changes["tile_id"].nunique():
-        print(f"{n_left_out} scored tile(s) without characteristics or a CSI left out of the mechanism figures")
+        print(f"{n_left_out} scored tile(s) without characteristics or a CSI left out of {TILE_CHANGES_NAME}")
     if changes.empty:
-        return
-    retry_transient_io(changes.to_csv, analysis / TABLE_NAME, index=False)
-    print(f"wrote {analysis / TABLE_NAME}")
-    plot_mechanisms(changes, fig_dir / MECHANISMS_FIGURE_NAME, n_boot, seed)
-    plot_same_parameter(changes, fig_dir / SAME_PARAMETER_FIGURE_NAME)
+        return None
+    retry_transient_io(changes.to_csv, analysis / TILE_CHANGES_NAME, index=False)
+    print(f"wrote {analysis / TILE_CHANGES_NAME}")
+    return changes
 
 
 def main() -> None:
@@ -665,14 +756,15 @@ def main() -> None:
     analysis = root / args.base_dir_name / ANALYSIS_DIR
     analysis.mkdir(parents=True, exist_ok=True)
     for name, table in ((POOLED_NAME, result.pooled), (FACTOR_SUMMARY_NAME, result.factor_summary),
-                        (PER_TILE_FACTORS_NAME, result.per_tile_factors), (TILE_SHIFTS_NAME, result.tile_shifts)):
+                        (PER_TILE_FACTORS_NAME, result.per_tile_factors), (TILE_SHIFTS_NAME, result.tile_shifts),
+                        (POOLED_CHOICES_NAME, result.pooled_choices)):
         retry_transient_io(table.to_csv, analysis / name, index=False)
         print(f"wrote {analysis / name}")
     apply_style()
     fig_dir = read_figures_root(config) / FIGURES_DIR / args.base_dir_name
     fig_dir.mkdir(parents=True, exist_ok=True)
-    plot_factor_comparison(result, fig_dir / FIGURE_NAME)
-    write_mechanisms(per_tile, result, analysis, fig_dir, args.n_boot, args.seed)
+    changes = write_tile_changes(per_tile, result, analysis)
+    plot_factor_comparison(result, fig_dir / FIGURE_NAME, changes)
 
 
 if __name__ == "__main__":

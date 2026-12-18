@@ -1,9 +1,8 @@
 """Build the fine-grained tile grid of Wales's local-input validation, for one benchmark region.
 
 Wales has no equivalent of England's `coastal_tiles.gpkg` (a natural 5km OS-grid tile
-index baked in by England's own WCS download step, `ea_coastal_dtm.py`) -
-`wales_dtm_32bit_cog.tif` is one pre-built 45GB COG with no tile index at all. This
-script instead tiles a uniform 5km candidate grid directly over one named benchmark
+index baked in by England's own WCS download step, `ea_coastal_dtm.py`) - the catalog's
+`wales_lidar_dem` is one 2 m COG with no tile index at all. This script instead tiles a uniform 5km candidate grid directly over one named benchmark
 region (`wales` for the whole country, `severn_estuary` or `menai_strait`:
 `wales_nrw_floodzone_seas`'s own `regions` meta), then writes them as touching squares like
 `build_england_fine_tiles.py`.
@@ -15,11 +14,12 @@ nothing downstream re-applies the filter to a sub-piece. 5km also keeps results 
 comparable to England's own 5km-EA-core tile-count/hop characteristics.
 
 Candidate cells are kept where the COG has valid pixels, so the `wales` box's English and
-sea parts drop out. Every candidate cell is read in full at 1 m (~100 MB each), so the
-`wales` region reads a large part of the 45 GB COG: run it as a job.
+sea parts drop out. Every candidate cell is read in full at 2 m (~25 MB each), so the
+`wales` region reads a large part of the 16 GB COG. `--max-cells-m` groups the kept cells
+into larger tiles (`_fine_tiles.group_cells`); the filter still works per 5 km cell.
 
 Usage:
-    python build_wales_fine_tiles.py --config <config.yml> --region wales
+    python build_wales_fine_tiles.py --config <config.yml> --region wales [--max-cells-m 100 --anchor sw]
 """
 
 import argparse
@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 import geopandas as gpd
+import rasterio
 from shapely.geometry import box as shapely_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -36,7 +37,7 @@ from tiles import fine_tiling_paths  # noqa: E402
 import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fine_tiles import _BNG, _floodable_cells, _write_fine_tiling, lattice_origin  # noqa: E402
+from _fine_tiles import ANCHORS, _BNG, _floodable_cells, _write_fine_tiling, group_cells, lattice_origin  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _REGION_BUFFER_M = 5000.0  # margin added around the named region's own bbox before gridding
@@ -59,10 +60,7 @@ def output_paths(config: dict, region: str) -> tuple[Path, Path]:
     return fine_tiling_paths(config["paths"]["processed_inputs_dir"], "wales", domain)
 
 
-def run(config: dict, region: str) -> None:
-    root = Path(config["paths"]["root"])
-    cog_path = root / "inputs" / "validation" / "Wales" / "new_inputs" / "lidar_dem" / "wales_dtm_32bit_cog.tif"
-
+def run(config: dict, region: str, max_cells_m: float | None = None, anchor: str = "sw") -> None:
     val_cfg = config["validation"]
     bench_catalog = v.load_benchmark_catalog(val_cfg)
     spec = v.load_benchmark_spec(bench_catalog, "wales_nrw_floodzone_seas")
@@ -73,14 +71,18 @@ def run(config: dict, region: str) -> None:
 
     minx, miny, maxx, maxy = region_bbox_bng
     catalog = load_data_catalog(config)
+    dem_path = Path(catalog["wales_lidar_dem"].path)
     cells = _floodable_cells(
-        cog_path,
+        dem_path,
         (minx - _REGION_BUFFER_M, miny - _REGION_BUFFER_M, maxx + _REGION_BUFFER_M, maxy + _REGION_BUFFER_M),
         _MAX_WATERLEVEL_M,
-        lattice_origin(Path(catalog["wales_lidar_dem"].path)),
+        lattice_origin(dem_path),
     )
     if not cells:
         raise ValueError(f"no real LIDAR coverage/floodable cells found for region {region!r}")
+    if max_cells_m is not None:
+        with rasterio.open(dem_path) as src:
+            cells = group_cells(cells, max_cells_m, abs(src.transform.a), anchor)
 
     tiles_out, manifest_path = output_paths(config, region)
     _write_fine_tiling(config, catalog, cells, _BNG, [f"cell at {cell}" for cell in cells],
@@ -93,8 +95,11 @@ def main() -> None:
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--region", required=True, choices=["wales", "severn_estuary", "menai_strait"],
                         help="one of wales_nrw_floodzone_seas's named regions (wales: the whole country)")
+    parser.add_argument("--max-cells-m", type=float, default=None,
+                        help="group the 5 km cells into tiles of at most this many million pixels")
+    parser.add_argument("--anchor", choices=ANCHORS, default="sw", help="corner the groups are laid from")
     args = parser.parse_args()
-    run(load_config(args.config), args.region)
+    run(load_config(args.config), args.region, args.max_cells_m, args.anchor)
 
 
 if __name__ == "__main__":

@@ -97,6 +97,40 @@ def _floodable_cells(
     return kept
 
 
+ANCHORS = ("sw", "se", "nw", "ne")
+
+
+def group_cells(cells: list[tuple[float, float, float, float]], max_cells_m: float, pixel_size_m: float,
+                anchor: str = "sw") -> list[tuple[float, float, float, float]]:
+    """Group `_CELL_SIZE_M` cells into tiles of at most `max_cells_m` million pixels.
+
+    Blocks of k x k cells (the largest k whose block holds at most `max_cells_m` million pixels)
+    are laid from the `anchor` corner of the cells' bounding box; each tile is the bounding box of
+    the cells in its block, so its sides stay on the cells' (and the DEM's) lattice and it never
+    covers a block's empty rim. Neighbouring tiles touch where both reach their shared block edge.
+    """
+    if anchor not in ANCHORS:
+        raise ValueError(f"anchor {anchor!r} not in {ANCHORS}")
+    k = int(math.sqrt(max_cells_m * 1e6) * pixel_size_m // _CELL_SIZE_M)
+    if k < 1:
+        raise ValueError(f"one {_CELL_SIZE_M:.0f} m cell at {pixel_size_m} m exceeds {max_cells_m} M pixels")
+    edges = np.array(cells, dtype=np.float64).reshape(-1, 4)
+    ix = np.round((edges[:, 0] - edges[:, 0].min()) / _CELL_SIZE_M).astype(int)
+    iy = np.round((edges[:, 1] - edges[:, 1].min()) / _CELL_SIZE_M).astype(int)
+    if anchor[1] == "e":
+        ix = ix.max() - ix
+    if anchor[0] == "n":
+        iy = iy.max() - iy
+    blocks: dict[tuple[int, int], list[int]] = {}
+    for i, key in enumerate(zip(ix // k, iy // k)):
+        blocks.setdefault(key, []).append(i)
+    tiles = [(edges[m, 0].min(), edges[m, 1].min(), edges[m, 2].max(), edges[m, 3].max())
+             for _, m in sorted(blocks.items())]
+    print(f"  {len(cells)} cell(s) of {_CELL_SIZE_M:.0f} m grouped {k} x {k} from the {anchor} corner "
+          f"into {len(tiles)} tile(s) of at most {(k * _CELL_SIZE_M / pixel_size_m) ** 2 / 1e6:.1f} M pixels")
+    return [tuple(float(v) for v in t) for t in tiles]
+
+
 def _square_has_coastline(bounds: tuple[float, float, float, float], crs: str, mask_index: dict, gebco_path: Path,
                           cfg: ConnectivityConfig, open_cache: dict) -> bool:
     # The coastline cells of the coarse mask over the square's lon/lat box that lie inside the square.

@@ -2,6 +2,8 @@
 
 Same colours, land/water background and metrics box as plot_agreement_map.py.
 
+validate_sf_bay.py calls plot_sf_bay_outputs itself when given --out-dir.
+
 Usage:
     python validation/plot_sf_bay.py [--config path/to/config.yml] [--out-dir DIR] [--diff-range-m 1.0]
 """
@@ -13,14 +15,17 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import rasterio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from config_utils import load_config, load_data_catalog  # noqa: E402
+from config_utils import load_config, load_data_catalog, retry_transient_io  # noqa: E402
+from figure_style import write_caption  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plot_agreement_map import (  # noqa: E402
     _draw_annotation_box,
     _draw_background,
+    agreement_caption,
     plot_agreement_map,
     read_decimated,
 )
@@ -36,10 +41,12 @@ def plot_depth_difference(
 ) -> None:
     """Map model minus CoSMoS depth (m), symmetric colour range +-`diff_range_m`."""
     diff, nodata, bounds, transform = read_decimated(diff_path)
+    with retry_transient_io(rasterio.open, diff_path) as src:
+        crs = src.crs
     fig, ax = plt.subplots(figsize=figsize)
     _draw_background(
         ax, [bounds.left, bounds.bottom, bounds.right, bounds.top], transform, diff.shape,
-        gfm_catalog, permanent_water_source, permanent_water_codes,
+        gfm_catalog, permanent_water_source, permanent_water_codes, crs,
     )
     masked = np.ma.masked_invalid(diff)
     if nodata is not None:
@@ -60,8 +67,43 @@ def plot_depth_difference(
     plt.close(fig)
 
 
+def plot_sf_bay_outputs(cfg: dict, out_dir: Path, diff_range_m: float = 1.0) -> None:
+    """Write agreement_*.png and depth_diff_*.png, with captions, next to validate_sf_bay.py's rasters."""
+    val_cfg, plots_cfg = cfg["validation"], cfg["validation"]["plots"]
+    gfm_catalog = load_data_catalog(cfg)
+    water = (val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"])
+
+    row = pd.read_csv(out_dir / f"metrics_{OUTPUT_TAG}.csv", index_col=0).loc[_GRID_ROW]
+    extent_metrics = {"HR": row["HT"], "FAR": row["FAR"], "CSI": row["CSI"], "EB": row.get("EB"), "bias": row["bias"]}
+
+    agreement_png = out_dir / f"agreement_{OUTPUT_TAG}.png"
+    plot_agreement_map(
+        {"RP100": out_dir / f"agreement_{OUTPUT_TAG}.tif"}, gfm_catalog, *water, agreement_png,
+        colors=plots_cfg["agreement_colors"], figsize=tuple(plots_cfg["figsize"]), dpi=int(plots_cfg["dpi"]),
+        rp_metrics={"RP100": extent_metrics},
+        caption=agreement_caption("San Francisco Bay, USGS CoSMoS 100-year depth (no SLR)", ["Model RP100"],
+                                  val_cfg, plots_cfg["agreement_colors"], soft_scored=False),
+    )
+    print(f"Written: {agreement_png}")
+
+    diff_png = out_dir / f"depth_diff_{OUTPUT_TAG}.png"
+    plot_depth_difference(
+        out_dir / f"depth_diff_{OUTPUT_TAG}.tif", gfm_catalog, *water, diff_png, diff_range_m,
+        figsize=tuple(plots_cfg["figsize"]), dpi=int(plots_cfg["dpi"]), metrics=row.to_dict(),
+    )
+    write_caption(diff_png, [
+        "Model RP100 depth minus USGS CoSMoS 100-year depth (no SLR) across San Francisco Bay.",
+        f"Red: model deeper, blue: model shallower, on a symmetric scale of +-{diff_range_m} m with extend "
+        "arrows; uncoloured where both are dry or outside the scored county extents; grey land and pale blue "
+        "permanent water (DeltaDTM mask).",
+        "RMSE and MAE are given over all scored cells and over cells CoSMoS floods; computed on the model grid.",
+        "CRS: EPSG:4326 (longitude/latitude).",
+    ])
+    print(f"Written: {diff_png}")
+
+
 def main() -> None:
-    """Write agreement_*.png and depth_diff_*.png next to validate_sf_bay.py's rasters."""
+    """Write the SF Bay plots from an earlier validate_sf_bay.py --out-dir run."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--out-dir", default=None, help="default: {validation.output_dir}/USA")
@@ -69,29 +111,8 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_config(Path(args.config))
-    val_cfg, plots_cfg = cfg["validation"], cfg["validation"]["plots"]
-    out_dir = Path(args.out_dir) if args.out_dir else Path(val_cfg["output_dir"]) / "USA"
-
-    gfm_catalog = load_data_catalog(cfg)
-    water = (val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"])
-
-    row = pd.read_csv(out_dir / f"metrics_{OUTPUT_TAG}.csv", index_col=0).loc[_GRID_ROW]
-    extent_metrics = {"HR": row["HT"], "FAR": row["FAR"], "CSI": row["CSI"], "bias": row["bias"]}
-
-    agreement_png = out_dir / f"agreement_{OUTPUT_TAG}.png"
-    plot_agreement_map(
-        {"RP100": out_dir / f"agreement_{OUTPUT_TAG}.tif"}, gfm_catalog, *water, agreement_png,
-        colors=plots_cfg["agreement_colors"], figsize=tuple(plots_cfg["figsize"]), dpi=int(plots_cfg["dpi"]),
-        rp_metrics={"RP100": extent_metrics},
-    )
-    print(f"Written: {agreement_png}")
-
-    diff_png = out_dir / f"depth_diff_{OUTPUT_TAG}.png"
-    plot_depth_difference(
-        out_dir / f"depth_diff_{OUTPUT_TAG}.tif", gfm_catalog, *water, diff_png, args.diff_range_m,
-        figsize=tuple(plots_cfg["figsize"]), dpi=int(plots_cfg["dpi"]), metrics=row.to_dict(),
-    )
-    print(f"Written: {diff_png}")
+    out_dir = Path(args.out_dir) if args.out_dir else Path(cfg["validation"]["output_dir"]) / "USA"
+    plot_sf_bay_outputs(cfg, out_dir, args.diff_range_m)
 
 
 if __name__ == "__main__":

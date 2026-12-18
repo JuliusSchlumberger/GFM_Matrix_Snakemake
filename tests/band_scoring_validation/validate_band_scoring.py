@@ -23,7 +23,8 @@ GRID = Affine(0.01, 0, -2.0, 0, -0.01, 52.0)
 
 
 def _west_fifth_is_water(gfm_catalog, water_source, water_codes, geogunit_source, iso_lookup, country_iso, bbox,
-                         out_transform, model_domain, geogunit_ids=None, dst_crs="EPSG:4326"):
+                         out_transform, model_domain, geogunit_ids=None, dst_crs="EPSG:4326",
+                         benchmark_fraction=None):
     in_scope = np.ones(model_domain.shape, dtype=bool)
     in_scope[:, : model_domain.shape[1] // 5] = False
     return in_scope, model_domain & in_scope

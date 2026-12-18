@@ -44,7 +44,7 @@ from gfm_config import read_figures_root, read_root  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from figure_style import (  # noqa: E402
-    DOUBLE_COLUMN_MM, FLOOD_MODEL_STYLES, GRID, INK, MM_PER_INCH, MUTED, apply_style, panel_letters, save_figure, write_caption,
+    DOUBLE_COLUMN_MM, GRID, INK, MM_PER_INCH, MUTED, apply_style, panel_letters, save_figure, write_caption,
 )
 
 FIG_WIDTH_IN = DOUBLE_COLUMN_MM / MM_PER_INCH
@@ -55,18 +55,18 @@ SCORE_PANELS = (*METRICS, *DEPTH_METRICS)
 # In the tables only: mean depth error, model - SFINCS (m), and the share of the both-flooded area the model floods deeper
 DEPTH_SIGN_METRICS = ("ME_m", "deeper_pct")
 TABLE_METRICS = (*(m for m, _ in SCORE_PANELS), *DEPTH_SIGN_METRICS)
-TILE_PERCENTILES = (5, 25, 50, 75, 95)  # whiskers, box and median of the distribution boxes
+TILE_PERCENTILES = (5, 25, 50, 75, 95)  # per-tile percentiles in metric_distributions.csv
 SELECT_BY_TEXT = {"CSI": "area CSI", "CSI_pop": "population-weighted CSI", "bias": "|bias - 1|"}
 # (case, legend text, colour, marker) of the choice-gain figure: Okabe-Ito, apart from the baseline's black
 GAIN_CASES = (("best", "Best value per tile", "#009E73", "o"),
               ("cap", "Volume cap", "#0072B2", "s"),
               ("best_cap", "Best value per tile + volume cap", "#D55E00", "^"))
 GAIN_OFFSETS = (0.25, 0.0, -0.25)  # row offsets of the three cases
-# (variant without cap, panel header, x label); the "_cap" twin shares the panel
+# (variant without volume cap, x label)
 SWEEP_COLUMNS = (
-    ("straight_line", "Straight line", "Attenuation rate (m/km)"),
-    ("eikonal_uniform", "Eikonal, uniform rate", "Attenuation rate (m/km)"),
-    ("eikonal_landcover", "Eikonal, land-cover rate", "Friction scale factor"),
+    ("straight_line", "SLAB attenuation rate (m/km)"),
+    ("eikonal_uniform", "UAB attenuation rate (m/km)"),
+    ("eikonal_landcover", "LAB friction scale factor"),
 )
 SWEEP_METRICS = ("CSI", "EB")
 SWEEP_METRIC_LABELS = {"CSI": "CSI", "EB": "Error bias"}
@@ -74,12 +74,11 @@ SWEEP_METRIC_DEFINITIONS = {
     "CSI": "CSI = matched / (matched + model only + SFINCS only).",
     "EB": "Error bias = model only / (model only + SFINCS only); dotted line: as much false alarm as miss.",
 }
-SWEEP_STYLE = {False: ("#E69F00", False), True: ("#0072B2", True)}  # cap -> (colour, filled box)
 MIN_UNION_PEOPLE = 100.0  # per-tile exposure metrics swing between 0 and 1 on a handful of people
 EXTENT_CSI_VARIANTS = ("bathtub", "eikonal_landcover")
-EXTENT_CSI_STYLE = {"bathtub": (INK, False), "eikonal_landcover": (FLOOD_MODEL_STYLES["eikonal_landcover"][0], True)}
-EXTENT_CLASS_EDGES_KM2 = (0, 0.1, 1, 10, 100, 1000, np.inf)  # lower edge inclusive; the first class holds no flooding
-EXTENT_CLASS_LABELS = ("< 0.1", "0.1-1", "1-10", "10-100", "100-1,000", "> 1,000")
+# cumulative groups: tiles where SFINCS floods less than each bound, the last group all tiles
+EXTENT_UPPER_KM2 = (0.1, 1, 10, 100, 1000, np.inf)
+EXTENT_GROUP_LABELS = ("< 0.1", "< 1", "< 10", "< 100", "< 1,000", "All tiles")
 
 ATTENUATION_VARIANTS = ("eikonal_uniform_cap", "eikonal_landcover_cap")
 PARAMETER_LABELS = {"eikonal_uniform_cap": "Attenuation rate (m/km)", "eikonal_landcover_cap": "Friction scale factor"}
@@ -192,6 +191,28 @@ def _pooled_scores(g: pd.DataFrame) -> dict:
     return {**_metrics_from_sums(*counts), **_depth_from_sums(*sums)}
 
 
+def _selected_tile_scores(per_tile: pd.DataFrame, core: pd.DataFrame, depth: pd.DataFrame, entries: dict,
+                          min_union_km2: float) -> dict[str, pd.DataFrame]:
+    out = {}
+    for v in (v for v in BASE_VARIANTS if v in entries):
+        g = (_scored(per_tile, entries[v]["run_key"], min_union_km2).drop(columns=list(DEPTH_ERROR_METRICS), errors="ignore")
+             .merge(core, on=["tile_id", "run_key"], how="left").merge(depth, on=["tile_id", "run_key"], how="left"))
+        per = {**_metrics_from_sums(*g[["matched_km2", "model_only_km2", "sfincs_only_km2"]].to_numpy(float).T),
+               **_depth_from_sums(*g[list(DEPTH_ERROR_KEYS)].to_numpy(float).T)}
+        for m in TABLE_METRICS:  # error bias is undefined where the two agree exactly, depth errors where they never both flood
+            g[m] = np.where(np.isfinite(per[m]), per[m], np.nan)
+        out[v] = g
+    return out
+
+
+def tile_score_values(per_tile: pd.DataFrame, core: pd.DataFrame, depth: pd.DataFrame, entries: dict,
+                      min_union_km2: float) -> pd.DataFrame:
+    """Return per tile and base variant (at its selected run) the scores distribution_table summarises."""
+    return pd.concat([g[["tile_id", *TABLE_METRICS]].assign(variant=v)
+                      for v, g in _selected_tile_scores(per_tile, core, depth, entries, min_union_km2).items()],
+                     ignore_index=True)
+
+
 def distribution_table(per_tile: pd.DataFrame, core: pd.DataFrame, depth: pd.DataFrame, entries: dict,
                        min_union_km2: float) -> pd.DataFrame:
     """Return one row per base variant at its selected run: tile percentiles of CSI, EB, depth MAE and RMSE, cost.
@@ -199,19 +220,10 @@ def distribution_table(per_tile: pd.DataFrame, core: pd.DataFrame, depth: pd.Dat
     Tiles where the run or SFINCS floods `min_union_km2`; depth errors on the tiles where both flood.
     Pooled scores add the area counts and depth-error sums over the tiles; the _mean columns average the tiles.
     """
-    rows = []
-    for v in (v for v in BASE_VARIANTS if v in entries):
-        key = entries[v]["run_key"]
-        rows.append(({"variant": v, "run": "selected", "label": _run_label(entries[v], v), "run_key": key,
-                      "parameter": entries[v].get("parameter")}, _scored(per_tile, key, min_union_km2)))
     out = []
-    for head, g in rows:
-        g = (g.drop(columns=list(DEPTH_ERROR_METRICS), errors="ignore")
-             .merge(core, on=["tile_id", "run_key"], how="left").merge(depth, on=["tile_id", "run_key"], how="left"))
-        per = {**_metrics_from_sums(*g[["matched_km2", "model_only_km2", "sfincs_only_km2"]].to_numpy(float).T),
-               **_depth_from_sums(*g[list(DEPTH_ERROR_KEYS)].to_numpy(float).T)}
-        for m in TABLE_METRICS:  # error bias is undefined where the two agree exactly, depth errors where they never both flood
-            g[m] = np.where(np.isfinite(per[m]), per[m], np.nan)
+    for v, g in _selected_tile_scores(per_tile, core, depth, entries, min_union_km2).items():
+        head = {"variant": v, "run": "selected", "label": _run_label(entries[v], v), "run_key": entries[v]["run_key"],
+                "parameter": entries[v].get("parameter")}
         pooled = _pooled_scores(g)
         rec = {**head, "n_tiles": len(g), "n_tiles_depth": int(g["MAE_m"].notna().sum())}
         for metric in (*TABLE_METRICS, "core_s"):
@@ -269,8 +281,9 @@ def metric_distributions_caption(table: pd.DataFrame, sfincs_core_s: pd.Series, 
              "reading inputs and preparing the model are excluded, for SFINCS too.")
     return [
         message + ".",
-        f"Box: interquartile range, line: median, whiskers: 5-95 % across tiles where the run or SFINCS "
-        f"{_union_text(min_union_km2)} (n = {_count_range(table['n_tiles'])} per box); error bias only where the two "
+        "Violin: the per-tile values (kernel density from the lowest to the highest tile, every violin equally wide "
+        f"at its widest), line: their median, across tiles where the run or SFINCS {_union_text(min_union_km2)} "
+        f"(n = {_count_range(table['n_tiles'])} per violin); error bias only where the two "
         f"disagree, depth errors only where both flood (n = {_count_range(table['n_tiles_depth'])}). Grey diamond: value "
         "pooled over the same tiles (area counts and depth-error sums added before scoring); open circle: mean of the "
         "per-tile values, each tile counting once.",
@@ -278,16 +291,16 @@ def metric_distributions_caption(table: pd.DataFrame, sfincs_core_s: pd.Series, 
         "(a) CSI = matched / (matched + model only + SFINCS only); (b) error bias = model only / (model only + SFINCS only), the share of the disagreement that "
         "is false alarm, dotted line: as much false alarm as miss; flooded: deeper than "
         f"{WET_THRESHOLD_M:g} m. (c) Mean absolute and (d) root-mean-square error of the flood depth, model minus SFINCS, "
-        "area-weighted over the cells both flood.",
+        "area-weighted over the cells both flood; log scale, the violins over the tiles with an error above zero.",
         "Each variant at its selected run, one value for all tiles (variant_selection.json), chosen by "
         f"{SELECT_BY_TEXT.get(select_by, select_by)} pooled over all tiles ({values}); the bathtubs have no "
-        "parameter. No box uses the volume cap; choice_gains shows what a value per tile and the cap add.",
+        "parameter. No violin uses the volume cap; choice_gains shows what a value per tile and the cap add.",
         cost,
     ]
 
 
-def plot_metric_distributions(table: pd.DataFrame, sfincs_core_s: pd.Series, min_union_km2: float,
-                              select_by: str, out_path: Path) -> None:
+def plot_metric_distributions(table: pd.DataFrame, values: pd.DataFrame, sfincs_core_s: pd.Series,
+                              min_union_km2: float, select_by: str, out_path: Path) -> None:
     """Plot per-tile CSI, error bias, depth MAE and depth RMSE per variant at its selected run."""
     variants = list(dict.fromkeys(table["variant"]))
     row = {v: len(variants) - 1 - i for i, v in enumerate(variants)}  # first variant on top
@@ -296,21 +309,24 @@ def plot_metric_distributions(table: pd.DataFrame, sfincs_core_s: pd.Series, min
                              sharey=True, layout="constrained")
     depth_metrics = dict(DEPTH_METRICS)
     for letter, ax, (metric, label) in zip("abcd", axes, SCORE_PANELS):
+        # depth errors span orders of magnitude: their density is estimated and drawn on log10 of the value
+        x = (lambda v: np.log10(v)) if metric in depth_metrics else (lambda v: v)
         for y, r in zip(ys, table.to_dict("records")):
-            stats = dict(zip(("whislo", "q1", "med", "q3", "whishi"), (r[f"{metric}_p{p}"] for p in TILE_PERCENTILES)))
-            if np.isfinite(stats["med"]):
-                ax.bxp([{**stats, "fliers": []}], positions=[y], vert=False, widths=0.5, patch_artist=True,
-                       boxprops={"facecolor": "none", "edgecolor": INK, "linewidth": 0.6},
-                       medianprops={"color": INK, "linewidth": 1.0}, whiskerprops={"color": INK, "linewidth": 0.6},
-                       capprops={"color": INK, "linewidth": 0.6})
-            ax.plot(r[f"{metric}_pooled"], y, marker="D", color=MUTED, markersize=3.5, linestyle="none", zorder=4)
-            ax.plot(r[f"{metric}_mean"], y, marker="o", markerfacecolor="white", markeredgecolor=INK, markersize=3.5,
-                    markeredgewidth=0.7, linestyle="none", zorder=5)
+            tile = values.loc[values["variant"] == r["variant"], metric].dropna().to_numpy(dtype=float)
+            if metric in depth_metrics:
+                tile = tile[tile > 0]
+            if len(tile):
+                _hviolin(ax, x(tile), y, 0.7, x(r[f"{metric}_p50"]))
+            ax.plot(x(r[f"{metric}_pooled"]), y, marker="D", color=MUTED, markersize=3.5, linestyle="none", zorder=4)
+            ax.plot(x(r[f"{metric}_mean"]), y, marker="o", markerfacecolor="white", markeredgecolor=INK,
+                    markersize=3.5, markeredgewidth=0.7, linestyle="none", zorder=5)
         if metric in depth_metrics:
-            top = np.nanmax(table[[f"{metric}_p95", f"{metric}_pooled", f"{metric}_mean"]].to_numpy(dtype=float))
-            ax.set_xlim(0, np.ceil(top * 5) / 5)
-            ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(0.2))
-            ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+            positive = values.loc[values[metric] > 0, metric]
+            lo, hi = np.floor(np.log10(positive.min())), np.ceil(np.log10(positive.max()))
+            ax.set_xlim(lo, hi)
+            ax.set_xticks(np.arange(hi - 2 * np.floor((hi - lo) / 2), hi + 1, 2))
+            ax.set_xticks(np.arange(lo, hi + 1), minor=True)
+            ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"$10^{{{v:.0f}}}$"))
         else:
             if metric == "EB":
                 ax.axvline(0.5, color=GRID, linestyle=":", linewidth=0.8, zorder=0)
@@ -329,67 +345,98 @@ def plot_metric_distributions(table: pd.DataFrame, sfincs_core_s: pd.Series, min
 
 def extent_csi_table(per_tile: pd.DataFrame, entries: dict, min_union_km2: float,
                      variants: tuple[str, ...] = EXTENT_CSI_VARIANTS) -> pd.DataFrame:
-    """Return per tile and variant (at its selected run) the SFINCS flood extent (km2) and the area CSI."""
-    rows = []
-    for v in (v for v in variants if v in entries):
-        g = _scored(per_tile, entries[v]["run_key"], min_union_km2)
-        counts = g[["matched_km2", "model_only_km2", "sfincs_only_km2"]].to_numpy(float).T
-        rows.append(pd.DataFrame({"tile_id": g["tile_id"].to_numpy(), "variant": v,
-                                  "sfincs_km2": g["matched_km2"].to_numpy() + g["sfincs_only_km2"].to_numpy(),
-                                  "CSI": _metrics_from_sums(*counts)["CSI"]}))
-    return pd.concat(rows, ignore_index=True)
+    """Return per tile and variant (at its selected run) the area counts, SFINCS flood extent and CSI (km2)."""
+    counts = ["matched_km2", "model_only_km2", "sfincs_only_km2"]
+    rows = [_scored(per_tile, entries[v]["run_key"], min_union_km2)[["tile_id", *counts]].assign(variant=v)
+            for v in variants if v in entries]
+    out = pd.concat(rows, ignore_index=True)
+    out["sfincs_km2"] = out["matched_km2"] + out["sfincs_only_km2"]
+    out["CSI"] = _metrics_from_sums(*out[counts].to_numpy(float).T)["CSI"]
+    return out[["tile_id", "variant", *counts, "sfincs_km2", "CSI"]]
+
+
+def _pooled_csi(g: pd.DataFrame) -> float:
+    return float(_metrics_from_sums(*g[["matched_km2", "model_only_km2", "sfincs_only_km2"]].to_numpy(float).sum(axis=0))["CSI"])
+
+
+def _percent_text(pct: float) -> str:
+    return "< 0.1 %" if pct < 0.1 else f"{pct:.1f} %" if pct < 1 else f"{pct:.0f} %"
+
+
+def _hviolin(ax: plt.Axes, values: np.ndarray, y: float, height: float, median: float) -> None:
+    if np.unique(values).size > 1:  # a density needs spread
+        for body in ax.violinplot(values, positions=[y], widths=height, vert=False, showextrema=False)["bodies"]:
+            body.set(facecolor="none", edgecolor=INK, linewidth=0.6, alpha=1.0)
+    half = max(height / 2, 0.08)
+    ax.vlines(median, y - half, y + half, color=INK, linewidth=1.0, zorder=3)
 
 
 def plot_extent_csi(table: pd.DataFrame, entries: dict, min_union_km2: float, out_path: Path) -> None:
-    """Plot per-tile CSI per SFINCS flood-extent class, the variants' boxes side by side."""
+    """Plot per-tile and pooled CSI of the tiles below each SFINCS flood-extent bound, one panel per variant."""
     variants = list(dict.fromkeys(table["variant"]))
-    classes = pd.cut(table["sfincs_km2"], EXTENT_CLASS_EDGES_KM2, right=False, labels=False)
-    width = 0.8 / len(variants)
-    fig, ax = plt.subplots(figsize=(FIG_WIDTH_IN, 0.4 * FIG_WIDTH_IN), layout="constrained")
-    medians, counts, handles = {}, {}, []
-    for j, v in enumerate(variants):
-        color, filled = EXTENT_CSI_STYLE[v]
+    n_groups = len(EXTENT_GROUP_LABELS)
+    fig, axes = plt.subplots(1, len(variants), figsize=(FIG_WIDTH_IN, 0.42 * FIG_WIDTH_IN), sharey=True,
+                             layout="constrained", squeeze=False)
+    # a tile's SFINCS extent is the same for every variant, so one share per row over the tiles any variant scores
+    tile_km2 = table.drop_duplicates("tile_id")["sfincs_km2"]
+    area_share = [tile_km2[tile_km2 < upper].sum() / tile_km2.sum() for upper in EXTENT_UPPER_KM2]
+    summary = {}
+    for letter, ax, v in zip("abcdef", axes[0], variants):
         sel = table["variant"] == v
-        by_class = table.loc[sel, "CSI"].groupby(classes[sel])
-        counts[v] = by_class.size().reindex(range(len(EXTENT_CLASS_LABELS)), fill_value=0)
-        medians[v] = by_class.median().reindex(range(len(EXTENT_CLASS_LABELS)))
-        for i, vals in by_class:
-            q = np.percentile(vals, TILE_PERCENTILES)
-            ax.bxp([{**dict(zip(("whislo", "q1", "med", "q3", "whishi"), q)), "fliers": []}],
-                   positions=[i + (j - (len(variants) - 1) / 2) * width], widths=0.8 * width, patch_artist=True,
-                   boxprops={"facecolor": color if filled else "white", "edgecolor": INK if filled else color,
-                             "linewidth": 0.6},
-                   medianprops={"color": "white" if filled else color, "linewidth": 1.2},
-                   whiskerprops={"color": color, "linewidth": 0.6}, capprops={"color": color, "linewidth": 0.6})
-        handles.append(matplotlib.patches.Patch(facecolor=color if filled else "white", edgecolor=INK if filled
-                                                else color, linewidth=0.6, label=SHORT_LABEL[v]))
-    n = [counts[variants[0]][i] if all(counts[v][i] == counts[variants[0]][i] for v in variants)
-         else "/".join(str(counts[v][i]) for v in variants) for i in range(len(EXTENT_CLASS_LABELS))]
-    ax.set_xticks(range(len(EXTENT_CLASS_LABELS)),
-                  [f"{label}\nn = {k}" for label, k in zip(EXTENT_CLASS_LABELS, n)])
-    ax.set_xlim(-0.5, len(EXTENT_CLASS_LABELS) - 0.5)
-    ax.set_ylim(0, 1)
-    ax.set_xlabel("SFINCS flood extent per tile (km2)")
-    ax.set_ylabel("CSI")
-    fig.legend(handles=handles, loc="outside upper right", ncols=len(handles), frameon=False)
+        rows = []
+        for i, upper in enumerate(EXTENT_UPPER_KM2):
+            g = table[sel & (table["sfincs_km2"] < upper)]
+            median = float(g["CSI"].median())
+            # square root: the rows of small floods hold a tiny share of the area and would vanish at a linear scale
+            _hviolin(ax, g["CSI"].to_numpy(dtype=float), i, 0.9 * np.sqrt(area_share[i]), median)
+            rows.append({"group": i, "n": len(g), "median": median, "mean": g["CSI"].mean(),
+                         "pooled": _pooled_csi(g), "area_share": area_share[i]})
+        s = pd.DataFrame(rows).set_index("group")
+        overall = _pooled_csi(table[sel])
+        summary[v] = (s, overall)
+        ax.axvline(overall, color=MUTED, linestyle="--", linewidth=0.8, zorder=0)
+        ax.plot(s["pooled"], s.index, marker="D", color=MUTED, markersize=3.5, linestyle="none", zorder=4)
+        ax.plot(s["mean"], s.index, marker="o", markerfacecolor="white", markeredgecolor=INK, markersize=3.5,
+                markeredgewidth=0.7, linestyle="none", zorder=5)
+        ax.set_xlim(0, 1)
+        ax.set_xlabel("CSI")
+        panel_letters(ax, letter, fontsize=8, label=SHORT_LABEL[v])
+    axes[0, 0].set_yticks(range(n_groups), EXTENT_GROUP_LABELS)
+    axes[0, 0].set_ylim(-0.6, n_groups - 0.4)
+    axes[0, 0].set_ylabel("Tiles where SFINCS floods less than (km2)")
     save_figure(fig, out_path)
     plt.close(fig)
+    pd.concat([s.assign(variant=v, sfincs_km2_below=EXTENT_UPPER_KM2, group=EXTENT_GROUP_LABELS)
+               for v, (s, _) in summary.items()]).to_csv(out_path.with_name(f"{out_path.stem}_groups.csv"), index=False)
 
-    first, last = EXTENT_CLASS_LABELS[0], EXTENT_CLASS_LABELS[-1]
-    trend = "; ".join(f"{SHORT_LABEL[v]} from {medians[v].iloc[0]:.2f} to {medians[v].iloc[-1]:.2f}" for v in variants)
+    large = EXTENT_UPPER_KM2.index(100)  # the row of the tiles below 100 km2; above it the large floods
+    against = " and ".join(f"{SHORT_LABEL[v]} {overall:.2f} against a median of {s['median'].iloc[-1]:.2f}"
+                           for v, (s, overall) in summary.items())
+    pooled_rows = "; ".join(
+        f"{SHORT_LABEL[v]} " + ", ".join(f"{s['pooled'].iloc[i]:.2f}" for i in range(n_groups - 1))
+        + f" and {overall:.2f}" for v, (s, overall) in summary.items())
     rho = "; ".join(f"{SHORT_LABEL[v]} {spearmanr(*table.loc[table['variant'] == v, ['sfincs_km2', 'CSI']].T.to_numpy()).statistic:.2f}"
                     for v in variants)
-    names = "; ".join(f"{SHORT_LABEL[v]}: {SHORT_LABEL_TEXT[v]} ({_value_text(v, entries[v]['parameter'])})"
-                      if entries[v].get("parameter") is not None else f"{SHORT_LABEL[v]}: {SHORT_LABEL_TEXT[v]}"
-                      for v in variants)
+    names = "; ".join(f"({letter}) {SHORT_LABEL[v]}, {SHORT_LABEL_TEXT[v]}"
+                      + (f" ({_value_text(v, entries[v]['parameter'])})" if entries[v].get("parameter") is not None else "")
+                      for letter, v in zip("abcdef", variants))
+    shares = ", ".join(f"{label} km2 {_percent_text(100 * a)}" for label, a in zip(EXTENT_GROUP_LABELS[:-1], area_share))
     write_caption(out_path, [
-        f"Median per-tile CSI against SFINCS between tiles where SFINCS floods {first} km2 and {last} km2: {trend}.",
-        "Box: interquartile range, line: median, whiskers: 5-95 % of the tiles in each class of the area SFINCS "
-        f"floods (deeper than {WET_THRESHOLD_M:g} m) on the tile, n below the class (two numbers where the variants "
-        f"score different tiles); tiles where the run or SFINCS {_union_text(min_union_km2)}. CSI = matched / "
-        "(matched + model only + SFINCS only).",
-        f"Boxes: {names}; each at its selected run, one value for all tiles (variant_selection.json), no volume cap.",
-        f"Spearman rank correlation of CSI with SFINCS extent over all tiles: {rho}.",
+        f"The pooled CSI is set by the tiles with large floods: tiles where SFINCS floods {EXTENT_UPPER_KM2[large]:g} km2 "
+        f"or more hold {_percent_text(100 * (1 - area_share[large]))} of the flooded area, and pooled over all tiles "
+        f"the CSI is lower than on the typical tile ({against}).",
+        f"{names}; each at its selected run, one value for all tiles (variant_selection.json), no volume cap.",
+        "Rows: the tiles where SFINCS floods (deeper than "
+        f"{WET_THRESHOLD_M:g} m) less than the bound, each row containing the rows below it; the top row holds all "
+        f"tiles where the run or SFINCS {_union_text(min_union_km2)} "
+        f"({', '.join(f'{SHORT_LABEL[v]} {s.n.iloc[-1]}' for v, (s, _) in summary.items())}).",
+        "Violin: the per-tile CSI (kernel density from the lowest to the highest tile), its height proportional to "
+        f"the square root of the row's share of the area SFINCS floods ({shares}), the same scale in both panels; "
+        "line: median; open circle: mean, each tile counting once; grey diamond: CSI pooled over the row's tiles "
+        "(areas added before scoring); dashed line: CSI pooled over all tiles. CSI = matched / (matched + model only "
+        "+ SFINCS only).",
+        f"Pooled CSI from the bottom row to the top: {pooled_rows}. Spearman rank correlation of the per-tile CSI "
+        f"with the SFINCS flood extent: {rho}.",
     ])
     print(f"Wrote {out_path}")
 
@@ -498,7 +545,7 @@ def sweep_table(per_tile: pd.DataFrame, min_union_km2: float) -> pd.DataFrame:
     (area) or MIN_UNION_PEOPLE people; per-tile bias only where SFINCS floods. Pooled over all
     tiles, as the run selection.
     """
-    swept = per_tile[per_tile["variant"].isin([v for col in SWEEP_COLUMNS for v in (col[0], f"{col[0]}_cap")])]
+    swept = per_tile[per_tile["variant"].isin([base for base, _ in SWEEP_COLUMNS])]
     tiles = np.sort(per_tile["tile_id"].unique())
     rows = []
     for (variant, parameter, key), g in swept.groupby(["variant", "parameter", "run_key"]):
@@ -525,26 +572,22 @@ def plot_sweep_metrics(table: pd.DataFrame, selected: dict[str, float], min_unio
     area = table[table["weight"] == "area"]
     fig, axes = plt.subplots(len(SWEEP_METRICS), len(SWEEP_COLUMNS), figsize=(FIG_WIDTH_IN, 1.7 * len(SWEEP_METRICS) + 0.6), sharex="col",
                              sharey="row", squeeze=False, layout="constrained")
-    dodge = 0.2
     for i, metric in enumerate(SWEEP_METRICS):
-        for j, (base, title, xlabel) in enumerate(SWEEP_COLUMNS):
+        for j, (base, xlabel) in enumerate(SWEEP_COLUMNS):
             ax = axes[i, j]
             params = sorted(area.loc[area["variant"] == base, "parameter"].unique())
             pos = {p: k for k, p in enumerate(params)}
             if base in selected and selected[base] in pos:
                 ax.axvspan(pos[selected[base]] - 0.45, pos[selected[base]] + 0.45, color=GRID, linewidth=0, zorder=0)
-            for variant, shift in ((base, -dodge), (f"{base}_cap", dodge)):
-                color, filled = SWEEP_STYLE[variant.endswith("_cap")]
-                t = area[(area["variant"] == variant) & (area["metric"] == metric)]
-                for r in t.itertuples():
-                    x = pos[r.parameter] + shift
-                    ax.bxp([{"med": r.tile_p50, "q1": r.tile_p25, "q3": r.tile_p75, "whislo": r.tile_p5,
-                             "whishi": r.tile_p95, "fliers": []}], positions=[x], widths=0.32, patch_artist=True,
-                           boxprops={"facecolor": color if filled else "white", "edgecolor": color, "linewidth": 0.6,
-                                     "alpha": 0.9},
-                           medianprops={"color": "black" if filled else color, "linewidth": 0.9},
-                           whiskerprops={"color": color, "linewidth": 0.6}, capprops={"color": color, "linewidth": 0.6})
-                    ax.plot(x, r.pooled, "D", color=INK, markersize=2.6, zorder=4)
+            t = area[(area["variant"] == base) & (area["metric"] == metric)]
+            for r in t.itertuples():
+                x = pos[r.parameter]
+                ax.bxp([{"med": r.tile_p50, "q1": r.tile_p25, "q3": r.tile_p75, "whislo": r.tile_p5,
+                         "whishi": r.tile_p95, "fliers": []}], positions=[x], widths=0.6, patch_artist=True,
+                       boxprops={"facecolor": "white", "edgecolor": INK, "linewidth": 0.6},
+                       medianprops={"color": INK, "linewidth": 1.0},
+                       whiskerprops={"color": INK, "linewidth": 0.6}, capprops={"color": INK, "linewidth": 0.6})
+                ax.plot(x, r.pooled, "D", color=MUTED, markersize=3, zorder=4)
             ax.set_xticks(range(len(params)))
             step = -(-len(params) // 6)  # at most six labels, counted back from the largest value
             ax.set_xticklabels([f"{p:g}" if (len(params) - 1 - k) % step == 0 else "" for k, p in enumerate(params)])
@@ -557,25 +600,20 @@ def plot_sweep_metrics(table: pd.DataFrame, selected: dict[str, float], min_unio
                 ax.set_ylabel(SWEEP_METRIC_LABELS[metric])
             if i == len(SWEEP_METRICS) - 1:
                 ax.set_xlabel(xlabel)
-            panel_letters(ax, "abcdef"[i * len(SWEEP_COLUMNS) + j], fontsize=8, label=title if i == 0 else None)
-    handles = [matplotlib.patches.Patch(facecolor=SWEEP_STYLE[cap][0] if SWEEP_STYLE[cap][1] else "white",
-                                        edgecolor=SWEEP_STYLE[cap][0], label=label)
-               for cap, label in ((False, "No volume cap"), (True, "Volume cap"))]
-    handles.append(plt.Line2D([], [], color=INK, marker="D", markersize=2.6, linestyle="none",
-                              label="Pooled over all tiles"))
-    fig.legend(handles=handles, loc="outside lower center", ncol=3, frameon=False, fontsize=7)
+            panel_letters(ax, "abcdef"[i * len(SWEEP_COLUMNS) + j], fontsize=8)
     save_figure(fig, out_path)
     plt.close(fig)
     n = {m: _count_range(area.loc[area["metric"] == m, "n_tiles"].astype(int)) for m in SWEEP_METRICS}
-    sel = "; ".join(f"{title.lower()} {selected[base]:g}" for base, title, _ in SWEEP_COLUMNS if base in selected)
+    sel = "; ".join(f"{SHORT_LABEL[base]} {selected[base]:g}" for base, _ in SWEEP_COLUMNS if base in selected)
+    names = "; ".join(f"{SHORT_LABEL[base]}: {SHORT_LABEL_TEXT[base]}" for base, _ in SWEEP_COLUMNS)
     rows = ("(a-c)", "(d-f)")
     write_caption(out_path, [
         "How agreement with SFINCS responds to each swept model's attenuation parameter: CSI and error bias "
-        "of every run, per tile and pooled over all tiles, by flooded area.",
+        "of every run, per tile and pooled over all tiles, by flooded area, without volume cap.",
+        f"Columns: {names}.",
         "Box: interquartile range, line: median, whiskers: 5-95 % across tiles where the run or SFINCS "
-        f"{_union_text(min_union_km2)} (n = {n['CSI']} per run; error bias only where the two disagree, n = {n['EB']}); "
-        "open orange boxes without, filled blue boxes with the volume cap.",
-        "Black diamond: value pooled over all tiles (area counts summed before scoring, as for the run "
+        f"{_union_text(min_union_km2)} (n = {n['CSI']} per run; error bias only where the two disagree, n = {n['EB']}).",
+        "Grey diamond: value pooled over all tiles (area counts summed before scoring, as for the run "
         "selection); the boxes show its variability between tiles. Grey band: the selected value "
         f"({sel}), chosen by {SELECT_BY_TEXT.get(select_by, select_by)} pooled over all tiles.",
         " ".join(f"{r} {SWEEP_METRIC_DEFINITIONS[m]}" for r, m in zip(rows, SWEEP_METRICS)),
@@ -1150,7 +1188,8 @@ def main() -> None:
     out = fig_dir / "metric_distributions.png"
     table = distribution_table(per_tile, core, depth, entries, args.min_union_km2)
     table.to_csv(out.with_suffix(".csv"), index=False)
-    plot_metric_distributions(table, sfincs_core_s[sfincs_core_s.index.isin(per_tile["tile_id"])],
+    values = tile_score_values(per_tile, core, depth, entries, args.min_union_km2)
+    plot_metric_distributions(table, values, sfincs_core_s[sfincs_core_s.index.isin(per_tile["tile_id"])],
                               args.min_union_km2, selection.get("select_by", "CSI"), out)
     extent_csi = extent_csi_table(per_tile, entries, args.min_union_km2)
     extent_csi.to_csv(fig_dir / "extent_csi.csv", index=False)

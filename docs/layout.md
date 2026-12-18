@@ -55,7 +55,7 @@ and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inpu
 | `wales_local_input`, `wales_global_input` | `case_studies/wales/all_wales/{local,global}_input` | `tilings_fine/wales_all_wales/`, `tiling/subsets/wales_global_input.gpkg` |
 | `scotland_local_input` | `case_studies/scotland/firth_of_forth/local_input` | `tiling/subsets/calibration/scotland_sepa_coastal_m_firth_of_forth.gpkg` |
 | `sf_bay_local_input`, `sf_bay_global_input` | `case_studies/san_francisco_bay/alameda/{local,global}_input` | `tilings_fine/san_francisco_bay_alameda/`, `tiling/subsets/sf_bay_global_input.gpkg` |
-| `sf_bay_local_cosmos` | `case_studies/san_francisco_bay/alameda/local_input__cosmos` | `tilings_fine/san_francisco_bay_alameda/` |
+| `sf_bay_local_cosmos` | `case_studies/san_francisco_bay/bay/local_input__cosmos` | `tilings_fine/san_francisco_bay_bay/` |
 
 - **Global-input runs** use production's tile inputs and write their tile results into production's
   `model_outputs` (`{production_run_root}{variant}/model_outputs`): as `eikonal_landcover_best_per_tile`

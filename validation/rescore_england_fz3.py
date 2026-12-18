@@ -28,7 +28,15 @@ import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox  # noqa: E402
-from _scoring import _UK_ISO, _BenchmarkScorer, _bbox_window, _iter_blocks  # noqa: E402
+from _scoring import (  # noqa: E402
+    _UK_ISO,
+    AgreementMosaic,
+    _BenchmarkScorer,
+    _bbox_window,
+    _iter_blocks,
+    agreement_categories,
+)
+from plot_agreement_map import plot_standalone  # noqa: E402
 
 _BENCHMARK_KEY = "england_ea_floodzone3_sea"
 _RPS = ["RP100", "RP250"]
@@ -45,6 +53,9 @@ def _score_one_rp(rp, slr, cfg, scorer) -> dict | None:
     model_wet_km2 = benchmark_wet_km2 = 0.0
     exposure_acc: dict[str, float] = defaultdict(float)
     n_processed = 0
+    val_cfg = cfg["validation"]
+    mosaic = AgreementMosaic(region_bbox, float(val_cfg["plots"]["resolution_m"]))
+    wet_fraction = float(val_cfg["benchmark_wet_fraction"])
 
     for chunk_path in chunk_paths:
         with open_depth(chunk_path) as src:
@@ -70,6 +81,8 @@ def _score_one_rp(rp, slr, cfg, scorer) -> dict | None:
                 fp += c_fp
                 fn += c_fn
                 tn += c_tn
+                mosaic.add(agreement_categories(block.model_wet, block.fraction, block.domain_mask, wet_fraction),
+                           out_transform)
 
                 for k, val in v.majority_counts(block.model_wet, block.fraction, block.domain_mask, area_km2).items():
                     exposure_acc[k] += val
@@ -89,6 +102,7 @@ def _score_one_rp(rp, slr, cfg, scorer) -> dict | None:
     if n_processed == 0:
         return None
     metrics = v.metrics_from_counts(tp, fp, fn, tn)
+    mosaic.write(v.standalone_agreement_path(val_cfg["output_dir"], _UK_ISO, _BENCHMARK_KEY, rp, slr))
     print(
         f"  {rp}: model_wet_km2={model_wet_km2:.1f} benchmark_wet_km2={benchmark_wet_km2:.1f}\n"
         f"  {rp}: HR={metrics['HR']:.3f} FAR={metrics['FAR']:.3f} CSI={metrics['CSI']:.3f} bias={metrics['bias']:.3f}"
@@ -96,8 +110,8 @@ def _score_one_rp(rp, slr, cfg, scorer) -> dict | None:
     return {
         "country": _UK_ISO, "benchmark_key": _BENCHMARK_KEY, "return_period": rp,
         "waterlevel_name": slr, "region": region,
-        "HR": metrics["HR"], "FAR": metrics["FAR"], "CSI": metrics["CSI"], "bias": metrics["bias"],
-        "model_wet_km2": model_wet_km2, "benchmark_wet_km2": benchmark_wet_km2,
+        "HR": metrics["HR"], "FAR": metrics["FAR"], "CSI": metrics["CSI"], "EB": metrics["EB"],
+        "bias": metrics["bias"], "model_wet_km2": model_wet_km2, "benchmark_wet_km2": benchmark_wet_km2,
         **v.majority_columns(exposure_acc),
         **v.exposure_columns(exposure_acc),
     }
@@ -132,6 +146,8 @@ def main() -> None:
     if not rows:
         sys.exit("No rows produced - nothing written.")
     write_results(rows, val_cfg["output_dir"])
+    plot_standalone(cfg, _UK_ISO, _BENCHMARK_KEY, {row["return_period"]: row for row in rows},
+                    "England, EA Flood Zone 3 (sea, ~RP200)")
 
 
 def write_results(rows: list[dict], output_dir: str | Path) -> list[Path]:

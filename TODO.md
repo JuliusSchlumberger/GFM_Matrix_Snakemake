@@ -228,9 +228,6 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   - the tiles with known forcing problems (#33, #45, #83) as an `rp-test --exclude-tiles` list on the new grid;
   - the product's levels file holds no MHWS: the draw spreads over the RP10 hydrograph's range (tide plus
     surge) instead of the tidal regime;
-  - `rp_mechanisms.png` takes one characteristic at a time, and they are correlated (level rise with the
-    change of the peak's duration 0.48, flatness with storage over inflow 0.80): the joint regression of the
-    tiles' changes (`rp_tile_changes.csv`) on the characteristics is not built;
   - decide: RP2.
 
 - [ ] **#80** `sfincs_tiles/plot_worst_tiles_panel.py:97` `_mask_on_subgrid` repeats the nearest reprojection
@@ -411,6 +408,9 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 - [ ] **#72** Measure colours: `plot_timeseries.py` and `plot_extended_pathways.py` read `visualization.measure_colors` (protected `config.yml:571`), the same values as `MEASURE_COLORS` (`src/figure_style.py:72`, no code user); `MEASURE_PAIR_COLORS` (`:83`, `plot_custom_pathways.py`) gives one measure two hues ("avoid" green in one, blue in the other). Define them once in the style module, then merge the hues or accept two measure-colour identities for two figure families.
 - [ ] **#73** `analysis/plot_custom_pathways.py` (a `run_analysis` step) deviates from the figure rules: 6.8 in per panel column (`:169,215`; ~476 mm for three countries, not 180 mm), a rotated bold SSP row label (`:230-231`). Restyle only on request.
 
+- [ ] **#154** `analysis/plot_adaptation_potential_map.py` and `analysis/plot_exposure_change_figure.py` are not `run_analysis` steps: registering them needs `analysis.*` switches in protected `config.yml`. Their coastlines (`src/coastline_maps.py`) come from Natural Earth 10m via cartopy (downloaded on first use), not the data catalog.
+- [ ] **#155** `analysis/plot_adaptation_potential_map.py`: a country's whole coastline carries its value, so long, sparsely exposed coasts (Russian/Canadian Arctic, Greenland) dominate the eye; the Caspian shore counts as coast. Option: draw only coast segments next to exposed cells.
+- [ ] **#156** 2020 baseline EAI (4.0 M/yr, `main_production__eikonal_landcover_best_per_tile`) is ~8x below DIVA-based estimates (31-34 M/yr); 2100 (57-133 M/yr) sits in the lower half of the published range. Unprotected EAI at SLR_0 with the pipeline's integration (`_trapezoid_eai`, `src/exposure_analysis.py:43`: RP2-1000 plus tail, nothing above p = 0.5) is 35.6 M/yr: FLOPROS removes 89 %, what a uniform RP25 standard would remove; the excluded sub-RP2 band is <= 31.8 M/yr. Open: (a) exact share of the 102.5 M RP100-floodplain population with a standard >= 100 (country bounds 6-48 % raw, 6-66 % as applied) needs flood totals per geogunit_107 (`compute_flood_totals.py` rerun); (b) `_snap_rp` (`analysis/compute_exposure_analysis.py:580`) rounds each standard up to the next modelled RP (median x1.34, 1,430 of 3,638 units >= x1.5): interpolate or state; (c) 1,857 units fall back to the riverine standard, 882 to default_rp 2; (d) IND/BGD: COAST-RP (probabilistic tide + surge, no wave setup) vs Kirezci et al. 2023 linear tide + surge with wave setup; (e) whether growth-factor maps (`plot_exposure_change_figure.py`) should depend on this denominator.
 - [ ] **#74** `analysis/plot_extended_pathways.py:142` and `analysis/plot_timeseries.py:105,163` use `ax.set_title`;
   `sfincs_tiles/exposure_depth.py:107,135` (X4/X5) are 14 in wide, X5 has a title and no caption .txt.
   Restyle on request. `docs/figure_scripts/generate_fast_marching_example.py:90` `_map_axes` repeats
@@ -420,6 +420,59 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
   longer header collapses the axes again (guarded by
   `tests/calibration_depth_accuracy_validation/validate_depth_accuracy.py`); the friction-factor tick labels
   overlap in panels (d) and (f). Restyle on request.
+- [ ] **#149** Hit/miss/false-alarm maps (`validation/plot_agreement_map.py`): the background (`:112`) draws open sea
+  without DeltaDTM tiles as land (grey rectangles off England's North Sea and Channel coasts, mask nodata -> not water);
+  wide multi-panel figures leave a large gap above the legend (`:257`, fixed `bottom=0.17`); hit vs false alarm is
+  green vs red (protected `config.yml` `validation.plots.agreement_colors`), against the colour rule; figures are
+  not 180 mm. Restyle on request.
+- [ ] **#150** `docs/methods_04b_MapsValidation.md:177` says the Bay of Fundy head shows severe under-prediction; the
+  production run (best-per-tile land-cover friction, RP100) under-predicts Cumberland Basin (HR 0.74, FAR 0.02) and
+  is balanced at Petitcodiac (window 45.42-46.13 N: HR 0.70, FAR 0.27, EB 0.46; false alarms in the Memramcook
+  dykelands, misses >3 m above the forcing at the head of the tidal river). Revise the caveat.
+- [ ] **#151** Estuaries DeltaDTM codes as river (3) get no storm tide: `src/flood_model.py:241` seeds ocean-coded
+  coastline only, so the level attenuates along the lake/river surface (Humber: 4.2 m at the mouth, ~1 m at 0.25 W,
+  dry from 0.55 W). Misses reachable below the forcing peak and >10 km from the open sea
+  (`validation/diagnose_disagreement.py`, attenuation too strong) are most of England's FZ3 miss area
+  (Humber/Ouse/Trent, Fens, tidal Thames, Parrett) and of SF Bay's (Delta). Options: seed river-coded estuary banks with the IDW forcing
+  up to a tidal limit, or recode tidal estuaries as ocean. Changes results globally; decide before a rerun.
+- [ ] **#152** Benchmarks against the SFINCS-calibrated friction (`validation/sweep_forcing_friction.py`, RP250 vs EA
+  FZ3): Humber tiles 795/804 run at 0.4/0.45 (CSI 0.19), but factor 0.1 gives CSI 0.67 at bias 1.01 (0.05: 0.68,
+  bathtub 0.66); Somerset tiles 794/803 at 0.4/0.6 (CSI 0.50) peak at 0.2 (0.68, EB 0.93) and balance at 0.5 (0.60).
+  Along-estuary attenuation (river cells n 0.02 -> 0.08 m/km at 0.4) drives it with #151. Decide whether long
+  estuaries need a lower water rate than the hop-0 SFINCS calibration gives.
+- [ ] **#153** Scoring scope at sub-national borders comes from the 30 arcsec WRI geogunit raster
+  (`src/validation.py:292`); for New Brunswick (`score_beyond_border`) benchmark-flooded cells beyond it stay in
+  scope, but model flooding beyond it is never scored, along a staircase (Missaguash marsh, New Brunswick - Nova Scotia, ~64.27-64.22 W). A vector province
+  boundary would follow the border.
+- [ ] **#157** Separate the causes of false alarms (attenuation too weak / forcing too high / protection missing),
+  which `validation/diagnose_disagreement.py` leaves as one class, with data beyond model and benchmark extent:
+  (a) England and Wales: the benchmarks' own design sea levels (EA coastal design sea levels, also used by
+  `preparation/build_wales_fine_tiles.py:44`) against our forcing, and their DEM (EA/NRW LiDAR) elevation at the
+  benchmark's flooded and dry edges; (b) high-resolution DEMs (Wales 2 m, England LiDAR, SF Bay USGS 10 m) for
+  embankments next to false alarms and misses that DeltaDTM does not resolve.
+  First pass (`validation/compare_local_inputs.py`, scratch `.cleanup_baseline/validation_production/local/`): Welsh
+  false alarms sit on ground the lidar puts 3.8-7.2 m above DeltaDTM; English ones (Somerset, Wash, Humber, Thames)
+  stay below the EA level and sea-connected even over the lidar's cell maxima, Lancashire's are cut by crests (68 %);
+  SF Bay's half above the CoSMoS level or behind 10 m crests. Somerset's attenuation misses lie behind lidar crests (6 %
+  reached on cell maxima). Open: lidar-resolved defences vs the defence-free benchmarks, and the English false alarms.
+- [ ] **#158** SFINCS against the regulatory maps (`validation/diagnose_disagreement.py --sfincs-base`, RP100, scratch
+  `.cleanup_baseline/validation_production/sfincs/`) points at three questions the flood models share or split on:
+  (a) Humber: SFINCS also leaves ~770 km2 dry below the peak and connected to the sea (CSI 0.20 vs eikonal 0.18), so
+  the miss is not the eikonal friction alone: forcing entry up the river-coded estuary (#151), hydrograph volume or the
+  benchmark; (b) Wash: SFINCS leaves 633 km2 of fenland dry that the eikonal floods (CSI 0.56 vs 0.81): check the
+  hydrograph duration/volume against the area; (c) Petitcodiac: SFINCS floods ~4.5 km2 above the IDW peak (CSI 0.67 vs
+  0.44), consistent with funnelling up the estuary; check its water level against the station peaks.
+- [ ] **#159** Snakemake `postprocess` merges local-input tiles with `merge_chunk`, which raises on their projected CRS
+  (snakemake_workflow/rules/postprocessing.smk:38); locally they merge with `preparation/merge_england_local_tiles.py`
+  by hand. Decide whether the rule should dispatch to the native merge when `dem_source_manifest` is set.
+- [ ] **#160** `validation/plot_sf_bay.py` and `plot_agreement_map.py` label projected panels "Longitude"/"Latitude" and
+  the SF Bay captions state EPSG:4326 (validation/plot_sf_bay.py:100) for the local run's EPSG:26910 maps.
+- [ ] **#161** `sf_bay_local_input` (USGS DEM + global levels) stops at the datum check (DEM bridged to GOCO06s, levels in
+  XGM2019e; #52); its partial preprocess outputs sit under `case_studies/san_francisco_bay/alameda/local_input/model_outputs/0`.
+  `sf_bay_local_cosmos` (DEM and CoSMoS levels both NAVD88) is the run scored.
+- [ ] **#162** `hpc/plans/sf_bay_local.yml` describes the 54-tile Alameda run, while `sf_bay_local_cosmos` now covers
+  the whole bay (`build_sf_bay_fine_tiles.py --region bay`) and the plan builds no tiling. Align it with
+  `hpc/plans/local_wales_sf_bay.yml` (production model) or drop it.
 
 ## Not planned
 
@@ -449,3 +502,4 @@ SFINCS sweep -> choose_parameters -> local_validation.yml at its gate -> product
 - [ ] **#77** History holds ~1.2 GB of untracked old files (209 MB packed): `sfincs_tiles/*.npy`, `batch_logs/`, `batch_logs_simulate_regions/`, `run_timings.csv`, `run_postprocess.log`, `preparation/logs/`, `adaptation_validation_output/`, `tests/*/output/`, `tests/*/plots/`.
   After the HPC reruns (a re-clone replaces the checkout their jobs run from), with no unpushed work in any clone: `git filter-repo --invert-paths` with those paths on a fresh `git clone --mirror`, check `git count-objects -vH`, `git push --force --mirror`, re-clone (copy `config_local.yml`, `*_materialized.yml`, `.cleanup_baseline/`). Hashes cited in docs/findings change (`.git/filter-repo/commit-map`).
 - [ ] **#147** `tests/tile_drivers_validation/validate_tile_drivers.py::test_shard_reruns_keep_their_part_and_together_cover_every_scored_tile` fails at HEAD (6b28fcb), under `pytest -m ""` (deselected by default).
+- [ ] **#148** SFINCS comparison tile 148 (lon -91.75, lat 17.72): SFINCS floods 0 km2, PB floods 2,627 km2 (LAB nothing). Check whether SFINCS forcing reaches the tile or the bathtub floods disconnected lowland; it sets PB pooled CSI of the < 0.1 km2 group in `extent_csi` (0.00 with it, 0.27 without), global PB pooled unaffected (0.422 / 0.423).

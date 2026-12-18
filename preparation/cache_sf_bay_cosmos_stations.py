@@ -35,20 +35,24 @@ COSMOS_RP = 100
 COSMOS_COUNTIES = ("alameda", "san_mateo", "santa_clara", "contra_costa", "marin", "solano", "napa", "sonoma")
 WATERELEV = "{county}_flooding_slr000.zip!flooding/v2.1/county_{county}_waterelev_slr000_w100.tif"
 SHORE_BAND_M, BIN_M, MIN_BIN_CELLS = 300.0, 2000.0, 30
+# Bridges and causeways split the bay's 0 m fill into separate bodies (North and South Bay ~340 km2 each
+# at 10 m); flooded ponds at 0 m (< 0.5 km2) would give inland flood levels instead of shoreline ones.
+MIN_WATER_BODY_KM2 = 1.0
 
 
 def shoreline_levels(level_m: np.ndarray, dem_m: np.ndarray, flat_water_m: float, transform) -> np.ndarray:
     """Return (x, y, level m) rows of the water elevation along the main water body's shore.
 
-    `level_m` (NaN where the map has none) and `dem_m` share a projected grid; the water body is the
-    largest component at the DEM's `flat_water_m`. Each BIN_M square with enough water cells within
+    `level_m` (NaN where the map has none) and `dem_m` share a projected grid; the water bodies are the
+    components at the DEM's `flat_water_m` of at least MIN_WATER_BODY_KM2. Each BIN_M square with enough water cells within
     SHORE_BAND_M of land gives one row: their median level, at the cell nearest their mean position.
     """
     cell_m = abs(transform.a)
     labels, n = ndimage.label(dem_m == flat_water_m)
     if n == 0:
         raise ValueError(f"no DEM cell at the flat water value {flat_water_m}")
-    water = labels == np.bincount(labels.ravel())[1:].argmax() + 1
+    sizes_km2 = np.bincount(labels.ravel()) * cell_m**2 / 1e6
+    water = (labels > 0) & (sizes_km2[labels] >= MIN_WATER_BODY_KM2)
     near_land = ndimage.distance_transform_edt(water) * cell_m <= SHORE_BAND_M
     rows, cols = np.nonzero(water & near_land & np.isfinite(level_m))
     bin_cells = int(BIN_M / cell_m)
