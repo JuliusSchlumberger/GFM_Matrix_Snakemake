@@ -281,6 +281,13 @@ STORM_TIDE_SOURCE_MARKER = "storm_tide_source.txt"
 MDT_CONVENTION_MARKER = "mdt_convention.txt"
 
 
+def _read_marker(marker: Path) -> str:
+    if not marker.exists():
+        raise FileNotFoundError(f"{marker} is missing: the scenario NetCDFs next to it predate it; rebuild them "
+                                "with `run_preparation.py boundary_conditions`")
+    return marker.read_text().strip()
+
+
 def mdt_converted(config: dict) -> bool:
     """Return whether MDT is converted to the DEM's level surface and tide system (vertical_datum)."""
     return bool(config["boundary_conditions"]["mdt_correction"]["convert_conventions"])
@@ -288,8 +295,7 @@ def mdt_converted(config: dict) -> bool:
 
 def check_scenario_mdt(waterlevel_nc_dir: str | Path, converted: bool) -> None:
     """Raise when the scenario NetCDFs in `waterlevel_nc_dir` hold the other MDT convention."""
-    marker = Path(waterlevel_nc_dir) / MDT_CONVENTION_MARKER
-    held = marker.read_text().strip() if marker.exists() else "as_released"
+    held = _read_marker(Path(waterlevel_nc_dir) / MDT_CONVENTION_MARKER)
     if held != ("converted" if converted else "as_released"):
         raise RuntimeError(f"{waterlevel_nc_dir} holds levels with the MDT {held}, the config asks for "
                            f"mdt_correction.convert_conventions {converted}: run `run_preparation.py "
@@ -309,8 +315,7 @@ def check_scenario_source(waterlevel_nc_dir: str | Path, source: str) -> None:
     One processed_inputs tree serves every config of a data root, so a config pinned to the
     other source must not silently read them.
     """
-    marker = Path(waterlevel_nc_dir) / STORM_TIDE_SOURCE_MARKER
-    held = marker.read_text().strip() if marker.exists() else "coast_rp"
+    held = _read_marker(Path(waterlevel_nc_dir) / STORM_TIDE_SOURCE_MARKER)
     if held != source:
         raise RuntimeError(f"{waterlevel_nc_dir} holds {held} levels, the config asks for {source}: run "
                            "`run_preparation.py boundary_conditions` with this config, or use the matching source")

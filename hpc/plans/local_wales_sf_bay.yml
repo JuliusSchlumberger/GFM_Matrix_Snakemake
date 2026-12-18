@@ -1,7 +1,9 @@
 # Wales (2 m lidar, EA design levels) and SF Bay (USGS 10 m DEM, CoSMoS levels; the 9 counties) local
 # input with production's flood model (eikonal_landcover_best_per_tile: each fine tile at the factor of
 # the production tile it overlaps most), one 4vcpu job per region running its whole chain: fine tiling,
-# station levels, tile factors, preprocess, simulate, native merge, scores against the maps.
+# station levels, tile factors, preprocess, simulate, native merge, scores against the maps (SF Bay:
+# also production's, and the map of where hits, misses and false alarms change from global to local;
+# maps in <figures_root>/local_validation__<variant>).
 # Tiles: Wales 20 km (at most 100 M cells, 4 x 4 cores of 5 km), SF Bay 20 km (4 M cells); a tiling,
 # station cache or factor table that exists is kept (delete it to rebuild: results built on it go stale).
 # Do not run while another run writes these run roots (a local run of the same scenarios).
@@ -50,17 +52,23 @@ preamble: |
     "$PY" validation/rescore_1km_fp_buffer_local.py --config "$vcfg" --benchmark-key wales_nrw_floodzone_seas --region wales
   }
   sf_bay() {
-    local cfg tiles cache vcfg run
+    local cfg tiles cache vcfg run figs
     cfg=$(gfm_hpc config sf_bay_local_cosmos --hpc)
     tiles=$(gfm_hpc config sf_bay_local_cosmos --hpc --key tile_grid.path)
     cache=$(gfm_hpc config sf_bay_local_cosmos --hpc --key boundary_conditions.stations_cache_dir)
-    [ -e "$tiles" ] || "$PY" preparation/build_sf_bay_fine_tiles.py --config "$cfg" --region bay --max-cells-m 4
+    [ -e "$tiles" ] || "$PY" preparation/build_sf_bay_fine_tiles.py --config "$cfg" --max-cells-m 4
     [ -e "$cache/stations_RP100_SLR_0.gpkg" ] || "$PY" preparation/cache_sf_bay_cosmos_stations.py --config "$cfg"
     solve_and_merge sf_bay_local_cosmos RP100
     vcfg=$(gfm_hpc config sf_bay_local_cosmos --variant $BEST --hpc)
     run=$(gfm_hpc config sf_bay_local_cosmos --variant $BEST --hpc --key paths.run_root)
+    figs="$(gfm_hpc config sf_bay_local_cosmos --hpc --key paths.figures_root)/local_validation__$BEST"
     "$PY" validation/validate_sf_bay.py --config "$vcfg" \
-      --native-merged-path "$run/merged_results/local_native/waterdepth_RP100_SLR_0.vrt" --out-dir "$run/validation/USA"
+      --native-merged-path "$run/merged_results/local_native/waterdepth_RP100_SLR_0.vrt" --out-dir "$run/validation/USA" \
+      --figures-dir "$figs" --figure-name sf_bay_local
+    "$PY" validation/validate_sf_bay.py --config "$(gfm_hpc config production --variant $BEST --hpc)" \
+      --out-dir "$run/validation/USA_global" --figures-dir "$figs" --figure-name sf_bay_global
+    "$PY" validation/plot_sf_bay_change.py --config "$vcfg" --global-dir "$run/validation/USA_global" \
+      --local-dir "$run/validation/USA" --out "$figs/sf_bay_agreement_change_global_vs_local_RP100_SLR_0.png"
   }
 
 steps:

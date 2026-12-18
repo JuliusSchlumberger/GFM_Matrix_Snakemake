@@ -1,6 +1,6 @@
-# Local-input validation under one 200-core budget: England (all), Wales (all) and
-# SF Bay (Alameda), local input on fine tiles and global input on production tiles, only the
-# scored events (RP100/RP250 SLR_0; SF Bay RP100). Base flood model (config.yml: eikonal, land
+# Local-input validation under one 200-core budget: England (all) and Wales (all), local input on
+# fine tiles and global input on production tiles, only the scored events (RP100/RP250 SLR_0); SF Bay
+# runs in hpc/plans/local_wales_sf_bay.yml. Base flood model (config.yml: eikonal, land
 # cover) plus four variants: land cover capped, uniform and uniform capped, each at its own run in the
 # SFINCS calibration's variant_selection.json, and eikonal_landcover_best_per_tile, the production run's
 # own model. Its global runs are production's finished tiles: they are only merged and scored, never
@@ -25,8 +25,8 @@ env:
 preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
-  LOCAL="england_local_input wales_local_input sf_bay_local_input"
-  GLOBAL="england_global_input wales_global_input sf_bay_global_input"
+  LOCAL="england_local_input wales_local_input"
+  GLOBAL="england_global_input wales_global_input"
   # The base run is eikonal_landcover at its calibrated parameter (checked in materialize).
   BEST=eikonal_landcover_best_per_tile
   VARIANTS="eikonal_landcover_cap eikonal_uniform eikonal_uniform_cap $BEST"
@@ -142,19 +142,13 @@ steps:
       ENGLAND=$(gfm_hpc config england_local_input --hpc)
       "$PY" preparation/build_england_fine_tiles.py --config "$ENGLAND"
 
-  - id: sf_bay_tiles
-    after: [materialize]
-    run: |
-      SF_BAY=$(gfm_hpc config sf_bay_local_input --hpc)
-      "$PY" preparation/build_sf_bay_fine_tiles.py --config "$SF_BAY" --region alameda
-
   # The production tiles under each local scenario's fine tiles, closed over hop seeding, written
   # where the global-input scenario reads them.
   - id: global_tiles
-    after: [materialize, wales_tiles, england_tiles, sf_bay_tiles]
+    after: [materialize, wales_tiles, england_tiles]
     run: |
       PRODUCTION=$(gfm_hpc config production --hpc)
-      for c in england wales sf_bay; do
+      for c in england wales; do
         FINE=$(gfm_hpc config ${c}_local_input --hpc --key tile_grid.path)
         SUBSET=$(gfm_hpc config ${c}_global_input --hpc --key tile_grid.path)
         "$PY" preparation/select_country_tiles.py --config "$PRODUCTION" --footprint "$FINE" --out "$SUBSET"
@@ -162,7 +156,7 @@ steps:
 
   # Each tile's own factor, from the production tile it overlaps most.
   - id: tile_parameters
-    after: [reset_local, wales_tiles, england_tiles, sf_bay_tiles]
+    after: [reset_local, wales_tiles, england_tiles]
     run: |
       PRODUCTION=$(gfm_hpc config production --variant $BEST --hpc)
       for s in $LOCAL; do
@@ -181,11 +175,6 @@ steps:
     run: gfm_hpc run preprocess --scenario wales_local_input --submit
     resume: gfm_hpc run preprocess --scenario wales_local_input --submit
 
-  - id: run_sf_bay_local
-    after: [reset_local, sf_bay_tiles]
-    run: gfm_hpc run preprocess --scenario sf_bay_local_input --submit
-    resume: gfm_hpc run preprocess --scenario sf_bay_local_input --submit
-
   # England and Wales share production tiles around the Severn: Wales runs after England and
   # skips the tiles England solved.
   - id: run_england_global
@@ -198,11 +187,6 @@ steps:
     run: gfm_hpc run preprocess --scenario wales_global_input --submit
     resume: gfm_hpc run preprocess --scenario wales_global_input --submit
 
-  - id: run_sf_bay_global
-    after: [global_tiles, reset_production, reset_local]
-    run: gfm_hpc run preprocess --scenario sf_bay_global_input --submit
-    resume: gfm_hpc run preprocess --scenario sf_bay_global_input --submit
-
   # ── variant runs: simulate + merge on the base run's tile inputs; $BEST's global runs: merge ──
   - id: variants_england_local
     after: [run_england_local, tile_parameters]
@@ -214,11 +198,6 @@ steps:
     run: run_variants wales_local_input
     resume: resume_variants wales_local_input
 
-  - id: variants_sf_bay_local
-    after: [run_sf_bay_local, tile_parameters]
-    run: run_variants sf_bay_local_input
-    resume: resume_variants sf_bay_local_input
-
   - id: variants_england_global
     after: [run_england_global]
     run: run_variants england_global_input
@@ -228,11 +207,6 @@ steps:
     after: [run_wales_global, variants_england_global]
     run: run_variants wales_global_input
     resume: resume_variants wales_global_input
-
-  - id: variants_sf_bay_global
-    after: [run_sf_bay_global]
-    run: run_variants sf_bay_global_input
-    resume: resume_variants sf_bay_global_input
 
   # ── scores against the regulatory maps (each scenario's validation.runs), base run ──
   - id: validate_england_local
@@ -247,15 +221,10 @@ steps:
     after: [run_wales_local, run_wales_global]
     run: validate_after_check "" wales_local_input wales_local_input wales_global_input
 
-  - id: validate_sf_bay
-    after: [run_sf_bay_local, run_sf_bay_global]
-    run: |
-      validate_after_check "" sf_bay_local_input sf_bay_local_input
-      validate_after_check "" sf_bay_global_input sf_bay_global_input
-
-  # Local vs global input, area- and population-weighted (England, Wales and SF Bay).
+  # Local vs global input, area- and population-weighted (England, Wales and, once
+  # local_wales_sf_bay.yml has scored it, SF Bay).
   - id: exposure_table
-    after: [validate_england_local, validate_england_global, validate_wales, validate_sf_bay]
+    after: [validate_england_local, validate_england_global, validate_wales]
     run: gfm_hpc validate --scenario england_local_input --only exposure_table
 
   # ── the same per variant ──
@@ -274,16 +243,8 @@ steps:
         validate_after_check "$v" wales_local_input wales_local_input wales_global_input
       done
 
-  - id: validate_variants_sf_bay
-    after: [variants_sf_bay_local, variants_sf_bay_global]
-    run: |
-      for v in $VARIANTS; do
-        validate_after_check "$v" sf_bay_local_input sf_bay_local_input
-        validate_after_check "$v" sf_bay_global_input sf_bay_global_input
-      done
-
   - id: exposure_tables_variants
-    after: [validate_variants_england, validate_variants_wales, validate_variants_sf_bay]
+    after: [validate_variants_england, validate_variants_wales]
     run: |
       for v in $VARIANTS; do
         gfm_hpc validate --scenario england_local_input --variant "$v" --only exposure_table

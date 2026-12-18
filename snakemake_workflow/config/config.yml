@@ -261,8 +261,9 @@ simulation: # Used by: preprocessing rules
     default_friction: 0.002
     # Runtime multiplier on the decoded per-metre attenuation rate, not baked into
     # compute_friction.py; the solver takes the tile's cell size in metres from its grid.
-    # SFINCS-calibrated by population-weighted CSI (1500 tiles, overlaps merged): 0.35; area CSI peaks at 0.3. See docs/methods_02_flood_depth.md §2.2.
-    friction_scale_factor: 0.35
+    # SFINCS-calibrated by area CSI on 1,591 hop-0 tiles: 0.25. Plans take the calibrated value from
+    # sfincs_comparison's variant_selection.json (--calibrated). See docs/methods_02_flood_depth.md §2.2.
+    friction_scale_factor: 0.25
     # Flood model (flood_model.FLOOD_MODELS): eikonal, bathtub, bathtub_connected or straight_line.
     # src/flood_variants.py names the compared combinations of model, friction source and
     # volume cap.
@@ -270,8 +271,8 @@ simulation: # Used by: preprocessing rules
     # Attenuation rate of the eikonal: landcover (friction.tif x friction_scale_factor) or uniform.
     friction_source: "landcover"
     # Uniform attenuation (m/km) for friction_source uniform and model straight_line. SFINCS-calibrated
-    # like friction_scale_factor: 0.125 (area CSI peaks at 0.1); Flow-tub uses 0.2 (Kasmalkar et al., 2024).
-    uniform_attenuation_m_per_km: 0.125
+    # like friction_scale_factor: 0.1; Flow-tub uses 0.2 (Kasmalkar et al., 2024).
+    uniform_attenuation_m_per_km: 0.1
 
     # Level tolerance (m) of the straight_line model: seed levels are binned to it
     # (flood_model.straight_line_level), one distance transform per bin, and a level comes out at

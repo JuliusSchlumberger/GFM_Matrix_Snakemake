@@ -121,6 +121,8 @@ def main() -> None:
     """Score FZ3 at RP100/RP250; write metrics_GBR_england_ea_floodzone3_sea_{RP}_{SLR}.csv per RP."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
+    parser.add_argument("--figure", default=None,
+                        help="agreement map PNG (default: validation.output_dir's GBR folder)")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -147,7 +149,7 @@ def main() -> None:
         sys.exit("No rows produced - nothing written.")
     write_results(rows, val_cfg["output_dir"])
     plot_standalone(cfg, _UK_ISO, _BENCHMARK_KEY, {row["return_period"]: row for row in rows},
-                    "England, EA Flood Zone 3 (sea, ~RP200)")
+                    "England, EA Flood Zone 3 (sea, ~RP200)", Path(args.figure) if args.figure else None)
 
 
 def write_results(rows: list[dict], output_dir: str | Path) -> list[Path]:

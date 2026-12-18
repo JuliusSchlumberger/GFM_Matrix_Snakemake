@@ -5,7 +5,8 @@ Same colours, land/water background and metrics box as plot_agreement_map.py.
 validate_sf_bay.py calls plot_sf_bay_outputs itself when given --out-dir.
 
 Usage:
-    python validation/plot_sf_bay.py [--config path/to/config.yml] [--out-dir DIR] [--diff-range-m 1.0]
+    python validation/plot_sf_bay.py [--config path/to/config.yml] [--out-dir DIR] [--diff-range-m 1.0] \\
+        [--figures-dir DIR --figure-name NAME]
 """
 
 import argparse
@@ -67,16 +68,27 @@ def plot_depth_difference(
     plt.close(fig)
 
 
-def plot_sf_bay_outputs(cfg: dict, out_dir: Path, diff_range_m: float = 1.0) -> None:
-    """Write agreement_*.png and depth_diff_*.png, with captions, next to validate_sf_bay.py's rasters."""
+def plot_sf_bay_outputs(cfg: dict, out_dir: Path, diff_range_m: float = 1.0,
+                        figures_dir: Path | None = None, figure_name: str | None = None) -> None:
+    """Map validate_sf_bay.py's rasters in `out_dir` as agreement and depth_diff PNGs, with captions.
+
+    The maps go next to the rasters, or to `figures_dir` as `<figure_name>_agreement_RP100_SLR_0.png`
+    and `<figure_name>_depth_diff_RP100_SLR_0.png`.
+    """
+    def figure_path(kind: str) -> Path:
+        if figures_dir is None:
+            return out_dir / f"{kind}_{OUTPUT_TAG}.png"
+        retry_transient_io(figures_dir.mkdir, parents=True, exist_ok=True)
+        return figures_dir / f"{figure_name}_{kind}_RP100_SLR_0.png"
+
     val_cfg, plots_cfg = cfg["validation"], cfg["validation"]["plots"]
     gfm_catalog = load_data_catalog(cfg)
     water = (val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"])
 
     row = pd.read_csv(out_dir / f"metrics_{OUTPUT_TAG}.csv", index_col=0).loc[_GRID_ROW]
-    extent_metrics = {"HR": row["HT"], "FAR": row["FAR"], "CSI": row["CSI"], "EB": row.get("EB"), "bias": row["bias"]}
+    extent_metrics = {"HR": row["HR"], "FAR": row["FAR"], "CSI": row["CSI"], "EB": row.get("EB"), "bias": row["bias"]}
 
-    agreement_png = out_dir / f"agreement_{OUTPUT_TAG}.png"
+    agreement_png = figure_path("agreement")
     plot_agreement_map(
         {"RP100": out_dir / f"agreement_{OUTPUT_TAG}.tif"}, gfm_catalog, *water, agreement_png,
         colors=plots_cfg["agreement_colors"], figsize=tuple(plots_cfg["figsize"]), dpi=int(plots_cfg["dpi"]),
@@ -86,7 +98,7 @@ def plot_sf_bay_outputs(cfg: dict, out_dir: Path, diff_range_m: float = 1.0) -> 
     )
     print(f"Written: {agreement_png}")
 
-    diff_png = out_dir / f"depth_diff_{OUTPUT_TAG}.png"
+    diff_png = figure_path("depth_diff")
     plot_depth_difference(
         out_dir / f"depth_diff_{OUTPUT_TAG}.tif", gfm_catalog, *water, diff_png, diff_range_m,
         figsize=tuple(plots_cfg["figsize"]), dpi=int(plots_cfg["dpi"]), metrics=row.to_dict(),
@@ -108,11 +120,16 @@ def main() -> None:
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--out-dir", default=None, help="default: {validation.output_dir}/USA")
     parser.add_argument("--diff-range-m", type=float, default=1.0)
+    parser.add_argument("--figures-dir", default=None, help="write the maps here instead of --out-dir")
+    parser.add_argument("--figure-name", default=None, help="the maps' file-name prefix in --figures-dir")
     args = parser.parse_args()
+    if args.figures_dir and not args.figure_name:
+        parser.error("--figures-dir needs --figure-name")
 
     cfg = load_config(Path(args.config))
     out_dir = Path(args.out_dir) if args.out_dir else Path(cfg["validation"]["output_dir"]) / "USA"
-    plot_sf_bay_outputs(cfg, out_dir, args.diff_range_m)
+    plot_sf_bay_outputs(cfg, out_dir, args.diff_range_m,
+                        Path(args.figures_dir) if args.figures_dir else None, args.figure_name)
 
 
 if __name__ == "__main__":

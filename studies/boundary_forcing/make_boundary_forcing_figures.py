@@ -2268,6 +2268,8 @@ METHODS_TEXT_FIGURES = {"fig14": "fig2_levels_vs_gauges", "figS2": "figS2_surge_
 def _rename_outputs(dest: Path, name: str, stem: str) -> None:
     # copy, not rename: a viewer holding the old file open blocks a rename on Windows shares, not a write
     for path in sorted(dest.glob(f"{name}_*.*")):
+        if path.stem == stem:
+            continue
         shutil.copyfile(path, dest / f"{stem}{path.suffix}")
         path.unlink()
 

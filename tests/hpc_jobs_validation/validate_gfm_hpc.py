@@ -651,8 +651,7 @@ def test_local_validation_plan_covers_every_case_and_group() -> None:
     assert {s for s in steps if steps[s].get("destructive")} == {"reset_production", "reset_local"}
     text = (fx.REPO / "hpc" / "plans" / "local_validation.yml").read_text()
     for name, groups in (("england_local_input", {"scores", "agreement_map", "exposure_table"}),
-                         ("england_global_input", {"scores"}), ("wales_local_input", {"scores"}),
-                         ("sf_bay_local_input", {"scores"}), ("sf_bay_global_input", {"scores"})):
+                         ("england_global_input", {"scores"}), ("wales_local_input", {"scores"})):
         assert name in text
         cfg = yaml.safe_load((fx.REPO / "snakemake_workflow" / "config" / f"{name}.yml").read_text())
         assert set(cfg["validation"]["runs"]) == groups
@@ -661,7 +660,25 @@ def test_local_validation_plan_covers_every_case_and_group() -> None:
     assert "variants_england_global" in steps["variants_wales_global"]["after"]
     # Nothing is cleared before the production run is complete, and its factors reach every fine tiling first.
     assert all("check_production" in steps[s]["after"] for s in ("reset_production", "reset_local"))
-    assert all("tile_parameters" in steps[f"variants_{c}_local"]["after"] for c in ("england", "wales", "sf_bay"))
+    assert all("tile_parameters" in steps[f"variants_{c}_local"]["after"] for c in ("england", "wales"))
+
+
+def test_sf_bay_plan_scores_the_whole_bay_and_maps_the_global_to_local_change() -> None:
+    plan = (fx.REPO / "hpc" / "plans" / "local_wales_sf_bay.yml").read_text()
+    cfg = yaml.safe_load((fx.REPO / "snakemake_workflow" / "config" / "sf_bay_local_cosmos.yml").read_text())
+    assert set(cfg["validation"]["runs"]) == {"scores", "global_comparison"}
+    for cmd in (c for group in cfg["validation"]["runs"].values() for c in group):
+        assert "--bbox" not in cmd and cmd[0].split("/")[-1] in plan
+    assert "alameda" not in plan.lower()
+
+
+def test_local_validation_figures_go_to_the_local_validation_figures_folder() -> None:
+    for name in ("england_local_input", "england_global_input", "wales_local_input", "sf_bay_local_cosmos"):
+        cfg = yaml.safe_load((fx.REPO / "snakemake_workflow" / "config" / f"{name}.yml").read_text())
+        for cmd in (c for group in cfg["validation"]["runs"].values() for c in group):
+            for flag in ("--out", "--figure", "--figures-dir"):
+                if flag in cmd and not cmd[cmd.index(flag) + 1].endswith(".csv"):
+                    assert cmd[cmd.index(flag) + 1].startswith("{figures_root}/local_validation{variant}"), (name, cmd)
 
 
 def test_case_studies_plan_runs_each_case_study_behind_its_gate() -> None:

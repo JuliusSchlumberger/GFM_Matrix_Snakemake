@@ -425,14 +425,20 @@ def plot_tile_coverage(
 
 def plot_standalone(
     cfg: dict, country_iso: str, benchmark_key: str, rp_metrics: dict[str, dict[str, float]], subject: str,
+    out_path: Path | None = None,
 ) -> Path:
-    """Plot a standalone scorer's agreement rasters, one panel per RP key of `rp_metrics`."""
+    """Plot a standalone scorer's agreement rasters, one panel per RP key of `rp_metrics`.
+
+    `out_path` defaults to the country folder of validation.output_dir.
+    """
     val_cfg, plots_cfg = cfg["validation"], cfg["validation"]["plots"]
     slr = val_cfg["waterlevel_name"]
     rp_rasters = {rp: v.standalone_agreement_path(val_cfg["output_dir"], country_iso, benchmark_key, rp, slr)
                   for rp in rp_metrics}
     rp_part = "" if len(rp_rasters) > 1 else f"_{next(iter(rp_rasters))}"
-    out_path = Path(val_cfg["output_dir"]) / country_iso / f"agreement_{country_iso}_{benchmark_key}{rp_part}_{slr}.png"
+    if out_path is None:
+        out_path = Path(val_cfg["output_dir"]) / country_iso / f"agreement_{country_iso}_{benchmark_key}{rp_part}_{slr}.png"
+    retry_transient_io(Path(out_path).parent.mkdir, parents=True, exist_ok=True)
     plot_agreement_map(
         rp_rasters, load_data_catalog(cfg), val_cfg["permanent_water_source"], val_cfg["permanent_water_codes"],
         out_path, colors=plots_cfg["agreement_colors"], figsize=tuple(plots_cfg["figsize"]),

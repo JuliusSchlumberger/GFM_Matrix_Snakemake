@@ -24,6 +24,7 @@ path of its own.
 ├── sfincs_rp_test/              its return-period test: RP<rp>/ per return period, _analysis/, _jobs/
 ├── investigations/<topic>/      study data and figures (paths.investigations_root)
 ├── figures/<run>/               a run's deliverable figures (visualization.output_dir)
+├── figures/local_validation<variant>/  the local-input validation's maps (each local scenario's validation.runs)
 └── hpc_harness/<plan>/          harness state (hpc/plans/*.yml state_dir); configs/: HPC-view configs
 ```
 
@@ -54,8 +55,7 @@ and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inpu
 | `england_local_input`, `england_global_input` | `case_studies/england/all_england/{local,global}_input` | `tilings_fine/england_all_england/`, `tiling/subsets/england_global_input.gpkg` |
 | `wales_local_input`, `wales_global_input` | `case_studies/wales/all_wales/{local,global}_input` | `tilings_fine/wales_all_wales/`, `tiling/subsets/wales_global_input.gpkg` |
 | `scotland_local_input` | `case_studies/scotland/firth_of_forth/local_input` | `tiling/subsets/calibration/scotland_sepa_coastal_m_firth_of_forth.gpkg` |
-| `sf_bay_local_input`, `sf_bay_global_input` | `case_studies/san_francisco_bay/alameda/{local,global}_input` | `tilings_fine/san_francisco_bay_alameda/`, `tiling/subsets/sf_bay_global_input.gpkg` |
-| `sf_bay_local_cosmos` | `case_studies/san_francisco_bay/bay/local_input__cosmos` | `tilings_fine/san_francisco_bay_bay/` |
+| `sf_bay_local_cosmos` | `case_studies/san_francisco_bay/bay/local_input__cosmos` (production's whole-bay score under `validation/USA_global`) | `tilings_fine/san_francisco_bay_bay/` |
 
 - **Global-input runs** use production's tile inputs and write their tile results into production's
   `model_outputs` (`{production_run_root}{variant}/model_outputs`): as `eikonal_landcover_best_per_tile`

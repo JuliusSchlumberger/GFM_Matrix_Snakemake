@@ -519,7 +519,7 @@ def test_run_missing_resumes_only_an_incomplete_run() -> None:
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("no bash on PATH")
-    for name in ("local_rerun.yml", "sf_bay_local.yml"):
+    for name in ("local_rerun.yml",):
         plan = harness.load_plan(Path(harness.__file__).parent / "plans" / name)
         for rc, resumed, ok in ((0, False, True), (3, True, True), (1, False, False)):
             # The plan's own functions, with a gfm_hpc that only says how it was called.

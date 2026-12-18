@@ -72,19 +72,22 @@ cells (§4.3) and the rate needs no grid correction.
 
 `simulation.flooding.friction_scale_factor` multiplies the land-cover rate at
 runtime (`src/eikonal_runner.py`), so it can be calibrated without
-recomputing the land-cover raster. It is fitted against SFINCS (RP100) on 1500
-tiles (overlaps counted once by coverage weighting), with the
-eikonal solved on SFINCS's 30 m UTM subgrid; the
-optima are the same with and without the volume cap
-(`<data_root>/sfincs_comparison/_analysis/variant_runs_pooled.csv`).
-The value maximises population-weighted CSI pooled over all tiles, since the
-maps feed exposure: **`friction_scale_factor = 0.35`** (population CSI 0.70).
-Area CSI peaks one step lower, at 0.3; flooding that
-area-optimal extent over-reaches into populated land. The same criterion sets
-the uniform rate, `uniform_attenuation_m_per_km = 0.125` (population CSI 0.71;
-area optimum 0.1). The resulting base attenuation rate is
-`n(x) × 3.5` m/km, against the ~0.1-1.2 m/km
-reported for comparable land cover by Vafeidis et al. (2019).
+recomputing the land-cover raster. It is fitted against SFINCS (RP100, SLR_0) on the
+1,591 hop-0 tiles of the touching-tile grid, with the eikonal solved on SFINCS's 30 m UTM
+subgrid, and chosen by pooled area CSI (`select_by: CSI` in
+`<data_root>/sfincs_comparison/_analysis/variant_selection.json`; every factor's scores in
+`variant_runs_pooled.csv`): **`friction_scale_factor = 0.25`** (area CSI 0.818, bias 1.07;
+population CSI 0.737, against 0.738 at 0.30). The volume-capped variant has the same optimum
+(area CSI 0.829). The uniform rate peaks at `uniform_attenuation_m_per_km = 0.1` (area CSI
+0.815). The runs take these values from the selection file (`materialize_configs.py
+--calibrated`), not from `config.yml`. Production runs `eikonal_landcover_best_per_tile`:
+each calibrated tile at its own best factor against SFINCS, every other tile (no SFINCS run,
+hop >= 1) at 0.25 (`write_tile_parameters.py`). The calibration holds across return periods:
+on 500 hop-0 tiles the factor at which the pooled area bias crosses 1 is 0.319 / 0.309 /
+0.295 at RP10 / RP100 / RP500, and the RP100 optimum loses no CSI at RP10 or RP500
+(`<data_root>/sfincs_rp_test/_analysis/rp_factor_summary.csv`). The resulting base
+attenuation rate is `n(x) × 2.5` m/km, against the ~0.1-1.2 m/km reported for comparable
+land cover by Vafeidis et al. (2019).
 
 ### 2.3 Two-component sea-level propagation
 

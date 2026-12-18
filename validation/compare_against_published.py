@@ -130,13 +130,13 @@ def _sf_bay_rows(sf_bay_csv: Path) -> list[dict]:
                 "diff": ours - published,
                 "note": "",
             })
-        for metric, col in [("HR", "HT"), ("FAR", "FAR"), ("CSI", "CSI"), ("bias", "bias")]:
+        for metric in ("HR", "FAR", "CSI", "bias"):
             rows.append({
                 "study": "(this model only - no published value given)",
                 "country_iso": "USA",
                 "region": f"san_francisco_bay ({direction})",
                 "metric": metric,
-                "ours": float(df.loc[direction, col]),
+                "ours": float(df.loc[direction, metric]),
                 "published": float("nan"),
                 "diff": float("nan"),
                 "note": "",

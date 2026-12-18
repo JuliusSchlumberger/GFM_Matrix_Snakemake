@@ -26,7 +26,7 @@ _KEYS = ["benchmark_key", "region", "return_period"]
 
 def _read_scored_rows(path: Path) -> pd.DataFrame:
     df = pd.read_csv(path)
-    if "HT" in df.columns:  # validate_sf_bay.py: one row per grid, indexed by grid name
+    if df.columns[0].startswith("Unnamed"):  # validate_sf_bay.py: one row per grid, indexed by grid name
         df = df.rename(columns={df.columns[0]: "grid"})
         df = df[df.grid == "A_coarsen_to_model_grid"].assign(
             benchmark_key="usgs_cosmos_depth", region="model_grid", return_period="RP100")

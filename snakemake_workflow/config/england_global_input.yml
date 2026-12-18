@@ -21,7 +21,8 @@ validation:
   # flood-model variant (flood_variants.variant_config): {variant} is "" here, "__<variant>" there.
   runs:
     scores:
-      - ["validation/rescore_england_fz3.py", "--config", "{config}"]
+      - ["validation/rescore_england_fz3.py", "--config", "{config}",
+         "--figure", "{figures_root}/local_validation{variant}/england_fz3_agreement_global.png"]
       - ["validation/rescore_1km_fp_buffer.py", "--config", "{config}"]
 hpc:
   single_preprocess_job: true  # production tiles; production_preprocess built most inputs

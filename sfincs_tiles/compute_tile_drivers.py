@@ -3,10 +3,7 @@
 Run under the gfm env:
     python compute_tile_drivers.py [--base-dir-name sfincs_comparison] [--workers 4]
 Writes _analysis/tile_drivers.csv. Tiles already in it are kept (their inputs do not change between runs)
-unless the file lacks a driver column, then all are recomputed. With --shard K/N only the missing
-tiles of that share of the scored tiles are computed and added to its part file
-(tile_drivers.partKofN.csv); a run without --shard merges the parts into the main file.
-read_drivers reads main file and parts together.
+unless the file lacks a driver column, then all are recomputed.
 """
 
 from __future__ import annotations
@@ -25,7 +22,7 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
     ANALYSIS_DIR, BASE_DIR_NAME, BOUNDARIES_FILENAME, HYDROGRAPHS_NAME, calibration_return_period,
-    calibration_waterlevel_name, read_calibration_boundaries, read_hydrograph_table, shard,
+    calibration_waterlevel_name, read_calibration_boundaries, read_hydrograph_table,
 )
 from calibration_results import RESULT_NAME  # noqa: E402
 from gfm_config import read_root  # noqa: E402
@@ -180,10 +177,6 @@ def _one(tile_dir: Path, return_period: int, waterlevel_name: str) -> dict:
         return tid
 
 
-def _part_paths(base: Path, name: str) -> list[Path]:
-    return sorted(base.glob(f"{Path(name).stem}.part*of*.csv"))
-
-
 def _complete(df: pd.DataFrame) -> pd.DataFrame:
     # Rows of the current driver set (a file written before a driver was added has none).
     if not set(DRIVER_COLUMNS) <= set(df.columns):
@@ -192,20 +185,11 @@ def _complete(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def read_drivers(analysis_dir: Path, name: str = DRIVERS_NAME) -> pd.DataFrame:
-    """Return the drivers of `name` in `analysis_dir`: the main file and any shard parts, one row per tile."""
-    frames = [_complete(pd.read_csv(p)) for p in [analysis_dir / name, *_part_paths(analysis_dir, name)]
-              if p.exists()]
-    if not frames:
+    """Return the drivers of `name` in `analysis_dir`, one row per tile."""
+    path = analysis_dir / name
+    if not path.exists():
         return pd.DataFrame(columns=["tile_id", *DRIVER_COLUMNS])
-    return pd.concat(frames, ignore_index=True).drop_duplicates("tile_id").sort_values("tile_id")
-
-
-def _part_with_new_rows(path: Path, new: pd.DataFrame) -> pd.DataFrame:
-    held = _complete(retry_transient_io(pd.read_csv, path)) if path.exists() else new.iloc[:0]
-    frames = [f for f in (held, new) if len(f)]
-    if not frames:
-        return new
-    return pd.concat(frames, ignore_index=True).drop_duplicates("tile_id", keep="last").sort_values("tile_id")
+    return _complete(pd.read_csv(path)).drop_duplicates("tile_id").sort_values("tile_id")
 
 
 def _write_csv(df: pd.DataFrame, path: Path) -> None:
@@ -219,7 +203,6 @@ def main() -> None:
     parser.add_argument("--config", default=str(repo_root / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--workers", type=int, default=None, help="default: every core this process may use")
-    parser.add_argument("--shard", default=None, metavar="K/N", help="compute only every N-th missing tile from the K-th")
     args = parser.parse_args()
     args.workers = args.workers or available_cpus()
 
@@ -229,21 +212,13 @@ def main() -> None:
     analysis = base / ANALYSIS_DIR
     done = read_drivers(analysis)
     kept = set(done["tile_id"].astype(int))
-    # The share is taken of every scored tile, not of the missing ones: shards starting at different
-    # times then still split the same tiles, and a rerun of a shard adds to its own part.
     scored = sorted(int(p.parent.parent.name) for p in base.glob(f"*/outputs/{RESULT_NAME}"))
-    todo = [base / str(t) for t in shard(scored, args.shard) if t not in kept]
-    print(f"{len(kept)} tile(s) already computed, {len(todo)} to compute"
-          + (f" (shard {args.shard} of {len(scored)} scored)" if args.shard else ""), flush=True)
+    todo = [base / str(t) for t in scored if t not in kept]
+    print(f"{len(kept)} tile(s) already computed, {len(todo)} to compute", flush=True)
     with ProcessPoolExecutor(args.workers) as ex:
         rows = list(ex.map(_one, todo, repeat(return_period), repeat(waterlevel_name), chunksize=4))
     new = pd.DataFrame(rows) if rows else done.iloc[:0]
-    if args.shard:
-        kk, nn = args.shard.split("/")
-        path = analysis / f"{Path(DRIVERS_NAME).stem}.part{kk}of{nn}.csv"
-        out = _part_with_new_rows(path, new)
-    else:
-        path, out = analysis / DRIVERS_NAME, pd.concat([done, new], ignore_index=True).sort_values("tile_id")
+    path, out = analysis / DRIVERS_NAME, pd.concat([done, new], ignore_index=True).sort_values("tile_id")
     _write_csv(out, path)
     print(f"Wrote {path} ({len(out)} tile(s))")
     n_failed = int(new.reindex(columns=DRIVER_COLUMNS).isna().all(axis=1).sum()) if len(new) else 0

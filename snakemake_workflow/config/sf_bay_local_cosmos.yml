@@ -1,5 +1,5 @@
 # SF Bay local input: USGS 10 m DEM forced by the CoSMoS RP100 shoreline water elevation, as Kasmalkar et al. (2024).
-# Whole bay: the 9-county CoSMoS extent (build_sf_bay_fine_tiles.py --region bay), scored against the
+# Whole bay: the 9-county CoSMoS extent (build_sf_bay_fine_tiles.py), scored against the
 # 9-county mosaic as production is. DEM and water levels are both in
 # NAVD88 (catalog sf_bay_lidar_dem_navd88), so neither a geoid nor the MDT enters.
 # Before preprocess: preparation/cache_sf_bay_cosmos_stations.py.
@@ -41,7 +41,17 @@ validation:
     scores:
       - ["validation/validate_sf_bay.py", "--config", "{config}",
          "--native-merged-path", "{run_root}/merged_results/local_native/waterdepth_RP100_SLR_0.vrt",
-         "--out-dir", "{run_root}/validation/USA"]
+         "--out-dir", "{run_root}/validation/USA",
+         "--figures-dir", "{figures_root}/local_validation{variant}", "--figure-name", "sf_bay_local"]
+    # Production (global inputs) over the same 9 counties, then where its hits, misses and false
+    # alarms change under the local inputs; needs the scores group's agreement raster.
+    global_comparison:
+      - ["validation/validate_sf_bay.py", "--config", "{config:production{variant}}",
+         "--out-dir", "{run_root}/validation/USA_global",
+         "--figures-dir", "{figures_root}/local_validation{variant}", "--figure-name", "sf_bay_global"]
+      - ["validation/plot_sf_bay_change.py", "--config", "{config}",
+         "--global-dir", "{run_root}/validation/USA_global", "--local-dir", "{run_root}/validation/USA",
+         "--out", "{figures_root}/local_validation{variant}/sf_bay_agreement_change_global_vs_local_RP100_SLR_0.png"]
 hpc:
   single_preprocess_job: true
   wave_packing: {solve_minutes: 0.5, target_hours: 1.0, profile: simulate_packed}

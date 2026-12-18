@@ -2,8 +2,7 @@
 
 Needs hydromt-sfincs-dev (reads sfincs.msk through SfincsModel). Every count and sum is weighted by
 sfincs_grid.coverage_weight, so a place covered by several selected tiles counts once when tiles are
-pooled. Without --tile-id it rescores every tile of tile_ids.txt that has a SFINCS result
-(--shard K/N: every N-th from the K-th).
+pooled. Without --tile-id it rescores every tile of tile_ids.txt that has a SFINCS result.
 
 Usage:
     python compute_calibration_result.py --config <config.yml> --tile-id 1122
@@ -28,7 +27,7 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
     ANALYSIS_DIR, BASE_DIR_NAME, RUNS_NAME, WATERLEVEL_NAME, calibration_return_period, calibration_waterlevel_name,
-    read_waterdepth, run_path, shard,
+    read_waterdepth, run_path,
 )
 from flood_agreement import WET_THRESHOLD_M, confusion_counts, depth_error_sums, metrics_from_counts  # noqa: E402
 from sfincs_grid import coverage_weight, load_footprints  # noqa: E402
@@ -203,7 +202,6 @@ def main() -> None:
     parser.add_argument("--config", required=True)
     parser.add_argument("--base-dir-name", default=BASE_DIR_NAME)
     parser.add_argument("--tile-id", default=None, help="one tile (default: every tile of tile_ids.txt with a result)")
-    parser.add_argument("--shard", default=None, metavar="K/N", help="every N-th tile from the K-th (K = 0..N-1)")
     args = parser.parse_args()
 
     config = load_config(args.config)
@@ -219,7 +217,7 @@ def main() -> None:
               f"(inactive land {result['domain']['sfincs_inactive_land_km2']:.1f} km2 excluded); CSI {csi}")
         return
 
-    ids = shard(sorted((base / "tile_ids.txt").read_text().split(), key=int), args.shard)
+    ids = sorted((base / "tile_ids.txt").read_text().split(), key=int)
     tiles = [base / t for t in ids if (base / t / "sfincs_model" / "hmax_subgrid.tif").exists()]
     print(f"{len(tiles)} of {len(ids)} tile(s) have a SFINCS result to score", flush=True)
     failed, t0 = [], time.time()

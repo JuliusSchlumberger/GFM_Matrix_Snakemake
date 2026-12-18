@@ -116,7 +116,7 @@ Standalone because CoSMoS is a continuous DEPTH raster much finer than the model
 
 Each direction gives plain confusion counts (HR, FAR, CSI, bias) at `primary_threshold_m` plus RMSE/MAE over the whole domain and over benchmark-flooded pixels only. Evaluation domain is the union of the 9 counties' rectangular raster extents (`sf_bay_county_bbox_union.gpkg`), not the raster's valid-pixel footprint: CoSMoS only carries values inside the mapped flood extent, so its footprint is ~100% wet by construction and would make FAR/bias vacuous. CoSMoS nodata inside the union is treated as "modelled, dry". Permanent water is excluded as everywhere else (CoSMoS depths include the Bay's own bathymetric depth). Results: with `--out-dir <dir>`, `<dir>/metrics_USA_sf_bay_RP100_SLR_0.csv` (below; `--out` writes a copy elsewhere). For the production scoring `<dir>` is `{validation.output_dir}/USA`, where the reporting tables and `plot_sf_bay.py` read it; the scenario configs' runs write to their own run root.
 
-On grid A the script also writes, to `<dir>`, `agreement_USA_sf_bay_RP100_SLR_0.tif` (the country rasters' codes: 0 dry, 1 hit, 2 miss, 3 false alarm; 255 outside the domain), `depth_diff_USA_sf_bay_RP100_SLR_0.tif` (model minus CoSMoS, m, NaN outside the domain and where both are dry) and `metrics_USA_sf_bay_RP100_SLR_0.csv`. With `--out-dir` it then maps both rasters (`plot_sf_bay.plot_sf_bay_outputs`; `plot_sf_bay.py` redraws them from an earlier run): same colours, background and metrics box as `plot_agreement_map.py`; depth difference on a symmetric ±`--diff-range-m` scale, default 1 m.
+On grid A the script also writes, to `<dir>`, `agreement_USA_sf_bay_RP100_SLR_0.tif` (the country rasters' codes: 0 dry, 1 hit, 2 miss, 3 false alarm; 255 outside the domain), `depth_diff_USA_sf_bay_RP100_SLR_0.tif` (model minus CoSMoS, m, NaN outside the domain and where both are dry) and `metrics_USA_sf_bay_RP100_SLR_0.csv`. With `--out-dir` it then maps both rasters (`plot_sf_bay.plot_sf_bay_outputs`; `plot_sf_bay.py` redraws them from an earlier run): same colours, background and metrics box as `plot_agreement_map.py`; depth difference on a symmetric ±`--diff-range-m` scale, default 1 m. `--figures-dir` with `--figure-name` sends the maps elsewhere (the local-input validation: `<figures_root>/local_validation<variant>/`). SF Bay is always scored over the whole bay; `sf_bay_local_cosmos`'s `global_comparison` group also scores production there and maps where its hits, misses and false alarms change under the local inputs (`plot_sf_bay_change.py`).
 
 ## Reporting tables
 
@@ -182,24 +182,24 @@ Current CSI (from `<validation.output_dir>/overview_extent_metrics.csv`; RP250 i
 
 | Region | CSI | Published CSI |
 |---|---|---|
-| Wales (whole) | 0.638 (0.663) | Bates et al. (2023) 0.76; Wing et al. (2024) 0.82 |
-| Wales — Severn Estuary | 0.811 (0.824) | Chaudhuri et al. (2026) 0.70 |
-| Wales — Menai Strait | 0.768 (0.781) | Chaudhuri et al. (2026) 0.49 |
-| Scotland (whole) | 0.431 (0.446) | — |
-| Scotland — Firth of Forth | 0.477 (0.517) | Chaudhuri et al. (2026) 0.75 |
-| England FZ3 | 0.502 (0.498) | Wing et al. (2024) 0.62 |
-| England FZ2 band | 0.021 | — |
-| New Brunswick — Cumberland Basin | 0.007 | Chaudhuri et al. (2026) 0.87 |
-| New Brunswick — Petitcodiac | 0.021 | Chaudhuri et al. (2026) 0.56 |
-| San Francisco Bay (A coarsen / B refine) | 0.353 / 0.325 | — |
+| Wales (whole) | 0.542 (0.561) | Bates et al. (2023) 0.76; Wing et al. (2024) 0.82 |
+| Wales — Severn Estuary | 0.869 (0.884) | Chaudhuri et al. (2026) 0.70 |
+| Wales — Menai Strait | 0.717 (0.734) | Chaudhuri et al. (2026) 0.49 |
+| Scotland (whole) | 0.368 (0.385) | — |
+| Scotland — Firth of Forth | 0.442 (0.462) | Chaudhuri et al. (2026) 0.75 |
+| England FZ3 | 0.530 (0.540) | Wing et al. (2024) 0.62 |
+| England FZ2 band | 0.029 | — |
+| New Brunswick — Cumberland Basin | 0.725 | Chaudhuri et al. (2026) 0.87 |
+| New Brunswick — Petitcodiac | 0.433 | Chaudhuri et al. (2026) 0.56 |
+| San Francisco Bay (A coarsen / B refine) | 0.340 / 0.307 | — |
 
-SF Bay depth errors against Kasmalkar et al. (2024) are in `validation/overview_sf_bay_depth.csv`. The FZ2 band's bias is sane (1.99, vs. 26x for the naive cumulative comparison) but its CSI stays low — plausibly the positional sensitivity of a thin band, not independently confirmed (see `ENGLAND_FZ2_CAVEAT` in `compare_against_published.py`, the note it writes into `validation/comparison_vs_published.csv`). The near-zero Bay of Fundy CSI is the known forcing limitation below.
+SF Bay depth errors against Kasmalkar et al. (2024) are in `validation/overview_sf_bay_depth.csv`. The FZ2 band's bias is sane (1.62, vs. 26x for the naive cumulative comparison) but its CSI stays low — plausibly the positional sensitivity of a thin band, not independently confirmed (see `ENGLAND_FZ2_CAVEAT` in `compare_against_published.py`, the note it writes into `validation/comparison_vs_published.csv`).
 
 ## Caveats
 
 - **Permanent-water masking** — DeltaDTM's native mask (~25-31m), much finer than the Copernicus land cover (~100m), masks permanent water, but a waterline-*definition* disagreement remains between two independently-drawn coastlines (DeltaDTM's optical water edge vs. a benchmark's surveyed coastline), not fixable by a better mask. The `CSI_tol` diagnostic shows how much of a region's strict CSI gap this kind of registration disagreement explains.
 - **Return-period mismatch** — Wales, Scotland and England FZ3 are ~1-in-200 products with no native model RP; they are bracketed by RP100/RP250, never interpolated. More generally, a "100-year" event in one agency's convention is not necessarily statistically equivalent to this model's RP100.
-- **New Brunswick is combined inland + coastal** — no attribute separates them, so inland-only benchmark flooding is an expected mismatch. The Bay of Fundy head (Cumberland Basin/Petitcodiac) shows severe under-prediction, believed to be COAST-RP/GTSM under-resolving Fundy's tidal resonance (boundary water levels cap at ~4.77m there), not an extent-algorithm or benchmark defect — not independently confirmed against tide-gauge extremes.
+- **New Brunswick is combined inland + coastal** — no attribute separates them, so inland-only benchmark flooding is an expected mismatch. At the Bay of Fundy head the model under-predicts Cumberland Basin (HR 0.74, FAR 0.02) and Petitcodiac (HR 0.44, FAR 0.04); at Petitcodiac part of the miss lies more than 3 m above the forcing at the head of the tidal river.
 - **Every benchmark is itself a model** (its own DEM, defences assumptions, vintage) — "benchmark" means independent reference, not ground truth.
 - **Defences and wave run-up are not represented by this model** — it simulates still-water coastal flooding only and applies flood-protection standards only in the separate exposure step. Per the publishers: NRW, SEPA and the EA zones ignore defences (SEPA's coastal map is a static projection with a connectivity filter and no waves; v3.0 reuses the v2.1 coastal data); USGS CoSMoS treats levees as stable and models waves (Delft3D/SWAN), so SF Bay compares an undefended still-water model with a defended, wave-resolving one. GeoNB's mapping method, dike treatment and run-up are not documented (its surge levels exclude run-up).
 - **Climate allowance** — NRW's sea zones include a climate-change allowance (epoch not stated), so Wales is biased towards model under-prediction at SLR_0; the SEPA, EA, GeoNB and CoSMoS layers used are present day. NRW words its Flood Zone 2 as a band (0.5-0.1 % AEP), like England's; Wales Zone 2 is not scored.

@@ -132,10 +132,12 @@ def test_case_study_tile_grids_lie_where_their_builders_write_them() -> None:
     assert Path(_scenario("scotland_local_input")["tile_grid"]["path"]) == (
         subsets / "calibration" / "scotland_sepa_coastal_m_firth_of_forth.gpkg")
     # select_country_tiles.py --footprint, named after the scenario's own tile_grid.path
-    for name in ("bangkok_chao_phraya", "england_global_input", "wales_global_input", "sf_bay_global_input"):
+    for name in ("bangkok_chao_phraya", "england_global_input", "wales_global_input"):
         assert Path(_scenario(name)["tile_grid"]["path"]).parent == subsets
     for name, paths in (("england_local_input", build_england_fine_tiles.output_paths(production)),
-                        ("wales_local_input", build_wales_fine_tiles.output_paths(production, "wales")),
-                        ("sf_bay_local_input", build_sf_bay_fine_tiles.output_paths(production, "alameda"))):
+                        ("wales_local_input", build_wales_fine_tiles.output_paths(production, "wales"))):
         config = _scenario(name)
         assert (Path(config["tile_grid"]["path"]), Path(config["simulation"]["dem_source_manifest"])) == paths
+    # SF Bay keeps its DEM-source manifest under its own run root.
+    sf_bay_tiles, _ = build_sf_bay_fine_tiles.output_paths(production)
+    assert Path(_scenario("sf_bay_local_cosmos")["tile_grid"]["path"]) == sf_bay_tiles

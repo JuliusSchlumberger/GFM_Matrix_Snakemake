@@ -57,6 +57,9 @@ def test_static_level_adds_the_conversion_only_on_request(tmp_path: Path) -> Non
     new.to_netcdf(mdt_path)
     args = (*args[:3], mdt_path, *args[4:])
     np.testing.assert_allclose(bnd.static_station_levels(*args)[1], msl_2020 + fingerprint)
+    with pytest.raises(FileNotFoundError, match=bnd.MDT_CONVENTION_MARKER):
+        bnd.static_station_levels(*args, convert_mdt=True)
+    (tmp_path / bnd.MDT_CONVENTION_MARKER).write_text("as_released")
     with pytest.raises(RuntimeError, match="as_released"):  # scenario files built without it
         bnd.static_station_levels(*args, convert_mdt=True)
     (tmp_path / bnd.MDT_CONVENTION_MARKER).write_text("converted")

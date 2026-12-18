@@ -11,32 +11,25 @@ Domain: union of the 9 counties' rectangular raster extents
 so its nodata inside the union counts as dry (depth 0). Permanent water is
 excluded: CoSMoS depth includes Bay bathymetry.
 
-With --out-dir, also writes the model-grid (A) agreement raster (validate_country.py's
-codes), the model-minus-CoSMoS depth difference (m), and the metrics CSV. --out-dir has
-NO default - a custom --bbox/--benchmark-path sample must never silently collide with
-production's own {validation.output_dir}/USA/<same filenames>; pass --out-dir explicitly for both the true production run and any sample.
-Without --out-dir, only the metrics are printed (and written to --out if given). Plot
-the model-grid rasters with plot_sf_bay.py.
+Always the whole bay: the 9-county mosaic over BAY_BBOX_4326.
 
-Defaults reproduce the full 9-county production behaviour exactly. --bbox/--benchmark-path
-override the scoring window and benchmark raster (e.g. a county-clipped CoSMoS extent for a
-cheap local-input sample); --native-merged-path reads the model depth directly from one
-native-CRS merged file (merge_england_local_tiles.py's output) instead of the standard
-EPSG:4326 merged chunks - for a local-input scenario whose DEM (and so its merge) is not in
-EPSG:4326 (e.g. SF Bay's NOAA LIDAR DEM, EPSG:26910). Because that merge can be at a far
-finer resolution than the 2m benchmark over a county-sized extent (e.g. 1m NOAA LIDAR over
-all of Alameda - a ~57000x47000 array, ~21 GiB as float64), --native-merged-path scores both
-grids window by window (_iter_subwindows) and accumulates confusion/error sums rather than
-ever holding a full-resolution array - the plain chunk-based default path stays as a single
-eager read (it is already small: DeltaDTM's own ~30m grid).
+With --out-dir, also writes the model-grid (A) agreement raster (validate_country.py's
+codes), the model-minus-CoSMoS depth difference (m), the metrics CSV and their maps
+(plot_sf_bay.py; to --figures-dir if given). Without --out-dir, only the metrics are printed
+(and written to --out if given).
+
+--native-merged-path reads the model depth from one native-CRS merged file
+(merge_england_local_tiles.py's output) instead of the EPSG:4326 merged chunks, for a
+local-input scenario whose DEM is not in EPSG:4326 (SF Bay's USGS DEM, EPSG:26910). That
+merge can be far finer than the model grid, so both grids are scored window by window
+(_iter_subwindows), accumulating confusion and error sums; the chunk path reads at once
+(DeltaDTM's ~30 m grid).
 
 Usage:
     python validation/validate_sf_bay.py --out-dir <dir> [--config path/to/config.yml] [--out path.csv]
-    python validation/validate_sf_bay.py --config <sf_bay_local_input_materialized.yml> \\
-        --bbox -122.355 37.45 -121.99 37.91 \\
-        --benchmark-path "zip://.../alameda_flooding_slr000.zip!flooding/v2.1/county_alameda_flddepth_slr000_w100.tif" \\
-        --benchmark-scale-m 0.01 \\
-        --native-merged-path <sf_bay_local_input merged_results/local_native/waterdepth_RP100_SLR_0.vrt>
+    python validation/validate_sf_bay.py --config <sf_bay_local_cosmos_materialized.yml> \\
+        --native-merged-path <run root>/merged_results/local_native/waterdepth_RP100_SLR_0.vrt \\
+        --out-dir <dir> --figures-dir <figures dir> --figure-name sf_bay_local
 """
 
 from __future__ import annotations
@@ -67,7 +60,7 @@ import validation as v  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _chunks import _chunks_overlapping_bbox, _mosaic_read  # noqa: E402
-from _scoring import _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER  # noqa: E402
+from _scoring import _CAT_AGREE, _CAT_DRY, _CAT_NODATA, _CAT_OVER, _CAT_UNDER, _bbox_window  # noqa: E402
 
 
 def _rasterize_surveyed_domain(surveyed_domain_path: Path, out_transform, out_shape, out_crs) -> np.ndarray:
@@ -101,12 +94,13 @@ class _Accumulator:
     """Running confusion-matrix counts and squared/absolute depth-error sums.
 
     Summing disjoint windows this way is exact (not an approximation): HR/FAR/CSI/bias
-    depend only on the aggregate tp/fp/fn/tn, and RMSE/MAE on the aggregate sum of
-    squared/absolute error and pixel count.
+    depend only on the aggregate tp/fp/fn/tn (km2, as the country scores), and RMSE/MAE on
+    the aggregate sum of squared/absolute error and pixel count.
     """
 
     def __init__(self) -> None:
-        self.tp = self.fp = self.fn = self.tn = 0.0
+        self.km2 = dict.fromkeys(_CONFUSION, 0.0)
+        self.cells = dict.fromkeys(_CONFUSION, 0)
         self.n_domain = 0
         self.sq_all = self.abs_all = 0.0
         self.n_all = 0
@@ -115,12 +109,11 @@ class _Accumulator:
         self.exposure: dict[str, float] = defaultdict(float)
 
     def add(self, model_depth: np.ndarray, bench_depth: np.ndarray, model_wet: np.ndarray,
-            bench_wet: np.ndarray, domain: np.ndarray) -> None:
+            bench_wet: np.ndarray, domain: np.ndarray, area_km2: np.ndarray | float) -> None:
         d = domain
-        self.tp += float((model_wet & bench_wet & d).sum())
-        self.fp += float((model_wet & ~bench_wet & d).sum())
-        self.fn += float((~model_wet & bench_wet & d).sum())
-        self.tn += float((~model_wet & ~bench_wet & d).sum())
+        for c, cells in _confusion_cells(model_wet, bench_wet, d).items():
+            self.cells[c] += int(cells.sum())
+            self.km2[c] += float(np.broadcast_to(area_km2, d.shape)[cells].sum())
         self.n_domain += int(d.sum())
 
         err = model_depth - bench_depth
@@ -143,19 +136,36 @@ class _Accumulator:
             self.exposure[k] += val
 
     def metrics(self) -> dict:
-        m = v.metrics_from_counts(self.tp, self.fp, self.fn, self.tn)
         rmse_all = float(np.sqrt(self.sq_all / self.n_all)) if self.n_all else np.nan
         mae_all = float(self.abs_all / self.n_all) if self.n_all else np.nan
         rmse_fl = float(np.sqrt(self.sq_fl / self.n_fl)) if self.n_fl else np.nan
         mae_fl = float(self.abs_fl / self.n_fl) if self.n_fl else np.nan
         return {
-            "n_domain_px": self.n_domain, "tp": self.tp, "fp": self.fp, "fn": self.fn, "tn": self.tn,
-            # Output column is HT (hit rate); validation.py calls it HR.
-            "HT": m["HR"], "FAR": m["FAR"], "CSI": m["CSI"], "EB": m["EB"], "bias": m["bias"],
+            "n_domain_px": self.n_domain, **_confusion_columns(self.km2, self.cells),
             "RMSE_all_m": rmse_all, "MAE_all_m": mae_all, "n_all_px": self.n_all,
             "RMSE_flooded_m": rmse_fl, "MAE_flooded_m": mae_fl, "n_flooded_px": self.n_fl,
             **(v.exposure_columns(self.exposure) if self.exposure else {}),
         }
+
+
+_CONFUSION = ("tp", "fp", "fn", "tn")
+
+
+def _confusion_cells(model_wet: np.ndarray, bench_wet: np.ndarray, domain: np.ndarray) -> dict[str, np.ndarray]:
+    return {"tp": model_wet & bench_wet & domain, "fp": model_wet & ~bench_wet & domain,
+            "fn": ~model_wet & bench_wet & domain, "tn": ~model_wet & ~bench_wet & domain}
+
+
+def _confusion_columns(km2: dict[str, float], cells: dict[str, int]) -> dict:
+    m = v.metrics_from_counts(*(km2[c] for c in _CONFUSION))
+    return {**{f"{c}_km2": km2[c] for c in _CONFUSION}, **{f"{c}_cells": cells[c] for c in _CONFUSION},
+            "HR": m["HR"], "FAR": m["FAR"], "CSI": m["CSI"], "EB": m["EB"], "bias": m["bias"]}
+
+
+def _pixel_area_km2(transform, shape, crs) -> np.ndarray | float:
+    if rasterio.crs.CRS.from_user_input(crs).is_geographic:
+        return pixel_area_km2_grid(transform, shape[1], shape[0])
+    return abs(transform.a * transform.e) / 1e6
 
 
 def _exposure_counts(model_depth, bench_depth, model_wet, bench_wet, domain, area_km2, people,
@@ -169,10 +179,7 @@ def _exposure_counts(model_depth, bench_depth, model_wet, bench_wet, domain, are
 
 def _model_grid_weights(population_path, shape, transform, crs):
     """(km2 per pixel, people per pixel) on a model grid in any CRS."""
-    if rasterio.crs.CRS.from_user_input(crs).is_geographic:
-        area_km2 = pixel_area_km2_grid(transform, shape[1], shape[0])
-    else:
-        area_km2 = abs(transform.a * transform.e) / 1e6
+    area_km2 = _pixel_area_km2(transform, shape, crs)
     people = population_per_pixel(population_path, shape, transform, crs,
                                   open_raster=partial(retry_transient_io, rasterio.open))[0]
     return area_km2, people
@@ -220,12 +227,9 @@ def _model_native_window(path: Path, bbox_4326):
     """
     with open_depth(path) as src:
         native_bbox = bbox_4326 if str(src.crs) == "EPSG:4326" else transform_bounds("EPSG:4326", src.crs, *bbox_4326)
-        window = rasterio.windows.from_bounds(*native_bbox, transform=src.transform)
-        window = window.round_offsets().round_lengths()
-        # bbox can extend past what the merge actually covers (e.g. a county-wide benchmark
-        # bbox vs. a local-input sample's smaller simulated-tile footprint) - clip to the
-        # dataset's real extent so every later sub-window read comes back full-sized.
-        window = window.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
+        # The bay bbox can extend past what the local run's tiles cover: the clipped window keeps
+        # every later sub-window read full-sized.
+        window = _bbox_window(src, native_bbox)
         crs = src.crs
         nodata = src.nodata
     return window, crs, nodata, (int(window.height), int(window.width))
@@ -283,8 +287,8 @@ def _score_coarsen_windowed(
                 domain_win = (depth != NODATA_SENTINEL) & surveyed_win & ~water_win
                 model_wet_win = depth > threshold_m
                 bench_wet_win = bench_on_win > threshold_m
-                acc.add(depth, bench_on_win, model_wet_win, bench_wet_win, domain_win)
                 area_km2, people = _model_grid_weights(population_path, shape, win_transform, model_crs)
+                acc.add(depth, bench_on_win, model_wet_win, bench_wet_win, domain_win, area_km2)
                 acc.add_exposure(depth, bench_on_win, model_wet_win, bench_wet_win, domain_win, area_km2, people,
                                  exposure_threshold_m)
 
@@ -363,14 +367,14 @@ def _score_refine_windowed(
             domain_win = (model_on_win != NODATA_SENTINEL) & surveyed_win & ~water_win
             model_wet_win = model_on_win > threshold_m
             bench_wet_win = bench_depth_win > threshold_m
-            acc.add(model_on_win, bench_depth_win, model_wet_win, bench_wet_win, domain_win)
+            acc.add(model_on_win, bench_depth_win, model_wet_win, bench_wet_win, domain_win,
+                    _pixel_area_km2(win_transform, shape, bench_crs_2m))
     return acc
 
 
 def _read_model_window(path: Path, bbox):
     with open_depth(path) as src:
-        window = rasterio.windows.from_bounds(*bbox, transform=src.transform)
-        window = window.round_offsets().round_lengths()
+        window = _bbox_window(src, bbox)
         depth = src.read(1, window=window).astype("float64")
         nodata = src.nodata
         transform = src.window_transform(window)
@@ -378,40 +382,27 @@ def _read_model_window(path: Path, bbox):
     return depth, transform, crs, nodata
 
 
-def _read_benchmark(path: Path, scale_m: float = 1.0, bbox_4326=None):
-    """Read the benchmark depth raster over `bbox_4326` (default: all of it) in metres via `scale_m`.
-
-    The full 9-county mosaic is already float32 metres (scale_m=1.0); USGS CoSMoS's
-    per-county extract files (e.g. the Alameda zip) are int32 centimetres - pass
-    scale_m=0.01 for those (the mosaic's
-    values near Alameda are ~1.33/1.19/..., the per-county file's are ~133/119/...
-    at the same locations).
-    """
+def _read_benchmark(path: Path, bbox_4326=None):
+    """Read the benchmark depth (float32 m) over `bbox_4326` (default: all of it)."""
     with rasterio.open(path) as src:
         window = rasterio.windows.Window(0, 0, src.width, src.height)
         if bbox_4326 is not None:
             bounds = transform_bounds("EPSG:4326", src.crs, *bbox_4326)
-            window = (rasterio.windows.from_bounds(*bounds, transform=src.transform)
-                      .round_offsets().round_lengths().intersection(window))
+            window = _bbox_window(src, bounds)
         depth = src.read(1, window=window).astype("float32")
         nodata = src.nodata
         transform = src.window_transform(window)
         crs = src.crs
     is_nodata = np.isnan(depth) if nodata is None or np.isnan(nodata) else depth == nodata
-    depth = np.where(is_nodata, NODATA_SENTINEL, depth * scale_m)
+    depth = np.where(is_nodata, NODATA_SENTINEL, depth)
     return depth, transform, crs
 
 
-def _confusion_metrics(model_wet: np.ndarray, bench_wet: np.ndarray, domain: np.ndarray) -> dict:
-    d = domain
-    tp = float((model_wet & bench_wet & d).sum())
-    fp = float((model_wet & ~bench_wet & d).sum())
-    fn = float((~model_wet & bench_wet & d).sum())
-    tn = float((~model_wet & ~bench_wet & d).sum())
-    m = v.metrics_from_counts(tp, fp, fn, tn)
-    # Output column is HT (hit rate); validation.py calls it HR.
-    return {"n_domain_px": int(d.sum()), "tp": tp, "fp": fp, "fn": fn, "tn": tn,
-            "HT": m["HR"], "FAR": m["FAR"], "CSI": m["CSI"], "EB": m["EB"], "bias": m["bias"]}
+def _confusion_metrics(model_wet: np.ndarray, bench_wet: np.ndarray, domain: np.ndarray,
+                       area_km2: np.ndarray | float) -> dict:
+    cells = _confusion_cells(model_wet, bench_wet, domain)
+    km2 = {c: float(np.broadcast_to(area_km2, domain.shape)[m].sum()) for c, m in cells.items()}
+    return {"n_domain_px": int(domain.sum()), **_confusion_columns(km2, {c: int(m.sum()) for c, m in cells.items()})}
 
 
 def _depth_error_metrics(model_depth: np.ndarray, bench_depth: np.ndarray, domain: np.ndarray, bench_wet: np.ndarray) -> dict:
@@ -432,19 +423,13 @@ def _depth_error_metrics(model_depth: np.ndarray, bench_depth: np.ndarray, domai
 
 def validate_sf_bay(
     config_path: str, threshold_m: float | None = None, out_dir: Path | None = None,
-    bbox: tuple[float, float, float, float] = BAY_BBOX_4326,
-    benchmark_path: str | Path | None = None,
-    benchmark_scale_m: float = 1.0,
     native_merged_path: str | Path | None = None,
 ) -> dict[str, dict]:
     """Score both directions; `threshold_m` defaults to validation.primary_threshold_m.
 
-    With `out_dir`, also writes the model-grid rasters (_write_model_grid_outputs). `bbox`/
-    `benchmark_path` default to the full 9-county window (already metres - leave
-    `benchmark_scale_m` at 1.0); pass 0.01 for a USGS CoSMoS per-county extract file
-    (int32 centimetres - see `_read_benchmark`). `native_merged_path` reads the
-    model depth from one native-CRS merged file instead of the standard EPSG:4326 chunks,
-    windowed to bound memory (see module docstring).
+    With `out_dir`, also writes the model-grid rasters (_write_model_grid_outputs).
+    `native_merged_path` reads the model depth from one native-CRS merged file instead of the
+    EPSG:4326 chunks, windowed to bound memory (see module docstring).
     """
     cfg = load_config(Path(config_path))
     val_cfg = cfg["validation"]
@@ -457,13 +442,13 @@ def validate_sf_bay(
 
     benchmark_root = Path(val_cfg["benchmark_root"])
     surveyed_domain_path = benchmark_root / "California" / "flooding" / "sf_bay_county_bbox_union.gpkg"
-    if benchmark_path is None:
-        benchmark_path = benchmark_root / "California" / "flooding" / "sf_bay_flddepth_slr000_w100_mosaic.tif"
+    benchmark_path = benchmark_root / "California" / "flooding" / "sf_bay_flddepth_slr000_w100_mosaic.tif"
+    bbox = BAY_BBOX_4326
 
     if native_merged_path is not None:
         native_merged_path = Path(native_merged_path)
         ds_window, model_crs, model_nodata, model_shape_native = _model_native_window(native_merged_path, bbox)
-        bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark(benchmark_path, benchmark_scale_m, bbox)
+        bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark(benchmark_path, bbox)
         bench_shape_2m = bench_depth_2m.shape
 
         acc_a, model_transform_native = _score_coarsen_windowed(
@@ -493,7 +478,7 @@ def validate_sf_bay(
     model_chunk_paths = _chunks_overlapping_bbox(cfg, list(bbox), "RP100", "SLR_0")
     model_depth_native, model_transform_native, model_crs, model_nodata = _read_model_bay(model_chunk_paths, bbox)
 
-    bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark(benchmark_path, benchmark_scale_m, bbox)
+    bench_depth_2m, bench_transform_2m, bench_crs_2m = _read_benchmark(benchmark_path, bbox)
     bench_shape_2m = bench_depth_2m.shape
 
     model_shape_native = model_depth_native.shape
@@ -520,13 +505,13 @@ def validate_sf_bay(
     domain_a = (model_depth_native != NODATA_SENTINEL) & surveyed_a & ~water_on_model
     model_wet_a = model_depth_native > threshold_m
     bench_wet_a = bench_on_model > threshold_m
+    area_a, people_a = _model_grid_weights(population_path, model_shape_native, model_transform_native, model_crs)
     results["A_coarsen_to_model_grid"] = {
         "resolution": f"{abs(model_transform_native.a):.7f} deg (~model native, {model_shape_native})",
-        **_confusion_metrics(model_wet_a, bench_wet_a, domain_a),
+        **_confusion_metrics(model_wet_a, bench_wet_a, domain_a, area_a),
         **_depth_error_metrics(model_depth_native, bench_on_model, domain_a, bench_wet_a),
         **v.exposure_columns(_exposure_counts(
-            model_depth_native, bench_on_model, model_wet_a, bench_wet_a, domain_a,
-            *_model_grid_weights(population_path, model_shape_native, model_transform_native, model_crs),
+            model_depth_native, bench_on_model, model_wet_a, bench_wet_a, domain_a, area_a, people_a,
             exposure_threshold_m,
         )),
     }
@@ -553,7 +538,8 @@ def validate_sf_bay(
     bench_wet_b = bench_depth_2m > threshold_m
     results["B_refine_model_to_2m"] = {
         "resolution": f"2m (EPSG:26910, {bench_shape_2m})",
-        **_confusion_metrics(model_wet_b, bench_wet_b, domain_b),
+        **_confusion_metrics(model_wet_b, bench_wet_b, domain_b,
+                             _pixel_area_km2(bench_transform_2m, bench_shape_2m, bench_crs_2m)),
         **_depth_error_metrics(model_on_2m, bench_depth_2m, domain_b, bench_wet_b),
     }
 
@@ -564,32 +550,20 @@ def main() -> None:
     """Print the SF Bay results; with --out-dir, also write rasters + metrics there."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=str(_REPO_ROOT / "snakemake_workflow" / "config" / "config.yml"))
-    parser.add_argument("--out-dir", default=None,
-                        help="write the model-grid rasters + metrics CSV here - no default "
-                             "(a custom --bbox/--benchmark-path sample must never silently "
-                             "land on production's own {validation.output_dir}/USA)")
+    parser.add_argument("--out-dir", default=None, help="write the model-grid rasters, metrics CSV and maps here")
     parser.add_argument("--out", default=None)
-    parser.add_argument("--bbox", nargs=4, type=float, default=None, metavar=("LON_MIN", "LAT_MIN", "LON_MAX", "LAT_MAX"),
-                        help="default: the full 9-county BAY_BBOX_4326")
-    parser.add_argument("--benchmark-path", default=None,
-                        help="default: the full 9-county mosaic - pass a county-clipped "
-                             "CoSMoS raster (a zip:// path works) for a cheap sample")
-    parser.add_argument("--benchmark-scale-m", type=float, default=1.0,
-                        help="multiply --benchmark-path's raw values by this to get metres - "
-                             "0.01 for a USGS CoSMoS per-county extract (int32 centimetres); "
-                             "default 1.0 is correct for the full 9-county mosaic (float32 metres)")
     parser.add_argument("--native-merged-path", default=None,
                         help="read the model depth from one native-CRS merged file instead "
                              "of the standard EPSG:4326 merged chunks - see module docstring")
+    parser.add_argument("--figures-dir", default=None, help="write the maps here instead of --out-dir")
+    parser.add_argument("--figure-name", default=None,
+                        help="the maps' file-name prefix in --figures-dir (e.g. sf_bay_local)")
     args = parser.parse_args()
+    if args.figures_dir and not args.figure_name:
+        parser.error("--figures-dir needs --figure-name")
 
     out_dir = Path(args.out_dir) if args.out_dir else None
     kwargs = {"out_dir": out_dir}
-    if args.bbox is not None:
-        kwargs["bbox"] = tuple(args.bbox)
-    if args.benchmark_path is not None:
-        kwargs["benchmark_path"] = args.benchmark_path
-    kwargs["benchmark_scale_m"] = args.benchmark_scale_m
     if args.native_merged_path is not None:
         kwargs["native_merged_path"] = args.native_merged_path
     results = validate_sf_bay(args.config, **kwargs)
@@ -606,7 +580,9 @@ def main() -> None:
         print(f"\nwrote {metrics_path}")
         # Imported here: plot_sf_bay imports this module.
         from plot_sf_bay import plot_sf_bay_outputs
-        plot_sf_bay_outputs(load_config(Path(args.config)), out_dir)
+        plot_sf_bay_outputs(load_config(Path(args.config)), out_dir,
+                            figures_dir=Path(args.figures_dir) if args.figures_dir else None,
+                            figure_name=args.figure_name)
 
     if args.out:
         df.to_csv(args.out)

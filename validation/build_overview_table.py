@@ -41,7 +41,6 @@ _REGIONS = [
     ("New Brunswick - Cumberland Basin", ("can", "cumberland_basin"), False),
     ("New Brunswick - Petitcodiac", ("can", "petitcodiac"), False),
 ]
-_NB_NOTE = "known COAST-RP/GTSM tidal-resonance limitation at the Bay of Fundy head, not a pipeline bug"
 _FZ2_NOTE = "thin incremental band (0.1-0.5% AEP) - positional sensitivity, not a source-filter issue"
 def _published(region: str) -> list[tuple[str, float]]:
     return [(study, csi) for study, r, csi in PUBLISHED_CSI if r == region]
@@ -72,7 +71,7 @@ def build_extent_table(
             rows.append({
                 "Region": label, "HR": r["HR"], "FAR": r["FAR"], "bias": r["bias"], "CSI": r["CSI"],
                 "Published CSI": _fmt_published(published),
-                "Note": _NB_NOTE if region in ("cumberland_basin", "petitcodiac") else "",
+                "Note": "",
             })
             continue
         for rp_label, df in [("RP100", gbr_rp100), ("RP250", gbr_rp250)]:
@@ -100,7 +99,7 @@ def build_extent_table(
         r = sf_bay.loc[direction]
         rows.append({
             "Region": f"San Francisco Bay ({direction})",
-            "HR": r["HT"], "FAR": r["FAR"], "bias": r["bias"], "CSI": r["CSI"],
+            "HR": r["HR"], "FAR": r["FAR"], "bias": r["bias"], "CSI": r["CSI"],
             "Published CSI": "-", "Note": "",
         })
 

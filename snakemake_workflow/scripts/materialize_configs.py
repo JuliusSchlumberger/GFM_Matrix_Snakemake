@@ -39,8 +39,6 @@ SCENARIOS = [
     "wales_local_input",
     "wales_global_input",
     "scotland_local_input",
-    "sf_bay_local_input",
-    "sf_bay_global_input",
     "sf_bay_local_cosmos",
 ]
 

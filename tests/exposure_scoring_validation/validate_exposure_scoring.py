@@ -127,14 +127,14 @@ def test_local_vs_global_table(tmp_path) -> None:
 
 
 def test_sf_bay_enters_the_table_with_its_model_grid_scores(tmp_path) -> None:
-    # validate_sf_bay.py's CSV: one row per grid, named in the unnamed index column, hit rate as "HT";
+    # validate_sf_bay.py's CSV: one row per grid, named in the unnamed index column, hit rate as "HR";
     # only the model grid (A) carries the population columns.
-    model_grid = {"HT": 0.9, "CSI": 0.2, "CSI_pop": 0.04, "bias_pop": 24.0, "CSI_exp_km2": 0.22,
+    model_grid = {"HR": 0.9, "CSI": 0.2, "CSI_pop": 0.04, "bias_pop": 24.0, "CSI_exp_km2": 0.22,
                   "CSI_exp_pop": 0.037, "bias_exp_pop": 23.6}
     for side, scale in (("local", 0.5), ("global", 1.0)):
         path = tmp_path / side / "USA_alameda_sample" / "metrics_USA_sf_bay_RP100_SLR_0.csv"
         path.parent.mkdir(parents=True)
-        pd.DataFrame([{k: x * scale for k, x in model_grid.items()}, {"HT": 0.99, "CSI": 0.18}],
+        pd.DataFrame([{k: x * scale for k, x in model_grid.items()}, {"HR": 0.99, "CSI": 0.18}],
                      index=["A_coarsen_to_model_grid", "B_refine_model_to_2m"]).to_csv(path)
     t = local_vs_global([("sf_bay", tmp_path / "local", tmp_path / "global")]).set_index("threshold")
     assert len(t) == 2 and (t.benchmark_key == "usgs_cosmos_depth").all() and (t.region == "model_grid").all()
@@ -143,7 +143,7 @@ def test_sf_bay_enters_the_table_with_its_model_grid_scores(tmp_path) -> None:
         [0.11, 0.0185, 23.6])
 
 
-def test_every_t4_scenario_is_one_the_plan_writing_t4_runs() -> None:
+def test_every_t4_scenario_is_one_a_local_validation_plan_runs() -> None:
     import re
 
     import yaml
@@ -154,5 +154,8 @@ def test_every_t4_scenario_is_one_the_plan_writing_t4_runs() -> None:
     names = {a.split()[0] for a in " ".join(command).split("--local-vs-global ")[1:]}
     plan = (repo / "hpc" / "plans" / "local_validation.yml").read_text()
     planned = {s for var in ("LOCAL", "GLOBAL") for s in re.search(rf'{var}="([^"]+)"', plan).group(1).split()}
+    # SF Bay (local run and production's whole-bay score) runs in its own plan.
+    sf_bay_plan = (repo / "hpc" / "plans" / "local_wales_sf_bay.yml").read_text()
+    planned |= set(re.findall(r"gfm_hpc config (\w+)", sf_bay_plan))
     assert names == {"england", "wales", "sf_bay"}
     assert set(re.findall(r"\{run_root:(\w+)\}", " ".join(command))) | {"england_local_input"} <= planned

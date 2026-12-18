@@ -1,4 +1,4 @@
-# SFINCS calibration: window length, the Welsh calibration tiles and the advection overshoot
+# SFINCS calibration: window length, the Welsh calibration tiles, the advection overshoot and the return-period test
 
 The calibration itself (tile selection, SFINCS setup, scoring) is described in
 docs/methods_04a_SFINCSvalidation.md; the coast boundary and exposure-depth studies are in
@@ -86,3 +86,26 @@ water was the GEBCO floor at -10 m next to rock (2451), and on 2238 DeltaDTM lan
 flooded land changes by -2 / -235 / -10 of 5,453 / 56,989 / 2,799 pixels; the cells left over are a
 small island inside a boundary-ring pocket (2451, up to 4.8 m) and cells holding a cliff shoreline
 (2238, 0.5-0.8 m above the boundary peak).
+
+## Return-period test at SLR_0
+
+**Outcome:** the RP100 calibration holds at RP10 and RP500; the attenuation parameters stay one
+value for every return period.
+
+500 hop-0 tiles drawn from their characteristics (`rp_test_sample.py`, 12 cells of level rise x
+bathtub growth x sill share) were calibrated at RP10, RP100 and RP500 at SLR_0, each with its own
+levels and hydrographs, SFINCS with advection off, no volume cap. Criterion fixed beforehand: per RP
+the parameter at which the pooled area bias crosses 1 (design-weighted, bootstrapped within the
+cells, 5-95 %), and the CSI lost at RP10 and RP500 with the RP100 optimum.
+
+| Variant | RP10 | RP100 | RP500 | CSI lost at RP10 / RP500 |
+|---|---|---|---|---|
+| eikonal_landcover (factor) | 0.319 (0.284-0.357) | 0.309 (0.277-0.348) | 0.295 (0.267-0.330) | 0 / 0 |
+| eikonal_uniform (m/km) | 0.113 (0.101-0.126) | 0.109 (0.098-0.120) | 0.104 (0.096-0.115) | 0 / 0 |
+| straight_line (m/km) | 0.136 (0.123-0.149) | 0.127 (0.115-0.140) | 0.120 (0.108-0.132) | 0 / 0 |
+
+The crossing falls slightly with RP (land cover +0.010 at RP10, -0.014 at RP500 against RP100; only
+the RP500 shift excludes 0), consistent with deeper water losing less level per km; the CSI-optimal
+grid value (0.25, 0.1, 0.1) is the same at all three. Not tested: RP100 at SLR_1000 (TODO #75).
+Outputs: `<data_root>/sfincs_rp_test/_analysis/` (`rp_factor_summary.csv`, `rp_per_tile_factors.csv`,
+`rp_tile_changes.csv`, `rp_factor_comparison.png`); analysis `sfincs_tiles/compare_return_periods.py`.

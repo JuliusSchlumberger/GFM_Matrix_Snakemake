@@ -64,13 +64,13 @@ validation:
       - ["validation/plot_local_vs_global_agreement.py", "--local-config", "{config}",
          "--global-config", "{config:wales_global_input{variant}}", "--benchmark-key", "wales_nrw_floodzone_seas",
          "--region", "severn_estuary", "--return-period", "RP100",
-         "--out", "{run_root}/validation/agreement_severn_RP100_SLR_0.png"]
+         "--out", "{figures_root}/local_validation{variant}/wales_severn_agreement_local_vs_global_RP100_SLR_0.png"]
       - ["validation/validate_country.py", "--config", "{config:wales_global_input{variant}}", "--country", "GBR",
          "--return-period", "RP250", "--waterlevel-name", "SLR_0"]
       - ["validation/plot_local_vs_global_agreement.py", "--local-config", "{config}",
          "--global-config", "{config:wales_global_input{variant}}", "--benchmark-key", "wales_nrw_floodzone_seas",
          "--region", "severn_estuary", "--return-period", "RP250",
-         "--out", "{run_root}/validation/agreement_severn_RP250_SLR_0.png"]
+         "--out", "{figures_root}/local_validation{variant}/wales_severn_agreement_local_vs_global_RP250_SLR_0.png"]
       - ["validation/rescore_1km_fp_buffer.py", "--config", "{config:wales_global_input{variant}}"]
 hpc:
   n_nodes: 6  # preprocess: 346 tiles, ~58 per 4-core job as England

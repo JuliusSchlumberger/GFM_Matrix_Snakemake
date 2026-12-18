@@ -1,7 +1,6 @@
 """Test the per-tile disagreement drivers and the plausibility figures on synthetic tiles."""
 
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -9,9 +8,7 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "sfincs_tiles"))
-import compute_tile_drivers  # noqa: E402
 from calibration_paths import shard, threaded_map  # noqa: E402
-from calibration_results import RESULT_NAME  # noqa: E402
 from compute_tile_drivers import DRIVER_COLUMNS, read_drivers, tile_drivers  # noqa: E402
 from plot_tile_plausibility import (  # noqa: E402
     FEATURES, attenuation_analysis, attenuation_groups, choice_gain_table, core_seconds, depth_sums_table,
@@ -124,40 +121,13 @@ def test_shards_split_the_tiles_without_overlap_or_gap() -> None:
 
 
 
-def test_read_drivers_joins_shard_parts_and_ignores_outdated_files(tmp_path: Path) -> None:
+def test_read_drivers_ignores_rows_of_an_outdated_driver_set(tmp_path: Path) -> None:
+    pd.DataFrame([{"tile_id": 3, "coast_km": 1.0}]).to_csv(tmp_path / "tile_drivers.csv", index=False)
+    assert read_drivers(tmp_path).empty
     row = {c: 1.0 for c in DRIVER_COLUMNS}
     pd.DataFrame([{"tile_id": 1, **row}]).to_csv(tmp_path / "tile_drivers.csv", index=False)
-    pd.DataFrame([{"tile_id": 2, **row}]).to_csv(tmp_path / "tile_drivers.part0of2.csv", index=False)
-    pd.DataFrame([{"tile_id": 3, "coast_km": 1.0}]).to_csv(tmp_path / "tile_drivers.part1of2.csv", index=False)
-    assert list(read_drivers(tmp_path)["tile_id"]) == [1, 2]
+    assert list(read_drivers(tmp_path)["tile_id"]) == [1]
     assert read_drivers(tmp_path / "missing").empty
-
-
-def test_shard_reruns_keep_their_part_and_together_cover_every_scored_tile(tmp_path: Path, monkeypatch) -> None:
-    # Shards starting one after another, then all rerun after one more tile was scored (post --rescore).
-    base = tmp_path / "cal"
-
-    def score(tile_id: int) -> None:
-        (base / str(tile_id) / "outputs").mkdir(parents=True)
-        (base / str(tile_id) / "outputs" / RESULT_NAME).touch()
-
-    def run_shards() -> list[list[int]]:
-        for k in range(2):
-            monkeypatch.setattr(sys, "argv", ["compute_tile_drivers.py", "--config", "c.yml", "--base-dir-name", "cal",
-                                              "--shard", f"{k}/2", "--workers", "1"])
-            compute_tile_drivers.main()
-        return [list(pd.read_csv(base / "_analysis" / f"tile_drivers.part{k}of2.csv").tile_id) for k in range(2)]
-
-    monkeypatch.setattr(compute_tile_drivers, "read_root", lambda _: tmp_path)
-    monkeypatch.setattr(compute_tile_drivers, "ProcessPoolExecutor", ThreadPoolExecutor)
-    monkeypatch.setattr(compute_tile_drivers, "_one", lambda d: {"tile_id": int(d.name), **{c: 1.0 for c in DRIVER_COLUMNS}})
-    for t in range(1, 9):
-        score(t)
-    first = run_shards()
-    score(9)
-    second = run_shards()
-    assert sorted(sum(second, [])) == list(range(1, 10))
-    assert all(set(a) <= set(b) for a, b in zip(first, second))
 
 
 def test_threaded_map_keeps_input_order_with_a_small_window() -> None:
