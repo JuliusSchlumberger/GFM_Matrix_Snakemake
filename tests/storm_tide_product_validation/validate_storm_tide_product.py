@@ -437,7 +437,7 @@ def test_failed_stations_are_logged_with_their_count_and_ids(caplog: pytest.LogC
 
 
 def test_node_constants_cache_holds_only_for_its_own_nodes(tmp_path: Path) -> None:
-    from prepare_storm_tide_product import coastline_node_constants
+    from prepare_storm_tide_product import fes_constants_cached
     path = tmp_path / "node_fes_constants.npz"
     nodes = np.array([[0.0, 50.0], [1.0, 51.0]])
     np.savez(path, fes2022=np.zeros((1, 2)), fes2014=np.zeros((1, 2)))  # no node positions in it
@@ -449,16 +449,16 @@ def test_node_constants_cache_holds_only_for_its_own_nodes(tmp_path: Path) -> No
 
     models = {"fes2022": 1.0, "fes2014": 2.0}
     with patch("tide_prediction.grouped_constants", side_effect=constants):
-        first = coastline_node_constants(path, models, nodes)
-        again = coastline_node_constants(path, models, nodes)
-        more = coastline_node_constants(path, models, np.vstack([nodes, [[2.0, 52.0]]]))
+        first = fes_constants_cached(path, models, nodes)
+        again = fes_constants_cached(path, models, nodes)
+        more = fes_constants_cached(path, models, np.vstack([nodes, [[2.0, 52.0]]]))
     assert computed == [2, 2, 3, 3]
     assert all(np.array_equal(first[a], again[a]) for a in models)
     assert more["fes2014"].shape == (3, 2) and more["fes2014"][2, 0] == 4.0
 
 
 def test_node_mhws_cache_holds_only_for_its_own_nodes(tmp_path: Path) -> None:
-    from prepare_storm_tide_product import coastline_node_mhws
+    from prepare_storm_tide_product import fes_mhws_cached
     path = tmp_path / "node_fes_mhws.npz"
     nodes = np.array([[0.0, 50.0], [1.0, 51.0]])
     computed = []
@@ -470,9 +470,9 @@ def test_node_mhws_cache_holds_only_for_its_own_nodes(tmp_path: Path) -> None:
     hc = {"fes2022": np.array([[2.0], [3.0]], dtype=complex), "fes2014": np.array([[1.0], [1.5]], dtype=complex)}
     bases = {a: (None, None, "re", "im") for a in hc}
     with patch("storm_tide_product.nodal_mhws", side_effect=mhws):
-        first = coastline_node_mhws(path, bases, hc, nodes, 1)
-        again = coastline_node_mhws(path, bases, hc, nodes, 1)
-        other = coastline_node_mhws(path, bases, {a: v[:1] for a, v in hc.items()}, nodes[:1], 1)
+        first = fes_mhws_cached(path, bases, hc, nodes, 1)
+        again = fes_mhws_cached(path, bases, hc, nodes, 1)
+        other = fes_mhws_cached(path, bases, {a: v[:1] for a, v in hc.items()}, nodes[:1], 1)
     assert computed == [2, 2, 1, 1]
     assert first["fes2022"].tolist() == again["fes2022"].tolist() == [2.5, 3.5] and other["fes2014"].tolist() == [1.5]
 

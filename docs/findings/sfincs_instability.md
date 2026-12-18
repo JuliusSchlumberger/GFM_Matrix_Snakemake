@@ -8,8 +8,9 @@ faster the forcing's tidal swing. In a local rerun of 16 tiles, advection off re
 10 of the 11 overshooting tiles where it was tested alone. On the 11th (1117, Tahiti) it leaves 7 cells
 at the foot of a cliff, up to 1.46 m above the forcing, with the flood extent unchanged
 ([Microtidal runs](#microtidal-runs-swing--2-m)). On a tile without overshoot it changes the flood by
-+0.8 % wet cells and the median peak level by +2 mm. Implementation and the reruns it needs are TODO
-#110.
++0.8 % wet cells and the median peak level by +2 mm. The advection-off sweep confirms it: 18 of 1,591
+runs (1.1 %) keep an over-limit cell, against 12.4 % with advection on, none with more than 0.6 % of its
+flood affected ([Advection-off sweep](#advection-off-sweep-1591-tiles-rp100)).
 
 This revisits the advection section of [sfincs_calibration.md](sfincs_calibration.md#advection-overshoot-deep-water-against-steep-land).
 There, a gentler seabed (floor at local MSL - 10 m, at most 1:50 to the shore) was chosen instead and
@@ -23,6 +24,8 @@ Data: `<data_root>/investigations/sfincs_instability/`
   `sfincs.log`, `run.json` and `sfincs_map.nc`;
 - `sfincs_comparison_scan/`: the same scan over the calibration sweep, plus `comparison.txt` (the
   sweep against the RP test) and `high_forcing_tiles.csv` (tiles whose forcing swing exceeds 8 m);
+- `sfincs_comparison_advection_off_scan/`: the same scan over the advection-off sweep, with
+  `comparison.txt` against the advection-on RP test;
 - `microtidal/`: `cells.csv` and `runs.csv` (the over-limit cells of the 27 microtidal sweep runs
   against wet cells near the boundary), the local V0 and V1b runs of 7 of them laid out as
   `local_runs/`, and their quick-looks.
@@ -177,6 +180,29 @@ rerun's test set:
 Advection off removes the first two, apart from cliff-foot cells on one microtidal tile (1117). The
 third needs the #33 forcing rebuild as well (839: V1c leaves 8 cells, V3c none).
 
+## Advection-off sweep (1,591 tiles, RP100)
+
+The sweep rerun with advection off (`sfincs_comparison`, December 2026) scanned with the same four
+stages and `compare_scans.py`. Every run has SFINCS status 0 and no log warning.
+
+| | RP test, RP100, advection on | Sweep, advection off: RP-test tiles | Sweep, advection off: other tiles |
+|---|---|---|---|
+| Runs flagged | 62 of 500 (12.4 %) | 7 of 500 (1.4 %) | 11 of 1,091 (1.0 %) |
+| Over-limit cells per flagged run, median | 13 | 1 | 1 |
+| Over-limit cells on land | 75 % | 27 % | 43 % |
+| Flagged runs with over-limit land above 1 % of the flood | 7 | 0 | 0 |
+| Largest excess | 10.31 m | 1.59 m | 8.82 m |
+
+- **What remains:** 18 runs, 13 of them boundary spikes (median 0.60 km from a boundary point) and 5
+  spikes more than 1 km inland, among them 1117 (Tahiti, the cliff-foot cells of the local rerun, 1.46 m)
+  and 373 (9 cells, 0.97 m). Over-limit land is at most 0.54 % of a run's flood (median 0).
+- **Where:** the flagged share still rises with the forcing: 13 % of the 23 runs whose forcing peaks
+  above 8 m, 1-2 % below. The largest excesses sit on Labrador and Baffin Island tiles with 10-13 m
+  swings: 779 (8.82 m, 2 cells), 844 (4.43 m), 784 (2.23 m); 296 has 3.23 m at one cell. The bay heads
+  116, 839 and 771 (10-12 m swings) are no longer flagged.
+- **Consequence:** the overshoot no longer moves the flood extent the calibration scores. The
+  remaining spikes are single cells at the forcing boundary of the highest-swing tiles.
+
 ## Local rerun (9 tiles, RP100, SFINCS 2.3.0)
 
 The models were rebuilt from the tile folders, which keep everything but the subgrid tables and
@@ -330,8 +356,10 @@ References:
 
 - **Coverage:** RP100 only and 16 tiles (9, plus 7 microtidal). V1b alone was not run on 116, 771 and
   839; there only V1c and V3c were, so "advection off is enough" is inferred.
-- **Cliff-foot residue:** how common it is with advection off is known only from 1117 and 1141. The
-  rescan after the rerun (TODO #89) counts it.
+- **Cliff-foot residue:** with advection off, 5 of 1,591 sweep runs have over-limit cells more than
+  1 km from the boundary (1117 among them); none affects more than 0.6 % of its flood.
+- **Seabed slope:** whether `build_elevation.py`'s `MAX_SEABED_SLOPE` (1:50), added against the same
+  overshoot, is still needed with advection off is untested.
 - **SFINCS version:** the local runs used SFINCS 2.3.0 and the HPC uses 2.4.0. V0 matches the HPC to
   within 21 wet cells, so the versions agree on this setup.
 - **Spike measure:** a spike stands out from its wet neighbours. A level cell at a sharp terrain step
@@ -357,6 +385,8 @@ The sweep: the same four stages with `--base-dir-name sfincs_comparison` (output
 
 ```bash
 python compare_scans.py --base-dir-name sfincs_comparison
+# advection-off sweep: the four stages and compare_scans.py with --out-dir / --scan-dir
+#   <study>/sfincs_comparison_advection_off_scan
 python plot_overshoot_run.py RP100/784 RP100/503 RP100/1029 RP100/157 --base-dir-name sfincs_comparison
 ```
 

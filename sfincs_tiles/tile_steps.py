@@ -313,7 +313,8 @@ def record(step: str, tile_dir: Path, config_path: Path, settings: dict[str, str
     os.replace(tmp, stamp)
 
 
-def _settings(pairs: list[str]) -> dict[str, str]:
+def parse_settings(pairs: list[str]) -> dict[str, str]:
+    """Parse KEY=VALUE pairs (the --setting arguments) into a dict."""
     out = {}
     for pair in pairs:
         key, sep, value = pair.partition("=")
@@ -361,9 +362,9 @@ def main(argv: list[str] | None = None) -> None:
         print(f"  kept model files: {len(KEPT_BUILD_FILES) - len(changed)} unchanged"
               + (f", written: {', '.join(changed)}" if changed else ""))
     elif args.command == "state":
-        print("current" if is_current(args.step, args.tile_dir, args.config, _settings(args.setting)) else "stale")
+        print("current" if is_current(args.step, args.tile_dir, args.config, parse_settings(args.setting)) else "stale")
     else:
-        record(args.step, args.tile_dir, args.config, _settings(args.setting))
+        record(args.step, args.tile_dir, args.config, parse_settings(args.setting))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import calibration_return_period, calibration_waterlevel_name  # noqa: E402
-from tile_steps import MODEL_DIR, _settings, fingerprint, is_current, link_or_copy, record, stamp_path  # noqa: E402
+from tile_steps import MODEL_DIR, fingerprint, is_current, link_or_copy, parse_settings, record, stamp_path  # noqa: E402
 
 ADOPTED_STEPS = ("build", "sfincs_run", "downscale")
 
@@ -91,7 +91,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--from-config", required=True, type=Path)
     parser.add_argument("--setting", action="append", default=[], metavar="KEY=VALUE")
     args = parser.parse_args(argv)
-    blocker = adopt(args.tile_dir, args.config, args.from_tile_dir, args.from_config, _settings(args.setting))
+    blocker = adopt(args.tile_dir, args.config, args.from_tile_dir, args.from_config, parse_settings(args.setting))
     if blocker is None:
         print(f"  took the SFINCS model, run and downscale of {args.from_tile_dir}")
     else:

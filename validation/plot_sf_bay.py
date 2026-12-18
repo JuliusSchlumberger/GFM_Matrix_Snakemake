@@ -27,6 +27,8 @@ from plot_agreement_map import (  # noqa: E402
     _draw_annotation_box,
     _draw_background,
     agreement_caption,
+    axis_labels,
+    crs_caption,
     plot_agreement_map,
     read_decimated,
 )
@@ -57,8 +59,9 @@ def plot_depth_difference(
         cmap="RdBu_r", vmin=-diff_range_m, vmax=diff_range_m, origin="upper", zorder=1,
     )
     fig.colorbar(im, ax=ax, shrink=0.8, extend="both", label="Model - CoSMoS depth (m)")
-    ax.set_xlabel("Longitude")
-    ax.set_ylabel("Latitude")
+    xlabel, ylabel = axis_labels(crs)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
     if metrics:
         _draw_annotation_box(ax, [
             f"RMSE={metrics['RMSE_all_m']:.2f} m  MAE={metrics['MAE_all_m']:.2f} m (all)",
@@ -88,13 +91,15 @@ def plot_sf_bay_outputs(cfg: dict, out_dir: Path, diff_range_m: float = 1.0,
     row = pd.read_csv(out_dir / f"metrics_{OUTPUT_TAG}.csv", index_col=0).loc[_GRID_ROW]
     extent_metrics = {"HR": row["HR"], "FAR": row["FAR"], "CSI": row["CSI"], "EB": row.get("EB"), "bias": row["bias"]}
 
+    with retry_transient_io(rasterio.open, out_dir / f"agreement_{OUTPUT_TAG}.tif") as src:
+        crs = src.crs
     agreement_png = figure_path("agreement")
     plot_agreement_map(
         {"RP100": out_dir / f"agreement_{OUTPUT_TAG}.tif"}, gfm_catalog, *water, agreement_png,
         colors=plots_cfg["agreement_colors"], figsize=tuple(plots_cfg["figsize"]), dpi=int(plots_cfg["dpi"]),
         rp_metrics={"RP100": extent_metrics},
         caption=agreement_caption("San Francisco Bay, USGS CoSMoS 100-year depth (no SLR)", ["Model RP100"],
-                                  val_cfg, plots_cfg["agreement_colors"], soft_scored=False),
+                                  val_cfg, plots_cfg["agreement_colors"], soft_scored=False, crs=crs),
     )
     print(f"Written: {agreement_png}")
 
@@ -109,7 +114,7 @@ def plot_sf_bay_outputs(cfg: dict, out_dir: Path, diff_range_m: float = 1.0,
         "arrows; uncoloured where both are dry or outside the scored county extents; grey land and pale blue "
         "permanent water (DeltaDTM mask).",
         "RMSE and MAE are given over all scored cells and over cells CoSMoS floods; computed on the model grid.",
-        "CRS: EPSG:4326 (longitude/latitude).",
+        crs_caption(crs),
     ])
     print(f"Written: {diff_png}")
 

@@ -214,13 +214,16 @@ def generate(config_path: str | Path, *, fuse: bool = False, preprocess_only: bo
         chain.add("gfm_generate_jobs_and_dispatch", "dispatch", [
             f'cd "{linux_code_root}"',
             f'stage_configfile_locally "{linux_resolved_config}" LOCAL_CONFIGFILE || exit 1',
+            f'stage_tile_grid_locally "{linux_config["tile_grid"]["path"]}" || exit 1',
             'echo "=== Checking preprocessing outputs ==="',
             f'"$GFM_PY" hpc/gfm_hpc.py check-targets {target_files} || exit 1',
             'echo "=== Generating wave sbatch scripts ==="',
             '"$GFM_PY" hpc/gfm_hpc.py run simulate --config "$LOCAL_CONFIGFILE"',
             'echo "=== Submitting simulation waves ==="',
+            # sbatch exports the environment: the submitted jobs must not point at this node's copy.
+            'unset GFM_TILE_GRID_SOURCE GFM_TILE_GRID_COPY',
             f'bash "{linux_jobs_dir}/submit_waves.sh"',
-        ], after=chain.names(), filename=stale_dispatch.name, helpers=("stage_config",))
+        ], after=chain.names(), filename=stale_dispatch.name, helpers=("stage_config", "stage_tile_grid"))
     elif stale_dispatch.exists():
         # No dispatch job; remove a stale one so it cannot be submitted by mistake.
         stale_dispatch.unlink()

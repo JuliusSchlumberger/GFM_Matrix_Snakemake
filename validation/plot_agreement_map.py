@@ -138,6 +138,18 @@ def _draw_background(
     )
 
 
+def axis_labels(crs) -> tuple[str, str]:
+    if crs is None or crs.is_geographic:
+        return "Longitude", "Latitude"
+    return "Easting (m)", "Northing (m)"
+
+
+def crs_caption(crs) -> str:
+    if crs is None or crs.is_geographic:
+        return "CRS: EPSG:4326 (longitude/latitude)."
+    return f"CRS: {crs.to_string()} (projected, metres)."
+
+
 def _draw_agreement_panel(
     ax: plt.Axes,
     raster_path: str | Path,
@@ -167,6 +179,9 @@ def _draw_agreement_panel(
     ax.xaxis.set_major_locator(MaxNLocator(nbins=5, prune="both"))
     ax.yaxis.set_major_locator(MaxNLocator(nbins=6, prune="both"))
     ax.tick_params(axis="x", rotation=30)
+    xlabel, ylabel = axis_labels(crs)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
     return bounds.left, bounds.right, bounds.bottom, bounds.top
 
 
@@ -182,8 +197,9 @@ _COLOR_NAMES = {"#4daf4a": "green", "#377eb8": "blue", "#e41a1c": "red"}
 
 def agreement_caption(
     subject: str, panel_labels: list[str], val_cfg: dict, colors: dict[str, str], soft_scored: bool = True,
+    crs=None,
 ) -> list[str]:
-    """Return the caption lines of a hit/miss/false-alarm map of `subject`."""
+    """Return the caption lines of a hit/miss/false-alarm map of `subject` (`crs`: the maps', None = lon/lat)."""
     panels = "; ".join(f"({string.ascii_lowercase[i]}) {label}" for i, label in enumerate(panel_labels)) \
         if len(panel_labels) > 1 else panel_labels[0]
     scoring = (
@@ -205,7 +221,7 @@ def agreement_caption(
         f"coarse cell taking its most severe category (false alarm > miss > hit), which overstates disagreement.",
         "HR hit rate TP/(TP+FN); FAR false-alarm ratio FP/(TP+FP); CSI TP/(TP+FP+FN); EB error bias "
         "FP/(FP+FN), below 0.5 misses dominate, above 0.5 false alarms; bias model/benchmark wet area.",
-        "CRS: EPSG:4326 (longitude/latitude).",
+        crs_caption(crs),
     ]
 
 
@@ -255,10 +271,8 @@ def plot_agreement_map(
         _draw_agreement_panel(
             ax, rp_rasters[rp_label], colors, gfm_catalog, permanent_water_source, permanent_water_codes,
         )
-        ax.set_xlabel("Longitude")
-        if i == 0:
-            ax.set_ylabel("Latitude")
-        else:
+        if i > 0:
+            ax.set_ylabel("")
             ax.tick_params(labelleft=False)
         _panel_letters(ax, letters[i], label=f"Model {rp_label}")
         _draw_annotation_box(ax, _format_metrics_lines(rp_metrics.get(rp_label)))
@@ -327,10 +341,8 @@ def plot_subregions_grid(
             _draw_agreement_panel(
                 ax, raster_path, colors, gfm_catalog, permanent_water_source, permanent_water_codes,
             )
-            ax.set_xlabel("Longitude")
-            if ci == 0:
-                ax.set_ylabel("Latitude")
-            else:
+            if ci > 0:
+                ax.set_ylabel("")
                 ax.tick_params(labelleft=False)
             letter = letters[panel_i] if use_letters and panel_i < len(letters) else None
             _panel_letters(ax, letter, label=f"{region}, model {rp_label}")

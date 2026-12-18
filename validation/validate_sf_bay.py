@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 from collections import defaultdict
 from functools import partial
 from pathlib import Path
@@ -527,28 +528,22 @@ def validate_sf_bay(
         _write_model_grid_outputs(Path(out_dir), model_depth_native, bench_on_model, model_wet_a, bench_wet_a,
                                   domain_a, model_transform_native, model_crs)
 
-    model_on_2m = np.full(bench_shape_2m, NODATA_SENTINEL, dtype="float32")
-    reproject(
-        source=model_depth_native, destination=model_on_2m,
-        src_transform=model_transform_native, src_crs=model_crs,
-        dst_transform=bench_transform_2m, dst_crs=bench_crs_2m,
-        src_nodata=NODATA_SENTINEL, dst_nodata=NODATA_SENTINEL,
-        resampling=Resampling.bilinear,
-    )
-    water_on_2m = v.read_permanent_water_mask(
-        gfm_catalog, permanent_water_source, permanent_water_codes,
-        list(bbox), bench_transform_2m, bench_shape_2m, dst_crs=bench_crs_2m, dtype="float32",
-    )
-    surveyed_b = _rasterize_surveyed_domain(surveyed_domain_path, bench_transform_2m, bench_shape_2m, bench_crs_2m)
-    bench_depth_2m = np.where((bench_depth_2m == NODATA_SENTINEL) & surveyed_b, 0.0, bench_depth_2m)
-    domain_b = (model_on_2m != NODATA_SENTINEL) & surveyed_b & ~water_on_2m
-    model_wet_b = model_on_2m > threshold_m
-    bench_wet_b = bench_depth_2m > threshold_m
+    # Grid B window by window, as the native-merge path: whole-bay 2 m arrays do not fit in memory.
+    with tempfile.TemporaryDirectory() as tmp:
+        model_path = Path(tmp) / "model_bay.tif"
+        with rasterio.open(model_path, "w", driver="GTiff", count=1, dtype="float32", crs=model_crs,
+                           transform=model_transform_native, width=model_shape_native[1],
+                           height=model_shape_native[0], nodata=NODATA_SENTINEL) as dst:
+            dst.write(model_depth_native.astype("float32"), 1)
+        acc_b = _score_refine_windowed(
+            model_path, model_crs, NODATA_SENTINEL,
+            bench_depth_2m, bench_transform_2m, bench_crs_2m, bench_shape_2m,
+            gfm_catalog, permanent_water_source, permanent_water_codes,
+            surveyed_domain_path, threshold_m,
+        )
     results["B_refine_model_to_2m"] = {
-        "resolution": f"2m (EPSG:26910, {bench_shape_2m})",
-        **_confusion_metrics(model_wet_b, bench_wet_b, domain_b,
-                             _pixel_area_km2(bench_transform_2m, bench_shape_2m, bench_crs_2m)),
-        **_depth_error_metrics(model_on_2m, bench_depth_2m, domain_b, bench_wet_b),
+        "resolution": f"2m ({bench_crs_2m}, {bench_shape_2m})",
+        **acc_b.metrics(),
     }
 
     return results

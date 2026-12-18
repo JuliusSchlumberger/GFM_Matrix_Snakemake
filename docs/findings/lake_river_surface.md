@@ -129,10 +129,11 @@ counts): 89 of the 1,500 calibration tiles have such water, 26 with >= 100k px: 
   of 481 tiles (graph only), led by the lower Amazon (3278, 3306, 3310, 3327, 3336), where no water is
   sea-connected.
 - Storm tide along statically inundated channels: `flood_model.static_inundation`
-  (src/flood_model.py:212) lets the static level into lakes and rivers whose surface lies below it,
-  and every static-wet cell takes the level of its nearest coastline seed, so the storm tide runs up
-  those channels unattenuated (elsewhere in channels at water friction, ~3 cm/km) and starts again
-  from their banks. Bangkok 1194, RP100 SLR_1000 (static
+  (src/flood_model.py:220) lets the static level into lakes and rivers whose surface lies below it.
+  The numbers below measure a variant in which every static-wet cell took the level of its nearest
+  coastline seed, so the storm tide ran up those channels unattenuated. The solve instead starts
+  static-wet cells at the static level and attenuates the storm tide across them at the water rate
+  from the coastline seeds (methods_02 §2.3, two-component propagation). Bangkok 1194, RP100 SLR_1000 (static
   level p50 1.09 m above the local MSL): 208k of 623k lake/river px are static-wet, up to 38.7 km
   along the channel from the mouth (p50 2.7, p90 12.0 km); permanently inundated land 185 instead of
   101 km2; flooded land 2,151 instead of 2,012 km2 (+139 km2, none newly dry, within 0.7 / 2.2 km of

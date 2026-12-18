@@ -183,18 +183,11 @@ def station_atlas(paths: _Paths, stations: pd.DataFrame, models: dict, gauges: p
     the gauges where FES2022 fits (the version rule's veto), for the coastline nodes' atlas.
     """
     lonlat = stations[["lon", "lat"]].to_numpy(dtype=float)
-    if not paths.constants.exists():
-        logger.info("FES2022 and FES2014 constants at %d stations", len(stations))
-        np.savez(paths.constants, fes2022=tp.grouped_constants(models["fes2022"], lonlat),
-                 fes2014=tp.grouped_constants(models["fes2014"], lonlat))
-    c = np.load(paths.constants)
+    c = fes_constants_cached(paths.constants, models, lonlat)
     hc = {a: tp.fill_masked(c[a], lonlat) for a in ("fes2022", "fes2014")}
     for a in hc:
         hc[a][:, tp.seasonal_columns(models[a])] = 0.0
-    if not paths.mhws.exists():
-        logger.info("MHWS of both atlases")
-        np.savez(paths.mhws, **{a: stp.nodal_mhws(paths.bases[a][2:], hc[a], workers) for a in hc})
-    mh = np.load(paths.mhws)
+    mh = fes_mhws_cached(paths.mhws, paths.bases, hc, lonlat, workers)
     ok = stp.fes2022_ok_gauges(gauges.reset_index(), gauges.mhws_gauge_m.to_numpy(), gauges.mhws_fes2022_m.to_numpy())
     use14 = tp.consistent_version_flag(mh["fes2022"], mh["fes2014"], lonlat, ok)
     logger.info("FES2014 at %d stations", int(use14.sum()))
@@ -210,35 +203,34 @@ def station_atlas(paths: _Paths, stations: pd.DataFrame, models: dict, gauges: p
             "fes2022_ok_lonlat": ok}
 
 
-def coastline_node_constants(path: Path, models: dict, lonlat: np.ndarray) -> dict[str, np.ndarray]:
-    """FES2022 and FES2014 constants (node, constituent) at `lonlat`, cached in `path` with the nodes.
+def fes_constants_cached(path: Path, models: dict, lonlat: np.ndarray) -> dict[str, np.ndarray]:
+    """FES2022 and FES2014 constants (point, constituent) at `lonlat`, cached in `path` with the points.
 
-    A cache written for other nodes is recomputed: its rows would land on the wrong nodes.
+    A cache written for other points is recomputed: its rows would land on the wrong points.
     """
     if path.exists():
         with np.load(path) as cached:
             if "lonlat" in cached.files and np.array_equal(cached["lonlat"], lonlat):
                 return {a: cached[a] for a in ("fes2022", "fes2014")}
-        logger.info("%s holds the constants of other coastline nodes: recomputing", path.name)
-    logger.info("FES2022 and FES2014 constants at %d coastline nodes", len(lonlat))
+        logger.info("%s holds the constants of other points: recomputing", path.name)
+    logger.info("FES2022 and FES2014 constants at %d points", len(lonlat))
     constants = {a: tp.grouped_constants(models[a], lonlat) for a in ("fes2022", "fes2014")}
     np.savez(path, lonlat=lonlat, **constants)
     return constants
 
 
-def coastline_node_mhws(path: Path, bases: dict, hc: dict[str, np.ndarray], lonlat: np.ndarray,
-                        workers: int) -> dict[str, np.ndarray]:
-    """MHWS (m) of each atlas's constants `hc` (node, constituent) at `lonlat`, cached in `path` with the nodes.
+def fes_mhws_cached(path: Path, bases: dict, hc: dict[str, np.ndarray], lonlat: np.ndarray,
+                    workers: int) -> dict[str, np.ndarray]:
+    """MHWS (m) of each atlas's constants `hc` (point, constituent) at `lonlat`, cached in `path` with the points.
 
-    Over the atlas's nodal-cycle basis (`bases`), as the stations' (`station_atlas`). A cache written
-    for other nodes is recomputed.
+    Over the atlas's nodal-cycle basis (`bases`). A cache written for other points is recomputed.
     """
     if path.exists():
         with np.load(path) as cached:
             if "lonlat" in cached.files and np.array_equal(cached["lonlat"], lonlat):
                 return {a: cached[a] for a in hc}
-        logger.info("%s holds the MHWS of other coastline nodes: recomputing", path.name)
-    logger.info("FES2022 and FES2014 MHWS at %d coastline nodes", len(lonlat))
+        logger.info("%s holds the MHWS of other points: recomputing", path.name)
+    logger.info("FES2022 and FES2014 MHWS at %d points", len(lonlat))
     mhws = {a: stp.nodal_mhws(bases[a][2:], hc[a], workers) for a in hc}
     np.savez(path, lonlat=lonlat, **mhws)
     return mhws
@@ -300,12 +292,12 @@ def node_inputs(config: dict, paths: _Paths, models: dict, lev: pd.DataFrame, ti
         coastline_nodes(mask_dir, config["tile_generation"]["ocean_code"], workers).to_parquet(paths.coastline_nodes)
     nodes = pd.read_parquet(paths.coastline_nodes)
     lonlat = nodes[["lon", "lat"]].to_numpy(dtype=float)
-    c = coastline_node_constants(paths.node_constants, models, lonlat)
+    c = fes_constants_cached(paths.node_constants, models, lonlat)
     h = {}
     for a in ("fes2022", "fes2014"):
         h[a] = tp.fill_masked(c[a], lonlat)
         h[a][:, tp.seasonal_columns(models[a])] = 0.0
-    mhws = coastline_node_mhws(paths.node_mhws, paths.bases, h, lonlat, workers)
+    mhws = fes_mhws_cached(paths.node_mhws, paths.bases, h, lonlat, workers)
     atlas = node_atlas(mhws, lonlat, fes2022_ok_lonlat)
     logger.info("FES2014 at %d coastline nodes (the version rule on their own MHWS)", int((atlas == "fes2014").sum()))
     st_lonlat = lev[["lon", "lat"]].to_numpy(dtype=float)

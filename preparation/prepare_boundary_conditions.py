@@ -303,7 +303,7 @@ def compute_slr_fingerprints(
         )
 
     ds_base = xr.Dataset(
-        {"SLR_ssp245_2100": (["stations"], np.array(slr_base, dtype=np.float64))},
+        {f"SLR_{scenario}_2100": (["stations"], np.array(slr_base, dtype=np.float64))},
         coords={
             "station_x_coordinate": ds_coastrp.station_x_coordinate,
             "station_y_coordinate": ds_coastrp.station_y_coordinate,

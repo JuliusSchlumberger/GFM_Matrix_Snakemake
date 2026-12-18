@@ -24,7 +24,6 @@ import pandas as pd
 import rasterio
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
-from rasterio.warp import Resampling, reproject
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from calibration_paths import (  # noqa: E402
@@ -35,7 +34,7 @@ from config_utils import load_config  # noqa: E402
 from flood_agreement import WET_THRESHOLD_M  # noqa: E402
 from gfm_config import read_figures_root, read_root  # noqa: E402
 from sfincs_grid import active_on_subgrid  # noqa: E402
-from subgrid_coast import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE  # noqa: E402
+from subgrid_coast import LAKE_CODE, LAND_CODE, OCEAN_CODE, RIVER_CODE, native_mask_on_grid  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from figure_style import (  # noqa: E402
@@ -86,7 +85,7 @@ def classify_with_water(tile_dir: Path, run_key: str, return_period: int,
     if ek_shape != sg_shape:
         return None  # stale/mismatched raster: skip rather than misrepresent
 
-    mog = _mask_on_subgrid(native_mask_path, sg_shape, sg_transform, sg_crs)
+    mog = native_mask_on_grid(native_mask_path, sg_transform, sg_crs, sg_shape)
     land = (mog == LAND_CODE) & active_on_subgrid(tile_dir / "sfincs_model", sg_shape, sg_transform)
 
     sfincs_wet = land & np.isfinite(sfincs_depth) & (sfincs_depth > WET_THRESHOLD_M)
@@ -98,17 +97,6 @@ def classify_with_water(tile_dir: Path, run_key: str, return_period: int,
     cls[land & ~eikonal_wet & sfincs_wet] = SFINCS_ONLY
     cls = np.ma.masked_where(~land, cls)
     return cls, np.isin(mog, WATER_CODES)
-
-
-def _mask_on_subgrid(mask_path: Path, shape, transform, crs) -> np.ndarray:
-    mog = np.full(shape, np.nan, dtype=np.float32)
-    with rasterio.open(mask_path) as src:
-        reproject(
-            source=rasterio.band(src, 1), destination=mog,
-            src_transform=src.transform, src_crs=src.crs,
-            dst_transform=transform, dst_crs=crs, resampling=Resampling.nearest,
-        )
-    return mog
 
 
 def _disagreement_window(cls: np.ma.MaskedArray, pad_frac: float = 0.25) -> tuple[slice, slice]:

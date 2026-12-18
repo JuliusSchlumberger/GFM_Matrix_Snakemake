@@ -564,7 +564,10 @@ def load_analysis_context(cfg: dict) -> AnalysisContext:
 
     traj_path = viz["slr_trajectories_csv"]
     slr_traj = None
-    if traj_path and Path(traj_path).exists():
+    if traj_path:
+        if not Path(traj_path).exists():
+            raise FileNotFoundError(f"visualization.slr_trajectories_csv {traj_path} is missing: "
+                                    "run preparation/extract_slr_trajectories.py, or set it empty to skip the SSP outputs")
         traj_full = load_slr_trajectories(traj_path)
         p50_cols = {c: c.replace("_p50", "") for c in traj_full.columns if c.endswith("_p50")}
         slr_traj = traj_full[list(p50_cols)].rename(columns=p50_cols)
@@ -585,13 +588,14 @@ def load_analysis_context(cfg: dict) -> AnalysisContext:
     iso_lookup = load_iso_lookup(catalog, "flopros_protection_standards")
 
     xlsx_path = Path(catalog.get_source("ssp_population_growth_factors").path)
-    growth_df = load_ssp_growth_factors(xlsx_path) if xlsx_path.exists() else None
-    if growth_df is not None:
-        no_growth = isos_without_growth_factor(growth_df, ssps, set(iso_lookup.values()))
-        if no_growth:
-            print(f"WARNING: {len(no_growth)} FLOPROS ISO(s) have no {'/'.join(ssps)} growth factor in "
-                  f"{xlsx_path.name}; their population stays at 2020 in every SSP output: {' '.join(no_growth)}",
-                  flush=True)
+    if not xlsx_path.exists():
+        raise FileNotFoundError(f"ssp_population_growth_factors {xlsx_path} is missing (data catalog)")
+    growth_df = load_ssp_growth_factors(xlsx_path)
+    no_growth = isos_without_growth_factor(growth_df, ssps, set(iso_lookup.values()))
+    if no_growth:
+        print(f"WARNING: {len(no_growth)} FLOPROS ISO(s) have no {'/'.join(ssps)} growth factor in "
+              f"{xlsx_path.name}; their population stays at 2020 in every SSP output: {' '.join(no_growth)}",
+              flush=True)
 
     if prot_cfg["rule"] == "water_level":
         wlp = load_water_level_protection(bc, return_periods, slr_scenarios, rp_applied, int(prot_cfg["minimum_rp"]),

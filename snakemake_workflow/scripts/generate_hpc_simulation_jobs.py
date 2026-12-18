@@ -258,16 +258,20 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
     bridge = "gfm_generate_postprocess_and_dispatch"
     chain.add(bridge, "dispatch", [
         f'cd "{code_root}"',
-        # The staged config is what the postprocess generator embeds, so tile_grid.path is not staged.
+        # The staged config is what the postprocess generator embeds; the tile grid copy is named by
+        # environment variables only, so the config keeps the shared tile_grid.path.
         f'stage_configfile_locally "{linux_resolved_config}" LOCAL_CONFIGFILE || exit 1',
+        f'stage_tile_grid_locally "{linux_config["tile_grid"]["path"]}" || exit 1',
         # The waves end afterany: a failed solve or update must stop the chain here, not be merged as a gap.
         'echo "=== Checking waterdepth outputs ==="',
         '"$GFM_PY" hpc/gfm_hpc.py check-run --waterdepths --config "$LOCAL_CONFIGFILE" || exit 1',
         'echo "=== Generating postprocessing + exposure dispatch ==="',
         '"$GFM_PY" hpc/gfm_hpc.py run postprocess --config "$LOCAL_CONFIGFILE"',
         'echo "=== Submitting postprocessing + exposure ==="',
+        # sbatch exports the environment: the submitted jobs must not point at this node's copy.
+        'unset GFM_TILE_GRID_SOURCE GFM_TILE_GRID_COPY',
         f'bash "{linux_jobs_dir}/submit_postprocess_and_exposure.sh"',
-    ], after=chain.names(), helpers=("stage_config",))
+    ], after=chain.names(), helpers=("stage_config", "stage_tile_grid"))
 
     submit = chain.write_submit(submit_name)
     print(f"{len(batches)} wave job(s) + postprocess dispatch -> {local_jobs_dir}")

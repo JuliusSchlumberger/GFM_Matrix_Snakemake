@@ -170,6 +170,16 @@ def test_nothing_is_merged_before_every_waterdepth_exists(tmp_path) -> None:
     assert check < text.index("run postprocess") < text.index("bash ")
 
 
+def test_dispatch_jobs_read_a_staged_tile_grid_and_do_not_pass_it_on(tmp_path) -> None:
+    pre.generate(fx.make_fixture(tmp_path))
+    sim.generate(fx.make_fixture(tmp_path / "sim"))
+    for text in ((tmp_path / "root" / JOBS_DIR / "generate_jobs_and_dispatch.sbatch").read_text(),
+                 (tmp_path / "sim" / "root" / JOBS_DIR / "gfm_generate_postprocess_and_dispatch.sbatch").read_text()):
+        stage = text.index("stage_tile_grid_locally \"")
+        assert stage < text.index("hpc/gfm_hpc.py")
+        assert text.index("unset GFM_TILE_GRID_SOURCE GFM_TILE_GRID_COPY") < text.index('bash "')
+
+
 def test_postprocess_and_exposure_phases_need_the_previous_to_succeed(tmp_path) -> None:
     submit = post.generate(fx.make_fixture(tmp_path))
     jobs = _chain(tmp_path, submit)
