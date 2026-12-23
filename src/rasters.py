@@ -21,7 +21,7 @@ from affine import Affine
 from pyproj import Geod
 from rasterio.features import rasterize
 from rasterio.fill import fillnodata
-from rasterio.warp import Resampling, reproject, transform_bounds
+from rasterio.warp import transform_bounds
 from rasterio.windows import Window, from_bounds
 from scipy import ndimage
 
@@ -907,102 +907,6 @@ def read_lake_river_entry(
         np.fmin.at(level, target, surface[rows[side], cols[side]])
         np.fmin.at(distance, target, sea_distance[rows[side], cols[side]] + step_m)
     return level, distance
-
-
-def average_pool_to_grid(
-    numerator: np.ndarray,
-    domain: np.ndarray,
-    src_transform,
-    src_crs,
-    dst_transform,
-    dst_crs,
-    dst_shape: tuple[int, int],
-    numerator_nodata: float,
-) -> np.ndarray:
-    """Compute the fraction of each destination cell belonging to a class.
-
-    `numerator` is 1 in-class, 0 in-domain otherwise, `numerator_nodata` outside
-    the domain; `domain` is 1/0 with no nodata. Uses ``ff = A x B`` with
-    ``A = avg(numerator, nodata excluded) = sum(class) / n_in_domain`` and
-    ``B = avg(domain) = n_in_domain / n_total``, so ``ff = sum(class) / n_total``;
-    NaN where coverage is zero. Must be two separate `reproject()` calls: a
-    multi-band `Resampling.average` call shares one validity mask across bands
-    and corrupts `B` wherever `numerator` is nodata.
-    """
-    out_h, out_w = dst_shape
-    dst_kwargs = dict(
-        dst_transform=dst_transform, dst_crs=dst_crs,
-        dst_nodata=np.nan, resampling=Resampling.average,
-    )
-
-    frac_a = np.full((out_h, out_w), np.nan, dtype="float32")
-    reproject(
-        source=numerator, destination=frac_a,
-        src_transform=src_transform, src_crs=src_crs,
-        src_nodata=numerator_nodata, **dst_kwargs,
-    )
-
-    frac_b = np.full((out_h, out_w), np.nan, dtype="float32")
-    reproject(
-        source=domain, destination=frac_b,
-        src_transform=src_transform, src_crs=src_crs,
-        src_nodata=None, **dst_kwargs,
-    )
-
-    return frac_a * frac_b
-
-
-FLOOD_FRACTION_NODATA = -1.0
-
-
-def write_flood_fraction(
-    waterdepth_path: str | Path,
-    population_path: str | Path,
-    threshold_m: float,
-    output_path: str | Path,
-    block_size: int,
-) -> None:
-    """Write a chunk's flood fraction (0-1) on the population grid from its fine water depth.
-
-    ff = flooded fine pixels (depth > `threshold_m`, m) / all fine pixels of the population cell
-    (`average_pool_to_grid`); float32, nodata FLOOD_FRACTION_NODATA outside the depth's domain.
-    A zero-byte `population_path` (chunk without population) gives a zero-byte output.
-    """
-    from merge import open_depth
-
-    if Path(population_path).stat().st_size == 0:
-        retry_transient_io(Path(output_path).touch)
-        return
-
-    with open_depth(waterdepth_path) as wd:
-        src_transform, src_crs = wd.transform, wd.crs
-        exceeded = np.empty((wd.height, wd.width), dtype="float32")  # 1/0 in the domain, nodata outside
-        domain = np.empty((wd.height, wd.width), dtype="float32")  # 1/0, no nodata
-        for row_off in range(0, wd.height, block_size):
-            bh = min(block_size, wd.height - row_off)
-            for col_off in range(0, wd.width, block_size):
-                bw = min(block_size, wd.width - col_off)
-                depth = wd.read(1, window=Window(col_off, row_off, bw, bh))
-                valid = np.isfinite(depth) if wd.nodata is None else (depth != wd.nodata)
-                # Valid-but-dry pixels must be 0, not nodata: average_pool_to_grid treats nodata
-                # as outside the domain, which would drop dry pixels and inflate ff.
-                exceeded[row_off:row_off + bh, col_off:col_off + bw] = np.where(
-                    valid, np.where(depth > threshold_m, 1.0, 0.0), FLOOD_FRACTION_NODATA).astype("float32")
-                domain[row_off:row_off + bh, col_off:col_off + bw] = np.where(valid, 1.0, 0.0).astype("float32")
-
-    # Plain rasterio, not xarray: backend-plugin discovery costs ~4 s per process.
-    with rasterio.open(population_path) as pop_src:
-        out_h, out_w = pop_src.height, pop_src.width
-        dst_transform, dst_crs = pop_src.transform, pop_src.crs
-    frac = average_pool_to_grid(
-        numerator=exceeded, domain=domain, src_transform=src_transform, src_crs=src_crs,
-        dst_transform=dst_transform, dst_crs=dst_crs, dst_shape=(out_h, out_w),
-        numerator_nodata=FLOOD_FRACTION_NODATA,
-    )
-    profile = {"driver": "GTiff", "crs": dst_crs, "transform": dst_transform, "width": out_w, "height": out_h,
-               "count": 1, "dtype": "float32", "nodata": FLOOD_FRACTION_NODATA, "compress": "lzw"}
-    with retry_transient_io(rasterio.open, output_path, "w", **profile) as dst:
-        dst.write(np.where(np.isnan(frac), FLOOD_FRACTION_NODATA, frac).astype("float32"), 1)
 
 
 def polygon_domain_mask(

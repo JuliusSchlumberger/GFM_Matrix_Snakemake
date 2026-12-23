@@ -35,8 +35,10 @@ from flood_model import (
     WATERLEVEL_EPSILON_M,
     coastline_mask,
     effective_dem,
+    cell_lonlat,
     flood_depth_dense,
     local_msl_grid,
+    seed_water_neighbours,
     static_inundation,
     static_level_grid,
 )
@@ -179,6 +181,7 @@ def solve_tile(
     water_friction: float | None = None,
     tile_inputs: TileInputs | None = None,
     volume_caps: dict | None = None,
+    seed_neighbours: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Run `flood_model.flood_depth_dense` in-process; return (depth m, diagnostics).
 
@@ -190,7 +193,7 @@ def solve_tile(
     `boundaries` are one scenario's stations with int16-cm levels in column `variable`
     (`boundaries.select_scenario_boundaries`).
     `k` and `idw_power` set the station interpolation of the coastline seeds, the static level
-    and the local MSL (`msl_stations` from `boundaries.msl_stations`), the ground of ocean cells.
+    and the local MSL; `seed_neighbours` (`TileScenarioRunner` with land_path) takes the seeds' stations through water (`msl_stations` from `boundaries.msl_stations`), the ground of ocean cells.
     Lake and river cells stand on the tile's `lake_river_surface_path` (rule
     compute_lake_river_surface), which must have been computed with `lake_river_surface_settings`.
     `static_stations` = (lonlat, level) from `boundaries.static_station_levels`
@@ -261,6 +264,7 @@ def solve_tile(
         attenuation_m_per_m=uniform_m_per_m,
         crs=t.crs,
         water_surface_m=t.water_surface_m,
+        seed_neighbours=seed_neighbours,
     )
     return (waterdepth[1:-1, 1:-1] if seeded else waterdepth), diagnostics
 
@@ -413,7 +417,10 @@ class TileScenarioRunner:
     read once: the tile grid, the MSL stations, the tile's rasters and water surface
     (`load_tile_inputs`), its boundaries.gpkg and the volume cap per return period, applied only
     to a hop-0 tile's solve from its coast (the only reader of `boundaries_path`). `close` (or
-    leaving a `with` block) removes a staged boundaries copy.
+    leaving a `with` block) removes a staged boundaries copy. With `land_path` (OSM land polygons,
+    catalog land_polygons) a hop-0 tile's coastline seeds take their stations through the water
+    outside the land (`flood_model.seed_water_neighbours`), found once per set of stations; without,
+    in a straight line within their ocean component.
     """
 
     def __init__(
@@ -433,6 +440,7 @@ class TileScenarioRunner:
         stage_boundaries: bool = False,
         static_level_inputs: dict[str, Any] | None = None,
         hydrograph_path: str | None = None,
+        land_path: str | None = None,
     ):
         if flooding_config["slr_propagation"] not in SLR_PROPAGATION_MODES:
             raise ValueError(f"simulation.flooding.slr_propagation: {flooding_config['slr_propagation']!r} not in "
@@ -463,6 +471,8 @@ class TileScenarioRunner:
         self._boundaries = None
         self._staged_boundaries = None
         self._volume_caps: dict = {}
+        self.land_path = land_path
+        self._seed_neighbours: dict = {}
 
     def __enter__(self) -> "TileScenarioRunner":
         return self
@@ -513,6 +523,21 @@ class TileScenarioRunner:
                 path = self._staged_boundaries
             self._boundaries = retry_transient_io(gpd.read_file, path)
         return select_scenario_boundaries(self._boundaries, return_period, waterlevel_name)
+
+    def _neighbours(self, boundaries: gpd.GeoDataFrame) -> tuple[np.ndarray, np.ndarray] | None:
+        # The coastline cells' stations through water, per set of station positions (scenarios share it).
+        if self.land_path is None:
+            return None
+        points = boundaries.to_crs("EPSG:4326").geometry
+        lonlat = np.column_stack([points.x.to_numpy(), points.y.to_numpy()])
+        key = lonlat.tobytes()
+        if key not in self._seed_neighbours:
+            t = self._load_inputs()
+            rows, cols = np.nonzero(coastline_mask(t.mask.astype(np.int8), self.ocean_code))
+            k = int(flooding_solve_settings(self.flooding_config)["k"])
+            self._seed_neighbours[key] = seed_water_neighbours(
+                cell_lonlat(t.transform, rows, cols, t.crs), lonlat, self.land_path, k)
+        return self._seed_neighbours[key]
 
     def _load_inputs(self) -> TileInputs:
         if self._inputs is None:
@@ -581,7 +606,8 @@ class TileScenarioRunner:
                 seed_rows=rows, seed_cols=cols, seed_values=values, ocean_code=self.ocean_code,
                 static_stations=static_stations, msl_stations=self._msl_stations(),
                 return_period=None if event == STATIC_EVENT else int(event.removeprefix("RP")),
-                hydrograph_path=self.hydrograph_path, tile_inputs=t, volume_caps=self._volume_caps)
+                hydrograph_path=self.hydrograph_path, tile_inputs=t, volume_caps=self._volume_caps,
+                seed_neighbours=self._neighbours(boundaries) if boundaries is not None else None)
         except MemoryError as exc:
             mark_tile_oom(self.oom_dir, self.tile_id, reason=f"MemoryError in flood_depth_dense ({event}_{waterlevel_name})")
             raise TileOutOfMemoryError(f"tile {self.tile_id} {event}_{waterlevel_name}: out of memory in the solve") from exc

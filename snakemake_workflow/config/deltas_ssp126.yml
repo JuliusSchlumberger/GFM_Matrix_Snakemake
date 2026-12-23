@@ -15,7 +15,7 @@ simulation:
 
 visualization:
   growth_rates: {max: 1.5, min: -0.5}
-  slr_interp: {max_mm: 1500, n_points: 100}
+  slr_interp: {min_mm: 0, max_mm: 1500, n_points: 100}
 
 boundary_conditions:
   slr_projection: "ssp126"
@@ -37,6 +37,7 @@ hpc:
   n_nodes: 8
 
 # Deliverable scope (figures and the population years reported).
-analysis: {plot_timeseries: true}
+analysis: {plot_timeseries: true, plot_exposure_change: false, plot_adaptation_potential: false,
+           plot_protection_failure: false}  # global coastline maps: production only
 population_growth:
   output_years: [2025, 2030, 2035, 2040, 2045, 2050, 2060, 2075, 2100]

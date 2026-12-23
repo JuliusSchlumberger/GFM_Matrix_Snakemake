@@ -1,4 +1,4 @@
-"""Paths of the per-tile, merged-chunk and flood-fraction outputs for Python callers.
+"""Paths of the per-tile, merged-chunk and exposure-grid outputs for Python callers.
 
 The Snakemake rules spell the same patterns out (protected); tests/output_paths_validation pins both.
 `return_period` is the wildcard form ("RP100"), `waterlevel_name` e.g. "SLR_0". The static outputs
@@ -41,21 +41,9 @@ def merged_waterdepth(merged_outputs: str | Path, chunk_id: str, return_period: 
     return Path(merged_outputs) / "chunks" / f"waterdepth_{chunk_id}_{return_period}_{waterlevel_name}.tif"
 
 
-def flood_fraction(merged_outputs: str | Path, chunk_id: str, return_period: str, waterlevel_name: str) -> Path:
-    """Return one chunk's flood fraction on the population grid for one (RP, SLR) event."""
-    return (Path(merged_outputs) / "chunks" / "flood_fraction"
-            / f"flood_fraction_{chunk_id}_{return_period}_{waterlevel_name}.tif")
-
-
 def merged_static_waterdepth(merged_outputs: str | Path, chunk_id: str, waterlevel_name: str) -> Path:
     """Return one chunk's merged static flood depth for one SLR scenario."""
     return Path(merged_outputs) / "chunks" / f"static_waterdepth_{chunk_id}_{waterlevel_name}.tif"
-
-
-def static_flood_fraction(merged_outputs: str | Path, chunk_id: str, waterlevel_name: str) -> Path:
-    """Return one chunk's static flood fraction on the population grid for one SLR scenario."""
-    return (Path(merged_outputs) / "chunks" / "flood_fraction"
-            / f"static_flood_fraction_{chunk_id}_{waterlevel_name}.tif")
 
 
 def exposure_population_grid(merged_outputs: str | Path, chunk_id: str) -> Path:
@@ -66,3 +54,38 @@ def exposure_population_grid(merged_outputs: str | Path, chunk_id: str) -> Path:
 def exposure_geogunit_grid(merged_outputs: str | Path, chunk_id: str) -> Path:
     """Return one chunk's FLOPROS geogunit ids on the exposure grid."""
     return Path(merged_outputs) / "chunks" / f"exposure_geogunit_grid_{chunk_id}.tif"
+
+
+def land_mask(merged_outputs: str | Path, chunk_id: str) -> Path:
+    """Return one chunk's 30 m land mask on the merged depth grid."""
+    return Path(merged_outputs) / "chunks" / "land" / f"land_mask_{chunk_id}.tif"
+
+
+def exposure_land_grid(merged_outputs: str | Path, chunk_id: str) -> Path:
+    """Return one chunk's land pixels and land area per exposure cell."""
+    return Path(merged_outputs) / "chunks" / "land" / f"exposure_land_grid_{chunk_id}.tif"
+
+
+def design_waterdepth(merged_outputs: str | Path, chunk_id: str, waterlevel_name: str) -> Path:
+    """Return one chunk's 30 m design depth (each pixel at its design RP) at one design SLR."""
+    return Path(merged_outputs) / "chunks" / "design" / f"design_waterdepth_{chunk_id}_{waterlevel_name}.tif"
+
+
+def design_floodplain(merged_outputs: str | Path, chunk_id: str, waterlevel_name: str) -> Path:
+    """Return one chunk's design floodplain share per exposure cell at one design SLR."""
+    return Path(merged_outputs) / "chunks" / "design" / f"design_floodplain_{chunk_id}_{waterlevel_name}.tif"
+
+
+def exposure_fractions_dir(merged_outputs: str | Path) -> Path:
+    """Return the directory of the per-event exposure fractions."""
+    return Path(merged_outputs) / "chunks" / "exposure_fractions"
+
+
+def exposure_fractions(merged_outputs: str | Path, chunk_id: str, return_period: str, waterlevel_name: str) -> Path:
+    """Return one chunk's exposure fractions per exposure cell for one (RP, SLR) event."""
+    return exposure_fractions_dir(merged_outputs) / f"exposure_fractions_{chunk_id}_{return_period}_{waterlevel_name}.tif"
+
+
+def static_exposure_fractions(merged_outputs: str | Path, chunk_id: str, waterlevel_name: str) -> Path:
+    """Return one chunk's exposure fractions per exposure cell for one SLR scenario's static flood."""
+    return exposure_fractions_dir(merged_outputs) / f"static_exposure_fractions_{chunk_id}_{waterlevel_name}.tif"

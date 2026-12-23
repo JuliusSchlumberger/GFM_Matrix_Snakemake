@@ -1,9 +1,8 @@
-"""Compute coarse flood exposure for baseline, protect, retreat, avoid, protect + avoid.
+"""Compute flood exposure for baseline, protect, retreat, avoid, protect + avoid, and its EAI.
 
-All grids are on the population raster's ~1 km grid (H, W). Flood fractions are 0-1,
--1.0 = nodata, keyed by (return_period, slr_name); geo_ids are WRI geogunit-107 IDs
-(-1 = none); population is the 2020 baseline. FLOPROS protection is per geogunit and
-each 1 km cell lies in one geogunit, so protection needs no hazard-curve interpolation.
+All grids are on the population raster's ~1 km exposure grid; population (2020) is spread evenly
+over each cell's 30 m land pixels, and the exposure fractions (exposure_fractions.py) are shares of
+those pixels. geo_ids are WRI geogunit-107 IDs (-1 = none).
 """
 
 from __future__ import annotations
@@ -12,25 +11,9 @@ import numpy as np
 import pandas as pd
 
 
-_NODATA = -1.0
-
 # Key of the static (permanent) flood in the per-(return period, SLR) dicts: it is exceeded every
-# year (p = 1) and anchors the exceedance curve (rule compute_static_flood_fraction_chunk).
+# year (p = 1) and anchors the exceedance curve (rule compute_static_exposure_fractions_chunk).
 STATIC_RETURN_PERIOD = 1
-
-
-def _valid(arr: np.ndarray) -> np.ndarray:
-    return np.isfinite(arr) & (arr != _NODATA)
-
-
-def _safe(arr: np.ndarray, fill: float = 0.0) -> np.ndarray:
-    # Returns `arr` itself when already clean float64 (callers never mutate it):
-    # repeated large copies fragmented the Windows heap enough to fail allocations.
-    if arr.dtype == np.float64 and np.all(_valid(arr)):
-        return arr
-    out = arr.astype("float64", copy=True)
-    out[~_valid(out)] = fill
-    return out
 
 
 def eai_return_periods(return_periods: list[int]) -> list[int]:
@@ -102,57 +85,8 @@ def scatter_country_values(
     return grid_flat.reshape(shape)
 
 
-def build_protection_fraction(
-    flood_fractions: dict[tuple[int, str], np.ndarray],
-    return_periods: list[int],
-    slr_baseline: str,
-    rp_applied: dict[int, float],
-    geo_ids: np.ndarray,
-) -> np.ndarray:
-    """Compute the per-cell protection-level flood fraction.
-
-    ``prot_frac = flood_fraction[(RP_applied(geogunit), slr_baseline)]``, where
-    RP_applied is the smallest simulated RP >= the geogunit's FLOPROS standard
-    (`rp_applied`, years), else the highest simulated RP. 0 where no geogunit/RP matches.
-    """
-    sorted_rps = sorted(return_periods)
-    prot_frac = np.zeros(geo_ids.shape, dtype="float64")
-
-    def _snap_rp(flopros_rp: float) -> int:
-        candidates = [rp for rp in sorted_rps if rp >= flopros_rp]
-        return min(candidates) if candidates else max(sorted_rps)
-
-    rp_groups: dict[int, list[int]] = {}
-    for geo_id, flopros_rp in rp_applied.items():
-        snapped = _snap_rp(flopros_rp)
-        rp_groups.setdefault(snapped, []).append(geo_id)
-
-    for rp, geo_ids_in_group in rp_groups.items():
-        key = (rp, slr_baseline)
-        if key not in flood_fractions:
-            continue
-        ff = _safe(flood_fractions[key])
-        mask = np.isin(geo_ids, geo_ids_in_group) & (geo_ids >= 0)
-        prot_frac[mask] = ff[mask]
-
-    return prot_frac
-
-
-def build_adapt_protection_fraction(
-    flood_fractions: dict[tuple[int, str], np.ndarray],
-    return_periods: list[int],
-    slr_intensity: str,
-    rp_applied: dict[int, float],
-    geo_ids: np.ndarray,
-) -> np.ndarray:
-    """Compute `build_protection_fraction` at an adaptation SLR intensity."""
-    return build_protection_fraction(
-        flood_fractions, return_periods, slr_intensity, rp_applied, geo_ids
-    )
-
-
-# Redistribution is split into country_sums + apply_country_shares so chunk-streaming
-# callers can accumulate per-ISO sums across chunks (addition is associative).
+# Retreat's country shares are summed with country_sums chunk by chunk, then divided once:
+# addition is associative, so the result does not depend on how chunks are batched.
 
 def country_sums(
     per_cell_amount: np.ndarray,
@@ -181,145 +115,51 @@ def country_sums(
     )
 
 
-def apply_country_shares(
-    capacity: np.ndarray,
-    share_by_iso: dict[str, float],
-    geo_ids: np.ndarray,
-    iso_lookup: dict[int, str],
-    iso_index: tuple[list[str], np.ndarray, np.ndarray] | None = None,
-) -> np.ndarray:
-    """Return ``capacity[cell] * share_by_iso[country_of(cell)]``, 0 for missing ISOs."""
-    iso_list, iso_idx, cell_idx = (
-        iso_index if iso_index is not None else _build_iso_index(geo_ids, iso_lookup)
-    )
-    out = np.zeros_like(capacity)
-    if not iso_list:
-        return out
+def protect_exposure(defended: np.ndarray, population: np.ndarray) -> np.ndarray:
+    """Return the people per cell an event exposes behind a defence (baseline and protect).
 
-    share = np.array([share_by_iso.get(iso, 0.0) for iso in iso_list], dtype="float64")
-    cap = capacity.ravel()[cell_idx]
-    out_flat = out.ravel()
-    out_flat[cell_idx] = cap * share[iso_idx]
-    return out_flat.reshape(capacity.shape)
-
-
-def design_return_period_grid(
-    geo_ids: np.ndarray,
-    rp_applied: dict[int, int],
-    minimum_rp: int,
-) -> np.ndarray:
-    """Return the per-cell design return period, at least `minimum_rp`.
-
-    Cells without a geogunit, or whose geogunit has no FLOPROS entry, get `minimum_rp`.
+    `defended`: share of the cell's land pixels deeper than max(threshold, design depth), where
+    the event beats the defence; the defence holds everywhere else.
     """
-    max_gid = max(max(rp_applied, default=0), int(geo_ids.max(initial=0))) + 1
-    lookup = np.full(max_gid, minimum_rp, dtype="int64")
-    for gid, rp in rp_applied.items():
-        if gid >= 0:
-            lookup[gid] = max(int(rp), minimum_rp)
-    out = np.full(geo_ids.shape, minimum_rp, dtype="int64")
-    valid = geo_ids >= 0
-    out[valid] = lookup[geo_ids[valid]]
-    return out
+    return defended * population
 
 
-def water_level_exceedance(
-    station_levels: dict[tuple[int, str], np.ndarray],
-    station_idx: np.ndarray,
-    design_rp: np.ndarray,
-    design_slr: str,
-    keys: list[tuple[int, str]],
-) -> dict[tuple[int, str], np.ndarray]:
-    """Flag cells whose event water level exceeds the design level, per (RP, SLR) key.
+def retreat_amount_and_capacity(
+    population: np.ndarray, floodplain: np.ndarray, land_pixels: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return per cell the people retreat moves (design floodplain) and the safe land pixels taking them.
 
-    Levels are total water levels (storm tide + MDT + 2020 offset + SLR, m) per station;
-    `station_idx` maps each cell to its nearest station. Design level =
-    level(design_rp, design_slr). A defence holds while the event level is <= the
-    design level, independently of how far the undefended flood reaches inland.
+    `floodplain`: share of the cell's land pixels deeper than the threshold in the design run.
+    A country's share (people per safe pixel) is the sum of the first over the sum of the second.
     """
-    design = np.zeros(station_idx.shape, dtype="float64")
-    for rp in np.unique(design_rp):
-        sel = design_rp == rp
-        design[sel] = station_levels[(int(rp), design_slr)][station_idx[sel]]
-    return {key: station_levels[key][station_idx] > design for key in keys}
+    return population * floodplain, land_pixels * (1.0 - floodplain)
 
 
-def protect_exposure_grid(
-    ff: np.ndarray,
-    adapt_prot_frac: np.ndarray,
-    population: np.ndarray,
-    exceeded: np.ndarray | None = None,
+def relocated_exposure(
+    outside: np.ndarray, population: np.ndarray, land_pixels: np.ndarray, share: np.ndarray,
 ) -> np.ndarray:
-    """Compute per-cell protect (and baseline) exposure for one (RP, SLR) scenario.
+    """Return the people per cell an event exposes after retreat, at 2020 population.
 
-    Binary: 0 where the defence holds, else ``ff * population`` (fully breached).
-    It holds where ``ff <= adapt_prot_frac`` (flood-fraction rule), or where
-    `exceeded` (water-level rule, `water_level_exceedance`) is False. Baseline is
-    this with the design threshold built at SLR_0, so protect can never exceed baseline.
+    The design floodplain is emptied; its people settle on the country's safe land pixels,
+    `share` per pixel, next to each cell's own people there. The event exposes the safe pixels it
+    floods: `outside`, a share of the cell's land pixels.
     """
-    ff_s = _safe(ff)
-    exposed_mask = ff_s > _safe(adapt_prot_frac) if exceeded is None else exceeded
-    return np.where(exposed_mask, ff_s * population, 0.0)
+    return outside * (population + share * land_pixels)
 
 
-def compute_retreat(
-    ff: np.ndarray,
-    adapt_prot_frac: np.ndarray,
-    eff_pop: np.ndarray,
+def avoid_exposure(
+    defended_existing: np.ndarray, outside: np.ndarray, population: np.ndarray, land_pixels: np.ndarray,
+    share: np.ndarray, growth: "float | np.ndarray",
 ) -> np.ndarray:
-    """Compute per-cell retreat exposure for one (RP, SLR) scenario.
+    """Return the people per cell an event exposes under avoid (or protect + avoid) at growth factor `growth`.
 
-    ``exposure = clip((ff - apf) / (1 - apf), 0, 1) * eff_pop``: after retreat the
-    population sits only in the safe share ``1 - apf``, so exceedance is measured
-    relative to that share.
+    The present population, scaled by min(1, growth), keeps its defence: `defended_existing` is
+    the 2020 one for avoid and the design one for protect + avoid. Growth beyond 1 settles only on
+    safe land pixels, in place and moved out of the design floodplain (`relocated_exposure`).
     """
-    ff_s = _safe(ff)
-    apf = _safe(adapt_prot_frac)
-    safe_frac = np.maximum(1e-10, 1.0 - apf)
-    adapted_ff = np.minimum(1.0, np.maximum(0.0, ff_s - apf) / safe_frac)
-    return adapted_ff * eff_pop
-
-
-def compute_avoid(
-    ff: np.ndarray,
-    adapt_prot_frac: np.ndarray,
-    population: np.ndarray,
-    redirected: np.ndarray,
-    growth_factor: "float | np.ndarray",
-    existing_prot_frac: "np.ndarray | None" = None,
-    existing_exceeded: "np.ndarray | None" = None,
-) -> np.ndarray:
-    """Compute per-cell avoid (or protect + avoid) exposure for one (RP, SLR) scenario.
-
-    `population` is the unscaled 2020 E0. `existing_prot_frac` = baseline's grid
-    gives avoid (equals baseline at g <= 1); None uses `adapt_prot_frac`, giving
-    protect + avoid (equals protect at g <= 1). Sum of: E0 exposed under its own
-    protection scaled by min(1, g); in-place growth outside the design floodplain;
-    redirected growth. Growth terms use retreat's (ff - apf) / (1 - apf) exceedance
-    on the increment max(0, g - 1). `existing_exceeded` (water-level rule) replaces
-    ``ff > existing protection`` for the E0 term.
-    """
-    ff_s = _safe(ff)
-    apf = _safe(adapt_prot_frac)
-    epf = apf if existing_prot_frac is None else _safe(existing_prot_frac)
-    g = np.broadcast_to(np.asarray(growth_factor, dtype="float64"), population.shape)
-
-    avoid_exp = np.zeros_like(population)
-
-    exposed = ff_s > epf if existing_exceeded is None else existing_exceeded
-    term1_scale = np.minimum(g, 1.0)
-    avoid_exp[exposed] = ff_s[exposed] * population[exposed] * term1_scale[exposed]
-
-    exceeds = ff_s > apf
-    safe_frac = np.maximum(1e-10, 1.0 - apf)
-    marginal_frac = np.minimum(1.0, (ff_s - apf) / safe_frac)
-
-    organic_grown = population * np.maximum(0.0, 1.0 - apf) * np.maximum(0.0, g - 1.0)
-    avoid_exp[exceeds] += marginal_frac[exceeds] * organic_grown[exceeds]
-
-    avoid_exp[exceeds] += marginal_frac[exceeds] * redirected[exceeds]
-
-    return avoid_exp
+    g = np.asarray(growth, dtype="float64")
+    return (np.minimum(g, 1.0) * population * defended_existing
+            + np.maximum(0.0, g - 1.0) * relocated_exposure(outside, population, land_pixels, share))
 
 
 def compute_country_eai(

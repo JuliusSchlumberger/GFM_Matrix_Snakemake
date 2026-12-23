@@ -38,28 +38,80 @@ rule merge_chunk:
         "../scripts/merge_chunk.py"
 
 
-rule compute_flood_fraction_chunk:
-    """Compute the coarse flood-fraction raster for one (chunk, RP, SLR) scenario.
+rule build_design_depth_chunk:
+    """Build one chunk's 30 m design depth at one design SLR: each pixel at its geogunit's FLOPROS RP.
 
-    Average-pools (depth > threshold) per fine pixel to the population raster's
-    native ~1 km grid; values 0-1. Replaces the fine waterdepth for exposure.
+    Also writes the design floodplain (share of each exposure cell's land deeper than the threshold),
+    from which retreat moves people. Design SLRs: protection.baseline_waterlevel_name and
+    adaptation.slr_intensities.
     """
     input:
-        waterdepth=rules.merge_chunk.output.waterdepth,
+        waterdepth=lambda wildcards: expand(
+            rules.merge_chunk.output.waterdepth,
+            chunk_id=[wildcards.chunk_id], return_period=RETURN_PERIODS,
+            waterlevel_name=[wildcards.waterlevel_name],
+        ),
         population=lambda wildcards: expand(
-            rules.prepare_exposure_grid_chunk.output.population,
-            chunk_id=[wildcards.chunk_id],
-        )[0],
+            rules.prepare_exposure_grid_chunk.output.population, chunk_id=[wildcards.chunk_id])[0],
+        geogunit=lambda wildcards: expand(
+            rules.prepare_exposure_grid_chunk.output.geogunit, chunk_id=[wildcards.chunk_id])[0],
+        land_mask=lambda wildcards: expand(
+            rules.prepare_exposure_grid_chunk.output.land_mask, chunk_id=[wildcards.chunk_id])[0],
     output:
-        flood_fraction=os.path.join(
-            config["postprocessing"]["merged_outputs"], "chunks", "flood_fraction",
-            "flood_fraction_{chunk_id}_{return_period}_{waterlevel_name}.tif",
+        design_depth=os.path.join(
+            config["postprocessing"]["merged_outputs"], "chunks", "design",
+            "design_waterdepth_{chunk_id}_{waterlevel_name}.tif",
+        ),
+        floodplain=os.path.join(
+            config["postprocessing"]["merged_outputs"], "chunks", "design",
+            "design_floodplain_{chunk_id}_{waterlevel_name}.tif",
         ),
     params:
+        return_periods=config["boundary_conditions"]["return_periods"],
+        default_rp=config["protection"]["default_rp"],
+        threshold_m=config["exposure"]["exceedance_threshold_m"],
+        block_size=config["postprocessing"]["block_size"],
+        data_catalog=config["paths"]["hydromt_data_catalog"],
+        data_catalog_root=config["paths"]["root"],
+        flopros_source="flopros_protection_standards",
+    script:
+        "../scripts/build_design_depth_chunk.py"
+
+
+def _exposure_fraction_inputs(waterdepth):
+    """Inputs of an exposure-fraction rule whose event depth is `waterdepth` (an input function)."""
+    return {
+        "waterdepth": waterdepth,
+        "design_depth": lambda wildcards: expand(
+            rules.build_design_depth_chunk.output.design_depth,
+            chunk_id=[wildcards.chunk_id], waterlevel_name=DESIGN_WATERLEVEL_NAMES,
+        ),
+        "land_mask": lambda wildcards: expand(
+            rules.prepare_exposure_grid_chunk.output.land_mask, chunk_id=[wildcards.chunk_id])[0],
+        "population": lambda wildcards: expand(
+            rules.prepare_exposure_grid_chunk.output.population, chunk_id=[wildcards.chunk_id])[0],
+    }
+
+
+rule compute_exposure_fractions_chunk:
+    """Pool one (chunk, RP, SLR) event's 30 m depth onto the exposure grid, per design SLR.
+
+    Shares of each cell's land pixels: flooded, defence beaten (deeper than the design depth) and
+    flooded outside the design floodplain. Replaces the fine waterdepth for exposure.
+    """
+    input:
+        **_exposure_fraction_inputs(rules.merge_chunk.output.waterdepth),
+    output:
+        exposure_fractions=os.path.join(
+            config["postprocessing"]["merged_outputs"], "chunks", "exposure_fractions",
+            "exposure_fractions_{chunk_id}_{return_period}_{waterlevel_name}.tif",
+        ),
+    params:
+        design_names=DESIGN_WATERLEVEL_NAMES,
         threshold_m=config["exposure"]["exceedance_threshold_m"],
         block_size=config["postprocessing"]["block_size"],
     script:
-        "../scripts/compute_flood_fraction_chunk.py"
+        "../scripts/compute_exposure_fractions_chunk.py"
 
 
 rule merge_static_chunk:
@@ -79,24 +131,21 @@ rule merge_static_chunk:
         "../scripts/merge_chunk.py"
 
 
-rule compute_static_flood_fraction_chunk:
-    """Compute the coarse flood fraction of the static flood for one (chunk, SLR): p = 1 of the EAI."""
+rule compute_static_exposure_fractions_chunk:
+    """Pool one (chunk, SLR) static flood onto the exposure grid like an event: p = 1 of the EAI."""
     input:
-        waterdepth=rules.merge_static_chunk.output.waterdepth,
-        population=lambda wildcards: expand(
-            rules.prepare_exposure_grid_chunk.output.population,
-            chunk_id=[wildcards.chunk_id],
-        )[0],
+        **_exposure_fraction_inputs(rules.merge_static_chunk.output.waterdepth),
     output:
-        flood_fraction=os.path.join(
-            config["postprocessing"]["merged_outputs"], "chunks", "flood_fraction",
-            "static_flood_fraction_{chunk_id}_{waterlevel_name}.tif",
+        exposure_fractions=os.path.join(
+            config["postprocessing"]["merged_outputs"], "chunks", "exposure_fractions",
+            "static_exposure_fractions_{chunk_id}_{waterlevel_name}.tif",
         ),
     params:
+        design_names=DESIGN_WATERLEVEL_NAMES,
         threshold_m=config["exposure"]["exceedance_threshold_m"],
         block_size=config["postprocessing"]["block_size"],
     script:
-        "../scripts/compute_flood_fraction_chunk.py"
+        "../scripts/compute_exposure_fractions_chunk.py"
 
 
 rule build_mosaic_vrt:
@@ -135,10 +184,11 @@ rule plot_merged_results:
 
 
 rule prepare_exposure_grid_chunk:
-    """Resolve and cache the population raster and geogunit IDs once per chunk.
+    """Resolve and cache the population raster, geogunit IDs and land rasters once per chunk.
 
-    Geogunit IDs are on population's grid (nearest-neighbour). Both depend only
-    on chunk bounds, so this avoids 100+ redundant fetches per chunk.
+    Geogunit IDs are on population's grid (nearest-neighbour). The land mask (DeltaDTM: not ocean,
+    lake or river) is on the merged depth grid, with its land pixels and area per population cell.
+    All depend only on the chunk, so this avoids 100+ redundant fetches per chunk.
     """
     input:
         # Any (RP, SLR) works: only the chunk grid metadata is used.
@@ -157,11 +207,21 @@ rule prepare_exposure_grid_chunk:
             config["postprocessing"]["merged_outputs"], "chunks",
             "exposure_geogunit_grid_{chunk_id}.tif",
         ),
+        land_mask=os.path.join(
+            config["postprocessing"]["merged_outputs"], "chunks", "land",
+            "land_mask_{chunk_id}.tif",
+        ),
+        land_grid=os.path.join(
+            config["postprocessing"]["merged_outputs"], "chunks", "land",
+            "exposure_land_grid_{chunk_id}.tif",
+        ),
     params:
         data_catalog=config["paths"]["hydromt_data_catalog"],
         data_catalog_root=config["paths"]["root"],
         # Catalog keys: data_catalog_gfm.yml holds dataset identifiers.
         population_source="population",
         geogunit_source="geogunit_protection_units",
+        deltadtm_mask=_data_catalog.get_source("deltadtm_mask").path,
+        block_size=config["postprocessing"]["block_size"],
     script:
         "../scripts/prepare_exposure_grid_chunk.py"

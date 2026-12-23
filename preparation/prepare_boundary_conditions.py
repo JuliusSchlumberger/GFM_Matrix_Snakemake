@@ -53,6 +53,8 @@ GLOBAL_MEAN_METHOD = "area_weighted"
 SLR_COMPONENT = "total_minus_verticallandmotion"
 # Beside the scenario files: the AR6 component their fingerprints were built from.
 SLR_COMPONENT_MARKER = "slr_component.txt"
+PREPROCESSED_FILENAMES = {"coast_rp": "COAST-RP_preprocessed.nc", "gfm_product": "GFM_storm_tide_levels_preprocessed.nc",
+                          "coastal_rfa": "coastal_rfa_levels_preprocessed.nc"}
 
 
 def _slr_names_to_metres(names: list[str]) -> list[float]:
@@ -428,8 +430,8 @@ def run(config: dict, force: bool = True) -> None:
     source = storm_tide_source(config)
     levels_raw = storm_tide_levels_path(config, catalog.get_source("coast_rp").path)
     if not levels_raw.exists():
-        raise FileNotFoundError(f"{levels_raw} missing: run `run_preparation.py storm_tide_product` first "
-                                "(or set boundary_conditions.storm_tide_source: coast_rp)")
+        raise FileNotFoundError(f"{levels_raw} missing: run `run_preparation.py storm_tide_product` with this "
+                                "config first (or set boundary_conditions.storm_tide_source: coast_rp)")
 
     slr_projection = wl_cfg["slr_projection"]
     confidence   = wl_cfg["confidence_level"]
@@ -457,10 +459,13 @@ def run(config: dict, force: bool = True) -> None:
         check_scenario_mdt(out_dir, mdt_converted(config))
     if not force:
         check_slr_component(out_dir, wl_cfg["nc_filename_template"])
-    preprocessed_path = proc_dir / ("COAST-RP_preprocessed.nc" if source == "coast_rp"
-                                    else "GFM_storm_tide_levels_preprocessed.nc")
+    preprocessed_path = proc_dir / PREPROCESSED_FILENAMES[source]
     _maybe_delete(preprocessed_path)
     ds_coastrp = preprocess_coastrp(levels_raw, preprocessed_path, coastrp_min_lat)
+    absent = [int(rp) for rp in return_periods if f"storm_tide_rp_{int(rp):04d}" not in ds_coastrp]
+    if absent:
+        raise ValueError(f"{levels_raw} ({source}) has no level at RP {absent}: drop them from "
+                         "boundary_conditions.return_periods or use another storm_tide_source")
 
     mdt_cfg = wl_cfg["mdt_correction"]
     mdt_path = Path(catalog.get_source("mdt_cnes_cls22").path)

@@ -338,7 +338,7 @@ def test_postprocess_per_chunk_then_exposure_then_flood_totals(tmp_path) -> None
     chunk_jobs = [n for n in jobs if n.startswith("postprocess_postprocess_chunks")]
     assert len(chunk_jobs) == 2
     d = tmp_path / "root" / JOBS_DIR
-    chunks = [{line.split("flood_fraction_")[1][:7] for line in (d / f"{n}_targets.txt").read_text().split()}
+    chunks = [{line.split("exposure_fractions_")[1][:7] for line in (d / f"{n}_targets.txt").read_text().split()}
               for n in chunk_jobs]
     assert chunks[0].isdisjoint(chunks[1]) and chunks[0] | chunks[1] == {"N00E000", "N00E005", "N00E010", "N05E000"}
     assert jobs["exposure_pass1_batch_000"]["after"] == chunk_jobs
@@ -349,14 +349,15 @@ def test_postprocess_per_chunk_then_exposure_then_flood_totals(tmp_path) -> None
     assert 'stage_configfile_locally' in pass1 and '--config "$LOCAL_CONFIGFILE"' in pass1
 
 
-def test_postprocess_three_phases_chain(tmp_path) -> None:
+def test_postprocess_four_phases_chain(tmp_path) -> None:
     jobs = _chain(tmp_path, post.generate(fx.make_fixture(tmp_path, n_nodes=5)))
     phase = {p: [n for n in jobs if n.startswith(f"postprocess_postprocess_{p}_")]
-             for p in ("merge", "exposure_grid", "flood_fraction")}
+             for p in ("merge", "exposure_grid", "design", "exposure_fractions")}
     assert all(phase.values())
     assert all(jobs[n]["after"] == phase["merge"] for n in phase["exposure_grid"])
-    assert all(jobs[n]["after"] == phase["exposure_grid"] for n in phase["flood_fraction"])
-    assert jobs["exposure_pass1_batch_000"]["after"] == phase["flood_fraction"]
+    assert all(jobs[n]["after"] == phase["exposure_grid"] for n in phase["design"])
+    assert all(jobs[n]["after"] == phase["design"] for n in phase["exposure_fractions"])
+    assert jobs["exposure_pass1_batch_000"]["after"] == phase["exposure_fractions"]
 
 
 def test_postprocess_batches_may_not_rebuild_tile_results(tmp_path) -> None:
@@ -381,10 +382,10 @@ def test_simulation_solve_timeout_from_config(tmp_path) -> None:
 
 def test_exposure_standalone(tmp_path) -> None:
     cfg = fx.make_fixture(tmp_path)
-    ff = tmp_path / "root" / fx.RUN_ROOT / "merged_results" / "chunks" / "flood_fraction"
+    ff = tmp_path / "root" / fx.RUN_ROOT / "merged_results" / "chunks" / "exposure_fractions"
     ff.mkdir(parents=True)
     for cid in ("N00E000", "N05E000"):
-        (ff / f"flood_fraction_{cid}_RP100_SLR_0.tif").write_bytes(b"x")
+        (ff / f"exposure_fractions_{cid}_RP100_SLR_0.tif").write_bytes(b"x")
         (ff.parent / f"exposure_population_grid_{cid}.tif").write_bytes(b"x")
     jobs = _chain(tmp_path, exposure.generate(cfg))
     assert len(jobs) == 6 and jobs["exposure_pass1_batch_000"]["after"] == []
@@ -395,10 +396,10 @@ def test_exposure_dispatch_replaces_the_previous_dispatchs_parts(tmp_path) -> No
     import yaml
 
     cfg = fx.make_fixture(tmp_path, n_nodes=3)
-    ff = tmp_path / "root" / fx.RUN_ROOT / "merged_results" / "chunks" / "flood_fraction"
+    ff = tmp_path / "root" / fx.RUN_ROOT / "merged_results" / "chunks" / "exposure_fractions"
     ff.mkdir(parents=True)
     for cid in ("N00E000", "N05E000", "N00E005"):
-        (ff / f"flood_fraction_{cid}_RP100_SLR_0.tif").write_bytes(b"x")
+        (ff / f"exposure_fractions_{cid}_RP100_SLR_0.tif").write_bytes(b"x")
         (ff.parent / f"exposure_population_grid_{cid}.tif").write_bytes(b"x")
     d = tmp_path / "root" / JOBS_DIR / "exposure"
     exposure.generate(cfg)

@@ -46,7 +46,7 @@ Coverage gaps in the DeltaDTM validity mask default to land - correct for a data
 ### Boundary forcing
 
 `build_coast_forcing.py` gives every boundary cell its own water-level series:
-- **Peak:** the eikonal model's seed level at its nearest coastline cell (`production_seed_levels`): production's rule, IDW over every station and coastline node of the tile's boundaries file, k = 5, power 3, per ocean component of the native mask. SFINCS and the eikonal models are thus forced with the same levels.
+- **Peak:** the eikonal model's seed level at its nearest coastline cell (`production_seed_levels`): production's rule, IDW over every station and coastline node of the tile's boundaries file, k = 5, power 3, by distance through the water outside the OSM land polygons. SFINCS and the eikonal models are thus forced with the same levels.
 - **Shape:** the IDW blend (same k and power) of the RP100 hydrographs of the nearest hydrograph stations within 55 km, each taken relative to its own peak. Neighbouring cells get nearly the same shape instead of jumping where the nearest station changes. The blend is shifted, not scaled, so that its maximum is the cell's peak. A cell with no station within 55 km takes the nearest station's shape: in the 1,500-tile calibration run 5.3 % of all boundary cells, in 329 tiles, and every boundary cell of 93 of them.
 - **Forcing points:** SFINCS builds each boundary cell's series from its two nearest forcing points, by straight-line distance and without a land or connectivity check. The points start at one per 4 × 4 block of cells and are densified until that interpolation reproduces every cell's own series within 5 cm at any time of the window (`choose_points`).
 

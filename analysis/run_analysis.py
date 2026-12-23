@@ -4,7 +4,8 @@ Each step runs in its own subprocesses, so a crash does not abort later steps un
 --fail-fast. Switches: compute_exposure, compute_flood_totals (raw per-country totals),
 plot_burning_ember, plot_timeseries, plot_tipping_points, plot_extended_pathways,
 plot_slr_vs_population, compute_tipping_points_summary, compute_adaptation_pathways,
-plot_custom_pathways, plot_world_maps (slow globally). All figures and the pathway
+plot_custom_pathways, plot_exposure_change, plot_adaptation_potential,
+plot_protection_failure, plot_world_maps (slow globally). All figures and the pathway
 tables go directly into --out-dir.
 
 Usage:
@@ -81,6 +82,15 @@ _STEPS = [
           ("plot_custom_pathways.py", ("--csv-ssp2", "{out_dir}/custom_pathways_SSP2.csv",
                                        "--csv-ssp5", "{out_dir}/custom_pathways_SSP5.csv",
                                        "--out-dir", "{out_dir}")))),
+    Step("exposure_change", "plot_exposure_change", "plot",
+         "Exposure change 2020-2100: coastline maps + global series", "Exposure change figure",
+         (("plot_exposure_change_figure.py", _PLOT),)),
+    Step("adaptation_potential", "plot_adaptation_potential", "plot",
+         "Adaptation potential coastline maps", "Adaptation potential figure",
+         (("plot_adaptation_potential_map.py", _PLOT),)),
+    Step("protection_failure", "plot_protection_failure", "plot",
+         "Protection failure coastline map", "Protection failure figure",
+         (("plot_protection_failure_map.py", _PLOT),)),
     Step("world_maps", "plot_world_maps", "plot",
          "World choropleth maps", "World maps",
          (("plot_world_map.py", _PLOT),)),

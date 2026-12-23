@@ -285,8 +285,12 @@ fill the patch's whole storage and nothing is capped - see that constant's own c
   — i.e. the immediate offshore fringe from which inland propagation is seeded. Lakes
   count like rivers: where a lake or river meets the open sea, the sea cells there are
   seeds. Each seed's level is the inverse-distance weighted
-  (distance$^{-3}$) mean of the 5 nearest stations within its own ocean component (all
-  stations where that component has none; `simulation.flooding.knn`, `idw_power`).
+  (distance$^{-3}$) mean of its 5 nearest stations and coastline nodes through the water
+  outside the OSM land polygons (catalog `land_polygons`; shortest path on 500 m cells,
+  never shorter than the great circle, within 50 km; `flood_model.seed_water_neighbours`),
+  so a station across a peninsula or spit counts by the way round it. A seed with no station
+  within 50 km through water takes the 5 nearest in a straight line within its own ocean
+  component (all stations where that component has none; `simulation.flooding.knn`, `idw_power`).
 - **Friction floor**: cells without a positive rate (the water classes) get 1 mm per
   30 m (`MIN_FRICTION_M_PER_M`), negligible next to any land rate, to avoid
   degenerate (zero-cost, infinite-speed) propagation.

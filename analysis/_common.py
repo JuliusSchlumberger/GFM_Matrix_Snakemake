@@ -11,6 +11,7 @@ import rasterio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import path_ready, retry_transient_io  # noqa: E402
+from output_paths import exposure_fractions_dir, exposure_population_grid  # noqa: E402
 
 LAST_SSP_YEAR = 2100  # end of the IIASA SSP population projections
 STRATEGY_NAMES = {"baseline": "No adaptation", "protect": "Protect", "avoid": "Avoid", "retreat": "Retreat",
@@ -50,43 +51,43 @@ def _growth_path(growth_df: pd.DataFrame, ssp: str, iso: str, years: np.ndarray,
 def _is_placeholder(path: Path) -> bool:
     """Return whether `path` is a zero-byte placeholder; raise FileNotFoundError if it is missing.
 
-    Postprocessing writes zero-byte population grids and flood fractions for a chunk without
-    population (exposure_grid, rasters.write_flood_fraction). A missing file is a failed or
-    unfinished postprocess; path_ready tells it from an unreachable share.
+    Postprocessing writes zero-byte population grids and exposure fractions for a chunk without
+    population (exposure_grid, exposure_fractions). A missing file is a failed or unfinished
+    postprocess; path_ready tells it from an unreachable share.
     """
     if not path_ready(path):
         raise FileNotFoundError(f"{path} is missing: rerun postprocessing for its chunk")
     return retry_transient_io(os.stat, path).st_size == 0
 
 
-def _chunk_is_populated(chunks_dir: Path, cid: str) -> bool:
+def _chunk_is_populated(merged_dir: Path, cid: str) -> bool:
     # HPC callers may pass an unfiltered list planned before postprocessing ran.
-    return not _is_placeholder(chunks_dir / f"exposure_population_grid_{cid}.tif")
+    return not _is_placeholder(exposure_population_grid(merged_dir, cid))
 
 
-def discover_chunk_ids(flood_frac_dir: Path, chunks_dir: Path) -> tuple[list[str], list[str]]:
-    """Return ``(populated_ids, all_ids)`` for the chunks with flood-fraction output.
+def discover_chunk_ids(merged_dir: Path) -> tuple[list[str], list[str]]:
+    """Return ``(populated_ids, all_ids)`` for the chunks with exposure fractions under `merged_dir`.
 
-    `all_ids` (sorted) are parsed from ``flood_fraction_<cid>_RP*.tif`` names;
+    `all_ids` (sorted) are parsed from ``exposure_fractions_<cid>_RP*.tif`` names;
     `populated_ids` drops chunks whose population grid is a zero-byte placeholder
-    (ocean/unpopulated). Both are returned so callers can tell "no flood fraction yet"
+    (ocean/unpopulated). Both are returned so callers can tell "no exposure fractions yet"
     from "nothing populated" with a single directory glob. Chunks without their
     population grid raise FileNotFoundError naming every missing grid.
     """
     all_ids = sorted(set(
-        p.stem.split("_RP")[0].replace("flood_fraction_", "")
-        for p in flood_frac_dir.glob("flood_fraction_*.tif")
+        p.stem.split("_RP")[0].removeprefix("exposure_fractions_")
+        for p in exposure_fractions_dir(merged_dir).glob("exposure_fractions_*.tif")
     ))
     populated, missing = [], []
     for cid in all_ids:
-        path = chunks_dir / f"exposure_population_grid_{cid}.tif"
+        path = exposure_population_grid(merged_dir, cid)
         if not path_ready(path):
             missing.append(path.name)
         elif retry_transient_io(os.stat, path).st_size > 0:
             populated.append(cid)
     if missing:
-        raise FileNotFoundError(f"{len(missing)} chunk(s) with flood fractions have no population grid in "
-                                f"{chunks_dir} (rerun postprocessing): {', '.join(missing)}")
+        raise FileNotFoundError(f"{len(missing)} chunk(s) with exposure fractions have no population grid in "
+                                f"{Path(merged_dir) / 'chunks'} (rerun postprocessing): {', '.join(missing)}")
     return populated, all_ids
 
 

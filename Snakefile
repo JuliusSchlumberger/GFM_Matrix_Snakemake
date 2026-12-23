@@ -43,8 +43,8 @@ sys.path.insert(0, os.path.join(workflow.basedir, "src"))
 from boundaries import BOUNDARIES_FILENAME, static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
 from eikonal_runner import estimate_eikonal_mem_mb  # noqa: E402
 from config_utils import (  # noqa: E402
-    _expand_paths, dem_source_by_tile, dem_source_meta, get_data_catalog, merged_waterlevel_names,
-    path_substitutions,
+    _expand_paths, dem_source_by_tile, dem_source_meta, design_waterlevel_names, get_data_catalog,
+    merged_waterlevel_names, path_substitutions,
 )
 from tiles import build_chunk_grid, hop_partners, load_tile_grid  # noqa: E402
 from vertical_datum import HYBRID_GRID_BRIDGES  # noqa: E402
@@ -79,6 +79,8 @@ RETURN_PERIODS = [f"RP{rp}" for rp in config["boundary_conditions"]["return_peri
 # Base SLR scenarios + adaptation design intensities, sorted (np.interp needs
 # increasing values).
 WATERLEVEL_NAMES = merged_waterlevel_names(config["boundary_conditions"], config["adaptation"])
+# SLRs a defence is designed for: the exposure fractions compare every event with each.
+DESIGN_WATERLEVEL_NAMES = design_waterlevel_names(config["protection"], config["adaptation"])
 
 
 # Chunk ids name the south-west corner, e.g. "S10E030" = (lon=30°, lat=-10°).
@@ -178,9 +180,9 @@ _plotting_enabled = _plot_cfg["enabled"]
 # The fine merged waterdepth raster is temp() only when plots are disabled
 # (see merge_chunk).
 _POSTPROCESS_OUTPUTS = expand(
-    rules.compute_flood_fraction_chunk.output.flood_fraction,
+    rules.compute_exposure_fractions_chunk.output.exposure_fractions,
     chunk_id=CHUNK_IDS, return_period=RETURN_PERIODS, waterlevel_name=WATERLEVEL_NAMES,
-) + expand(rules.compute_static_flood_fraction_chunk.output.flood_fraction, chunk_id=CHUNK_IDS,
+) + expand(rules.compute_static_exposure_fractions_chunk.output.exposure_fractions, chunk_id=CHUNK_IDS,
            waterlevel_name=WATERLEVEL_NAMES)
 
 if _plotting_enabled:

@@ -18,8 +18,6 @@ Stages (each writes <out-dir>/<stage>*.parquet for the figure script):
   long_record  every product station rebuilt on GTSM-ERA5 1979-2024 under production's rules (its own
             1979-2024 pooled shape, r held) against production's 1950-2024: GPD shape, RP100 and
             RP1000; and each period's own masked skew-surge fit (an ERA5 homogeneity check)
-  pooled_shape  the stability of the shapes between 1979-2024 and 1950-2024 at pooling radii
-            0 (own) to 1000 km, and the levels at the gauges for each radius (after long_record)
   tide_correction  FES tide amplitude against short harmonic fits of every usable coastal GESLA
             site: FES at the gauge, the current forcing (IDW of the stations), and both corrected by
             the other gauges within TIDE_KM (gauge left out)
@@ -60,6 +58,7 @@ from logs import configure_logging  # noqa: E402
 from gtsm_series import station_series  # noqa: E402
 from level_product_gauges import GAUGE_RPS, PRODUCTION_RECORD, GaugeCheck, breakdown_groups, scores  # noqa: E402
 import skew_surge as ss  # noqa: E402
+import tide_statistics as ts  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
 import tide_correction as tdc  # noqa: E402
 import tide_prediction as tp  # noqa: E402
@@ -67,7 +66,7 @@ from study_paths import study_dir  # noqa: E402
 
 OWN_SHAPE = {"pooled_shape": np.nan}
 PRODUCTION = "production"
-SHAPES = {f"pooled 300 km ({PRODUCTION})": {}, "own, no cap": OWN_SHAPE,
+SHAPES = {f"pooled {stp.POOL_KM:g} km over sea ({PRODUCTION})": {}, "own, no cap": OWN_SHAPE,
           **{f"own, cap {c:g}": {**OWN_SHAPE, "shape_cap": c} for c in (0.5, 0.35, 0.25, 0.2)}}
 CAP_SAMPLE_MIN_SHAPE = 0.2  # stations whose own shape any tested cap would bind
 TC_MASKS = {f"300 km, +-24 h, 34 kt ({PRODUCTION})": {},
@@ -84,7 +83,6 @@ NOISE_REPS = 2000
 NOISE_THRESHOLDS = (0.2, 0.35, 0.5)
 CYCLE_COUNT_HOURS = 2 * 8766  # two years of the hourly tide set the cycles per year
 EARLY_YEARS = stp.EARLY_YEARS
-SHAPE_CAP = 0.35  # Fathom RFA's GPD shape cap (Collings et al., 2024), the reference of the cap tests
 SHORT_RECORD = "1979-2024"
 PARITY_STATIONS = 24
 # production with one ingredient taken out (levels keywords; mask_hours {} is "no mask")
@@ -92,7 +90,6 @@ INGREDIENTS = {"production": {}, "no IBTrACS mask": {"mask_hours": {}}, "own GPD
                "no TC shift": {"tc_shift_m": 0.0}, "no tide factor": {"tide_corrected": False},
                "1979-2024 record": {"record": SHORT_RECORD}}
 R_MIN_SKEW_M = 0.2  # below it the ratio rests on a GTSM skew surge of a few decimetres
-POOL_KM = (100.0, 300.0, 1000.0)
 TIDE_KM = (10.0, 25.0, 50.0, 100.0, 200.0)
 BLEND_QUANTILES = np.linspace(0.0, 1.0, 2001)
 INTERP_CHUNK = 20
@@ -300,11 +297,11 @@ def _kept(skew: np.ndarray, hw_years: np.ndarray, lo: int, hi: int) -> tuple[np.
     return sel & np.isin(hw_years, keep) & np.isfinite(skew), len(keep)
 
 
-def _period_fit(skew: np.ndarray, hw_years: np.ndarray, lo: int, hi: int) -> dict:
+def _period_fit(skew: np.ndarray, hw: np.ndarray, hw_years: np.ndarray, lo: int, hi: int) -> dict:
     ok, n_years = _kept(skew, hw_years, lo, hi)
     if n_years < 10:
         return {"n_years": n_years, "shape": np.nan, "skew_rp10_m": np.nan, "skew_rp100_m": np.nan}
-    m = ss.surge_model(skew[ok], n_years)
+    m = ss.surge_model(skew[ok], hw[ok], n_years)
     return {"n_years": n_years, "shape": m["shape"], "skew_rp10_m": ss.skew_level(m, 10),
             "skew_rp100_m": ss.skew_level(m, 100)}
 
@@ -313,13 +310,14 @@ def _period_task(args) -> list[dict]:
     """Per station input: each period's own fit of the skew surges outside the cyclone mask."""
     out = []
     for st, g, th, _, years in stp.station_records(*args, nodal=False):
-        hw, h = ss.high_waters(th, ss.HW_PROMINENCE)
+        hw = ts.high_waters(th, 3600.0)
+        h = th[hw]
         skew = ss.skew_surges(ss.despike(g) + th, hw, h)
         if st.get("tc_hours") is not None:
             skew[np.isin(hw, st["tc_hours"])] = np.nan
         row = {"station": st["station"]}
         for name, (lo, hi) in (("early", EARLY_YEARS), ("late", (EARLY_YEARS[1] + 1, int(years[-1])))):
-            row.update({f"{name}_{k}": v for k, v in _period_fit(skew, years[hw], lo, hi).items()})
+            row.update({f"{name}_{k}": v for k, v in _period_fit(skew, hw, years[hw], lo, hi).items()})
         out.append(row)
     return out
 
@@ -344,8 +342,8 @@ def long_record(check: GaugeCheck, dest: Path, workers: int) -> None:
                      columns=[f"{x:.2f}" for x in SHAPE_GRID]).to_parquet(profiles)
     prof = pd.read_parquet(profiles)
     lonlat = lev.loc[product, ["lon", "lat"]].to_numpy(dtype=float)
-    shape = pd.Series(stp.pooled_shapes(lev.loc[prof.index, ["lon", "lat"]].to_numpy(dtype=float), prof.to_numpy(), lonlat),
-                      index=product)
+    shape = pd.Series(stp.pooled_shapes(lev.loc[prof.index, ["lon", "lat"]].to_numpy(dtype=float), prof.to_numpy(), lonlat,
+                                        land=check.land, workers=workers), index=product)
     short = check.build(product, workers, SHORT_RECORD, pooled_shape=shape)
 
     stores, bases, start, _ = check.records[PRODUCTION_RECORD]
@@ -376,56 +374,6 @@ def long_record(check: GaugeCheck, dest: Path, workers: int) -> None:
               f"RP100 1950 - 1979 p10/p50/p90 {np.nanquantile(s.rp100_m - s.short_rp100_m, [0.1, 0.5, 0.9]).round(3)}; "
               f"RP1000 {np.nanquantile(s.rp1000_m - s.short_rp1000_m, [0.1, 0.5, 0.9]).round(3)}; "
               f"early/late skew RP10 median {np.nanmedian(s.early_skew_rp10_m / s.late_skew_rp10_m):.3f}", flush=True)
-
-
-def pooled_shape(check: GaugeCheck, dest: Path, workers: int) -> None:
-    root = dest / "pooled_shape"
-    root.mkdir(exist_ok=True)
-    lev = check.lev
-    prof = {"full": pd.read_parquet(check.out / "shape_profiles.parquet").drop(columns="gtsm_jumps"),
-            "late": pd.read_parquet(dest / "long_record" / "shape_profiles_1979.parquet")}
-    product = lev.index[(lev.level_source == "product").to_numpy()].intersection(prof["late"].index)
-    out = lev.loc[product, ["station_id", "lon", "lat", "gpd_shape", "gpd_shape_mle", "rp100_m", "rp1000_m"]].copy()
-    out["tc_part"] = out.station_id.isin(check.tc_levels.index).to_numpy()
-    lonlat = out[["lon", "lat"]].to_numpy(dtype=float)
-    for name, table in prof.items():
-        grid = table.loc[product].to_numpy()
-        out[f"shape_0km_{name}"] = SHAPE_GRID[np.argmax(grid, axis=1)]
-        for km in POOL_KM:
-            out[f"shape_{km:g}km_{name}"] = stp.pooled_shapes(lonlat, grid, lonlat, km)
-    if not np.allclose(out.shape_300km_full, out.gpd_shape):
-        raise RuntimeError("the pooled profiles do not return the product's GPD shapes")
-    out.to_parquet(root / "stations.parquet")
-    for label, sel in (("TC part", out.tc_part.to_numpy()), ("no TC part", ~out.tc_part.to_numpy())):
-        s = out[sel]
-        for km in (0.0, *POOL_KM):
-            a, b = s[f"shape_{km:g}km_late"], s[f"shape_{km:g}km_full"]
-            print(f"{label} ({len(s)}), {km:g} km: shape p10/p50/p90 {np.quantile(b, [0.1, 0.5, 0.9]).round(2)}, "
-                  f"> 0.35 late {(a > 0.35).sum()} / full {(b > 0.35).sum()} / both {((a > 0.35) & (b > 0.35)).sum()}"
-                  f"; |full - late| p50 {np.median(np.abs(b - a)):.3f} p90 {np.quantile(np.abs(b - a), 0.9):.3f}", flush=True)
-
-    gauge_st = check.stations.loc[check.meta.station.to_numpy()][["lon", "lat"]].to_numpy(dtype=float)
-    grid = prof["full"].loc[product].to_numpy()
-    n = len(check.todo)
-    variants = {"own shape": [OWN_SHAPE] * n, "own shape, cap 0.35": [{**OWN_SHAPE, "shape_cap": SHAPE_CAP}] * n}
-    for km in POOL_KM:
-        if km != stp.POOL_KM:
-            shapes = stp.pooled_shapes(lonlat, grid, gauge_st, km)
-            variants[f"pooled {km:g} km"] = [{"pooled_shape": float(x)} for x in shapes]
-    table = check.table(check.levels(workers))
-    table = table.rename(columns={f"new_loo_rp{rp}_m": f"{PRODUCTION}_rp{rp}_m" for rp in GAUGE_RPS})
-    cols = {f"pooled {stp.POOL_KM:g} km ({PRODUCTION})": PRODUCTION}
-    for k, (name, extra) in enumerate(variants.items()):
-        loo = _with(check, extra, workers)
-        for rp in GAUGE_RPS:
-            table[f"v{k}_rp{rp}_m"] = loo[f"new_loo_rp{rp}_m"]
-        cols[name] = f"v{k}"
-        print(f"  {name}", flush=True)
-    table.to_parquet(root / "gauges.parquet")
-    s = scores(table, cols)
-    s.to_parquet(root / "scores.parquet")
-    print(s[s.gauges.isin(["TC-dominated gauges", "non-TC-dominated gauges"]) & s.rp.isin([10, 100])].to_string(index=False),
-          flush=True)
 
 
 def tide_correction(check: GaugeCheck, dest: Path, workers: int) -> None:
@@ -524,7 +472,7 @@ class _Models:
             for pos, idx, series in self.loaded:
                 keep = (idx >= 0) & (idx < len(th))
                 g[idx[keep]] = station_series(series, pos[st["gtsm_index"]])[keep]
-            years = stp._axis_years(self.start, len(th))
+            years = tp.hour_years(np.arange(len(th)), self.start)
             self.cache[key] = (stp.station_surge_model(st, g, th, years)[2], self.tide(st["atlas"], st["hc"]))
         return self.cache[key]
 
@@ -842,7 +790,7 @@ def _cycles_per_year(check: GaugeCheck) -> np.ndarray:
         for i in range(0, len(ks), 2000):
             k = ks[i:i + 2000]
             tide = tp.predict(b_re, b_im, np.nan_to_num(check.hc[atlas][k]))
-            out[k] = [len(ss.high_waters(tide[:, j], ss.HW_PROMINENCE)[0]) for j in range(len(k))]
+            out[k] = [len(ts.high_waters(tide[:, j], 3600.0)) for j in range(len(k))]
     return out * 8766 / CYCLE_COUNT_HOURS
 
 
@@ -890,7 +838,7 @@ def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stages", nargs="+", choices=("cap", "despike", "tc_mask", "fes_rule", "peaks", "shape_noise",
-                                                       "r_variants", "long_record", "pooled_shape", "tide_correction",
+                                                       "r_variants", "long_record", "tide_correction",
                                                        "tile_interpolation", "coastline_nodes", "ingredients"))
     parser.add_argument("--product-dir", required=True)
     parser.add_argument("--out-dir", required=True, help="output directory")
@@ -903,15 +851,15 @@ def main() -> None:
     dest = Path(args.out_dir)
     dest.mkdir(parents=True, exist_ok=True)
     sources = Path(args.sources_dir) if args.sources_dir else study_dir(args.config) / "level_sources"
-    check = GaugeCheck(out, sources, load_config(args.config, args.override))
+    check = GaugeCheck(out, sources, load_config(args.config, args.override), args.workers)
     for stage in args.stages:
         print(f"== {stage}", flush=True)
         if stage in ("cap", "despike", "tc_mask", "fes_rule", "shape_noise", "r_variants",
-                     "long_record", "pooled_shape", "tide_correction", "tile_interpolation", "coastline_nodes",
+                     "long_record", "tide_correction", "tile_interpolation", "coastline_nodes",
                      "ingredients"):
             {"cap": cap, "despike": despike, "tc_mask": tc_mask, "fes_rule": fes_rule, "shape_noise": shape_noise, "ingredients": ingredients,
              "r_variants": r_variants, "long_record": long_record,
-             "pooled_shape": pooled_shape, "tide_correction": tide_correction,
+             "tide_correction": tide_correction,
              "tile_interpolation": tile_interpolation, "coastline_nodes": coastline_nodes}[stage](check, dest, args.workers)
         else:
             {"peaks": peaks}[stage](check, dest)

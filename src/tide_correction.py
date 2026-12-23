@@ -55,6 +55,12 @@ EXCLUDED_RECORDS = {
     "koper_60minute-kop-svn-cmems": "non-tidal daily signal",
     # 3.4 x FES (1 ft = 3.28 x 1 m) and a standard deviation of 0.70 m on a microtidal Caribbean coast
     "south_caicos-720a-gbr-uhslc_rq": "values in feet",
+    # 0.32 x FES (1 / 3.28) in the outer Minas Channel; x 3.28 gives M2 4.29 m against 4.32 m at
+    # Herring Cove and 4.60 m at Spencers Island, 25-36 km away
+    "ile_haute-312-can-meds": "values in feet converted twice",
+    # behind the Avon River causeway: the headpond's 1.0 m against FES 6-12 m in the Minas Basin it
+    # reaches through water (Hantsport, 10 km downstream, records 0.66 x FES)
+    "windsor-280-can-meds": "behind a tidal barrier",
 }
 
 

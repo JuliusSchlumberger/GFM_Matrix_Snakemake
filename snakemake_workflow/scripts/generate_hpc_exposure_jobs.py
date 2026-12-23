@@ -3,7 +3,7 @@
 pass1 batches -> reduce_shares -> pass2 batches -> reduce_write, each afterok (a failed job cancels
 the ones after it). `add_exposure_jobs()` is also called by generate_hpc_postprocess_job.py
 (tile-grid chunk ids, appended to its chain); standalone, the chunk ids come from the
-flood_fraction files on the local mount. pass1/pass2 skip unpopulated chunks inline. Embedded
+exposure-fraction files on the local mount. pass1/pass2 skip unpopulated chunks inline. Embedded
 paths use config_hpc.yml.
 """
 
@@ -153,7 +153,7 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         return chain.write_submit("submit_resume_exposure_analysis.sh")
     # Local view: the chunk glob must run against this machine's mount.
     merged_dir = Path(local_config["postprocessing"]["merged_outputs"])
-    chunk_ids, _ = discover_chunk_ids(merged_dir / "chunks" / "flood_fraction", merged_dir / "chunks")
+    chunk_ids, _ = discover_chunk_ids(merged_dir)
     if not chunk_ids:
         raise SystemExit(f"No populated chunk files found under {merged_dir}/chunks - run postprocessing first.")
     add_exposure_jobs(chain, local_config, linux_config, chunk_ids, after=[])

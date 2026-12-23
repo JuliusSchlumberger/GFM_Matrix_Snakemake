@@ -12,7 +12,8 @@ from pathlib import Path
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from config_utils import load_config, merged_waterlevel_names  # noqa: E402
+from config_utils import design_waterlevel_names, load_config, merged_waterlevel_names  # noqa: E402
+from output_paths import exposure_fractions_dir  # noqa: E402
 from progress_report import progress_bar, run_report  # noqa: E402
 from tiles import build_chunk_grid, load_tile_grid  # noqa: E402
 
@@ -43,7 +44,8 @@ def main() -> None:
 
     merged_dir = Path(cfg["postprocessing"]["merged_outputs"])
     chunks_dir = merged_dir / "chunks"
-    flood_frac_dir = chunks_dir / "flood_fraction"
+    fractions_dir = exposure_fractions_dir(merged_dir)
+    n_designs = len(design_waterlevel_names(cfg["protection"], cfg["adaptation"]))
     exposure_out_dir = merged_dir / "exposure"
     exposure_jobs_dir = Path(cfg["hpc"]["jobs_dir"]) / "exposure"
 
@@ -52,13 +54,15 @@ def main() -> None:
 
     def _report() -> None:
         n_merge = sum(1 for _ in chunks_dir.glob("waterdepth_*.tif")) if chunks_dir.is_dir() else 0
-        n_grid = sum(1 for _ in chunks_dir.glob("exposure_population_grid_*.tif")) if chunks_dir.is_dir() else 0
-        n_ff = sum(1 for _ in flood_frac_dir.glob("flood_fraction_*.tif")) if flood_frac_dir.is_dir() else 0
+        n_grid = sum(1 for _ in (chunks_dir / "land").glob("exposure_land_grid_*.tif")) if chunks_dir.is_dir() else 0
+        n_design = sum(1 for _ in (chunks_dir / "design").glob("design_waterdepth_*.tif")) if chunks_dir.is_dir() else 0
+        n_fr = sum(1 for _ in fractions_dir.glob("exposure_fractions_*.tif")) if fractions_dir.is_dir() else 0
 
         print("Postprocessing:")
         _print_line("phase 1  merge_chunk", n_merge, n_chunks * n_scenarios_per_chunk)
         _print_line("phase 2  prepare_exposure_grid_chunk", n_grid, n_chunks)
-        _print_line("phase 3  compute_flood_fraction_chunk", n_ff, n_chunks * n_scenarios_per_chunk)
+        _print_line("phase 3  build_design_depth_chunk", n_design, n_chunks * n_designs)
+        _print_line("phase 4  compute_exposure_fractions", n_fr, n_chunks * n_scenarios_per_chunk)
 
         n_pass1 = sum(1 for _ in exposure_jobs_dir.glob("pass1_batch_*.json")) if exposure_jobs_dir.is_dir() else 0
         shares_done = (exposure_jobs_dir / "shares_by_intensity.json").exists()

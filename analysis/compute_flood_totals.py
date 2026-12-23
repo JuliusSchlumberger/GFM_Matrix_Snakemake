@@ -1,9 +1,9 @@
 """Compute per-country flooded area and exposed population per (RP, SLR).
 
-Raw model output: no RP integration, FLOPROS protection or adaptation; at the single
-exposure.exceedance_threshold_m the flood-fraction chunks (~1 km population grid) are
-built at. Countries are assigned via the WRI geogunit-107 raster + FLOPROS ISO lookup,
-as in compute_exposure_analysis.py.
+Raw model output: no RP integration, FLOPROS protection or adaptation; the flooded share of each
+exposure cell's 30 m land pixels (depth > exposure.exceedance_threshold_m, the exposure fractions'
+`flooded` band) times its population and its land area. Countries are assigned via the WRI
+geogunit-107 raster + FLOPROS ISO lookup, as in compute_exposure_analysis.py.
 
 Writes <exposure-dir>/flood_totals/flood_totals_{ISO}.csv.
 
@@ -25,12 +25,14 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import _is_placeholder, _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
+from _common import _is_placeholder, _read_band, _round_val, discover_chunk_ids  # noqa: E402
 from config_utils import atomic_write, load_config, load_data_catalog, retry_transient_io, return_period_label  # noqa: E402
-from pipeline_plots import pixel_area_km2_grid  # noqa: E402
+from exposure_fractions import FLOODED, LAND_AREA_KM2, read_bands  # noqa: E402
 from process_pool import available_cpus  # noqa: E402
-from exposure_analysis import _build_iso_index, _safe, country_sums  # noqa: E402
-from output_paths import exposure_geogunit_grid, exposure_population_grid, flood_fraction  # noqa: E402
+from exposure_analysis import _build_iso_index, country_sums  # noqa: E402
+from output_paths import (  # noqa: E402
+    exposure_fractions, exposure_geogunit_grid, exposure_land_grid, exposure_population_grid,
+)
 from validation import load_iso_lookup  # noqa: E402
 
 
@@ -39,7 +41,7 @@ def _process_chunk(
 ) -> dict[str, dict[tuple[int, str], dict[str, float]]]:
     chunk_totals: dict[str, dict[tuple[int, str], dict[str, float]]] = defaultdict(dict)
 
-    pop, transform = _read_band_and_transform(exposure_population_grid(merged_dir, cid), "float64", 0.0)
+    pop = _read_band(exposure_population_grid(merged_dir, cid), "float64", 0.0)
     pop[~np.isfinite(pop)] = 0.0
     geo = _read_band(exposure_geogunit_grid(merged_dir, cid), "int32", -1)
     geo[geo < 0] = -1
@@ -47,15 +49,15 @@ def _process_chunk(
     if not iso_index[0]:
         return chunk_totals
 
-    area_km2 = pixel_area_km2_grid(transform, pop.shape[1], pop.shape[0])
+    land_km2 = read_bands(exposure_land_grid(merged_dir, cid))[LAND_AREA_KM2]
 
     for rp in return_periods:
         for slr in waterlevel_names:
-            p = flood_fraction(merged_dir, cid, return_period_label(rp), slr)
+            p = exposure_fractions(merged_dir, cid, return_period_label(rp), slr)
             if _is_placeholder(p):
                 continue
-            ff = _safe(_read_band(p, "float64", -1.0))
-            exposed_pop, flooded_area = country_sums(ff * pop, ff * area_km2, geo, iso_lookup, iso_index)
+            flooded = read_bands(p)[FLOODED]
+            exposed_pop, flooded_area = country_sums(flooded * pop, flooded * land_km2, geo, iso_lookup, iso_index)
             for iso in exposed_pop:
                 key = (int(rp), slr)
                 cur = chunk_totals[iso].setdefault(key, {"total_exposed_pop": 0.0, "total_wet_km2": 0.0})
@@ -88,14 +90,12 @@ def main() -> None:
     waterlevel_names = bc["waterlevel_names"]
 
     merged_dir = Path(cfg["postprocessing"]["merged_outputs"])
-    flood_frac_dir = merged_dir / "chunks" / "flood_fraction"
-    chunks_dir = merged_dir / "chunks"
     out_dir = Path(args.exposure_dir) / "flood_totals"
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
 
-    chunk_ids, all_chunk_ids = discover_chunk_ids(flood_frac_dir, chunks_dir)
+    chunk_ids, all_chunk_ids = discover_chunk_ids(merged_dir)
     if not all_chunk_ids:
-        print(f"ERROR: no flood fraction files in {flood_frac_dir}")
+        print(f"ERROR: no exposure fractions under {merged_dir}")
         sys.exit(1)
     if not chunk_ids:
         print("ERROR: no population chunk files found — run the Snakemake postprocess target first.")

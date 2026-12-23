@@ -1,24 +1,53 @@
-"""High-water statistics of a tide series (MHWS, MHW, HW99, HAT); main entry `high_water_statistics`."""
+"""High waters of a tide series, one per tidal cycle (`high_waters`), and their statistics (`high_water_statistics`)."""
 
 import numpy as np
+from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.signal import find_peaks
 
 HALF_LUNATION_S = 14.765294 * 86400.0  # spring-neap cycle
 SPRING_WINDOW_S = 36 * 3600.0
-# Separates successive high waters of semi-diurnal and mixed tides but not the double high
-# waters of shallow-water tides, which the prominence filter merges.
-MIN_HIGH_WATER_SEPARATION_S = 6 * 3600.0
-MIN_HIGH_WATER_PROMINENCE_M = 0.01
+# A high water is a local maximum of the tide, measured against the tidal range of RANGE_WINDOW_HR around it.
+# Dropped: a maximum in the lowest LOW_WATER_BAND of the range with a prominence under HW_PROMINENCE of it (the
+# low-water bumps of shallow-water tides); and a maximum within DOUBLE_HW_HR of a higher one (half a semidiurnal
+# period) that lies below DOUBLE_HW_BAND of the range (the neap-tide bumps of shallow-water tides) or is separated
+# from it by a dip under DOUBLE_HW_PROMINENCE of the range (double high waters). Each would open a tidal cycle of
+# its own. The lesser or neap high waters of mixed tides stay.
+RANGE_WINDOW_HR = 25
+HW_PROMINENCE = 0.1
+LOW_WATER_BAND = 0.25
+DOUBLE_HW_HR = 6
+DOUBLE_HW_PROMINENCE = 0.2
+DOUBLE_HW_BAND = 0.5
 # A complete half-lunation holds ~28.5 semi-diurnal or ~14.8 diurnal high waters; fewer means a gap.
 MIN_HIGH_WATERS_PER_BLOCK = 10
 
 
 def high_waters(tide: np.ndarray, dt_s: float) -> np.ndarray:
-    """Return the indices of the high waters of a tide series."""
-    idx, _ = find_peaks(np.asarray(tide, dtype=np.float64),
-                        distance=max(1, int(round(MIN_HIGH_WATER_SEPARATION_S / dt_s))),
-                        prominence=MIN_HIGH_WATER_PROMINENCE_M)
-    return idx
+    """Return the indices of the high waters of a tide series, one per tidal cycle.
+
+    `dt_s`: sampling step (s). The tide of -tide gives the low waters.
+    """
+    tide = np.asarray(tide, dtype=np.float64)
+    span = int(round(RANGE_WINDOW_HR * 3600.0 / dt_s)) + 1
+    local_min = minimum_filter1d(tide, span)
+    local_range = maximum_filter1d(tide, span) - local_min
+    i, props = find_peaks(tide, prominence=0)
+    prominence = props["prominences"] / local_range[i]
+    position = (tide[i] - local_min[i]) / local_range[i]
+    bump = (prominence < HW_PROMINENCE) & (position < LOW_WATER_BAND)
+    near = _higher_maximum_within(i, tide[i], int(round(DOUBLE_HW_HR * 3600.0 / dt_s)))
+    bump |= near & ((prominence < DOUBLE_HW_PROMINENCE) | (position < DOUBLE_HW_BAND))
+    return i[~bump]
+
+
+def _higher_maximum_within(i: np.ndarray, height: np.ndarray, steps: int) -> np.ndarray:
+    out = np.zeros(len(i), bool)
+    # maxima are at least two steps apart, so steps // 2 neighbours on each side cover the window
+    for k in range(1, max(steps // 2, 1) + 1):
+        close = (i[k:] - i[:-k]) <= steps
+        out[k:] |= close & (height[:-k] > height[k:])
+        out[:-k] |= close & (height[k:] > height[:-k])
+    return out
 
 
 def spring_high_waters(tide: np.ndarray, dt_s: float, hw_idx: np.ndarray | None = None) -> np.ndarray:

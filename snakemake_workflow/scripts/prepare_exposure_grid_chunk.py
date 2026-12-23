@@ -1,4 +1,4 @@
-"""Resolve and cache the population raster and geogunit IDs for one spatial chunk."""
+"""Resolve and cache the population raster, geogunit IDs and land rasters for one spatial chunk."""
 
 import sys
 from pathlib import Path
@@ -17,4 +17,8 @@ prepare_exposure_grid_chunk(
     geogunit_source=snakemake.params.geogunit_source,  # noqa: F821
     population_output_path=snakemake.output.population,  # noqa: F821
     geogunit_output_path=snakemake.output.geogunit,  # noqa: F821
+    mask_path=snakemake.params.deltadtm_mask,  # noqa: F821
+    land_mask_output_path=snakemake.output.land_mask,  # noqa: F821
+    land_grid_output_path=snakemake.output.land_grid,  # noqa: F821
+    block_size=snakemake.params.block_size,  # noqa: F821
 )

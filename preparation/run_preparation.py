@@ -11,7 +11,8 @@ CLI names and config.yml preparation.* switches):
                         (scenario-independent)
   storm_tide_product  - storm-tide RP levels + per-RP hydrographs from GESLA, GTSM,
                         FES and COAST-RP (only with boundary_conditions.storm_tide_source:
-                        gfm_product, unless named explicitly; ~6 h)
+                        gfm_product, unless named explicitly; ~6 h); with storm_tide_source
+                        coastal_rfa it builds that source on a complete product instead
   boundary_conditions - storm-tide levels + SLR fingerprint scenario NetCDFs
   sync_gtsm           - download raw hourly GTSM reanalysis water levels (opt-in:
                         off in preparation.*, as are the steps below)
@@ -56,6 +57,7 @@ import build_tile_manifest  # noqa: E402
 import ea_coastal_dtm  # noqa: E402
 import fix_ocean_mask_with_osm_land  # noqa: E402
 import prepare_boundary_conditions  # noqa: E402
+import prepare_coastal_rfa  # noqa: E402
 import prepare_storm_tide_product  # noqa: E402
 import scotland_lidar_dem  # noqa: E402
 import sf_bay_usgs10m_dem  # noqa: E402
@@ -195,9 +197,20 @@ def main() -> None:
     else:
         print("\n  [ SKIP ] Tile generation")
 
+    source = cfg["boundary_conditions"]["storm_tide_source"]
     product_wanted = "storm_tide_product" in args.steps or (
-        "storm_tide_product" in selected and cfg["boundary_conditions"]["storm_tide_source"] == "gfm_product")
-    if product_wanted and args.hydrographs_only:
+        "storm_tide_product" in selected and source in ("gfm_product", "coastal_rfa"))
+    if product_wanted and source == "coastal_rfa" and args.hydrographs_only:
+        results["storm_tide_product"] = _run_step(
+            prepare_coastal_rfa.run_hydrographs, "Coastal RFA v2 source: hydrographs on its current levels",
+            args.fail_fast, config=cfg,
+        )
+    elif product_wanted and source == "coastal_rfa":
+        results["storm_tide_product"] = _run_step(
+            prepare_coastal_rfa.run, "Coastal RFA v2 source: levels + hydrographs on the storm-tide product",
+            args.fail_fast, config=cfg,
+        )
+    elif product_wanted and args.hydrographs_only:
         results["storm_tide_product"] = _run_step(
             prepare_storm_tide_product.run_hydrographs, "Storm-tide product: hydrographs on the current levels",
             args.fail_fast, config=cfg,

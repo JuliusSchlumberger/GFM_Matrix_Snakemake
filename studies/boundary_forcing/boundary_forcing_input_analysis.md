@@ -331,7 +331,7 @@ below (`open_guesses.py`, stage names in brackets).
   COAST-RP TC part and from 68 to 31 without one. RP1000 changes by 0.015 m (median, absolute;
   10-90%: -0.05 to +0.05 m). ERA5 before 1979 shows no storm deficit (median ratio of the
   1950-1978 and 1979-2024 skew-surge RP10: 1.00).
-- **Cyclone mask and pooled shape** (`pooled_shape`, fig26): on 1950-2024, cycles within 300 km
+- **Cyclone mask and pooled shape**: on 1950-2024, cycles within 300 km
   and 24 h of an IBTrACS tropical storm (>= 34 kt, or anywhere on a track with no wind on record:
   most pre-1979 South Indian, South Pacific and North Indian tracks) leave the extratropical fit.
   Pooling the shape over the stations within a radius
@@ -397,7 +397,6 @@ below (`open_guesses.py`, stage names in brackets).
 | `fig23_peak_offsets` | hydrographs whose maximum is off the centre high water: share, offset, excess |
 | `fig24_datum_terms` | MDT as added, 2020 offset and the product + offset against COAST-RP |
 | `fig25_long_record` | GPD shapes and RP1000 on 1950-2024 against 1979-2024; ERA5 before and after 1979 |
-| `fig26_pooled_shape` | shape stability and heavy shapes against the pooling radius; gauge scores of the variants |
 | `figS5_tide_correction` (fig27) | FES tide amplitude against GESLA, uncorrected and gauge-corrected; MAE by radius |
 | `fig28_tile_interpolation` | test 4: station-level IDW against surge IDW on the local tide, with and without the tide correction |
 | `figS3_level_uncertainty` (fig29) | RP100 level uncertainty per component and the dominant component per 5-degree cell |

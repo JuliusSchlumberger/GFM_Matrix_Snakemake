@@ -73,6 +73,7 @@ from level_product_gauges import (  # noqa: E402
 )
 import storm_tide_product as stp  # noqa: E402
 import skew_surge as ss  # noqa: E402
+import tide_statistics as ts  # noqa: E402
 import tide_correction as tdc  # noqa: E402
 import tide_prediction as tp  # noqa: E402
 from study_paths import study_dir  # noqa: E402
@@ -561,7 +562,8 @@ def _gauge_row(site: dict, records: Path, surge, surge_idx, pos: dict, b_re, b_i
     year = tp.hour_years(np.arange(n_hours))
     skew, hw_at, height_at, years = {}, {}, {}, {}
     for name, total, tide in (("gauge", obs, tg), ("gtsmfes", gtsm + tf, tf)):
-        hw, height = ss.high_waters(tide, ss.HW_PROMINENCE)
+        hw = ts.high_waters(tide, 3600.0)
+        height = tide[hw]
         skew[name], hw_at[name], height_at[name] = ss.skew_surges(total, hw, height), hw, height
         yr = pd.Series(np.isfinite(skew[name])).groupby(year[hw]).mean()
         years[name] = set(yr.index[yr >= stp.YEAR_COVERAGE])
@@ -572,7 +574,7 @@ def _gauge_row(site: dict, records: Path, surge, surge_idx, pos: dict, b_re, b_i
     models = {}
     for name in skew:
         keep = np.isin(year[hw_at[name]], common) & np.isfinite(skew[name])
-        models[name] = ss.surge_model(skew[name][keep], len(common))
+        models[name] = ss.surge_model(skew[name][keep], hw_at[name][keep], len(common))
         s, h = skew[name][keep], height_at[name][keep]
         # skew surge by high-water height tertile: independence of surge and tide
         edges = np.quantile(h, [1 / 3, 2 / 3])
@@ -585,7 +587,7 @@ def _gauge_row(site: dict, records: Path, surge, surge_idx, pos: dict, b_re, b_i
     for h, half in zip(SPLIT_HALVES, (common[0::2], common[1::2])):
         for name in skew:
             keep = np.isin(year[hw_at[name]], half) & np.isfinite(skew[name])
-            row[f"s{stp.RATIO_RP}_{name}_{h}_m"] = ss.skew_level(ss.surge_model(skew[name][keep], len(half)),
+            row[f"s{stp.RATIO_RP}_{name}_{h}_m"] = ss.skew_level(ss.surge_model(skew[name][keep], hw_at[name][keep], len(half)),
                                                                 stp.RATIO_RP)
     in_common = np.isin(year, common)
     resid = obs - tg
@@ -971,7 +973,7 @@ def main() -> None:
     dest = Path(args.out_dir)
     dest.mkdir(parents=True, exist_ok=True)
     sources = Path(args.sources_dir) if args.sources_dir else study_dir(args.config) / "level_sources"
-    check = GaugeCheck(Path(args.product_dir), sources, load_config(args.config, args.override))
+    check = GaugeCheck(Path(args.product_dir), sources, load_config(args.config, args.override), args.workers)
     for stage in args.stages:
         print(f"== {stage}", flush=True)
         STAGES[stage](check, dest, args.workers)

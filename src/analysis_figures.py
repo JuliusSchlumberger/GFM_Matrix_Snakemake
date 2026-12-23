@@ -127,7 +127,7 @@ def load_growth_matrix_csv(
     Returns ``(df, slr_mm_values, growth_fracs)``; df columns are (slr_mm,
     growth_frac), growth as a fraction (-0.5 = -50%), applied uniformly to every ISO.
     A land-motion matrix (`compute_exposure_analysis.land_motion_matrix_name`) keeps its rows
-    (ISO, land-motion class). `window` (slr_max_mm, growth_min, growth_max) crops the matrix.
+    (ISO, land-motion class). `window` (slr_min_mm, slr_max_mm, growth_min, growth_max) crops the matrix.
     """
     import re
 
@@ -150,7 +150,8 @@ def load_growth_matrix_csv(
     growth_fracs = sorted({k[1] for k in parsed})
     if window:
         eps = 1e-9
-        slr_mm_values = [s for s in slr_mm_values if s <= window["slr_max_mm"] + eps]
+        slr_mm_values = [s for s in slr_mm_values
+                         if window["slr_min_mm"] - eps <= s <= window["slr_max_mm"] + eps]
         growth_fracs = [g for g in growth_fracs
                         if window["growth_min"] - eps <= g <= window["growth_max"] + eps]
     df = pd.DataFrame(

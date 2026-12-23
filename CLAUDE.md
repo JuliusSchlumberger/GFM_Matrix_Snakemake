@@ -72,6 +72,12 @@ layout in `docs/layout.md`. Never write to, move, or delete anything under
 the user runs. The repo holds code only: study data and figures live under `<data_root>`
 (`investigations/<topic>/`, `figures/`).
 
+## References
+- A question about how a specific study, paper or model did something (method, data, parameter,
+  equation) is answered from `<data_root>/references/` first, before memory or the web. File names
+  are mostly publisher IDs: identify a paper by its first page, then read the section that answers
+  the question. Cite the file and page; if the study is not there, say so before using another source.
+
 ## Do not touch without asking
 - Output path patterns and wildcard constraints in `snakemake_workflow/rules/*.smk`:
   changing them orphans existing outputs under `<data_root>`.

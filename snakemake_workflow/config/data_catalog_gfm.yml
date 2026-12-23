@@ -83,6 +83,36 @@ coast_hg:
       by defining storm tide hydrographs, Nat. Hazards Earth Syst. Sci. 23, 1847-1862.
     paper_doi: 10.5194/nhess-23-1847-2023
 
+coastal_rfa_v2:
+  data_type: GeoDataset
+  driver: netcdf
+  path: inputs/updated_global_coastal_rfa_output_data.nc
+  crs: 4326
+  filesystem: local
+  meta:
+    category: ocean
+    description: >
+      Global coastal RFA v2: extreme total water levels (tide, surge, regional MSL and, on
+      wave-exposed coasts, wave setup as 20% of deep-water Hs) at 3.62 M coastline points
+      (~1 km, 59.5S-83.7N) for return periods 1, 2, 5, 10, 20, 50, 100, 200, 500 and 1000
+      years, from a regional frequency analysis of GESLA-3.1 and GTSM-ERA5 records on 1x1 deg
+      regions. No separate tropical-cyclone component. Used by studies/coastal_rfa only.
+    vertical_reference: EGM2008, mean sea level of 2002-2021 (centred on 2011) through
+      CLS22/CMEMS2020 MDT converted to EGM2008; no MDT to add.
+    known_caveats: >
+      (1) No RP25/RP250. (2) setup_classification (1 = setup included) and record_type
+      (gesla, gtsm, non_r) switch between neighbouring points. (3) About 15,000 points have
+      return levels that decrease with return period.
+    source_author: T.P. Collings, I.D. Haigh, N.D. Quinn - Fathom
+    source_url: https://doi.org/10.5281/zenodo.17943099
+    source_access: open download
+    source_notes: >
+      Download `updated_global_coastal_rfa_output_data.nc` from the record into `inputs/`.
+    source_version: v1.0 (2025-12-16)
+    source_license: CC-BY-NC-SA-4.0
+    paper_ref: Collings et al. (2026), An update to a regional frequency analysis to global
+      extreme sea levels, Coastal Engineering 208, 105007.
+
 ipcc_ar6_slr_projections:
   data_type: GeoDataset
   driver: netcdf
@@ -672,6 +702,29 @@ gtsm_era5_surge:
     paper_ref: Muis et al. (2020), A high-resolution global dataset of extreme sea levels, tides,
       and storm surges, including future projections, Front. Mar. Sci. 7, 263.
     paper_doi: 10.3389/fmars.2020.00263
+
+era5_waves:
+  data_type: DataFrame
+  driver: csv
+  # Directory: station_cells.csv (each COAST-RP station's nearest ERA5 wave cell), wave_mask.nc and
+  # cells/<cell_id>.nc (hourly swh, mwd); data_type/driver only satisfy the catalog parser.
+  path: inputs/ERA5_waves
+  meta:
+    category: ocean
+    description: >
+      ERA5 hourly significant wave height and mean wave direction 1950-2024 at the 0.5 deg wave cell
+      nearest each COAST-RP station: the storm-tide product's wave setup (src/wave_setup.py).
+      ERA5 underestimates Hs in tropical cyclones.
+    source_author: H. Hersbach et al. (ECMWF; Copernicus Climate Change Service)
+    source_url: https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels-timeseries
+    source_access: free registration (Copernicus CDS account and API key)
+    source_notes: >
+      `python preparation/download_era5_wave_timeseries.py --out-dir <data_root>/inputs/ERA5_waves`
+      (resumable; needs a ~/.cdsapirc).
+    source_version: ERA5, 1950-2024
+    source_license: "[ASSERTED] Licence to use Copernicus products - NEEDS VERIFICATION"
+    paper_ref: Hersbach et al. (2020), The ERA5 global reanalysis, Q. J. R. Meteorol. Soc. 146, 1999-2049.
+    paper_doi: 10.1002/qj.3803
 
 ibtracs:
   data_type: DataFrame

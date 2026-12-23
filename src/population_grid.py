@@ -38,8 +38,8 @@ def population_per_pixel(pop_path: str | Path, shape: tuple, transform, crs,
     """Return (people per pixel, people per km2 of the pixel's population cell) on a finer grid.
 
     Each pixel takes count x pixel area / cell area of the population cell its centre lies in, so
-    a fully covered cell sums to its count: production's equal share (rasters.average_pool_to_grid
-    divides by all fine pixels of a cell). Pixel area from `transform` (metres or degrees at the
+    a fully covered cell sums to its count (production's exposure spreads it over the cell's land
+    pixels only, exposure_fractions). Pixel area from `transform` (metres or degrees at the
     pixel's latitude). NaN-free; zero outside settled cells. `open_raster` lets callers on a
     network share retry transient errors. A grid crossing the antimeridian reads both sides of
     the (then necessarily global) population raster, with longitudes continuing past 180.

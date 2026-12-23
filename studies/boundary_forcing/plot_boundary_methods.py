@@ -35,9 +35,10 @@ from config_utils import load_config  # noqa: E402
 import tide_prediction as tp  # noqa: E402
 from gtsm_series import load_series, station_series  # noqa: E402
 from skew_surge import SPIKE_M, despike  # noqa: E402
+from tide_statistics import high_waters  # noqa: E402
 from study_paths import study_dir  # noqa: E402
 from storm_tide_hydrograph import (  # noqa: E402
-    STEPS_PER_HR, annual_maximum_events, high_water_indices, high_water_window, rp_event_selection, rp_hydrograph,
+    STEPS_PER_HR, annual_maximum_events, high_water_window, rp_event_selection, rp_hydrograph,
 )
 
 WIDTH_IN = fs.DOUBLE_COLUMN_MM / fs.MM_PER_INCH
@@ -116,13 +117,14 @@ def _station_inputs(product: Path, station: int):
     st = {"station": station, "gtsm_index": int(row.gtsm_index), "atlas": row.atlas, "hc": hc[0] * row.tide_factor}
     stores = [str(p) for p in _stores(product)]
     bases = {row.atlas: tuple(str(product / "cache" / f"{row.atlas}_{x}.npy")
-                              for x in ("record_re", "record_im", "nodal_re", "nodal_im"))}
+                              for x in (f"{stp.RECORD_BASIS}_re", f"{stp.RECORD_BASIS}_im", "nodal_re", "nodal_im"))}
     return row, next(stp.station_records([st], stores, bases, stp.RECORD_START))
 
 
 def _stores(product: Path) -> list[Path]:
     first, last = stp.EARLY_YEARS
-    return [product / "cache" / f"gtsm_surge_stations_{first}_{last}", product / "cache" / "gtsm_surge_stations"]
+    return list(stp.record_stores(product / "cache" / f"gtsm_surge_stations_{first}_{last}",
+                                  product / "cache" / "gtsm_surge_stations"))
 
 
 def hydrograph_steps(product: Path, args, dest: Path) -> None:
@@ -136,9 +138,9 @@ def hydrograph_steps(product: Path, args, dest: Path) -> None:
     c, z, half = ev.centre.to_numpy(), float(row[f"rp{rp}_m"]), stp.HALF_WINDOW_HR
     surge = stp.running_mean(g[c[sel][:, None] + np.arange(-half, half + 1)], stp.SMOOTH_HR)
     tide_level = float(np.median(th[c][sel]))
-    tide = high_water_window(t10, high_water_indices(t10), tide_level, half)
+    tide = high_water_window(t10, high_waters(t10, 3600.0 / STEPS_PER_HR), tide_level, half)
     if tide.max() >= z:
-        tide = high_water_window(t10, high_water_indices(t10), tide_level, half, ceiling_m=z)
+        tide = high_water_window(t10, high_waters(t10, 3600.0 / STEPS_PER_HR), tide_level, half, ceiling_m=z)
     shape, negative_m = stp.smoothed_surge_parts(g, c[sel], half)
     h = rp_hydrograph(tide + negative_m, shape, z)
     hours = np.arange(-half * STEPS_PER_HR, half * STEPS_PER_HR + 1) / STEPS_PER_HR

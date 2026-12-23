@@ -1,8 +1,8 @@
 """Reduce pass-1 exposure batches into global per-country shares before pass 2.
 
-Sums every batch's (amount, capacity) per (slr_intensity, country), then
-share = amount / capacity where capacity > 0. Must finish before any pass-2
-batch starts: retreat/avoid tasks need the globally-reduced share.
+Sums every batch's (people moved, safe land pixels) per (slr_intensity, country), then
+share = people per safe land pixel where there is one (compute_exposure_analysis.divide_shares).
+Must finish before any pass-2 batch starts: retreat/avoid tasks need the globally-reduced share.
 
 Usage:
     python reduce_exposure_shares.py \\
@@ -12,7 +12,13 @@ Usage:
 
 import argparse
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
+
+from compute_exposure_analysis import divide_shares  # noqa: E402
 
 
 def main() -> None:
@@ -27,25 +33,11 @@ def main() -> None:
     if missing:
         raise SystemExit(f"pass-1 part files missing: {missing}")
 
-    amt_total: dict[str, dict[str, float]] = {}
-    cap_total: dict[str, dict[str, float]] = {}
+    parts = []
     for p in part_paths:
         with open(p, encoding="utf-8") as f:
-            part = json.load(f)
-        for slr_int, per_iso in part.items():
-            amt_total.setdefault(slr_int, {})
-            cap_total.setdefault(slr_int, {})
-            for iso, (amt, cap) in per_iso.items():
-                amt_total[slr_int][iso] = amt_total[slr_int].get(iso, 0.0) + amt
-                cap_total[slr_int][iso] = cap_total[slr_int].get(iso, 0.0) + cap
-
-    shares = {
-        slr_int: {
-            iso: amt_total[slr_int][iso] / cap_total[slr_int][iso]
-            for iso in cap_total[slr_int] if cap_total[slr_int][iso] > 0.0
-        }
-        for slr_int in amt_total
-    }
+            parts.append(json.load(f))
+    shares = divide_shares(parts)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

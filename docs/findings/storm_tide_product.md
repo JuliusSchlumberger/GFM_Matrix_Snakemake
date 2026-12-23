@@ -68,7 +68,7 @@ gauges whose COAST-RP station has a dominant TC part.
    skew-surge models by distance and convolves them with its own gauge-corrected FES tide; the seeds
    take IDW over stations and nodes together. Nodes take their own shape and TC part, and fallback-r
    if any blended station has it.
-6. Pooled shape (`pooled_shape`): on 1950-2024 with the mask, each station's shape maximises the
+6. Pooled shape (`open_guesses.py pooled_shape`, last in commit 3d7a449): on 1950-2024 with the mask, each station's shape maximises the
    summed profile likelihood of the stations within 100 / 300 / 1000 km (scale per station). Shapes
    > 0.35 at TC-part stations: 753 in the unpooled 46-year fit, 6 per station on 75 masked years, 0
    pooled at any radius; without a TC part 32 -> 3 (100-300 km). Change of a station's shape from

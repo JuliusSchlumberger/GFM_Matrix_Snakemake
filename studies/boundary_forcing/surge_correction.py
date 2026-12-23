@@ -3,7 +3,7 @@
 One estimator for every combination of surge and tide (INPUT_ANALYSIS.md §8.1, tests 2 and 5):
 skew surge per tidal cycle (highest level in the cycle minus the predicted high water, cycles
 bounded halfway between predicted high waters), a GPD on its declustered exceedances above the
-THRESHOLD_Q quantile (clusters separated by more than RUN_CYCLES cycles; extremal index =
+THRESHOLD_Q quantile (clusters separated by more than DECLUSTER_HR; extremal index =
 clusters / exceedances), and the empirical distribution below. Assuming skew surge independent
 of the tide, the annual rate of a level z is
     lambda(z) = cycles per year x theta x mean over predicted high waters t_k of P(S > z - t_k),
@@ -48,14 +48,14 @@ from extract_gtsm_series import load_series, station_series  # noqa: E402
 from fes_tide_stats import STEP_MIN as FES_STEP_MIN  # noqa: E402
 from levels_tides import SEASONAL, fes_cache  # noqa: E402
 from logs import configure_logging  # noqa: E402
-from tide_prediction import HOURLY_START, on_hourly_grid, remove_annual_means  # noqa: E402
+from tide_prediction import HOURLY_START, YEAR_COVERAGE, on_hourly_grid, remove_annual_means  # noqa: E402
 from skew_surge import (  # noqa: E402
-    HW_PROMINENCE, high_waters, scaled, skew_level, skew_surges, surge_model, tide_peaks, total_level)
+    scaled, skew_level, skew_surges, surge_model, tide_peaks, total_level)
+from tide_statistics import high_waters  # noqa: E402
 from earth import EARTH_RADIUS_KM
 from storm_tide_product import _STATION_ERRORS  # noqa: E402
 
 RPS = (2, 5, 10, 25, 50, 100)
-YEAR_COVERAGE = 0.8
 MIN_YEARS = 15
 RATIO_RP = 10
 RADII_KM = (250, 500, 1000)
@@ -83,26 +83,28 @@ def _site_models(out: Path, site: dict, surge: np.ndarray, surge_idx: np.ndarray
     skew, years = {}, {}
     for name, total, tide in (("gauge", obs, tides["gauge"]), ("gtsm", gtsm + tides["gtsm"], tides["gtsm"]),
                               ("gtsmfes", gtsm + tides["fes_hourly"], tides["fes_hourly"])):
-        hw, height = high_waters(tide, HW_PROMINENCE)
+        hw = high_waters(tide, 3600.0)
+        height = tide[hw]
         skew[name] = skew_surges(total, hw, height)
         yr = pd.Series(np.isfinite(skew[name])).groupby(year[hw]).mean()
-        years[name] = (year[hw], set(yr.index[yr >= YEAR_COVERAGE]))
+        years[name] = (year[hw], set(yr.index[yr >= YEAR_COVERAGE]), hw)
     common = sorted(years["gauge"][1] & years["gtsmfes"][1])
     if len(common) < MIN_YEARS:
         return None
     half = common[len(common) // 2]
     models = {}
     for name in ("gauge", "gtsm"):
-        yr, s = years[name][0], skew[name]
+        (yr, _, hw), s = years[name], skew[name]
         for part, keep in (("all", np.isin(yr, common)), ("first", np.isin(yr, common) & (yr < half)),
                            ("second", np.isin(yr, common) & (yr >= half))):
             ok = keep & np.isfinite(s)
             n_yr = len([y for y in common if (part == "all") or (part == "first") == (y < half)])
-            models[(name, part)] = surge_model(s[ok], n_yr)
-    yr, s = years["gtsmfes"][0], skew["gtsmfes"]
-    models[("gtsmfes", "all")] = surge_model(s[np.isin(yr, common) & np.isfinite(s)], len(common))
+            models[(name, part)] = surge_model(s[ok], hw[ok], n_yr)
+    (yr, _, hw), s = years["gtsmfes"], skew["gtsmfes"]
+    ok = np.isin(yr, common) & np.isfinite(s)
+    models[("gtsmfes", "all")] = surge_model(s[ok], hw[ok], len(common))
     steps = {"gauge": 1.0, "gtsm": 1.0, "fes": FES_STEP_MIN / 60.0}
-    return {"models": models, "peaks": {k: tide_peaks(t, steps[k], HW_PROMINENCE) for k, t in tides.items() if k in steps},
+    return {"models": models, "peaks": {k: tide_peaks(t, steps[k]) for k, t in tides.items() if k in steps},
             "n_years": len(common)}
 
 

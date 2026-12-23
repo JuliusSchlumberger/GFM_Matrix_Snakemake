@@ -114,6 +114,11 @@ STORM_TIDE_SOURCE_STYLES = {
     "GFM product": ("#0072B2", "o"),
     "COAST-RP": ("#E69F00", "s"),
 }
+# Storm type that sets a station's storm tide (studies/boundary_forcing/compare_storm_tide_levels.py).
+STORM_CLASS_STYLES = {
+    "extratropical": ("#0072B2", "o"),
+    "tropical cyclone": ("#D55E00", "^"),
+}
 TC_RAISE_STYLES = {
     "none": ("#000000", "X"),
     "shift": ("#0072B2", "o"),

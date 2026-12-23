@@ -1,8 +1,6 @@
-"""Test rasters.py encoding, DEM gap fill, mask fixes and average pooling.
+"""Test rasters.py encoding, DEM gap fill and mask fixes.
 
 Below-int16 DEMs must clip (tile 1464 Dead Sea -369.29 m, 303 Danakil -379.08 m).
-average_pool_to_grid needs two reproject() calls: one multi-band call shares one
-nodata mask across bands under Resampling.average and corrupted ~360,000 cells.
 """
 
 import sys
@@ -19,7 +17,6 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 from rasters import (  # noqa: E402
     _compute_dem_gap_fill,
     _gap_fill_thresholds,
-    average_pool_to_grid,
     decode_friction_int16,
     derive_local_water_mask,
     encode_dem_cm,
@@ -384,39 +381,6 @@ def test_save_waterdepth_raster_creates_missing_output_directory(tmp_path: Path)
     print()
 
 
-def test_average_pool_to_grid_closed_form_correctness() -> None:
-    """Pool to sum(class)/n_total, not /n_in_domain; a merged multi-band reproject breaks it."""
-    print("=== average_pool_to_grid: closed-form correctness on a hand-computable case ===")
-    transform = Affine(1.0, 0, 0.0, 0, -1.0, 4.0)
-    # Top-left block: 3 of 4 cells in domain, 2 are class -> 2/4, not 2/3.
-    domain = np.array([
-        [1, 1, 1, 1],
-        [1, 0, 1, 1],
-        [1, 1, 1, 1],
-        [1, 1, 1, 1],
-    ], dtype=np.float32)
-    numerator = np.array([
-        [1, 1, np.nan, np.nan],
-        [0, np.nan, np.nan, np.nan],  # in-domain, not class: 0.0
-        [np.nan, np.nan, 1, 1],
-        [np.nan, np.nan, 1, 1],
-    ], dtype=np.float32)  # nan = outside domain
-
-    dst_transform = Affine(2.0, 0, 0.0, 0, -2.0, 4.0)
-
-    result = average_pool_to_grid(
-        numerator, domain, transform, "EPSG:32633", dst_transform, "EPSG:32633",
-        dst_shape=(2, 2), numerator_nodata=np.nan,
-    )
-
-    assert np.isclose(result[0, 0], 0.5, atol=1e-4), (
-        f"top-left block: expected 2/4=0.5 (sum(class)/n_TOTAL, not /n_in_domain), got {result[0, 0]}"
-    )
-    assert np.isclose(result[1, 1], 1.0, atol=1e-4), f"bottom-right block: expected 1.0, got {result[1, 1]}"
-    print(f"PASS: top-left block={result[0, 0]:.4f} (expected 0.5), bottom-right block={result[1, 1]:.4f} (expected 1.0)")
-    print()
-
-
 def main() -> None:
     test_encode_dem_cm_clips_below_int16_range_instead_of_wrapping()
     test_decode_friction_int16_preserves_float32_no_silent_promotion()
@@ -437,7 +401,6 @@ def main() -> None:
     test_derive_local_water_mask_flat_fill_none_ignores_zero_elevation()
     with tempfile.TemporaryDirectory() as td:
         test_save_waterdepth_raster_creates_missing_output_directory(Path(td))
-    test_average_pool_to_grid_closed_form_correctness()
     print("All rasters.py encoding/gap-fill validation checks passed.")
 
 

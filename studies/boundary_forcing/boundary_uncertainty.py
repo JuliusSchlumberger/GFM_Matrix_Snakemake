@@ -34,14 +34,14 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from regions import ar6_regions  # noqa: E402
-from config_utils import load_config  # noqa: E402
+from config_utils import catalog_source_path, load_config  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from storm_tide_product import EARTH_RADIUS_KM, MIN_NEIGHBOURS  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
 from study_paths import study_dir  # noqa: E402
 
 SHAPE_GRID = stp.SHAPE_GRID
-POOL_KM = 300.0
+POOL_KM = stp.POOL_KM
 P_U = 0.005  # skew_surge.THRESHOLD_Q: exceedance share of the tail threshold
 CHI2_95 = 1.92  # half the 95% chi-square(1) quantile: profile-likelihood interval
 SEMIDIURNAL_CYCLES, DIURNAL_CYCLES = 705.8, 353.0  # high waters per year
@@ -51,7 +51,7 @@ FORM_BINS = (0.0, 0.25, 1.5, 3.0, np.inf)
 FORM_LABELS = ("semidiurnal", "mixed, semidiurnal", "mixed, diurnal", "diurnal")
 RANGE_BINS = (0.0, 1.0, 2.0, 4.0, 20.0)  # MHWS classes of the generator acceptance test
 NEAR_GAUGES = 5
-GAUGE_KM = 500.0  # gauges further away say nothing about the station's r or tide
+GAUGE_KM = stp.IDW_RADIUS_KM  # gauges further away say nothing about the station's r or tide
 TC_GAUGE_KM = 1500.0  # TC errors are basin-scale (one basin shift per basin)
 COMPONENTS = ("sampling_pooled", "record", "surge_signal", "tc", "tide")
 GEN_RUN = "_1950"  # generator_validation.py --tag of the run on production's 1950-2024 record
@@ -117,7 +117,8 @@ def _near_median(src_lonlat: np.ndarray, values: np.ndarray, query: np.ndarray, 
     return np.array([np.nanmedian(row) if np.isfinite(row).any() else np.nan for row in v])
 
 
-def station_components(product: Path, check_dir: Path, cache: Path, tide_dir: Path, record: pd.DataFrame) -> pd.DataFrame:
+def station_components(product: Path, check_dir: Path, cache: Path, tide_dir: Path, record: pd.DataFrame, gc: pd.DataFrame,
+                       land=None, workers: int = 1) -> pd.DataFrame:
     lev_all = pd.read_parquet(product / "levels.parquet")
     lev = lev_all[lev_all.level_source == "product"]
     full = pd.read_parquet(product / "shape_profiles.parquet").drop(columns="gtsm_jumps").loc[lev.index].to_numpy()
@@ -136,7 +137,7 @@ def station_components(product: Path, check_dir: Path, cache: Path, tide_dir: Pa
     lo, hi = profile_interval(full)
     out["shape_station"], out["shape_station_lo"], out["shape_station_hi"] = shape, lo, hi
     out["sampling_station_m"] = return_level_se(scale, shape, n_c, rate_u, 100.0)
-    near = _tree(lonlat).query_radius(np.radians(lonlat[:, ::-1]), r=POOL_KM / EARTH_RADIUS_KM)
+    near, _ = stp.neighbours_within(lonlat, lonlat, POOL_KM, land, workers)  # over sea as production
     pooled = np.vstack([np.nansum(full[n], axis=0) for n in near])
     p_lo, p_hi = profile_interval(pooled)
     p_shape = SHAPE_GRID[np.nanargmax(pooled, axis=1)]
@@ -152,7 +153,6 @@ def station_components(product: Path, check_dir: Path, cache: Path, tide_dir: Pa
     out["record_m"] = (record.rp100_m - record.short_rp100_m).abs().reindex(lev.index)
 
     # (ii) surge signal: leave-one-out error of r at the ratio gauges around the station
-    gc = gauge_ratio_errors(product, check_dir)
     g_lonlat = gc[["lon", "lat"]].to_numpy(dtype=float)
     log_err = np.abs(np.log(gc.r_pred / gc.r_gauge)).to_numpy()
     rel = np.expm1(_near_median(g_lonlat, log_err, lonlat, GAUGE_KM))
@@ -198,29 +198,27 @@ def station_components(product: Path, check_dir: Path, cache: Path, tide_dir: Pa
     return out
 
 
-def gauge_ratio_errors(product: Path, check_dir: Path) -> pd.DataFrame:
-    """gauge_check with the gauge's own r and production's r predicted without the gauge."""
+def gauge_ratio_errors(product: Path, check_dir: Path, land=None, workers: int = 1) -> pd.DataFrame:
+    """gauge_check with the gauge's own r and production's r predicted without the gauge.
+
+    Neighbours over sea outside `land` (`stp.spread_land`) as production, great circle without it.
+    """
     gc = pd.read_parquet(check_dir / "gauge_check.parquet")
     gauges = pd.read_parquet(product / "gauges" / "gauges.parquet")
     at = gauges.reindex(gc.index)
     gc = gc.join(at[["lon", "lat", "mhws_gauge_m", "n_years", "skew_gauge_m", "skew_gtsmfes_m", "ratio_fes"]])
     gc["r_gauge"] = at.ratio_fes
-    pred, neighbours = [], []
-    for name in gc.index:
-        others = gauges.drop(index=name)
-        row = stp.station_ratios(at.loc[[name], ["lon", "lat"]], others).iloc[0]
-        neighbours.append(int(row.r_neighbours))
-        if np.isfinite(row.r_idw):
-            pred.append(float(row.r_idw))
-        else:
-            slope, intercept = stp.ratio_covariate(others)
-            pred.append(float(np.exp(slope * np.log(at.skew_gtsmfes_m[name]) + intercept)))
-    return gc.assign(r_pred=pred, neighbours=neighbours)
+    loo = stp.station_ratios(at[["lon", "lat"]], gauges, land, workers, leave_out=gc.index.to_numpy())
+    pred = loo.r_idw.to_numpy().copy()
+    for k in np.flatnonzero(~np.isfinite(pred)):
+        name = gc.index[k]
+        slope, intercept = stp.ratio_covariate(gauges.drop(index=name))
+        pred[k] = np.exp(slope * np.log(at.skew_gtsmfes_m[name]) + intercept)
+    return gc.assign(r_pred=pred, neighbours=loo.r_neighbours.to_numpy())
 
 
-def gauge_surge_accuracy(product: Path, check_dir: Path) -> pd.DataFrame:
-    """Per ratio gauge: GTSM-on-FES against gauge skew surge (RP10), r left out, and level residuals."""
-    gc = gauge_ratio_errors(product, check_dir)
+def gauge_surge_accuracy(gc: pd.DataFrame) -> pd.DataFrame:
+    """Per ratio gauge (`gauge_ratio_errors`): GTSM-on-FES against gauge skew surge (RP10), r left out, and level residuals."""
     out = gc[["lon", "lat", "mhws_gauge_m", "n_years", "skew_gauge_m", "skew_gtsmfes_m", "ratio_fes", "region",
               "station_class", "neighbours"]].copy()
     out["r_loo"], out["r_loo_err"] = gc.r_pred, gc.r_pred / gc.r_gauge - 1
@@ -274,6 +272,7 @@ def main() -> None:
     parser.add_argument("--sources-dir", default=None, help="default: <study>/level_sources")
     parser.add_argument("--config", default=str(REPO / "snakemake_workflow" / "config" / "config.yml"))
     parser.add_argument("--override", default=None, help="YAML merged over the config")
+    parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     cfg = load_config(args.config, args.override)
     product = Path(cfg["boundary_conditions"]["storm_tide_product_dir"])
@@ -285,9 +284,11 @@ def main() -> None:
 
     record = pd.read_parquet(check_dir / "open_guesses" / "long_record" / "long_record.parquet")
 
-    st = station_components(product, check_dir, cache, Path(args.tide_dir), record)
+    land = stp.spread_land(catalog_source_path(cfg, "land_polygons"))
+    gc = gauge_ratio_errors(product, check_dir, land, args.workers)
+    st = station_components(product, check_dir, cache, Path(args.tide_dir), record, gc, land, args.workers)
     st.to_parquet(dest / "stations.parquet")
-    surge = gauge_surge_accuracy(product, check_dir)
+    surge = gauge_surge_accuracy(gc)
     surge.to_parquet(dest / "gauges_surge.parquet")
     dur = gauge_duration_accuracy(sources, st)
     dur.to_parquet(dest / "gauges_duration.parquet")

@@ -34,7 +34,12 @@ def test_tile_event_paths_match_simulation_outputs() -> None:
 def test_chunk_paths_match_postprocessing_outputs() -> None:
     patterns = _rule_patterns("postprocessing.smk", "merged_outputs")
     for path in (op.merged_waterdepth("ROOT", "{chunk_id}", "{return_period}", "{waterlevel_name}"),
-                 op.flood_fraction("ROOT", "{chunk_id}", "{return_period}", "{waterlevel_name}"),
+                 op.merged_static_waterdepth("ROOT", "{chunk_id}", "{waterlevel_name}"),
+                 op.land_mask("ROOT", "{chunk_id}"), op.exposure_land_grid("ROOT", "{chunk_id}"),
+                 op.design_waterdepth("ROOT", "{chunk_id}", "{waterlevel_name}"),
+                 op.design_floodplain("ROOT", "{chunk_id}", "{waterlevel_name}"),
+                 op.exposure_fractions("ROOT", "{chunk_id}", "{return_period}", "{waterlevel_name}"),
+                 op.static_exposure_fractions("ROOT", "{chunk_id}", "{waterlevel_name}"),
                  op.exposure_population_grid("ROOT", "{chunk_id}"),
                  op.exposure_geogunit_grid("ROOT", "{chunk_id}")):
         assert _relative(path) in patterns, _relative(path)

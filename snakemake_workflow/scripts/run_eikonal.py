@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from config_utils import catalog_source_path  # noqa: E402
 from eikonal_runner import (  # noqa: E402
     log_run_timing,
     log_simulation_progress,
@@ -34,6 +35,7 @@ runner_kwargs = dict(
     flooding_config=snakemake.params.flooding_config,
     ocean_code=snakemake.params.ocean_code,
     static_level_inputs=snakemake.params.static_level_inputs,
+    land_path=str(catalog_source_path(snakemake.config, "land_polygons")),
 )
 if stage == "solve":
     result = run_tile_event(tile_id, return_period, waterlevel_name, stage=stage,

@@ -1876,61 +1876,6 @@ def fig25_long_record(product: ProductDirs, dest: Path) -> None:
         """)
 
 
-def fig26_pooled_shape(product: ProductDirs, dest: Path) -> None:
-    g = _guesses(product) / "pooled_shape"
-    st = pd.read_parquet(g / "stations.parquet")
-    sc = pd.read_parquet(g / "scores.parquet")
-    radii = [0, 100, 300, 1000]
-    x = np.arange(len(radii))
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.8), gridspec_kw={"width_ratios": [1, 1, 1.3]})
-    ax = axes[0]
-    for sel, color, label in ((~st.tc_part, MUTED, "no TC part"), (st.tc_part, ORANGE, "TC part")):
-        s = st[sel]
-        dd = [np.abs(s[f"shape_{km}km_full"] - s[f"shape_{km}km_late"]) for km in radii]
-        ax.plot(x, [v.median() for v in dd], "o-", color=color, label=f"{label}, median")
-        ax.plot(x, [v.quantile(0.9) for v in dd], "o--", color=color, label=f"{label}, p90")
-    ax.set(xlabel="pooling radius (km; 0 = station alone)", ylabel="|shape 1950-2024 - shape 1979-2024|")
-    ax.set_xticks(x, [str(r) for r in radii])
-    ax.legend(frameon=False, fontsize=8)
-    style_axes_muted(ax)
-    panel_letters(ax, "a")
-    ax = axes[1]
-    for sel, color, label in ((~st.tc_part, MUTED, "no TC part"), (st.tc_part, ORANGE, "TC part")):
-        s = st[sel]
-        ax.plot(x, [(s[f"shape_{km}km_full"] > 0.35).sum() for km in radii], "o-", color=color, label=label)
-    ax.axhline(0, color=GRID, linewidth=0.8)
-    ax.set(xlabel="pooling radius (km; 0 = station alone)", ylabel="stations with shape > 0.35 (1950-2024)")
-    ax.set_xticks(x, [str(r) for r in radii])
-    ax.legend(frameon=False, fontsize=8)
-    style_axes_muted(ax)
-    panel_letters(ax, "b")
-    ax = axes[2]
-    levels = sc.level.unique().tolist()
-    y = np.arange(len(levels))
-    for k, (grp, color) in enumerate((("non-TC-dominated gauges", MUTED), ("TC-dominated gauges", ORANGE))):
-        s = sc[(sc.gauges == grp) & (sc.rp == 100)].set_index("level").reindex(levels)
-        ax.barh(y + (k - 0.5) * 0.38, s.mae, height=0.36, color=color, label=grp)
-    ax.set_yticks(y, levels, fontsize=7)
-    ax.invert_yaxis()
-    ax.set(xlabel="RP100 MAE against the gauges (m)", xlim=(0, 0.5))
-    ax.legend(frameon=False, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2)
-    style_axes_muted(ax)
-    panel_letters(ax, "c")
-    fig.tight_layout()
-    save_figure(fig, dest / "fig26_pooled_shape.png")
-    plt.close(fig)
-    describe(dest / "fig26_pooled_shape.png", f"""
-        GPD shape pooled over neighbouring stations, on 1950-2024 with the IBTrACS mask (cycles within
-        300 km and 24 h of a tropical storm >= 34 kt, or anywhere on a track with no wind on record,
-        leave the extratropical fit). A station's pooled shape maximises the summed profile
-        likelihood of the stations within the radius; the scale stays per station. (a) How much a
-        station's shape changes when 1950-1978 is added (stability against single storms).
-        (b) Stations whose shape exceeds 0.35 ({len(st)} stations). (c) RP100 MAE at the ratio
-        gauges (r and tide factor left out) for production (300 km), other radii, and each station's own
-        shape with and without a cap of 0.35.
-        """)
-
-
 def fig27_tide_correction(product: ProductDirs, dest: Path) -> None:
     g = _guesses(product) / "tide_correction"
     gt = pd.read_parquet(g / "gauges.parquet")
@@ -2253,7 +2198,7 @@ PRODUCT_FIGURES = {"fig12": fig12_level_product_maps, "figS2": figS2_surge_ratio
                    "fig16": fig16_station_interpolation, "fig17": fig17_level_product_qa,
                    "fig18": fig18_product_durations,
                    "fig19": fig19_despike, "fig20": fig20_gpd_cap, "fig21": fig21_tc_mask, "fig22": fig22_fes_rule,
-                   "fig23": fig23_peak_offsets, "fig25": fig25_long_record, "fig26": fig26_pooled_shape,
+                   "fig23": fig23_peak_offsets, "fig25": fig25_long_record,
                    "fig27": fig27_tide_correction, "fig28": fig28_tile_interpolation,
                    "fig29": fig29_level_uncertainty, "fig30": fig30_surge_accuracy,
                    "fig31": fig31_duration_uncertainty}

@@ -60,7 +60,7 @@ A scenario writes its outputs below its run root `<data_root>/<paths.run>` and i
 |---|---|
 | `preprocess` | per-tile DEM, mask, friction and boundary inputs |
 | `simulate` | the flood solve per (tile, return period, SLR scenario) and per (tile, SLR scenario) static flood |
-| `postprocess` | merge to chunks, exposure grid, flood fractions, plots |
+| `postprocess` | merge to chunks, exposure grid, design depths, exposure fractions, plots |
 | `all` | all three |
 
 ```

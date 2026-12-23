@@ -40,11 +40,11 @@ from rasterio.warp import Resampling, reproject
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from logs import configure_logging  # noqa: E402
 from boundaries import msl_stations, static_level_inputs, static_station_levels  # noqa: E402
-from config_utils import atomic_write, load_config, retry_transient_io  # noqa: E402
+from config_utils import atomic_write, catalog_source_path, load_config, retry_transient_io  # noqa: E402
 from eikonal_runner import compute_tile_lake_river_surface  # noqa: E402
 from event_volume import VolumeCap  # noqa: E402
 from flood_model import (  # noqa: E402
-    apply_volume_cap, flood_depth_dense, idw_seed_values_at, local_msl_grid, static_level_grid,
+    apply_volume_cap, flood_depth_dense, idw_seed_values_at, local_msl_grid, seed_water_neighbours, static_level_grid,
 )
 from flood_variants import VARIANTS, base_variant, run_key, variant_flooding  # noqa: E402
 from lake_river_surface import lake_river_cells, water_surface  # noqa: E402
@@ -175,11 +175,12 @@ def _fill_from_native(on_grid: np.ndarray, mask: np.ndarray, transform, crs, nat
 
 
 def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: int, idw_power: float,
-                     waterlevel_name: str = WATERLEVEL_NAME):
+                     waterlevel_name: str = WATERLEVEL_NAME, land_path: Path | None = None):
     """Return (rows, cols, level_m) eikonal seeds on the subgrid coastline, or None if none.
 
     Each cell gets the inverse-distance average (weights distance^-idw_power) of its `knn` nearest
-    connected stations (flood_model.idw_seed_values_at, as production), computed in lon/lat.
+    stations (flood_model.idw_seed_values_at, as production), computed in lon/lat: through the water
+    outside the OSM land of `land_path` where given, else in a straight line within its ocean component.
     """
     coast = subgrid_coastline_mask(mask, OCEAN_CODE)
     rows, cols = np.nonzero(coast)
@@ -189,9 +190,10 @@ def production_seeds(mask, transform, crs, boundaries: gpd.GeoDataFrame, knn: in
     lon, lat = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform(np.asarray(xs), np.asarray(ys))
     st = boundaries.to_crs("EPSG:4326")
     values = decode_waterlevel_cm(st[waterlevel_name].to_numpy())
-    seeds = idw_seed_values_at(np.column_stack([lon, lat]), rows, cols,
-                               np.column_stack([st.geometry.x, st.geometry.y]), values, knn, mask, OCEAN_CODE,
-                               idw_power)
+    cells, stations = np.column_stack([lon, lat]), np.column_stack([st.geometry.x, st.geometry.y])
+    neighbours = None if land_path is None else seed_water_neighbours(cells, stations, land_path, knn)
+    seeds = idw_seed_values_at(cells, rows, cols, stations, values, knn, mask, OCEAN_CODE, idw_power,
+                               neighbours=neighbours)
     return rows.astype(np.int64), cols.astype(np.int64), seeds.astype(np.float32)
 
 
@@ -283,7 +285,7 @@ def main() -> None:
         default_friction=float(flooding["default_friction"]))
     cell_dx_m, cell_dy_m = grid_spacing_m(transform, crs, dem.shape[0])
     seeds = production_seeds(mask, transform, crs, boundaries, int(flooding["knn"]), float(flooding["idw_power"]),
-                             waterlevel_name)
+                             waterlevel_name, catalog_source_path(config, "land_polygons"))
     if seeds is None:
         raise SystemExit(f"tile {args.tile_id}: no coastline cell on the subgrid - nothing to seed")
     seed_rows, seed_cols, seed_values = seeds

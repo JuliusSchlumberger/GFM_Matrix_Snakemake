@@ -1,4 +1,4 @@
-"""Cache population and geogunit-ID rasters (native ~1 km) once per spatial chunk."""
+"""Cache population, geogunit-ID and land rasters once per spatial chunk."""
 
 from pathlib import Path
 
@@ -7,6 +7,7 @@ import rasterio
 from hydromt.exceptions import NoDataException
 
 from config_utils import retry_transient_io
+from exposure_fractions import write_land_chunk
 from protection import GEOGUNIT_INVALID, load_geogunit_ids
 from rasters import _atomic_raster_write
 
@@ -18,12 +19,16 @@ def prepare_exposure_grid_chunk(
     geogunit_source: str,
     population_output_path: str | Path,
     geogunit_output_path: str | Path,
+    mask_path: str | Path,
+    land_mask_output_path: str | Path,
+    land_grid_output_path: str | Path,
+    block_size: int,
 ) -> None:
-    """Write the chunk's population raster and geogunit-ID raster on the population grid.
+    """Write the chunk's population, geogunit-ID and land rasters (`write_land_chunk`).
 
-    `reference_path` supplies only the chunk bounds. Geogunit IDs are int32 with
-    nodata `GEOGUNIT_INVALID`. Without population coverage both outputs are
-    written as zero-byte placeholders.
+    `reference_path` (a merged depth) supplies the chunk bounds and the land mask's grid; `mask_path`
+    is the DeltaDTM mask. Geogunit IDs are int32 with nodata `GEOGUNIT_INVALID`. Without population
+    coverage every output is a zero-byte placeholder.
     """
     # Plain rasterio avoids ~4 s of rioxarray plugin-discovery overhead per process.
     with retry_transient_io(rasterio.open, reference_path) as ref:
@@ -41,9 +46,11 @@ def prepare_exposure_grid_chunk(
     if pop_da is None or pop_da.size == 0:
         retry_transient_io(Path(population_output_path).touch)
         retry_transient_io(Path(geogunit_output_path).touch)
+        write_land_chunk(reference_path, mask_path, population_output_path, land_mask_output_path,
+                         land_grid_output_path, block_size)
         return
 
-    # Atomic write: concurrent compute_flood_fraction_chunk readers can otherwise
+    # Atomic write: concurrent compute_exposure_fractions_chunk readers can otherwise
     # open a partial file.
     pop_profile = {
         "driver": "GTiff", "crs": pop_da.raster.crs, "transform": pop_da.raster.transform,
@@ -60,3 +67,5 @@ def prepare_exposure_grid_chunk(
         "count": 1, "dtype": "int32", "nodata": GEOGUNIT_INVALID, "compress": "lzw",
     }
     _atomic_raster_write(geogunit_output_path, geo_profile, lambda dst: dst.write(geo_ids.astype("int32"), indexes=1))
+    write_land_chunk(reference_path, mask_path, population_output_path, land_mask_output_path,
+                     land_grid_output_path, block_size)

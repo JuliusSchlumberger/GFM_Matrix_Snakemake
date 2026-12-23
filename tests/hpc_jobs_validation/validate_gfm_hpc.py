@@ -522,7 +522,8 @@ def test_full_rerun_plan_keeps_its_step_ids() -> None:
 def test_product_build_dir_leaves_the_current_product_alone(tmp_path, monkeypatch) -> None:
     view = tmp_path / "config.yml"
     current = tmp_path / "product"
-    view.write_text(yaml.safe_dump({"boundary_conditions": {"storm_tide_product_dir": str(current)},
+    view.write_text(yaml.safe_dump({"boundary_conditions": {"storm_tide_product_dir": str(current),
+                                                            "storm_tide_source": "gfm_product"},
                                     "storm_tide_product": {"cache_dir": str(current / "cache")}}))
     monkeypatch.setattr(gfm_hpc, "hpc_view", lambda config: view)
     calls = []
@@ -547,7 +548,8 @@ def test_product_skip_existing_resumes_a_build_past_its_deletions_and_recomputes
     product = tmp_path / "product"
     product.mkdir()
     view = tmp_path / "config.yml"
-    view.write_text(yaml.safe_dump({"boundary_conditions": {"storm_tide_product_dir": str(product)}}))
+    view.write_text(yaml.safe_dump({"boundary_conditions": {"storm_tide_product_dir": str(product),
+                                                            "storm_tide_source": "gfm_product"}}))
     monkeypatch.setattr(gfm_hpc, "hpc_view", lambda config: view)
     calls = []
     monkeypatch.setattr(gfm_hpc, "_python", lambda script, *args: calls.append([script, *args]))
@@ -572,6 +574,71 @@ def test_product_skip_existing_resumes_a_build_past_its_deletions_and_recomputes
         assert ("nothing to resume" in capsys.readouterr().out) == (skip_existing and expected == rebuild)
     with pytest.raises(SystemExit):
         parse(["product", "--skip-existing", "--build-dir", str(tmp_path / "rebuild")])
+
+
+def _rfa_view(tmp_path: Path) -> tuple[Path, Path, Path]:
+    product, rfa = tmp_path / "product", tmp_path / "rfa"
+    rfa.mkdir()
+    view = tmp_path / "config.yml"
+    view.write_text(yaml.safe_dump({"boundary_conditions": {
+        "storm_tide_product_dir": str(product), "storm_tide_source": "coastal_rfa",
+        "coastal_rfa": {"product_dir": str(rfa)}}}))
+    return view, product, rfa
+
+
+def test_product_build_dir_with_the_coastal_rfa_source_moves_only_its_directory(tmp_path, monkeypatch) -> None:
+    view, product, rfa = _rfa_view(tmp_path)
+    monkeypatch.setattr(gfm_hpc, "hpc_view", lambda config: view)
+    calls = []
+    monkeypatch.setattr(gfm_hpc, "_python", lambda script, *args: calls.append((script, *args)))
+    args = gfm_hpc.build_parser().parse_args(["product", "--build-dir", str(tmp_path / "rebuild")])
+    gfm_hpc.cmd_product(args)
+    (_, *argv), = calls
+    bc = yaml.safe_load(Path(argv[-1]).read_text())["boundary_conditions"]
+    assert bc["coastal_rfa"]["product_dir"] == str(tmp_path / "rebuild")
+    assert bc["storm_tide_product_dir"] == str(product)  # the RFA source reads the gfm product it rebuilds on
+    for current in (rfa, product):
+        args.build_dir = str(current)
+        with pytest.raises(SystemExit, match="current product directory"):
+            gfm_hpc.cmd_product(args)
+
+
+def test_product_skip_existing_with_the_coastal_rfa_source_reruns_only_what_did_not_finish(
+        tmp_path, monkeypatch) -> None:
+    from boundaries import PRODUCT_HYDROGRAPHS_FILENAME, PRODUCT_LEVELS_FILENAME
+
+    view, _, rfa = _rfa_view(tmp_path)
+    monkeypatch.setattr(gfm_hpc, "hpc_view", lambda config: view)
+    calls = []
+    monkeypatch.setattr(gfm_hpc, "_python", lambda script, *args: calls.append([script, *args]))
+    prep = "preparation/run_preparation.py"
+    full = [[prep, "storm_tide_product", "boundary_conditions", "--config", view]]
+    parse = gfm_hpc.build_parser().parse_args
+    for present, skip_existing, expected in (
+            ([], False, full),
+            ([], True, full),  # its stage keeps no intermediates: run it again
+            ([PRODUCT_HYDROGRAPHS_FILENAME], True, full),  # failed before writing the levels, its last file
+            ([PRODUCT_LEVELS_FILENAME, PRODUCT_HYDROGRAPHS_FILENAME], True,
+             [[prep, "boundary_conditions", "--config", view]]),  # the stage finished, its boundaries did not
+            ([PRODUCT_LEVELS_FILENAME, PRODUCT_HYDROGRAPHS_FILENAME], False, full)):
+        for p in rfa.iterdir():
+            p.unlink()
+        for name in present:
+            (rfa / name).write_bytes(b"")
+        calls.clear()
+        gfm_hpc.cmd_product(parse(["product", *(["--skip-existing"] if skip_existing else [])]))
+        assert calls == expected, (present, skip_existing)
+
+
+def test_product_scenario_submits_the_job_on_that_scenarios_config(tmp_path, monkeypatch) -> None:
+    scenario = tmp_path / "coastal_rfa_materialized.yml"
+    monkeypatch.setattr(gfm_hpc, "scenario_config", lambda name, variant=None: scenario)
+    jobs = []
+    monkeypatch.setattr(gfm_hpc, "_inline_job", lambda config, name, profile, argv, sets: jobs.append(
+        (config, name, argv)) or "submit.sh")
+    monkeypatch.setattr(gfm_hpc, "_finish", lambda submit, args: None)
+    gfm_hpc.cmd_product(gfm_hpc.build_parser().parse_args(["product", "--scenario", "coastal_rfa", "--submit"]))
+    assert jobs == [(scenario, "storm_tide_product", ["product"])]  # the job reads that config's view
 
 
 def test_product_hydrographs_only_keeps_the_levels_and_the_boundary_conditions(tmp_path, monkeypatch) -> None:

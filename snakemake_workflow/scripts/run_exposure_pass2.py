@@ -44,8 +44,8 @@ def main() -> None:
     tasks = build_exposure_tasks(ctx, shares_by_intensity)
     print(f"Pass 2: {len(chunk_ids)} chunks x {len(tasks)} tasks…")
     results = pass2_all_tasks(
-        chunk_ids, ctx.chunks_dir, ctx.flood_frac_dir, ctx.return_periods, ctx.slr_scenarios,
-        ctx.rp_applied, ctx.iso_lookup, tasks, ctx.land_motion, ctx.water_level_protection,
+        chunk_ids, ctx.merged_dir, ctx.return_periods, ctx.slr_scenarios, ctx.designs, ctx.iso_lookup, tasks,
+        ctx.land_motion,
     )
 
     out_path = Path(args.out)

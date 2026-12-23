@@ -1,4 +1,4 @@
-"""GESLA-4.1 tide gauges: deduplicated site list and compact per-site records since 1979.
+"""GESLA-4.1 tide gauges: deduplicated site list and compact per-site records since FIRST_YEAR.
 
 The metadata header lacks the comma between its last two columns, so pandas would shift every
 column by one; it is read with explicit names. Gauges within DEDUP_KM of each other are one
@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 from sklearn.neighbors import BallTree
 from earth import EARTH_RADIUS_KM
+from tide_prediction import RECORD_FIRST_YEAR, YEAR_COVERAGE
 
 METADATA_FILE = "GESLA4-1_ALL.csv"
 COLUMNS = ["file_name", "site_name", "site_code", "country", "contributor_abbr", "contributor_full",
@@ -20,11 +21,9 @@ COLUMNS = ["file_name", "site_name", "site_code", "country", "contributor_abbr",
            "originator_contact", "lat", "lon", "coordinate_system", "start", "end", "n_years",
            "time_zone_hr", "datum_information", "instrument", "precision", "null_value", "gauge_type",
            "overall_quality", "download_link"]
-MIN_SPAN_YEARS = 20  # `NUMBER OF YEARS` is the record span, not the count of complete years
 DEDUP_KM = 1.0
-FIRST_YEAR = 1979  # start of the GTSM ERA5 surge series
+FIRST_YEAR = RECORD_FIRST_YEAR
 GOOD_QC = (1, 2)
-YEAR_COVERAGE = 0.8
 
 
 def read_metadata(gesla_dir: Path) -> pd.DataFrame:
@@ -60,10 +59,13 @@ def deduplicate(df: pd.DataFrame) -> pd.DataFrame:
     return df.iloc[keep].drop(columns="rank")
 
 
-def coastal_sites(gesla_dir: Path) -> pd.DataFrame:
-    """Coastal gauges spanning >= MIN_SPAN_YEARS with no obvious issues, one per DEDUP_KM."""
+def coastal_sites(gesla_dir: Path, min_span_years: int) -> pd.DataFrame:
+    """Coastal gauges spanning >= min_span_years with no obvious issues, one per DEDUP_KM.
+
+    The metadata's `NUMBER OF YEARS` is the record span, not the count of complete years.
+    """
     df = read_metadata(gesla_dir)
-    ok = (df.gauge_type == "Coastal") & (df.n_years >= MIN_SPAN_YEARS) & (df.overall_quality == "No obvious issues")
+    ok = (df.gauge_type == "Coastal") & (df.n_years >= min_span_years) & (df.overall_quality == "No obvious issues")
     return deduplicate(df[ok]).reset_index(drop=True)
 
 

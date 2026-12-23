@@ -1,11 +1,13 @@
 """Write the HPC postprocessing chain across hpc.n_nodes parallel nodes; entry point `generate()`.
 
-Rules: merge_chunk -> prepare_exposure_grid_chunk -> compute_flood_fraction_chunk, then the
-exposure analysis and the flood-totals/plots job, all in one submit script.
+Rules: merge_chunk -> prepare_exposure_grid_chunk (population, geogunits, land) ->
+build_design_depth_chunk -> compute_exposure_fractions_chunk, then the exposure analysis and the
+flood-totals/plots job, all in one submit script.
 
 With at least as many chunks as nodes, whole chunks are packed per batch (LPT by tile count) and
-Snakemake chains each chunk itself; otherwise three phases, each gated on the whole previous one
-(afterok). Outputs are identical. Chunk IDs come from tiles.build_chunk_grid, as in the
+Snakemake chains each chunk itself; otherwise four phases, each gated on the whole previous one
+(afterok): a chunk's grid and design depths are shared by several later targets, which must not
+build them on two nodes at once. Outputs are identical. Chunk IDs come from tiles.build_chunk_grid, as in the
 Snakefile. The tile grid is read via the local config; embedded paths use config_hpc.yml.
 
 `postprocessing.merge_only` (validation scenarios) writes the merges only, no exposure or
@@ -24,7 +26,9 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from config_utils import atomic_write, load_config, load_hpc_config, merged_waterlevel_names, retry_transient_io  # noqa: E402
+from config_utils import (  # noqa: E402
+    atomic_write, design_waterlevel_names, load_config, load_hpc_config, merged_waterlevel_names, retry_transient_io,
+)
 from hpc_common import (  # noqa: E402
     SNAKEMAKE,
     JobChain,
@@ -37,11 +41,12 @@ from hpc_common import (  # noqa: E402
 from generate_hpc_exposure_jobs import add_exposure_jobs, add_exposure_resume_jobs  # noqa: E402
 from generate_hpc_flood_totals_and_plots_job import add_flood_totals_job  # noqa: E402
 from output_paths import (  # noqa: E402
-    exposure_population_grid,
-    flood_fraction,
+    design_waterdepth,
+    exposure_fractions,
+    exposure_land_grid,
     merged_static_waterdepth,
     merged_waterdepth,
-    static_flood_fraction,
+    static_exposure_fractions,
 )
 from tiles import build_chunk_grid, load_tile_grid  # noqa: E402
 
@@ -155,6 +160,7 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
     return_periods = [f"RP{rp}" for rp in local_config["boundary_conditions"]["return_periods"]]
     waterlevel_names = merged_waterlevel_names(local_config["boundary_conditions"], local_config["adaptation"])
     baseline_slr = local_config["protection"]["baseline_waterlevel_name"]
+    designs = design_waterlevel_names(local_config["protection"], local_config["adaptation"])
     merge_only = local_config["postprocessing"]["merge_only"]
     native_merge = bool(local_config["simulation"]["dem_source_manifest"])
     if native_merge and not merge_only:
@@ -177,12 +183,18 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         (cid, merged_waterdepth(linux_merged, cid, rp, slr).as_posix(), merged_waterdepth(local_merged, cid, rp, slr))
         for cid in chunk_ids for rp in return_periods for slr in waterlevel_names
     ]
+    # The land grid is the exposure grid rule's last output: it stands for the population and
+    # geogunit grids, and an earlier run's chunks without it still need the rule.
     phase2_pairs = [
-        (cid, exposure_population_grid(linux_merged, cid).as_posix(), exposure_population_grid(local_merged, cid))
+        (cid, exposure_land_grid(linux_merged, cid).as_posix(), exposure_land_grid(local_merged, cid))
         for cid in chunk_ids
     ]
     phase3_pairs = [
-        (cid, flood_fraction(linux_merged, cid, rp, slr).as_posix(), flood_fraction(local_merged, cid, rp, slr))
+        (cid, design_waterdepth(linux_merged, cid, d).as_posix(), design_waterdepth(local_merged, cid, d))
+        for cid in chunk_ids for d in designs
+    ]
+    phase4_pairs = [
+        (cid, exposure_fractions(linux_merged, cid, rp, slr).as_posix(), exposure_fractions(local_merged, cid, rp, slr))
         for cid in chunk_ids for rp in return_periods for slr in waterlevel_names
     ]
     if not merge_only:
@@ -190,8 +202,8 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         phase1_pairs += [(cid, merged_static_waterdepth(linux_merged, cid, slr).as_posix(),
                           merged_static_waterdepth(local_merged, cid, slr))
                          for cid in chunk_ids for slr in waterlevel_names]
-        phase3_pairs += [(cid, static_flood_fraction(linux_merged, cid, slr).as_posix(),
-                          static_flood_fraction(local_merged, cid, slr))
+        phase4_pairs += [(cid, static_exposure_fractions(linux_merged, cid, slr).as_posix(),
+                          static_exposure_fractions(local_merged, cid, slr))
                          for cid in chunk_ids for slr in waterlevel_names]
 
     # Per-chunk mode avoids all-of-phase barriers (~2.5 h queueing of 4.3 h wall
@@ -204,26 +216,21 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
     }
 
     if resume:
-        # One glob per flat output directory: per-target exists() over the shared mount is a
-        # network round-trip each (77,000+ targets).
-        chunks_dir_local = Path(local_merged) / "chunks"
-        flood_frac_dir_local = chunks_dir_local / "flood_fraction"
-        existing_merge = ({p.name for pattern in ("waterdepth_*.tif", "static_waterdepth_*.tif")
-                           for p in chunks_dir_local.glob(pattern)} if chunks_dir_local.is_dir() else set())
-        existing_grid = {p.name for p in chunks_dir_local.glob("exposure_population_grid_*.tif")} if chunks_dir_local.is_dir() else set()
-        existing_ff = ({p.name for pattern in ("flood_fraction_*.tif", "static_flood_fraction_*.tif")
-                        for p in flood_frac_dir_local.glob(pattern)} if flood_frac_dir_local.is_dir() else set())
+        def _remaining(pairs: list) -> list:
+            # One glob per output folder: per-target exists() over the shared mount is a network
+            # round-trip each (77,000+ targets).
+            folders = {local.parent for _, _, local in pairs}
+            existing = {p.name for folder in folders if folder.is_dir() for p in folder.glob("*.tif")}
+            return [p for p in pairs if p[2].name not in existing]
 
-        phase1_sel = [p for p in phase1_pairs if p[2].name not in existing_merge]
-        phase2_sel = [p for p in phase2_pairs if p[2].name not in existing_grid]
-        phase3_sel = [p for p in phase3_pairs if p[2].name not in existing_ff]
-        print(f"Resume: phase 1 {len(phase1_sel)}/{len(phase1_pairs)} remaining, "
-              f"phase 2 {len(phase2_sel)}/{len(phase2_pairs)} remaining, "
-              f"phase 3 {len(phase3_sel)}/{len(phase3_pairs)} remaining")
+        selections = [_remaining(pairs) for pairs in (phase1_pairs, phase2_pairs, phase3_pairs, phase4_pairs)]
+        phase1_sel, phase2_sel, phase3_sel, phase4_sel = selections
+        print("Resume: " + ", ".join(f"phase {i} {len(sel)}/{len(pairs)} remaining" for i, (sel, pairs) in enumerate(
+            zip(selections, (phase1_pairs, phase2_pairs, phase3_pairs, phase4_pairs)), start=1)))
         name_prefix = "resume_postprocess_"
         submit_name = "submit_resume_postprocess_and_exposure.sh"
     else:
-        phase1_sel, phase2_sel, phase3_sel = phase1_pairs, phase2_pairs, phase3_pairs
+        phase1_sel, phase2_sel, phase3_sel, phase4_sel = phase1_pairs, phase2_pairs, phase3_pairs, phase4_pairs
         name_prefix = "postprocess_"
         submit_name = "submit_postprocess_and_exposure.sh"
 
@@ -242,25 +249,26 @@ def generate(config_path: str | Path, *, resume: bool = False, profile_sets: lis
         last = _add_batches(chain, linux_code_root, f"{name_prefix}merge", even_split(phase1_targets, n_nodes),
                             linux_resolved_config, linux_tile_grid, after=[])
     elif per_chunk:
-        # Per chunk: the needed flood-fraction targets (pulling in merges and the
-        # exposure grid), plus in resume mode any merge/grid output missing alone.
+        # Per chunk: the needed exposure-fraction targets (pulling in merges, the exposure grid and
+        # the design depths), plus in resume mode any earlier output missing alone.
         targets_by_chunk: dict[str, list[str]] = {cid: [] for cid in chunk_ids}
-        for sel in ([phase3_sel] if not resume else [phase1_sel, phase2_sel, phase3_sel]):
+        for sel in ([phase4_sel] if not resume else [phase1_sel, phase2_sel, phase3_sel, phase4_sel]):
             for cid, lx, _ in sel:
                 targets_by_chunk[cid].append(lx)
         n_targets = sum(len(v) for v in targets_by_chunk.values())
         print(f"Per-chunk dispatch ({len(chunk_ids)} chunk(s) >= n_nodes={n_nodes}): {n_targets} target(s), "
-              "merge -> exposure grid -> flood fraction per chunk, no phase barriers")
+              "merge -> exposure grid -> design depth -> exposure fractions per chunk, no phase barriers")
         if n_targets:
             last = _add_batches(chain, linux_code_root, f"{name_prefix}chunks",
                                 _split_by_chunk(targets_by_chunk, chunk_weight, n_nodes),
                                 linux_resolved_config, linux_tile_grid, after=[])
     else:
-        print(f"Three-phase dispatch ({len(chunk_ids)} chunk(s) < n_nodes={n_nodes} - spreads merges over more nodes)")
+        print(f"Four-phase dispatch ({len(chunk_ids)} chunk(s) < n_nodes={n_nodes} - spreads merges over more nodes)")
         # Requesting waterdepth also produces provenance in the same job. Phase 2 needs each
         # chunk's (return_periods[0], baseline_slr) merge for its grid metadata.
         print(f"Phase 2 reference scenario: {return_periods[0]}_{baseline_slr}")
-        for phase, sel in (("merge", phase1_sel), ("exposure_grid", phase2_sel), ("flood_fraction", phase3_sel)):
+        for phase, sel in (("merge", phase1_sel), ("exposure_grid", phase2_sel), ("design", phase3_sel),
+                           ("exposure_fractions", phase4_sel)):
             targets = [lx for _, lx, _ in sel]
             if targets:
                 last = _add_batches(chain, linux_code_root, f"{name_prefix}{phase}", even_split(targets, n_nodes),

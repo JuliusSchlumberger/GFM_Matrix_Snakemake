@@ -6,7 +6,7 @@ jobs.json, and print the submit script; `--submit` also runs it. See docs/hpc.md
 
 Usage (on the cluster login node, with the gfm env's python):
     python hpc/gfm_hpc.py run preprocess|simulate|postprocess|exposure|flood-totals --scenario NAME [--submit]
-    python hpc/gfm_hpc.py product [--build-dir DIR | --skip-existing | --hydrographs-only] [--submit]
+    python hpc/gfm_hpc.py product [--scenario NAME] [--build-dir DIR | --skip-existing | --hydrographs-only] [--submit]
     python hpc/gfm_hpc.py sfincs run|post|rerun|sweep|rp-characteristics|rp-test [...] [--submit]
     python hpc/gfm_hpc.py validate --scenario NAME [--only GROUP ...] [--submit]
     python hpc/gfm_hpc.py progress preprocess|simulate|postprocess|sfincs --scenario NAME [--watch S]
@@ -188,38 +188,49 @@ def cmd_run(args) -> None:
 
 
 def _product_build_config(config: Path, build_dir: str) -> Path:
-    """Write `config` with the product directory replaced by `build_dir` (the cache stays); return its path."""
+    """Write `config` with its source's product directory replaced by `build_dir` (the cache stays); return its path.
+
+    The source is boundary_conditions.storm_tide_source: gfm_product builds into storm_tide_product_dir,
+    coastal_rfa into coastal_rfa.product_dir (reading the gfm product, which stays).
+    """
     import yaml
+    from boundaries import storm_tide_source, storm_tide_source_dir
     from config_utils import atomic_write
 
     view = hpc_view(config)
     cfg = yaml.safe_load(view.read_text(encoding="utf-8"))
     bc = cfg["boundary_conditions"]
-    if Path(build_dir).resolve() == Path(bc["storm_tide_product_dir"]).resolve():
+    current = {storm_tide_source_dir(cfg).resolve(), Path(bc["storm_tide_product_dir"]).resolve()}
+    if Path(build_dir).resolve() in current:
         raise SystemExit(f"--build-dir is the current product directory ({build_dir})")
-    bc["storm_tide_product_dir"] = build_dir
+    if storm_tide_source(cfg) == "coastal_rfa":
+        bc["coastal_rfa"]["product_dir"] = build_dir
+    else:
+        bc["storm_tide_product_dir"] = build_dir
     out = view.with_name("storm_tide_product_build.yml")
     atomic_write(out, lambda f: yaml.safe_dump(cfg, f), encoding="utf-8", newline="")
     return out
 
 
-def _product_complete(view: Path) -> bool:
-    """Return whether both storm-tide product files exist.
+def _product_source(view: Path) -> tuple[str, bool]:
+    """Return the config's storm-tide source and whether both of its product files exist.
 
-    A build deletes them before its first stage and writes them last. Both in place after a failed
-    build: it failed before its deletions (every derived file is the previous build's) or after the
-    product, in the boundary conditions.
+    A build deletes them before its first stage and writes them last. gfm_product: both in place after
+    a failed build means it failed before its deletions (every derived file is the previous build's) or
+    after the product, in the boundary conditions. coastal_rfa deletes them before anything else, so
+    both in place means its stage finished.
     """
     import yaml
-    from boundaries import PRODUCT_HYDROGRAPHS_FILENAME, PRODUCT_LEVELS_FILENAME
+    from boundaries import PRODUCT_HYDROGRAPHS_FILENAME, PRODUCT_LEVELS_FILENAME, storm_tide_source, storm_tide_source_dir
 
-    bc = yaml.safe_load(view.read_text(encoding="utf-8"))["boundary_conditions"]
-    product_dir = Path(bc["storm_tide_product_dir"])
-    return all((product_dir / name).exists() for name in (PRODUCT_LEVELS_FILENAME, PRODUCT_HYDROGRAPHS_FILENAME))
+    cfg = yaml.safe_load(view.read_text(encoding="utf-8"))
+    product_dir = storm_tide_source_dir(cfg)
+    complete = all((product_dir / name).exists() for name in (PRODUCT_LEVELS_FILENAME, PRODUCT_HYDROGRAPHS_FILENAME))
+    return storm_tide_source(cfg), complete
 
 
 def cmd_product(args) -> None:
-    config = CONFIG_DIR / "config.yml"
+    config = scenario_config(args.scenario) if args.scenario else CONFIG_DIR / "config.yml"
     if args.submit:
         argv = ["product", *(["--build-dir", args.build_dir] if args.build_dir else []),
                 *(["--skip-existing"] if args.skip_existing else []),
@@ -234,12 +245,18 @@ def cmd_product(args) -> None:
                 hpc_view(config))
         return
     if args.build_dir:
-        # Without --skip-existing the step also deletes the cached coastline nodes.
+        # Without --skip-existing the gfm_product step also deletes the cached coastline nodes.
         _python("preparation/run_preparation.py", "storm_tide_product", "--skip-existing",
                 "--config", _product_build_config(config, args.build_dir))
         return
     view = hpc_view(config)
-    if args.skip_existing and not _product_complete(view):
+    source, complete = _product_source(view)
+    if args.skip_existing and source == "coastal_rfa":
+        # Its stage keeps no intermediates: finished, only the boundary conditions remain; else run it again.
+        steps = ["boundary_conditions"] if complete else ["storm_tide_product", "boundary_conditions"]
+        _python("preparation/run_preparation.py", *steps, "--config", view)
+        return
+    if args.skip_existing and not complete:
         _python("preparation/run_preparation.py", "storm_tide_product", "--skip-existing", "--config", view)
         # Without --skip-existing: its cached intermediates hold the levels of the product being replaced.
         _python("preparation/run_preparation.py", "boundary_conditions", "--config", view)
@@ -435,8 +452,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--submit", action="store_true")
     add_profile_set_argument(p)
 
-    p = add_command("product", "rebuild the storm-tide product + boundary conditions (production)")
+    p = add_command("product", "rebuild the storm-tide product of boundary_conditions.storm_tide_source "
+                               "(gfm_product or coastal_rfa) + boundary conditions (production, or --scenario)")
     p.add_argument("--config", default=None, help="run inline with this config (as the job does)")
+    p.add_argument("--scenario", default=None,
+                   help="config/<NAME>_materialized.yml instead of config.yml (e.g. coastal_rfa)")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--build-dir", default=None,
                    help="build the product into this directory only; no boundary conditions, current files untouched")

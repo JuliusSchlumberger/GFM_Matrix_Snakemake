@@ -1,8 +1,9 @@
 """Compute flooded area and exposed population inside a case polygon per (RP, SLR) and static flood.
 
 Streams the postprocess chunk outputs like compute_flood_totals.py, but scoped to the
-Bangkok / Chao Phraya case polygon. exposed_population = flood_fraction * pop assumes
-population is uniform within each population-grid cell. Rows with return_period "static" are
+Bangkok / Chao Phraya case polygon. exposed_population = flooded share of the cell's 30 m land
+pixels * pop (population spread evenly over a cell's land pixels); flooded_km2 = that share * the
+cell's land area. Rows with return_period "static" are
 the static (permanent) flood of each SLR scenario.
 
 Usage:
@@ -22,10 +23,13 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-from _common import _is_placeholder, _read_band, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
+from _common import _is_placeholder, _read_band_and_transform, _round_val, discover_chunk_ids  # noqa: E402
 from config_utils import atomic_write, load_config, merged_waterlevel_names, retry_transient_io, return_period_label  # noqa: E402
-from exposure_analysis import STATIC_RETURN_PERIOD, _safe  # noqa: E402
-from output_paths import STATIC_EVENT, exposure_population_grid, flood_fraction, static_flood_fraction  # noqa: E402
+from exposure_analysis import STATIC_RETURN_PERIOD  # noqa: E402
+from exposure_fractions import FLOODED, LAND_AREA_KM2, read_bands  # noqa: E402
+from output_paths import (  # noqa: E402
+    STATIC_EVENT, exposure_fractions, exposure_land_grid, exposure_population_grid, static_exposure_fractions,
+)
 from pipeline_plots import pixel_area_km2_grid  # noqa: E402
 from rasters import polygon_domain_mask  # noqa: E402
 
@@ -47,16 +51,14 @@ def main() -> None:
     waterlevel_names = merged_waterlevel_names(bc, cfg["adaptation"])
 
     merged_dir = Path(cfg["postprocessing"]["merged_outputs"])
-    flood_frac_dir = merged_dir / "chunks" / "flood_fraction"
-    chunks_dir = merged_dir / "chunks"
     out_dir = Path(args.out_dir) if args.out_dir else merged_dir / "exposure"
     retry_transient_io(out_dir.mkdir, parents=True, exist_ok=True)
 
     case_poly = gpd.read_file(args.case_polygon_gpkg, layer=args.case_polygon_layer)
 
-    chunk_ids, all_chunk_ids = discover_chunk_ids(flood_frac_dir, chunks_dir)
+    chunk_ids, all_chunk_ids = discover_chunk_ids(merged_dir)
     if not all_chunk_ids:
-        print(f"ERROR: no flood fraction files in {flood_frac_dir} - run the Snakemake postprocess target first.")
+        print(f"ERROR: no exposure fractions under {merged_dir} - run the Snakemake postprocess target first.")
         sys.exit(1)
     if not chunk_ids:
         print("ERROR: no population chunk files found - run the Snakemake postprocess target first.")
@@ -80,16 +82,18 @@ def main() -> None:
         area_km2 = pixel_area_km2_grid(transform, width, height)
         polygon_area_km2 += float(area_km2[mask].sum())
 
-        events = [((int(rp), slr), flood_fraction(merged_dir, cid, return_period_label(rp), slr))
+        land_km2 = read_bands(exposure_land_grid(merged_dir, cid))[LAND_AREA_KM2]
+        events = [((int(rp), slr), exposure_fractions(merged_dir, cid, return_period_label(rp), slr))
                   for rp in return_periods for slr in waterlevel_names]
-        events += [((STATIC_RETURN_PERIOD, slr), static_flood_fraction(merged_dir, cid, slr)) for slr in waterlevel_names]
+        events += [((STATIC_RETURN_PERIOD, slr), static_exposure_fractions(merged_dir, cid, slr))
+                   for slr in waterlevel_names]
         for key, p in events:
             if _is_placeholder(p):
                 continue
-            ff = _safe(_read_band(p, "float64", -1.0))
+            flooded = read_bands(p)[FLOODED]
             cur = totals.setdefault(key, {"flooded_km2": 0.0, "exposed_population": 0.0})
-            cur["flooded_km2"] += float((ff * area_km2)[mask].sum())
-            cur["exposed_population"] += float((ff * pop)[mask].sum())
+            cur["flooded_km2"] += float((flooded * land_km2)[mask].sum())
+            cur["exposed_population"] += float((flooded * pop)[mask].sum())
 
         print(f"  {i}/{len(chunk_ids)} chunk(s) processed ({cid}: overlaps case polygon)…")
 

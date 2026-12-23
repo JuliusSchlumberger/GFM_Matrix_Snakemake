@@ -92,7 +92,7 @@ def main() -> None:
     # Pathway EAI with each place's land motion; the ember panels show the levels without it.
     land_motion_grids = {l: load_growth_matrix_csv(Path(args.exposure_dir) / land_motion_matrix_name(l)) for l in labels}
     isos = grids[labels[0]][0].index.tolist()
-    print(f"Strategies: {labels}; matrix SLR 0-{max(grids[labels[0]][1]) / 1000:g} m, "
+    print(f"Strategies: {labels}; matrix SLR {min(grids[labels[0]][1]) / 1000:g} to {max(grids[labels[0]][1]) / 1000:g} m, "
           f"population {min(grids[labels[0]][2]) * 100:+.0f} to {max(grids[labels[0]][2]) * 100:+.0f} %")
 
     def growth_path(iso: str, ssp: str, variant: str) -> np.ndarray:

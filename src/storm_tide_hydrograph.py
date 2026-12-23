@@ -9,11 +9,11 @@ Levels are relative to local MSL, as COAST-RP; MDT and SLR are added by the call
 
 import numpy as np
 import pandas as pd
-import scipy.signal as ss
 from scipy.ndimage import maximum_filter1d
 
+from tide_prediction import YEAR_COVERAGE
+
 STEPS_PER_HR = 6  # 10-min, as HGRAPHER
-HIGH_WATER_SEPARATION_HR = 6
 SURGE_SEARCH_HR = 12  # surge maximum of an event: this close to its water-level peak
 RP_WINDOW_FACTOR = 2.0
 # Targets beyond the record's largest empirical RP take its LARGEST_EVENTS largest events; on a
@@ -66,13 +66,8 @@ def high_water_window(tide10: np.ndarray, hw_idx: np.ndarray, target_m: float,
     return tide10[centre - half: centre + half + 1]
 
 
-def high_water_indices(tide10: np.ndarray) -> np.ndarray:
-    """10-min positions of all tidal high waters (local maxima at least 6 h apart)."""
-    return ss.find_peaks(tide10, distance=HIGH_WATER_SEPARATION_HR * STEPS_PER_HR)[0]
-
-
 def annual_maximum_events(level: np.ndarray, years: np.ndarray, half_window_hr: int,
-                          min_year_coverage: float = 0.8, min_window_coverage: float = 0.9) -> pd.DataFrame:
+                          min_year_coverage: float = YEAR_COVERAGE, min_window_coverage: float = 0.9) -> pd.DataFrame:
     """Annual maxima of an hourly water-level series, with their empirical return period.
 
     `years`: calendar year of every hour. A year counts when >= min_year_coverage of it is

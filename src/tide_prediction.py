@@ -20,7 +20,7 @@ import timescale.time
 from sklearn.neighbors import BallTree
 
 from tide_statistics import high_water_statistics
-from earth import EARTH_RADIUS_KM
+from earth import EARTH_RADIUS_KM, HOURS_PER_YEAR
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +35,16 @@ NODAL_CYCLE_YR = 18.61
 NODAL_START = np.datetime64("1996-01-01T00:00")
 STEP_MIN = 10
 HOURLY_START = np.datetime64("1979-01-01T00:00")
+# Start of the storm-tide record (GTSM-ERA5 at the stations, the gauges over the same years). IBTrACS, which
+# masks the cyclones out of the ETC fit, is complete from the satellite era on (Dullaart et al., 2021 start in
+# 1980 for this reason). "1950-01-01T00:00" joins the GTSM 1950-1978 store on; before 1979 most N. and S.
+# Indian Ocean and S. Pacific storms carry no wind (masked as whole tracks) and the E. Pacific of 1950-1965
+# has half the later storm count (unmasked surges).
+RECORD_START = np.datetime64("1979-01-01T00:00")
+RECORD_FIRST_YEAR = int(str(RECORD_START)[:4])
 HOURLY_END = np.datetime64("2025-01-01T00:00")
 FIT_YEARS = (1996, 2014)  # the GTSM tide period
+YEAR_COVERAGE = 0.8  # share of a year's samples, cycles or hours present for the year to count
 MIN_FIT_YEARS = 3.0  # >= 1 y separates S2/K2/T2; 3 y keeps the long-period terms stable
 # Version rule (studies/boundary_forcing/INPUT_ANALYSIS.md test 6): FES2014 where FES2022's MHWS exceeds it
 # by both; grown to neighbours on the same artefact by `consistent_version_flag`.
@@ -198,21 +206,22 @@ def cached_basis(model, times: np.ndarray, re_path: Path, im_path: Path, dtype=n
     return re_path, im_path
 
 
-def on_hourly_grid(t: np.ndarray, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Hour index and value of the samples that fall on a full hour inside the hourly basis period."""
+def on_hourly_grid(t: np.ndarray, z: np.ndarray, start: np.datetime64 = HOURLY_START) -> tuple[np.ndarray, np.ndarray]:
+    """Hour index (from `start`) and value of the samples that fall on a full hour from `start` to HOURLY_END."""
     t = t.astype("datetime64[s]")
-    full = (t.astype(np.int64) % 3600 == 0) & (t >= HOURLY_START) & (t < HOURLY_END) & np.isfinite(z)
-    idx = ((t[full] - HOURLY_START.astype("datetime64[s]")).astype(np.int64) // 3600)
+    start = np.datetime64(start, "s")
+    full = (t.astype(np.int64) % 3600 == 0) & (t >= start) & (t < HOURLY_END) & np.isfinite(z)
+    idx = ((t[full] - start).astype(np.int64) // 3600)
     return idx, z[full].astype(np.float64)
 
 
-def hour_years(idx: np.ndarray) -> np.ndarray:
-    return (HOURLY_START + idx.astype("timedelta64[h]")).astype("datetime64[Y]").astype(int) + 1970
+def hour_years(idx: np.ndarray, start: np.datetime64 = HOURLY_START) -> np.ndarray:
+    """Calendar year of hour indices counted from `start`."""
+    return (np.datetime64(start) + np.asarray(idx).astype("timedelta64[h]")).astype("datetime64[Y]").astype(int) + 1970
 
 
-def remove_annual_means(idx: np.ndarray, z: np.ndarray) -> np.ndarray:
-    year = (HOURLY_START + idx.astype("timedelta64[h]")).astype("datetime64[Y]")
-    return z - pd.Series(z).groupby(year).transform("mean").to_numpy()
+def remove_annual_means(idx: np.ndarray, z: np.ndarray, start: np.datetime64 = HOURLY_START) -> np.ndarray:
+    return z - pd.Series(z).groupby(hour_years(idx, start)).transform("mean").to_numpy()
 
 
 def fit_constants(idx: np.ndarray, z: np.ndarray, b_re, b_im) -> tuple[np.ndarray, dict]:
@@ -223,10 +232,10 @@ def fit_constants(idx: np.ndarray, z: np.ndarray, b_re, b_im) -> tuple[np.ndarra
     """
     years = hour_years(idx)
     window = (years >= FIT_YEARS[0]) & (years <= FIT_YEARS[1])
-    use = window if window.sum() >= MIN_FIT_YEARS * 8766 else np.ones_like(window)
+    use = window if window.sum() >= MIN_FIT_YEARS * HOURS_PER_YEAR else np.ones_like(window)
     idx, z = idx[use], z[use]
-    nan_info = {"fit_years": len(idx) / 8766.0, "fit_in_window": bool(use is window)}
-    if len(idx) < MIN_FIT_YEARS * 8766:
+    nan_info = {"fit_years": len(idx) / HOURS_PER_YEAR, "fit_in_window": bool(use is window)}
+    if len(idx) < MIN_FIT_YEARS * HOURS_PER_YEAR:
         return np.full(b_re.shape[1], np.nan + 0j), nan_info
     z = remove_annual_means(idx, z)
     order = np.argsort(idx)

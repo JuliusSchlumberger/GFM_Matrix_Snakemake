@@ -30,7 +30,7 @@ from calibration_paths import (  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from boundaries import msl_stations, static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
-from config_utils import load_config, retry_transient_io  # noqa: E402
+from config_utils import catalog_source_path, load_config, retry_transient_io  # noqa: E402
 from flood_model import local_msl_grid  # noqa: E402
 
 
@@ -139,7 +139,7 @@ def build_sfincs_tile(
     (`boundaries.msl_stations`), and each boundary series is blended in from it over its first
     `start_ramp_hr` hours. `advection`: sfincs.inp's momentum advection switch (0 or 1, config
     sfincs.advection). `seed_rule`: production's seeding parameters, knn and idw_power (config
-    simulation.flooding); `hydrograph_nc`: the storm-tide hydrographs
+    simulation.flooding), and land_path (catalog land_polygons); `hydrograph_nc`: the storm-tide hydrographs
     (boundaries.storm_tide_hydrograph_path); seeds and hydrographs are the `return_period` (years) ones,
     the seeds at SLR scenario `waterlevel_name` (the ocean still starts at the 2020 local MSL).
     The run covers the whole forcing series from TREF.
@@ -319,7 +319,8 @@ def main() -> None:
     config = load_config(args.config)
     root = Path(config["paths"]["root"])
     seed_rule = {"knn": config["simulation"]["flooding"]["knn"],
-                 "idw_power": config["simulation"]["flooding"]["idw_power"]}
+                 "idw_power": config["simulation"]["flooding"]["idw_power"],
+                 "land_path": catalog_source_path(config, "land_polygons")}
     build_sfincs_tile(
         args.tile_id, root, seed_rule, storm_tide_hydrograph_path(config), calibration_return_period(config),
         msl_stations(static_level_inputs(config)), float(config["sfincs"]["start_ramp_hr"]),

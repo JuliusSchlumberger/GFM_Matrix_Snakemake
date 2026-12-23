@@ -32,12 +32,14 @@ so that the combined peak equals the return level.
 
 | Dataset | Version / period | Used for |
 |---|---|---|
-| **GTSM-ERA5** storm-surge residual (Copernicus CDS, hourly, ~43,000 output points) | v3 reanalysis, 1950-2024 | surge time series at each station (nearest output point, all within 0.8 km): skew surges for the return levels; annual-maximum events for the hydrograph shapes. GTSM's own tide is **not** used (it is 7-8% too high on average, §5). |
+| **GTSM-ERA5** storm-surge residual (Copernicus CDS, hourly, ~43,000 output points) | v3 reanalysis, 1950-2024 (1979-2024 used, §3.2) | surge time series at each station (nearest output point, all within 0.8 km): skew surges for the return levels; annual-maximum events for the hydrograph shapes. GTSM's own tide is **not** used (it is 7-8% too high on average, §5). |
 | **FES2022b** ocean tide (extrapolated grids) | - | default astronomical tide at stations, coastline nodes and gauges (34 constituents via pyTMD; Sa/Ssa removed, they belong to the surge). |
 | **FES2014b** ocean tide (extrapolated grids) | - | replaces FES2022 where FES2022 has a known artefact (version rule, §3.1): 66 stations and the coastline nodes the rule flags on their own MHWS. |
 | **GESLA-4.1** tide gauges | coastal, "no obvious issues", deduplicated at 1 km (for (b): among the usable fits; three records excluded, `tide_correction.EXCLUDED_RECORDS`) | (a) surge ratio r (gauge vs GTSM skew surge); (b) amplitude correction of the FES tide; (c) TC surge shapes; (d) veto on the FES version rule; (e) reference RP100 levels for the TC basin shift; (f) validation. |
 | **COAST-RP** (Dullaart et al., 2021) total, `_ETC`, `_TC` | - | station locations, order and IDs (the product keeps COAST-RP's layout); TC component as an exceedance rate; fallback levels at 15 stations with a broken GTSM series; classification of gauges as TC-dominated. |
 | **IBTrACS** | v04r01, all tracks | cyclone mask on the ETC fit; cyclone basin of each TC station. |
+| **ERA5** waves (Copernicus CDS, hourly Hs and mean wave direction, 0.5° wave grid) | 1950-2024 | wave setup (§3.5a): Hs at each high water and the storms' direction, from the wave cell nearest the station. |
+| **OSM land polygons** | land-polygons-split | water for the through-water paths (r, shape pool, nodes) and the wave exposure's fetch (§3.5a). |
 | **COAST-HG** (Dullaart et al., 2023) | RP100 | only in the fallback source `coast_rp` (§3.8), not in production. |
 
 ## 3. Conceptual method
@@ -72,13 +74,20 @@ are added downstream (§3.7).
    Caicos (values in feet).
 4. **Prediction.** Tide is predicted as a matrix product of a cached (time × constituent) basis
    with pyTMD nodal corrections and inferred minors (checked against pyTMD to 1e-8 m): hourly over
-   the 1950-2024 record (aligned with GTSM) and at 10 min over one nodal cycle (18.61 y from 1996)
+   the 1979-2024 record (aligned with GTSM) and at 10 min over one nodal cycle (18.61 y from 1996)
    for the convolution and the hydrograph tide windows.
 
 ### 3.2 Surge
 
 - The hourly GTSM-ERA5 non-tidal residual (tide+surge run minus tide-only run) at the station's
-  nearest output point, 1950-2024 (75 years).
+  nearest output point, 1979-2024 (46 years). The record starts where IBTrACS, which masks the
+  cyclones (§4 step 2), is complete: before 1979 most North and South Indian Ocean and South Pacific
+  storms carry no wind and the East Pacific of 1950-1965 has half the later storm count, so the
+  mask would differ by basin and era (Dullaart et al., 2021 start in 1980 for the same reason).
+- Each calendar year's mean is removed from the residual (`DEMEAN_GTSM`), as from the gauge records
+  that calibrate r: skew surges are measured above that year's mean sea level, whose variation is not
+  part of the extremes.
+  `tide_prediction.RECORD_START = 1950-01-01` joins GTSM's 1950-1978 store on.
 - **Despiking**: hours more than 2 m from their 5-h running median are dropped. A station with
   ≥ 5 such jumps (15 stations, Arafura coast, jumps up to 13 m) keeps COAST-RP's levels and gets a
   Gaussian surge shape (`level_source = coast_rp`).
@@ -91,25 +100,36 @@ The hydrograph peak *is* the return level, so the level method is part of the hy
    predicted high water (Williams et al., 2016), cycles bounded halfway between predicted high
    waters. Low-water bumps of shallow-water tides (a maximum in the lowest quarter of the 25-h
    range with prominence < 10% of the range) are not high waters; without this rule the next real
-   high water reads as a skew surge of metres (Ungava Bay 4.5 → 0.8 m). Years with < 80% of cycles
-   observed are dropped.
+   high water reads as a skew surge of metres (Ungava Bay 4.5 → 0.8 m). Nor is a maximum within
+   6 h of a higher one that lies below the middle of the range (neap-tide bumps) or is separated
+   from it by a dip < 20% of the range (double high waters). This one definition of a high water
+   (`tide_statistics.high_waters`) also gives the convolution's tide peaks, MHWS/MLWS (the atlas
+   version rule, the hydrograph tide target) and the hydrograph's tide windows. Years with < 80% of
+   cycles observed are dropped.
 2. **Cyclone mask** (stations with a COAST-RP TC part only): cycles within ±24 h of an IBTrACS
    storm (≥ 34 kt, or any track without wind on record) passing within 300 km leave the ETC fit,
    so cyclones are not counted twice (ERA5 record and COAST-RP_TC).
 3. **Tail model.** Empirical distribution below the 99.5% quantile; GPD above it, on cluster
-   maxima (clusters separated by > 3 cycles; extremal index θ = clusters / exceedances). The GPD
+   maxima (clusters separated by > 96 h between high waters, the 4-day storm window of Sweet et al.
+   (2020, 2022) and Collings et al. (2024); extremal index θ = clusters / exceedances). The GPD
    **shape is pooled**: each station takes the shape that maximises the summed profile
-   likelihood of all stations within 300 km (scale fitted per station). 300 km halves the change
-   of a station's shape between 1979-2024 and 1950-2024 relative to a per-station fit; gauge
-   scores are insensitive to the choice.
-4. **Gauge surge ratio r.** At GESLA gauges with ≥ 20 complete years since 1979, a GTSM point
-   ≤ 10 km away, ≥ 15 common years, and not TC-dominated: r = gauge RP10 skew surge / GTSM-on-FES
-   RP10 skew surge, both on the same 1979-2024 years. The gauge skew surges are measured against
-   the gauge's own harmonic fit (FES2022's constituent set, fitted to the gauge record of
-   1996-2014, ≥ 3 years, Sa/Ssa zeroed), after each calendar year's mean is removed from the
-   record, so sea-level rise and land motion at the gauge do not enter them. The GTSM skew
-   surges are measured against the FES tide at the gauge. A station
-   takes the inverse-distance mean of r over gauges within 500 km (≥ 3 gauges); with fewer, a
+   likelihood of all stations within 400 km over sea (scale fitted per station), the pooling radius
+   of Collings et al. (2024). Pooling halves the change of a station's shape between 1979-2024 and
+   1950-2024 relative to a per-station fit; gauge scores are insensitive to the radius.
+4. **Gauge surge ratio r.** At GESLA gauges with a GTSM point ≤ 10 km away, ≥ 15 years
+   (1979-2024) covered by both the gauge and GTSM: r = gauge RP10 skew
+   surge / GTSM RP10 skew surge, both sides built exactly as at a station (`gauge_ratios`): the
+   same years, despiked residual, cyclone mask where the gauge's nearest station has a COAST-RP TC
+   part, the pooled GPD shape at the gauge, 96-h declustering. The GTSM skew surges are measured
+   against the station tide at the gauge (version-rule atlas × gauge tide factor), so r scales
+   exactly the skew surges a station fits. The gauge skew surges are measured against the gauge's
+   own harmonic fit (FES2022's constituent set, fitted to the gauge record of 1996-2014, ≥ 3
+   years, Sa/Ssa zeroed), after each calendar year's mean is removed from the record, so
+   sea-level rise and land motion at the gauge do not enter them; GTSM's annual means go too
+   (§3.2), so both sides are skew surges above that year's mean sea level. At TC-dominated gauges
+   the mask leaves an ETC-only r, like the masked fit it scales. A gauge whose GTSM residual has
+   ≥ 5 jumps over 2 m within an hour (GTSM_QA_JUMPS) has no ratio. A station
+   takes the inverse-distance mean of r over gauges within 400 km over sea (≥ 3 gauges); with fewer, a
    power law fitted over all calibration gauges, r = exp(b) · S10^a with S10 the station's own GTSM
    RP10 skew surge (fitted: r ≈ 1.03 · S10^-0.32). r is not capped: caps of 1.5-2.5 score the same at the gauges. Only positive skew surges
    are scaled (S → r·S for S > 0). r has a median of 1.18 at the 451 calibration gauges and 1.27 at the
@@ -123,7 +143,12 @@ The hydrograph peak *is* the return level, so the level method is part of the hy
    The shift is fitted in the build at the TC-dominated gauges: each gauge's nearest station
    within 25 km is rebuilt (mask, pooled shape, r without the gauge) at trial shifts 0-0.4 m, and
    the shift is the trial value that zeroes the median RP100 error over all of them (0.220 m at
-   167 gauges; bootstrap 90 % 0.15-0.27 m). Per-basin shifts score no better when the gauges
+   167 gauges; bootstrap 90 % 0.15-0.27 m). The gauge's RP100 reference convolves its own skew
+   surges, every cycle (its extremes are its cyclones), on its 10-min nodal tide, with its own GPD
+   shape capped at 0.35 (`REFERENCE_MAX_SHAPE`, Collings et al., 2024): 15-20 years with one or two
+   hurricanes give shapes near 1 and RP100 levels metres above anything observed. Adding the
+   TC part as a rate, as COAST-RP combines its own parts (Dullaart et al., 2021, Eq. 1), scores
+   better than adding COAST-RP's level excess over its ETC part (median |error| 0.21 against 0.26 m). Per-basin shifts score no better when the gauges
    within 300 km of the scored gauge are left out of the fit (`review_diagnostics.py basin_fit_cv`);
    the leave-one-basin-out values are written to `tc_shifts.csv` as a check only.
 7. **Return level**: solve λ_ETC(z) + λ_TC(z) = −ln(1 − 1/RP) by bisection. This is the same
@@ -138,7 +163,7 @@ Per station and RP (`station_product`, `rp_hydrograph`). Validated as the "gener
 surge" variant of `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.3.
 
 1. **Events.** Annual maxima of the hourly total level (despiked GTSM surge + station FES tide),
-   1950-2024; a year counts with ≥ 80% data, its maximum with a ≥ 90% complete window. Empirical
+   1979-2024; a year counts with ≥ 80% data, its maximum with a ≥ 90% complete window. Empirical
    RP = (n + 1) / rank. At least 10 events are needed, else the station has no hydrograph.
 2. **Event selection per RP.** Events with empirical RP in (RP/2, 2·RP]; for an RP above the
    record's largest empirical RP (n + 1), the 2 largest events (their shape is used and only the
@@ -209,6 +234,32 @@ own MHWS. So at a macrotidal head the hydrograph rides the head's own tidal rang
 to the node's RP level. Stations without a hydrograph at an RP are left out; where none is left, the
 Gaussian shape and the median share of all stations stand in.
 
+### 3.5a Wave setup
+
+Setup is 20 % of the deep-water significant wave height Hs at each high water (Dean and Walton, 2010; the
+rule of Collings et al., 2024), with no de-shoaling (`src/wave_setup.py`, switch `stp.WAVE_SETUP`, on).
+
+- **Setup model.** At a station with an ERA5 wave cell (nearest cell with waves, within 100 km), a second
+  skew-surge series is r × S (S > 0) + 0.2 × Hs, Hs of the hour of each high water. It is fitted as the
+  surge series is (threshold, declustering, GPD), its shape pooled over sea within 400 km from the setup
+  series' own profiles. r stays the gauge ratio of §3.3: the harbour gauges that calibrate it see no setup.
+- **Exposure e** in [0, 1] per station and coastline node, from where the storms come and how far the
+  open water reaches that way. Fetch factor per direction: along 36 bearings (10° apart), the open-water
+  fetch to the first land (OSM land polygons on 100 m cells) as min(fetch / 50 km, 1) (50 km as Collings
+  et al., 2024), averaged per bearing over the points within 15 km along the water (Gaussian, σ 5 km); a
+  point with no water within 1 km has none. Storm directions: ERA5's mean wave direction at the high waters
+  above the GPD threshold of the station's setup series, weighted by their Hs. e = Σ storm share × fetch
+  factor over the bearings; a node takes its stations' storm directions at their blend weights and its own
+  fetch factors. A coast open to the storms gets full setup; a coast in their lee, an estuary or a lagoon
+  little or none. ERA5's direction is that of the offshore wave cell: refraction near shore turns waves
+  shore-normal, so on open coasts e is somewhat low.
+- **Blend.** A station's model is the quantile blend (1 − e) × surge model + e × setup model; a node blends
+  its stations' surge and setup models alike at its own e. The setup is thus part of the surge: it lifts the
+  RP levels and the surge part of the hydrograph (§3.4 scales the surge to the level), and decays inland with
+  it in the eikonal model, not with the static level. The levels without setup stay in `rp{RP}_no_setup_m`.
+- The band (§3.3) bootstraps both models (the setup series rebuilt for each drawn r) and blends their
+  offsets by e. The TC part (COAST-RP_TC) carries no setup; ERA5 underestimates Hs in cyclones anyway.
+
 ### 3.6 Station-to-tile interpolation
 
 Coastline seeds and the static level of each tile are the inverse-distance mean (k = 5, power 3)
@@ -256,14 +307,16 @@ python preparation/run_preparation.py storm_tide_product   # then: boundary_cond
 
 | Step | Function | Output |
 |---|---|---|
-| FES2022 decompressed, tide bases (hourly 1979-2024 for gauges, hourly 1950-2024 for stations, 10-min nodal cycle) | `tide_prediction.ensure_local_fes`, `_bases` | cache |
-| GESLA records, gauge-GTSM pairs, gauge harmonic fits, gauge/FES MHWS, ratios r | [gauge_table](../preparation/prepare_storm_tide_product.py) | `gauges/gauges.parquet` |
+| FES2022 decompressed, tide bases (hourly 1979-2024 for the gauges' harmonic fits and the record, 10-min nodal cycle) | `tide_prediction.ensure_local_fes`, `_bases` | cache |
+| GESLA records, gauge-GTSM pairs, gauge harmonic fits, gauge/FES MHWS | [gauge_pairs](../preparation/prepare_storm_tide_product.py) | in memory, `gauges/gauge_constants.npz` |
 | COAST-RP stations matched to GTSM points | `stp.match_stations` | `stations.csv` |
-| GTSM series at stations (1979-2024 and 1950-1978 stores) | `gtsm_series.extract_series` | cache (int16 mm, station-major) |
+| GTSM series at stations and gauges (1979-2024; the 1950-1978 store with a 1950 record start) | `gtsm_series.extract_series` | cache (int16 mm, station-major) |
 | Tide-correction gauges | [tide_gauge_table](../preparation/prepare_storm_tide_product.py), [tide_correction.gauge_table](../src/tide_correction.py) | `gauges/tide_gauges.parquet` |
 | Atlas choice and tide factor per station | [station_atlas](../preparation/prepare_storm_tide_product.py) | cache (`fes_constants.npz`, `fes_mhws.npz`) |
-| Station r, power-law fallback, TC levels, IBTrACS mask and basin | `stp.station_ratios`, `ratio_covariate`, `tc_hours`, `station_basins` | in memory |
+| TC levels, IBTrACS mask and basin | `stp.tc_hours`, `station_basins` | in memory |
 | GPD profile likelihoods, pooled shape | `stp.build_profiles`, [pooled_shapes](../src/storm_tide_product.py) | `shape_profiles.parquet` |
+| Gauge ratios r: station tide, pooled shape and cyclone mask at the gauges | [point_tides](../preparation/prepare_storm_tide_product.py), [gauge_table](../preparation/prepare_storm_tide_product.py), `stp.gauge_ratios` | `gauges/gauges.parquet` (cache `gauge_fes_*.npz`) |
+| Station r, power-law fallback | `stp.station_ratios`, `ratio_covariate` | in memory |
 | TC basin shift fit | [tc_shift_fit](../preparation/prepare_storm_tide_product.py), [loo_basin_fit](../src/storm_tide_product.py) | `tc_shifts.csv`, `tc_shift_gauges.parquet` |
 | Levels and hydrographs per station | `stp.build_stations` → [station_product](../src/storm_tide_product.py) | `levels.parquet`, `hydrographs.npy`, `hydrograph_info.parquet`, `surge_models.npy` |
 | Coastline nodes | [node_levels](../preparation/prepare_storm_tide_product.py), `stp.build_nodes` | `node_levels.parquet` |
@@ -287,6 +340,7 @@ or stations, or the stations' tide at the event peaks.
 | Module | Content |
 |---|---|
 | [src/storm_tide_product.py](../src/storm_tide_product.py) | constants, gauge ratios, TC mask/basins/shift, pooled shape, [rp_levels](../src/storm_tide_product.py), [station_surge_model](../src/storm_tide_product.py), [station_product](../src/storm_tide_product.py), nodes, export |
+| [src/wave_setup.py](../src/wave_setup.py) | fetch factors per direction (smoothed along water), storm directions, exposure, ERA5 wave store |
 | [src/skew_surge.py](../src/skew_surge.py) | high waters, skew surges, declustering, GPD fit and profile likelihood, r scaling, exceedance, convolution |
 | [src/storm_tide_hydrograph.py](../src/storm_tide_hydrograph.py) | [annual_maximum_events](../src/storm_tide_hydrograph.py), [rp_event_selection](../src/storm_tide_hydrograph.py), [median_surge_parts](../src/storm_tide_hydrograph.py), [high_water_window](../src/storm_tide_hydrograph.py), [rp_hydrograph](../src/storm_tide_hydrograph.py) / [scale_to_peak](../src/storm_tide_hydrograph.py). The HGRAPHER port (`cell_hydrograph`) is in studies/boundary_forcing/cell_hydrograph.py. |
 | [src/tide_prediction.py](../src/tide_prediction.py) | FES models via pyTMD, constant extraction (20 km extrapolation), basis prediction, harmonic fit, MHWS, [version rule](../src/tide_prediction.py) |
@@ -311,12 +365,17 @@ the code version:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `skew_surge.THRESHOLD_Q` / `RUN_CYCLES` | 0.995 / 3 | GPD threshold quantile; declustering run length (cycles) |
-| `skew_surge.HW_PROMINENCE` | 0.1 | low-water-bump rule (fraction of the 25-h range) |
+| `skew_surge.THRESHOLD_Q` / `DECLUSTER_HR` | 0.995 / 96 h | GPD threshold quantile; declustering window |
+| `tide_statistics.HW_PROMINENCE` / `LOW_WATER_BAND` | 0.1 / 0.25 | low-water-bump rule (fractions of the 25-h range) |
+| `tide_statistics.DOUBLE_HW_HR` / `DOUBLE_HW_PROMINENCE` / `DOUBLE_HW_BAND` | 6 / 0.2 / 0.5 | maxima next to a higher one that are not high waters |
 | `skew_surge.SPIKE_M` / `storm_tide_product.GTSM_QA_JUMPS` | 2.0 m / 5 | despike threshold; jumps that send a station to COAST-RP |
-| `POOL_KM` / `TAIL_UNCERTAIN_SHAPE` | 300 km / 0.2 | GPD shape pooling radius; tail flag |
-| `GAUGE_GOOD_YEARS`, `GAUGE_GTSM_KM`, `MIN_YEARS`, `RATIO_RP` | 20, 10 km, 15, 10 | ratio-gauge criteria |
-| `IDW_RADIUS_KM`, `MIN_NEIGHBOURS` | 500 km, 3 | station r |
+| `POOL_KM` / `TAIL_UNCERTAIN_SHAPE` | 400 km / 0.2 | GPD shape pooling radius; tail flag |
+| `GAUGE_GTSM_KM`, `MIN_YEARS`, `RATIO_RP` | 10 km, 15, 10 | ratio-gauge criteria (`MIN_YEARS` also the GESLA record span) |
+| `IDW_RADIUS_KM`, `MIN_NEIGHBOURS` | 400 km, 3 | station r |
+| `RATIO_STATION_TIDE`, `RATIO_POOLED_SHAPE`, `RATIO_TC_MASK` | True, True, True | how a gauge's r is built (each with its alternative in the code comment) |
+| `RATIO_CALIBRATE_TC`, `RATIO_IDW_POWER` | True, 1 | which gauges calibrate station r, and their weight 1/d^p |
+| `DEMEAN_GTSM` | True | GTSM residual without its annual means, at the stations and in r |
+| `SPREAD_OVER_SEA`; `SEA_CELL_M`, `SEA_SUPERSAMPLE`, `SEA_BLOCK_DEG` | True; 2 km, 4, 2° | r's IDW and the shape pool count distance along the shortest path over sea (water outside the OSM land polygons, channels ≥ 500 m open) \| False: great circle |
 | `TC_MASK_KM`, `TC_MASK_HR`, `TC_MIN_WIND_KT` | 300 km, 24 h, 34 kt | cyclone mask |
 | `TC_TRIAL_SHIFTS_M`, `REFERENCE_RP`, `GAUGE_STATION_KM` | 0-0.4 m, 100, 25 km | TC basin shift fit |
 | `HALF_WINDOW_HR` | 72 h | hydrograph half window |
@@ -396,7 +455,8 @@ every TC-dominated gauge within 300 km of the scored one left out of the fit, th
 - Tide and hydrograph shape are unchanged under SLR.
 - The TC component is a gap-filler: COAST-RP_TC (synthetic STORM tracks) plus a basin shift; its
   hydrograph shape is that of the station's GTSM events.
-- Wave setup and runup are not included; the levels are still-water storm tide.
+- Wave setup is 20 % of the deep-water Hs of the nearest ERA5 wave cell, scaled by the fetch the storms see
+  (§3.5a); runup is not included. Gauges in harbours cannot validate the setup.
 - The GTSM residual is barotropic: it carries the wind- and pressure-driven seasonal cycle but not
   the steric one, and Sa/Ssa are removed from the tide.
 
@@ -407,7 +467,7 @@ Conceptual:
    added. With neither mask nor shift the gauges score better (TC-dominated RP100 median / MAE
    −0.03 / 0.328 m against −0.00 / 0.354 m) because two low sources double count. Is the shift a defensible
    correction of COAST-RP_TC, or should the TC part wait for STORM-forced GTSM?
-2. **GPD shape pooling at 300 km** (TC and non-TC stations pooled together) and RP250-1000 from a
+2. **GPD shape pooling at 400 km** (TC and non-TC stations pooled together) and RP250-1000 from a
    75-year record.
 3. **Surge ratio r**: scaling the positive skew surges by a gauge ratio; power-law fallback for
    ~60% of stations (sparse gauges), which overshoots on calm coasts where GTSM is right (East
@@ -427,11 +487,13 @@ Conceptual:
 Implementation:
 9. **Generator validation set-up.** The generator is validated with hydrographs scaled to
    COAST-RP and without the high-water ceiling; production scales to the product's levels.
-10. **Ratio years vs fit years.** r is fitted on 1979-2024 (gauge store and hourly basis), the
-    station GPD on 1950-2024.
 
 ## 8. References
 
+- Collings, T. P., et al. (2024). Global application of a regional frequency analysis to extreme sea
+  levels. *NHESS* 24, 2403-2423.
+- Dean, R. G., and Walton, T. L. (2010). Wave setup. In: Kim, Y. C. (ed.), *Handbook of Coastal and
+  Ocean Engineering*, World Scientific, 1-24.
 - Dullaart, J. C. M., et al. (2021). Accounting for tropical cyclones more than doubles the global
   population exposed to low-probability coastal flooding. *Commun. Earth Environ.* 2, 135 (COAST-RP).
 - Dullaart, J. C. M., et al. (2023). Enabling dynamic modelling of global coastal flooding by

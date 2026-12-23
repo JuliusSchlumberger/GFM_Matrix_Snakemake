@@ -340,6 +340,12 @@ def merged_waterlevel_names(bc_cfg: dict, adapt_cfg: dict) -> list[str]:
     return sorted(names, key=lambda s: int(s.split("_")[1]))
 
 
+def design_waterlevel_names(protection_cfg: dict, adapt_cfg: dict) -> list[str]:
+    """Return the design SLRs: protection.baseline_waterlevel_name, then adaptation.slr_intensities, by mm."""
+    names = dict.fromkeys([protection_cfg["baseline_waterlevel_name"], *adapt_cfg["slr_intensities"]])
+    return sorted(names, key=lambda s: int(s.split("_")[1]))
+
+
 def return_period_label(rp: int) -> str:
     """Return the "RP100" form of a return period given in years (a config list entry).
 

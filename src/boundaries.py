@@ -272,7 +272,7 @@ def read_scenario_boundaries(path: str | Path, return_period: str, waterlevel_na
 # Written by preparation/prepare_storm_tide_product.py into boundary_conditions.storm_tide_product_dir.
 PRODUCT_LEVELS_FILENAME = "GFM_storm_tide_levels.nc"
 PRODUCT_HYDROGRAPHS_FILENAME = "GFM_storm_tide_hydrographs.nc"
-STORM_TIDE_SOURCES = ("gfm_product", "coast_rp")
+STORM_TIDE_SOURCES = ("gfm_product", "coast_rp", "coastal_rfa")
 # Written by prepare_boundary_conditions.py next to the scenario NetCDFs: the source they hold.
 STORM_TIDE_SOURCE_MARKER = "storm_tide_source.txt"
 
@@ -325,18 +325,26 @@ def storm_tide_levels_path(config: dict, coast_rp_path: str | Path) -> Path:
     """Return the RP-level NetCDF (COAST-RP layout) of `boundary_conditions.storm_tide_source`."""
     if storm_tide_source(config) == "coast_rp":
         return Path(coast_rp_path)
-    return Path(config["boundary_conditions"]["storm_tide_product_dir"]) / PRODUCT_LEVELS_FILENAME
+    return storm_tide_source_dir(config) / PRODUCT_LEVELS_FILENAME
 
 
 def storm_tide_hydrograph_path(config: dict) -> Path:
     """Return the hydrograph NetCDF of `boundary_conditions.storm_tide_source`.
 
-    gfm_product: `storm_tide_hydrograph` (stations, return_period, time); coast_rp: COAST-HG,
-    one RP100 hydrograph per station (`event_volume.load_coast_hg` reads both).
+    gfm_product and coastal_rfa: `storm_tide_hydrograph` (stations, return_period, time); coast_rp:
+    COAST-HG, one RP100 hydrograph per station (`event_volume.load_coast_hg` reads both).
     """
     if storm_tide_source(config) == "coast_rp":
         return catalog_source_path(config, "coast_hg")
-    return Path(config["boundary_conditions"]["storm_tide_product_dir"]) / PRODUCT_HYDROGRAPHS_FILENAME
+    return storm_tide_source_dir(config) / PRODUCT_HYDROGRAPHS_FILENAME
+
+
+def storm_tide_source_dir(config: dict) -> Path:
+    """Return the directory of the product-layout level and hydrograph files of a gfm_product or coastal_rfa source."""
+    bc = config["boundary_conditions"]
+    if storm_tide_source(config) == "coastal_rfa":
+        return Path(bc["coastal_rfa"]["product_dir"])
+    return Path(bc["storm_tide_product_dir"])
 
 
 def static_level_inputs(config: dict) -> dict:

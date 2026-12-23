@@ -14,6 +14,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 from sklearn.neighbors import BallTree
 
+from along_water import covering_window, nearest_through_water, read_land_polygons, window_bounds
 from eikonal import solve_eikonal
 from event_volume import VolumeCap
 from lake_river_surface import LAND_CODE, OCEAN_CODE, lake_river_cells
@@ -270,6 +271,24 @@ def prune_to_coast_connected(region: np.ndarray, coastline: np.ndarray) -> np.nd
     return np.isin(labels, list(touching))
 
 
+# A seed's stations within this path through water: the k nearest along a coast of nodes ~3 km apart lie well inside
+SEED_WATER_KM = 50.0
+
+
+def seed_water_neighbours(cell_lonlat: np.ndarray, stations_lonlat: np.ndarray, land_path, k: int
+                          ) -> tuple[np.ndarray, np.ndarray]:
+    """Each seed cell's k nearest stations through the water outside the OSM land polygons of `land_path`.
+
+    (lon, lat) degrees; returns (cell, k) station rows and distances (m), inf beyond SEED_WATER_KM
+    (`along_water.nearest_through_water`). The land is read for the whole water window, not only the
+    points' bounding box, so no path runs through land missing from the read.
+    """
+    cells = require_lonlat(cell_lonlat, "seed cells")
+    stations = require_lonlat(stations_lonlat, "stations")
+    land = read_land_polygons(land_path, window_bounds(*covering_window(np.vstack([cells, stations]))))
+    return nearest_through_water(cells, stations, land, min(k, len(stations)), SEED_WATER_KM)
+
+
 def _idw_seed_values(
     rows: np.ndarray,
     cols: np.ndarray,
@@ -281,9 +300,10 @@ def _idw_seed_values(
     ocean_code: int,
     idw_power: float,
     crs=None,
+    neighbours: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
     return idw_seed_values_at(cell_lonlat(transform, rows, cols, crs), rows, cols, stations_lonlat, station_values,
-                              k, mask, ocean_code, idw_power)
+                              k, mask, ocean_code, idw_power, neighbours)
 
 
 def idw_seed_values_at(
@@ -296,19 +316,36 @@ def idw_seed_values_at(
     mask: np.ndarray,
     ocean_code: int,
     idw_power: float,
+    neighbours: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
-    """Inverse-distance k-NN (haversine, weights distance^-idw_power) seed values at (lon, lat) cells.
+    """Inverse-distance k-NN seed values (weights distance^-idw_power) at (lon, lat) cells.
 
-    Positions are (lon, lat) degrees (EPSG:4326; transform projected grids
-    first). Each cell uses only stations in its own 8-connected ocean
-    component of `mask` (rows/cols locate it), so forcing is not drawn across
-    a thin isthmus; a station joins the component of its nearest cell. This is
-    tile-local: land barriers mostly outside the tile are invisible. A
-    component with no stations falls back to all stations.
+    Positions are (lon, lat) degrees (EPSG:4326; transform projected grids first). With
+    `neighbours` (`seed_water_neighbours` of these cells and stations) a cell takes its stations
+    through water, weighted by the path length, never shorter than the great circle (the path is
+    on 500 m cells). Cells with none, and every cell without `neighbours`, use the k nearest
+    stations by great circle in the cell's own 8-connected ocean component of `mask` (rows/cols
+    locate it), a station joining the component of its nearest cell: tile-local, so land barriers
+    mostly outside the tile are invisible. A component with no stations falls back to all stations.
     """
     k = min(k, len(station_values))
     cell_latlon_rad = np.radians(require_lonlat(cell_lonlat, "seed cells")[:, ::-1])  # (lon,lat) -> (lat,lon)
     station_latlon_rad = np.radians(require_lonlat(stations_lonlat, "stations")[:, ::-1])
+    if neighbours is not None:
+        idx, water_m = neighbours
+        if idx.shape[0] != len(rows):
+            raise ValueError(f"seed neighbours: {idx.shape[0]} rows for {len(rows)} seed cells")
+        great_m = _haversine_m(cell_latlon_rad[:, None, :], station_latlon_rad[idx])
+        dist_m = np.maximum(np.where(np.isfinite(water_m), water_m, np.inf), great_m)
+        reached = np.isfinite(dist_m).any(axis=1)
+        weights = np.where(np.isfinite(dist_m), np.maximum(dist_m, np.finfo(np.float64).tiny) ** -idw_power, 0.0)
+        result = np.empty(len(rows), dtype=np.float64)
+        result[reached] = ((weights * station_values[idx]).sum(axis=1)[reached] / weights.sum(axis=1)[reached])
+        if not reached.all():
+            far = ~reached
+            result[far] = idw_seed_values_at(cell_lonlat[far], rows[far], cols[far], stations_lonlat, station_values,
+                                             k, mask, ocean_code, idw_power)
+        return result
 
     ocean = mask == ocean_code
     components, n_components = ndimage.label(ocean, structure=_STRUCTURE_8)
@@ -332,6 +369,13 @@ def idw_seed_values_at(
         k_eff = min(k, len(sub_values))
         result[cell_sel] = _idw_nearest_k(cell_latlon_rad[cell_sel], sub_latlon, sub_values, k_eff, idw_power)
     return result
+
+
+def _haversine_m(a_latlon_rad: np.ndarray, b_latlon_rad: np.ndarray) -> np.ndarray:
+    dlat = b_latlon_rad[..., 0] - a_latlon_rad[..., 0]
+    dlon = b_latlon_rad[..., 1] - a_latlon_rad[..., 1]
+    h = np.sin(dlat / 2) ** 2 + np.cos(a_latlon_rad[..., 0]) * np.cos(b_latlon_rad[..., 0]) * np.sin(dlon / 2) ** 2
+    return 2.0 * EARTH_RADIUS_M * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
 
 
 def _idw_nearest_k(
@@ -402,6 +446,7 @@ def flood_depth_dense(
     attenuation_m_per_m: float | None = None,
     crs=None,
     water_surface_m: np.ndarray | float = 0.0,
+    seed_neighbours: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Solve flood depth (m) on the full dense tile; 0.0 where not flooded.
 
@@ -416,7 +461,8 @@ def flood_depth_dense(
     means from `rasters.grid_spacing_m`.
 
     Forcing: either `boundaries` (wave-0: stations IDW-seeded onto
-    `coastline_mask` over the k nearest, weights distance^-idw_power) or seed_rows/seed_cols/seed_values (hop>=1: absolute
+    `coastline_mask` over the k nearest, weights distance^-idw_power; through water with
+    `seed_neighbours`, `seed_water_neighbours` of the np.nonzero(coastline_mask) cells) or seed_rows/seed_cols/seed_values (hop>=1: absolute
     water levels from a neighbour's wet cells, bypassing coastline/IDW).
     The eikonal model (`eikonal.solve_eikonal`) stops the water at the first dry cell of every
     path, so friction-cheap routes through terrain above the attenuated level carry no water
@@ -484,7 +530,7 @@ def flood_depth_dense(
         station_values = boundaries[variable].to_numpy()
         initial = _idw_seed_values(
             coastline_rows, coastline_cols, transform, stations_lonlat, station_values,
-            min(k, len(station_values)), mask, ocean_code, idw_power, crs,
+            min(k, len(station_values)), mask, ocean_code, idw_power, crs, seed_neighbours,
         )
 
     static_wet = None

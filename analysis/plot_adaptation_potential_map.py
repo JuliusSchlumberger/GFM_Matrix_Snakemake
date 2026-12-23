@@ -7,6 +7,7 @@ exposure_{strategy}_{design}_ssp.csv. Country coastlines are Natural Earth 10m m
 
 Usage:
     python analysis/plot_adaptation_potential_map.py \\
+        --config snakemake_workflow/config/config.yml \\
         --exposure-dir <merged_results>/exposure \\
         --out-dir <figures> \\
         [--ssp SSP2] [--year 2100] [--design SLR_500]
@@ -33,6 +34,7 @@ from coastline_maps import (  # noqa: E402
     ABSOLUTE_LABELS, COASTLINE_CACHE_NAME, EQUAL_EARTH, LAT_RANGE_DEG, add_width_legend, cached_coastlines,
     coastless_countries, draw_coast_map, map_window, single_hue_classes,
 )
+from config_utils import load_config  # noqa: E402
 from figure_style import DOUBLE_COLUMN_MM, MM_PER_INCH, apply_style, panel_letters, save_figure, write_caption  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -116,6 +118,7 @@ def _caption(potential: dict[str, pd.DataFrame], ssp: str, year: int, design_m: 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", required=True)
     parser.add_argument("--exposure-dir", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
     parser.add_argument("--ssp", default="SSP2")
@@ -126,6 +129,11 @@ def main() -> None:
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     log.setLevel(logging.INFO)
 
+    cfg = load_config(args.config)
+    if args.ssp not in cfg["population_growth"]["ssps"]:
+        sys.exit(f"--ssp {args.ssp} not in population_growth.ssps {cfg['population_growth']['ssps']}")
+    if args.design not in cfg["adaptation"]["slr_intensities"]:
+        sys.exit(f"--design {args.design} not in adaptation.slr_intensities {cfg['adaptation']['slr_intensities']}")
     column = f"EAI_{args.ssp}_{args.year}"
     tables = {"baseline": args.exposure_dir / "exposure_baseline_ssp.csv",
               **{s: args.exposure_dir / f"exposure_{s}_{args.design}_ssp.csv" for s in args.strategies}}

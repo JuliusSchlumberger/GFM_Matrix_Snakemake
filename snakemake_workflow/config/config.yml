@@ -142,8 +142,22 @@ boundary_conditions:
   #     writes storm_tide_product_dir; studies/boundary_forcing/INPUT_ANALYSIS.md §8.4-8.5)
   #   coast_rp: COAST-RP levels (data catalog `coast_rp`) and COAST-HG's RP100 hydrograph for
   #     every RP (data catalog `coast_hg`)
+  #   coastal_rfa: global coastal RFA v2 levels (data catalog `coastal_rfa_v2`; RP 2, 5, 10, 50, 100,
+  #     500, 1000 of the product's), smoothed across its wave-setup classes, on the product's stations
+  #     and coastline nodes, with the product's hydrographs rebuilt on them (run_preparation.py
+  #     storm_tide_product, which then writes coastal_rfa.product_dir from a complete gfm_product build;
+  #     studies/coastal_rfa)
   storm_tide_source: "gfm_product"
   storm_tide_product_dir: "{processed_inputs_dir}/storm_tide_product"
+  coastal_rfa: # Used by: preparation/prepare_coastal_rfa.py, src/coastal_rfa.py
+    product_dir: "{processed_inputs_dir}/coastal_rfa_product"
+    smoothing_sigma_km: 2.0 # Gaussian across the setup-class steps (~0.6 m median at RP100 between points 1 km apart)
+    coast_km: 5.0 # RFA points farther from every product point (rivers, deltas, lagoons) are left out
+    fallback_km: 25.0 # a point with no RFA point within 3 sigma takes the IDW of those within this
+    tail_donor_km: 100.0 # a curve falling with RP continues with the growth of the nearest rising one within this
+    outlier_km: 5.0 # outlier: RP100 more than outlier_m from the median of its outlier_neighbours
+    outlier_m: 1.0 # nearest same-setup-class points within outlier_km
+    outlier_neighbours: 10
 
   # IPCC AR6 regional SLR projection (SSP-RCP code) and confidence level used to
   # build the SLR fingerprints. Not an SLR level: those are waterlevel_names below.
@@ -394,8 +408,8 @@ hpc:
   solve_timeout_min: 20
 
 # ── POSTPROCESSING ────────────────────────────────────────────────────────────
-# Used by: merge_chunk.py, compute_flood_fraction_chunk.py, build_mosaic_vrt.py,
-#          plot_merged_results.py.
+# Used by: merge_chunk.py, prepare_exposure_grid_chunk.py, build_design_depth_chunk.py,
+#          compute_exposure_fractions_chunk.py, build_mosaic_vrt.py, plot_merged_results.py.
 
 postprocessing:
   # Root directory for combined (multi-tile) rasters, VRTs and plots.
@@ -423,15 +437,13 @@ postprocessing:
 
 
 # ── COASTAL PROTECTION BASELINE ────────────────────────────────────────────────
-protection: # Used by: analysis/compute_exposure_analysis.py
+# A 30 m land pixel is exposed where the event depth exceeds both exposure.exceedance_threshold_m and
+# the design depth (the undefended run at the pixel's FLOPROS standard and the design SLR).
+protection: # Used by: scripts/build_design_depth_chunk.py, compute_exposure_fractions_chunk.py
   baseline_waterlevel_name: "SLR_0" # SLR level at which the protection standard holds
   default_rp: 2 # protection where FLOPROS has neither a coastal nor a riverine standard
-  # flood_fraction: a defence holds where the event floods no more of the cell than the design event.
-  # water_level: it holds where the event water level at the nearest COAST-RP station is <= the design level.
-  rule: "water_level"
-  minimum_rp: 2 # water_level rule only: lowest design RP, also for cells without a geogunit
 
-exposure: # Used by: scripts/prepare_exposure_grid_chunk.py
+exposure: # Used by: scripts/build_design_depth_chunk.py, compute_exposure_fractions_chunk.py
   exceedance_threshold_m: 0.10 # Minimum flood depth (m) for a fine pixel to count as "flooded"
 
 
@@ -488,6 +500,10 @@ analysis: # Used by: analysis/run_analysis.py
   compute_tipping_points_summary: true # median tipping year per strategy/design/SSP (tipping_points_*_median.csv)
   compute_adaptation_pathways: true    # adaptation-pathway chains of up to 3 measures (pathways_*.csv)
   plot_custom_pathways:  true  # pathway sequences A-D, SSP2 + SSP5: custom_pathways_*.csv and metro-map figures
+  plot_exposure_change:  true  # coastline maps (SSP2, SSP5) + global series of EAI growth 2020-2100
+  plot_adaptation_potential: true  # coastline maps of each strategy's EAI reduction, SSP2 2100, design SLR_500
+  plot_protection_failure: true    # coastline map: SSPs in which 2020 defences fail by 2100 (sums static flood
+  # chunks once, cached in visualization.output_dir)
   # All figures and pathway tables are written to visualization.output_dir directly (no subdirectories).
   plot_world_maps:       false  # world choropleth maps (slow for global runs)
 
@@ -507,11 +523,12 @@ visualization:
     step:  0.1
 
   slr_interp: # SLR axis interpolated between the modelled levels to smooth the curves
-    min_mm:   0
-    max_mm: 2000   # top of the interpolated axis, within boundary_conditions.waterlevel_names
-    n_points: 133  # ~15 mm spacing
+    min_mm: -1000  # min_mm..max_mm span boundary_conditions.waterlevel_names
+    max_mm: 2500
+    n_points: 176  # 20 mm spacing, on every modelled level
 
   ember_display: # plot_burning_ember.py: window of the growth matrix shown in the ember figures
+    slr_min_mm: 0
     slr_max_mm: 1500
     growth_min: -0.5
     growth_max:  1.5
@@ -538,7 +555,7 @@ visualization:
     countries: [CHN, IDN, BGD, USA, NGA, EGY, BRA, JPN, NLD] # NLD: highest non-Asian EAI after USA/NGA/EGY/BRA
     ncols: 3
     vmax: 10000000     # shared linear colour scale 0..vmax (people/yr), as top_countries_ember
-    display: {slr_max_mm: 1500, growth_min: -0.7, growth_max: 3.5} # matrix part shown (pathways -62 to +343 %)
+    display: {slr_min_mm: 0, slr_max_mm: 1500, growth_min: -0.7, growth_max: 3.5} # matrix part shown (pathways -62 to +343 %)
 
   ember_country_selection: # plot_burning_ember.py: no-adaptation ember panels for hand-picked countries of
     # similar EAI magnitude (max 1-2.5 M at 1.5 m SLR / +150 %), one shared colorbar, ordered from the

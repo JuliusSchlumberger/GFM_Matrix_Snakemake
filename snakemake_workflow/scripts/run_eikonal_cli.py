@@ -29,6 +29,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from boundaries import BOUNDARIES_FILENAME, static_level_inputs, storm_tide_hydrograph_path  # noqa: E402
+from config_utils import catalog_source_path  # noqa: E402
 from eikonal_runner import TileScenarioRunner, log_run_timing  # noqa: E402
 from output_paths import STATIC_EVENT, tile_event_output, tile_event_solve_output  # noqa: E402
 from rasters import check_vertical_datum  # noqa: E402
@@ -77,6 +78,7 @@ def main() -> None:
         stage_boundaries=True,
         static_level_inputs=static_level_inputs(config),
         hydrograph_path=str(storm_tide_hydrograph_path(config)),
+        land_path=str(catalog_source_path(config, "land_polygons")),
     ) as runner:
         for event, waterlevel_name in scenarios:
             scenario = f"{event}_{waterlevel_name}"

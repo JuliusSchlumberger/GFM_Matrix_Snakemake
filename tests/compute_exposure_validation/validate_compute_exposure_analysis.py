@@ -1,6 +1,7 @@
 """compute_exposure_analysis.py end to end on a synthetic run: two populated chunks and an ocean chunk.
 
-The static flood (p = 1) is the flood-fraction curve at RP 1, below every event by construction.
+Fine depths (4 x 4 pixels per exposure cell) run through the postprocess writers of
+src/exposure_fractions.py. The static flood (p = 1) is the depth curve at RP 1, below every event.
 
 The HPC exposure jobs (run_exposure_pass1/2, reduce_exposure_shares/write) must write the same CSVs.
 AR6 land motion (synthetic, linear in longitude) lifts the chunk at 20 E and sinks the one at 21 E.
@@ -28,6 +29,12 @@ from _common import discover_chunk_ids  # noqa: E402
 import reduce_exposure_write  # noqa: E402
 import run_exposure_pass1  # noqa: E402
 import run_exposure_pass2  # noqa: E402
+import output_paths as op  # noqa: E402
+from config_utils import return_period_label  # noqa: E402
+from exposure_fractions import write_design_depth_chunk, write_exposure_fractions, write_land_chunk  # noqa: E402
+from lake_river_surface import LAND_CODE, OCEAN_CODE  # noqa: E402
+from merge import WATERDEPTH_NODATA_INT16  # noqa: E402
+from protection import design_return_periods  # noqa: E402
 
 RPS = [2, 10, 100]
 SLRS = ["SLR_0", "SLR_500", "SLR_1000"]
@@ -38,10 +45,13 @@ CHUNK_ORIGINS = {"N10E020": (20.0, 11.0), "N10E021": (21.0, 11.0)}  # (lon, lat)
 OCEAN_CHUNK = "N11E020"  # zero-byte placeholders, as prepare_exposure_grid_chunk writes them
 STATIONS = np.array([[20.02, 10.98], [21.03, 10.97]])  # (lon, lat), one near each chunk
 SHAPE = (5, 6)
-POP_NODATA, GEO_NODATA, FF_NODATA = -99999.0, -1, -1.0
+SUB = 4  # 30 m pixels per exposure cell side
+THRESHOLD_CM = 10
+POP_NODATA, GEO_NODATA = -99999.0, -1
 # geogunit: (ISO, coastal standard, riverine standard), years; 3 falls back to protection.default_rp,
 # 4 has no country and counts for none.
 FLOPROS = {1: ("VNM", 10.0, None), 2: ("VNM", None, 50.0), 3: ("SGP", None, None), 4: (None, 5.0, None)}
+DEFAULT_RP = 2
 COUNTRY_NAMES = {"VNM": "Viet Nam", "SGP": "Singapore"}  # population_growth's name -> ISO overrides
 GEOGUNITS = np.array([[-1, 1, 1, 2, 3, 4],
                       [-1, 1, 1, 2, 3, 4],
@@ -62,48 +72,85 @@ def _slr_m(slr: str) -> float:
     return int(slr.split("_")[1]) / 1000.0
 
 
-def _flood_fraction(susceptibility: np.ndarray, rp: int, slr: str) -> np.ndarray:
-    # Monotone in return period and sea level by construction; 1 where it saturates.
-    return np.clip(susceptibility * (0.2 + 0.25 * np.log10(rp) + 0.3 * _slr_m(slr)), 0.0, 1.0)
+def _depth_cm(elevation_m: np.ndarray, rp: int, slr: str) -> np.ndarray:
+    # Monotone in return period and sea level by construction.
+    level_m = 0.5 * np.log10(rp) + _slr_m(slr)
+    return np.clip(np.round((level_m - elevation_m) * 100.0), 0, None).astype(np.int16)
 
 
-def _write(path: Path, values: np.ndarray, nodata: float, origin: tuple[float, float]) -> None:
-    transform = Affine(1 / 120, 0, origin[0], 0, -1 / 120, origin[1])
+def _write(path: Path, values: np.ndarray, nodata: float | None, origin: tuple[float, float], res: float = 1 / 120) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    transform = Affine(res, 0, origin[0], 0, -res, origin[1])
     with rasterio.open(path, "w", driver="GTiff", height=values.shape[0], width=values.shape[1], count=1,
                        dtype=values.dtype, crs="EPSG:4326", transform=transform, nodata=nodata) as dst:
         dst.write(values, 1)
+    return path
+
+
+def _fine(values: np.ndarray) -> np.ndarray:
+    return np.kron(values, np.ones((SUB, SUB), dtype=values.dtype))
+
+
+def _postprocess(merged: Path, cid: str, mask: Path) -> None:
+    """Run the postprocess writers on one chunk's merged depths, as postprocessing.smk chains them."""
+    events = {(rp, slr): op.merged_waterdepth(merged, cid, return_period_label(rp), slr) for rp in RPS for slr in SLRS}
+    population, geogunit = op.exposure_population_grid(merged, cid), op.exposure_geogunit_grid(merged, cid)
+    land_mask, land_grid = op.land_mask(merged, cid), op.exposure_land_grid(merged, cid)
+    for path in (land_mask, op.design_waterdepth(merged, cid, "SLR_0"), op.exposure_fractions(merged, cid, "RP2", "SLR_0")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    write_land_chunk(events[(RPS[0], SLRS[0])], mask, population, land_mask, land_grid, block_size=7)
+    flopros = pd.DataFrame({"Coastal": {g: c for g, (_, c, _) in FLOPROS.items()},
+                            "Riverine": {g: r for g, (_, _, r) in FLOPROS.items()}})
+    design_rp = design_return_periods(flopros, RPS, DEFAULT_RP)
+    designs = {}
+    for design in ["SLR_0", *DESIGNS]:
+        designs[design] = op.design_waterdepth(merged, cid, design)
+        write_design_depth_chunk({rp: events[(rp, design)] for rp in RPS}, geogunit, land_mask, population, design_rp,
+                                 DEFAULT_RP, THRESHOLD_CM, designs[design], op.design_floodplain(merged, cid, design), 7)
+    for (rp, slr), path in events.items():
+        write_exposure_fractions(path, designs, land_mask, population, THRESHOLD_CM,
+                                 op.exposure_fractions(merged, cid, return_period_label(rp), slr), 7)
+    for slr in SLRS:
+        write_exposure_fractions(op.merged_static_waterdepth(merged, cid, slr), designs, land_mask, population,
+                                 THRESHOLD_CM, op.static_exposure_fractions(merged, cid, slr), 7)
 
 
 def _write_chunks(merged: Path) -> dict[str, dict]:
-    chunks, ff_dir = merged / "chunks", merged / "chunks" / "flood_fraction"
-    ff_dir.mkdir(parents=True)
     rng = np.random.default_rng(0)
     ocean = GEOGUNITS == GEO_NODATA
+    fine_ocean = _fine(ocean)
+    mask = np.where(fine_ocean, OCEAN_CODE, LAND_CODE).astype(np.uint8)
     truth = {}
     for cid, origin in CHUNK_ORIGINS.items():
         population = rng.uniform(50.0, 500.0, SHAPE)
-        susceptibility = rng.uniform(0.0, 1.6, SHAPE)
-        susceptibility[1, :] = 0.0  # a dry row
-        _write(chunks / f"exposure_population_grid_{cid}.tif",
+        elevation_m = rng.uniform(0.0, 2.2, (SHAPE[0] * SUB, SHAPE[1] * SUB))
+        elevation_m[SUB:2 * SUB, :] = 5.0  # a dry row of cells
+        _write(op.exposure_population_grid(merged, cid),
                np.where(ocean, POP_NODATA, population).astype(np.float32), POP_NODATA, origin)
-        _write(chunks / f"exposure_geogunit_grid_{cid}.tif", GEOGUNITS, GEO_NODATA, origin)
-        flood = {}
-        for slr in SLRS:
-            flood[(1, slr)] = _flood_fraction(susceptibility, 1, slr)
-            _write(ff_dir / f"static_flood_fraction_{cid}_{slr}.tif",
-                   np.where(ocean, FF_NODATA, flood[(1, slr)]).astype(np.float32), FF_NODATA, origin)
-        for rp in RPS:
+        _write(op.exposure_geogunit_grid(merged, cid), GEOGUNITS, GEO_NODATA, origin)
+        mask_path = _write(merged / "deltadtm_mask" / f"{cid}.tif", mask, None, origin, 1 / (120 * SUB))
+        flooded = {}
+        for rp in [1, *RPS]:
             for slr in SLRS:
-                flood[(rp, slr)] = _flood_fraction(susceptibility, rp, slr)
-                _write(ff_dir / f"flood_fraction_{cid}_RP{rp}_{slr}.tif",
-                       np.where(ocean, FF_NODATA, flood[(rp, slr)]).astype(np.float32), FF_NODATA, origin)
-        truth[cid] = {"population": np.where(ocean, 0.0, population), "flood": flood}
-    for name in (f"exposure_population_grid_{OCEAN_CHUNK}.tif", f"exposure_geogunit_grid_{OCEAN_CHUNK}.tif"):
-        (chunks / name).touch()
-    for slr in SLRS:
-        (ff_dir / f"static_flood_fraction_{OCEAN_CHUNK}_{slr}.tif").touch()
-        for rp in RPS:
-            (ff_dir / f"flood_fraction_{OCEAN_CHUNK}_RP{rp}_{slr}.tif").touch()
+                depth = np.where(fine_ocean, 0, _depth_cm(elevation_m, rp, slr)).astype(np.int16)
+                path = (op.merged_static_waterdepth(merged, cid, slr) if rp == 1
+                        else op.merged_waterdepth(merged, cid, return_period_label(rp), slr))
+                _write(path, depth, WATERDEPTH_NODATA_INT16, origin, 1 / (120 * SUB))
+                wet = (depth > THRESHOLD_CM) & ~fine_ocean
+                flooded[(rp, slr)] = wet.reshape(SHAPE[0], SUB, SHAPE[1], SUB).mean(axis=(1, 3))
+        _postprocess(merged, cid, mask_path)
+        truth[cid] = {"population": np.where(ocean, 0.0, population), "flood": flooded}
+    for path in (op.exposure_population_grid(merged, OCEAN_CHUNK), op.exposure_geogunit_grid(merged, OCEAN_CHUNK)):
+        path.touch()
+    origin = (20.0, 12.0)
+    for rp in [1, *RPS]:
+        for slr in SLRS:
+            path = (op.merged_static_waterdepth(merged, OCEAN_CHUNK, slr) if rp == 1
+                    else op.merged_waterdepth(merged, OCEAN_CHUNK, return_period_label(rp), slr))
+            _write(path, np.zeros(fine_ocean.shape, np.int16), WATERDEPTH_NODATA_INT16, origin, 1 / (120 * SUB))
+    _postprocess(merged, OCEAN_CHUNK, _write(merged / "deltadtm_mask" / f"{OCEAN_CHUNK}.tif",
+                                             np.full(fine_ocean.shape, OCEAN_CODE, np.uint8), None, origin,
+                                             1 / (120 * SUB)))
     return truth
 
 
@@ -155,7 +202,7 @@ def _write_ssp_inputs(root: Path) -> None:
         root / "slr_trajectories.csv", index=False)
 
 
-def _write_config(root: Path, rule: str) -> Path:
+def _write_config(root: Path) -> Path:
     pd.DataFrame([{"FID_Aque": gid, "ISO": iso, "Riverine": riverine, "Coastal": coastal}
                   for gid, (iso, coastal, riverine) in FLOPROS.items()]).to_csv(root / "flopros.csv", index=False)
     catalog = {
@@ -181,7 +228,7 @@ def _write_config(root: Path, rule: str) -> Path:
                                 "slr_projection": "ssp245", "confidence_level": "medium"},
         "land_motion": {"ar6_quantile": 0.5, "class_width_mm_per_yr": 0.25},
         "adaptation": {"slr_intensities": DESIGNS},
-        "protection": {"baseline_waterlevel_name": "SLR_0", "default_rp": 2, "rule": rule, "minimum_rp": 2},
+        "protection": {"baseline_waterlevel_name": "SLR_0", "default_rp": DEFAULT_RP},
         "population_growth": {"ssps": ["SSP2"], "output_years": [2100]},
         "visualization": {"growth_rates": {"min": -0.5, "max": 0.5, "step": 0.5},
                           "slr_interp": {"min_mm": 0, "max_mm": 1000, "n_points": len(SLR_AXIS)},
@@ -198,13 +245,13 @@ def _main(monkeypatch: pytest.MonkeyPatch, module, *args: str) -> None:
     module.main()
 
 
-@pytest.fixture(scope="module", params=["flood_fraction", "water_level"])
-def run(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> dict:
-    root = tmp_path_factory.mktemp(request.param)
+@pytest.fixture(scope="module", )
+def run(tmp_path_factory: pytest.TempPathFactory) -> dict:
+    root = tmp_path_factory.mktemp("exposure_run")
     truth = _write_chunks(root / "merged")
     _write_station_levels(root / "wl")
     _write_ssp_inputs(root)
-    config = str(_write_config(root, request.param))
+    config = str(_write_config(root))
     out, hpc = root / "exposure", root / "exposure_hpc"
     hpc.mkdir()
     with pytest.MonkeyPatch.context() as mp:
@@ -232,7 +279,7 @@ def _csv(directory: Path, name: str) -> pd.DataFrame:
 
 
 def _unprotected_eai(truth: dict) -> pd.DataFrame:
-    # Population x flood fraction summed per country, integrated as compute_country_eai documents:
+    # Population x flooded share of land summed per country, integrated as compute_country_eai documents:
     # trapezoid over exceedance probability 1/RP plus the tail beyond the largest RP.
     iso_of = {gid: iso for gid, (iso, _, _) in FLOPROS.items() if iso}
     rps = [1, *RPS]  # the static flood at p = 1 first
@@ -294,7 +341,7 @@ def test_protection_never_raises_exposure_and_a_higher_design_protects_more(run:
     unprotected = _unprotected_eai(run["truth"])
     baseline = _csv(run["out"], "baseline_base")[SLRS]
     protect_500, protect_1000 = (_csv(run["out"], f"protect_{d}_base")[SLRS] for d in DESIGNS)
-    assert (baseline <= unprotected.loc[baseline.index] + 1e-9).all().all()
+    assert (baseline <= unprotected.loc[baseline.index] * (1 + 1e-6)).all().all()  # bands are float32
     assert (protect_500 <= baseline + 1e-9).all().all()
     assert (protect_1000 <= protect_500 + 1e-9).all().all()
     assert baseline.to_numpy().sum() < unprotected.to_numpy().sum()
@@ -333,23 +380,23 @@ def test_hpc_passes_write_the_same_csvs_as_the_single_machine_run(run: dict) -> 
 def test_a_zero_byte_population_grid_is_unpopulated_and_a_missing_one_raises(tmp_path: Path) -> None:
     _write_chunks(tmp_path / "merged")
     chunks = tmp_path / "merged" / "chunks"
-    populated, every = discover_chunk_ids(chunks / "flood_fraction", chunks)
+    populated, every = discover_chunk_ids(tmp_path / "merged")
     assert populated == sorted(CHUNK_ORIGINS) and every == sorted([*CHUNK_ORIGINS, OCEAN_CHUNK])
     (chunks / f"exposure_population_grid_{OCEAN_CHUNK}.tif").unlink()
     (chunks / "exposure_population_grid_N10E021.tif").unlink()
     with pytest.raises(FileNotFoundError, match=f"2 chunk.*exposure_population_grid_N10E021.tif, "
                                                 f"exposure_population_grid_{OCEAN_CHUNK}.tif"):
-        discover_chunk_ids(chunks / "flood_fraction", chunks)
+        discover_chunk_ids(tmp_path / "merged")
 
 
-def test_a_missing_flood_fraction_stops_the_exposure_and_flood_totals_runs(
+def test_a_missing_exposure_fraction_stops_the_exposure_and_flood_totals_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
 ) -> None:
     _write_chunks(tmp_path / "merged")
     _write_station_levels(tmp_path / "wl")
     _write_ssp_inputs(tmp_path)
-    config = str(_write_config(tmp_path, "flood_fraction"))
-    missing = tmp_path / "merged" / "chunks" / "flood_fraction" / "flood_fraction_N10E021_RP10_SLR_500.tif"
+    config = str(_write_config(tmp_path))
+    missing = op.exposure_fractions(tmp_path / "merged", "N10E021", "RP10", "SLR_500")
     missing.unlink()
     with pytest.raises(FileNotFoundError, match=missing.name):
         _main(monkeypatch, compute_exposure_analysis, "--config", config, "--out-dir", str(tmp_path / "exposure"))
@@ -364,7 +411,7 @@ def test_a_configured_slr_trajectory_file_that_is_missing_stops_the_exposure_run
     _write_chunks(tmp_path / "merged")
     _write_station_levels(tmp_path / "wl")
     _write_ssp_inputs(tmp_path)
-    config = str(_write_config(tmp_path, "flood_fraction"))
+    config = str(_write_config(tmp_path))
     (tmp_path / "slr_trajectories.csv").unlink()
     with pytest.raises(FileNotFoundError, match="slr_trajectories_csv"):
         _main(monkeypatch, compute_exposure_analysis, "--config", config, "--out-dir", str(tmp_path / "exposure"))
@@ -377,7 +424,7 @@ def test_every_country_without_a_growth_factor_is_named_in_one_warning(
 
     _write_ssp_inputs(tmp_path)
     _write_station_levels(tmp_path / "wl")
-    config = _write_config(tmp_path, "flood_fraction")
+    config = _write_config(tmp_path)
     flopros = pd.read_csv(tmp_path / "flopros.csv")
     extra = pd.DataFrame([{"FID_Aque": 5, "ISO": "XKO", "Coastal": 10.0}, {"FID_Aque": 6, "ISO": "ATA", "Coastal": 10.0}])
     pd.concat([flopros, extra]).to_csv(tmp_path / "flopros.csv", index=False)
@@ -396,7 +443,7 @@ def test_tasks_need_every_design_share_and_the_outputs_every_task(tmp_path: Path
 
     _write_ssp_inputs(tmp_path)
     _write_station_levels(tmp_path / "wl")
-    ctx = compute_exposure_analysis.load_analysis_context(load_config(_write_config(tmp_path, "flood_fraction")))
+    ctx = compute_exposure_analysis.load_analysis_context(load_config(_write_config(tmp_path)))
     with pytest.raises(KeyError, match="SLR_1000"):
         compute_exposure_analysis.build_exposure_tasks(ctx, {"SLR_500": {}})
     tasks = compute_exposure_analysis.build_exposure_tasks(ctx, {design: {} for design in DESIGNS})
@@ -416,7 +463,7 @@ def test_a_configured_ssp_without_a_trajectory_raises(tmp_path: Path) -> None:
     from config_utils import load_config
 
     _write_ssp_inputs(tmp_path)
-    cfg = load_config(_write_config(tmp_path, "flood_fraction"))
+    cfg = load_config(_write_config(tmp_path))
     cfg["population_growth"]["ssps"] = ["SSP2", "SSP5"]
     with pytest.raises(ValueError, match=r"population_growth.ssps \['SSP5'\]"):
         compute_exposure_analysis.load_analysis_context(cfg)

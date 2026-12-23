@@ -56,6 +56,7 @@ def _main(tmp_path, monkeypatch, stage: str, *events: str, current=(), failing=(
     monkeypatch.setattr(run_eikonal_cli, "TileScenarioRunner", _Runner)
     monkeypatch.setattr(run_eikonal_cli, "static_level_inputs", lambda cfg: {})
     monkeypatch.setattr(run_eikonal_cli, "storm_tide_hydrograph_path", lambda cfg: "hydrographs.nc")
+    monkeypatch.setattr(run_eikonal_cli, "catalog_source_path", lambda cfg, name: f"{name}.shp")
     monkeypatch.setattr(run_eikonal_cli, "check_vertical_datum", lambda path, datum: None)
     monkeypatch.setattr(run_eikonal_cli, "log_run_timing", lambda log_dir, *a, **k: timings.append(
         (Path(log_dir).relative_to(tmp_path / "mo").as_posix(), *a[1:3], k["diagnostics"])))

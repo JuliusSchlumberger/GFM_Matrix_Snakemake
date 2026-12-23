@@ -1,4 +1,4 @@
-"""HPC batch worker: exposure pass 1 (raw per-country retreat/avoid sums).
+"""HPC batch worker: exposure pass 1 (raw per-country retreat sums: people moved, safe land pixels).
 
 Accumulates (amount, capacity) per slr_intensity for this batch's chunks; must be
 reduced by reduce_exposure_shares.py before any pass-2 batch starts.
@@ -35,10 +35,7 @@ def main() -> None:
     ]
 
     print(f"Pass 1: {len(chunk_ids)} chunks x {len(ctx.slr_intensities)} slr_intensities…")
-    raw = pass1_shares_all_intensities(
-        chunk_ids, ctx.chunks_dir, ctx.flood_frac_dir, ctx.return_periods, ctx.slr_scenarios,
-        ctx.slr_intensities, ctx.rp_applied, ctx.iso_lookup,
-    )
+    raw = pass1_shares_all_intensities(chunk_ids, ctx.merged_dir, ctx.slr_intensities, ctx.iso_lookup)
 
     out_path = Path(args.out)
     retry_transient_io(out_path.parent.mkdir, parents=True, exist_ok=True)

@@ -31,7 +31,7 @@ from subgrid_coast import NODATA_CODE, OCEAN_CODE, domain_edge, open_sea, subgri
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config_utils import retry_transient_io  # noqa: E402
-from flood_model import coastline_mask, idw_seed_values_at  # noqa: E402
+from flood_model import coastline_mask, idw_seed_values_at, seed_water_neighbours  # noqa: E402
 from earth import EARTH_RADIUS_KM  # noqa: E402
 from event_volume import COAST_HG_VARIABLE, GENERATOR_VARIABLE  # noqa: E402
 from rasters import decode_waterlevel_cm  # noqa: E402
@@ -199,7 +199,8 @@ def production_seed_levels(tile_dir: Path, seed_rule: dict, return_period: int,
     As flood_model.flood_depth_dense seeds a production tile: coastline_mask cells, each the IDW
     (k = seed_rule["knn"], weights distance^-seed_rule["idw_power"]) of every
     RP<return_period>_<waterlevel_name> row of the tile's boundaries.gpkg (stations and coastline
-    nodes) in its own ocean component.
+    nodes): through the water outside the OSM land of seed_rule["land_path"] where given
+    (flood_model.seed_water_neighbours), else in a straight line within its own ocean component.
     """
     with retry_transient_io(rasterio.open, tile_dir / "inputs" / "mask.tif") as src:
         mask, transform = src.read(1), src.transform
@@ -215,9 +216,12 @@ def production_seed_levels(tile_dir: Path, seed_rule: dict, return_period: int,
     cells = np.column_stack([transform.c + transform.a * c + transform.b * r,
                              transform.f + transform.d * c + transform.e * r])
     station_levels = decode_waterlevel_cm(st[waterlevel_name].to_numpy())
-    levels = idw_seed_values_at(cells, rows, cols, np.column_stack([st.geometry.x, st.geometry.y]),
-                                station_levels, int(seed_rule["knn"]), mask, OCEAN_CODE,
-                                float(seed_rule["idw_power"]))
+    stations = np.column_stack([st.geometry.x, st.geometry.y])
+    knn = int(seed_rule["knn"])
+    neighbours = (seed_water_neighbours(cells, stations, seed_rule["land_path"], knn)
+                  if seed_rule.get("land_path") else None)
+    levels = idw_seed_values_at(cells, rows, cols, stations, station_levels, knn, mask, OCEAN_CODE,
+                                float(seed_rule["idw_power"]), neighbours=neighbours)
     return cells, levels
 
 def level_at_nearest_seed(points_lonlat: np.ndarray, seed_lonlat: np.ndarray,

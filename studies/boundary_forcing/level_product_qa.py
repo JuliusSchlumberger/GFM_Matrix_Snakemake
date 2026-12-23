@@ -2,7 +2,7 @@
 
 For each station: the hourly FES tide and GTSM residual around its largest skew surge, and the
 ranked skew surges under (a) every local tide maximum as a high water, raw residual; (b) the
-product's rules: low-water bumps dropped (`skew_surge.HW_PROMINENCE`), despiked residual. Reads
+product's rules: low-water bumps dropped (`tide_statistics.high_waters`), despiked residual. Reads
 the product
 directory of `run_preparation.py storm_tide_product`; writes <out-dir>/qa_examples.npz for
 the summary figure.
@@ -24,7 +24,8 @@ sys.path.insert(0, str(REPO / "src"))
 from config_utils import load_config  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from gtsm_series import load_series, station_series  # noqa: E402
-from skew_surge import HW_PROMINENCE, despike, high_waters, skew_surges  # noqa: E402
+from skew_surge import despike, skew_surges  # noqa: E402
+from tide_statistics import high_waters  # noqa: E402
 from tide_prediction import fes2022_model, on_hourly_grid, predict, seasonal_columns  # noqa: E402
 
 from study_paths import study_dir  # noqa: E402
@@ -60,9 +61,11 @@ def main() -> None:
         th = predict(b_re, b_im, hc[k])
         g = np.full(len(th), np.nan)
         g[idx] = station_series(series, pos[int(stations.gtsm_index[k])])
-        hw, h = high_waters(th)
+        hw = np.flatnonzero((th[1:-1] > th[:-2]) & (th[1:-1] >= th[2:])) + 1  # every local maximum
+        h = th[hw]
         old = skew_surges(g + th, hw, h)
-        hw_new, h_new = high_waters(th, HW_PROMINENCE)
+        hw_new = high_waters(th, 3600.0)
+        h_new = th[hw_new]
         new = skew_surges(despike(g) + th, hw_new, h_new)
         top = hw[np.nanargmax(old)]
         win = slice(top - WINDOW_HR, top + WINDOW_HR + 1)

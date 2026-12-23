@@ -50,8 +50,8 @@ OVERFLOW_TOL of the gauge medians (test 11: about +-7-10% in flood volume); pass
 T(0.5), nb24 within +-15%) and pass_rmse are kept for comparison.
 
 The GTSM record is 1979-2024 (<out-dir>/gtsm_surge on the site basis); with --record-cache it
-is production's 1950-2024 (<out-dir>/gtsm_surge_1950_1978 joined on, the FES2022 record basis of
-the product cache, the same constituents as the site basis).
+is production's record from RECORD_START (<out-dir>/gtsm_surge_1950_1978 joined on when that is 1950, the
+FES2022 record basis of the product cache, the same constituents as the site basis).
 
 Writes <out-dir>/analysis/{generator_scores.parquet, generator_acceptance.csv} and
 generator_profiles.npz (hourly normalised profiles per site, RP and variant).
@@ -89,15 +89,14 @@ from storm_tide_hydrograph import (  # noqa: E402
     STEPS_PER_HR,
     annual_maximum_events,
     gaussian_shape,
-    high_water_indices,
     high_water_window,
     rp_event_selection,
     rp_hydrograph,
 )
 from storm_tide_product import (  # noqa: E402
-    _STATION_ERRORS, EARLY_YEARS, GAUSSIAN_HALF_WIDTH_HR, RECORD_START, kinked, running_mean, smoothed_surge_parts,
+    _STATION_ERRORS, EARLY_YEARS, GAUSSIAN_HALF_WIDTH_HR, RECORD_BASIS, RECORD_START, kinked, record_stores, running_mean, smoothed_surge_parts,
 )
-from tide_statistics import spring_high_waters  # noqa: E402
+from tide_statistics import high_waters, spring_high_waters  # noqa: E402
 
 TARGET_RPS = (2, 10, 25, 50, 100)
 BASE_HR, EXTENDED_HR = 72, 120
@@ -185,7 +184,7 @@ def _score_site(args) -> tuple[list[dict], dict]:
     censored = above[:, c - BASE_HR:c + 1].all(axis=1) | above[:, c:c + BASE_HR + 1].all(axis=1)
     half_hr = EXTENDED_HR if censored.mean() >= CENSORED_SHARE else BASE_HR
     fes = np.asarray(f_re) @ fes_hc.real + np.asarray(f_im) @ fes_hc.imag
-    hw = high_water_indices(fes)
+    hw = high_waters(fes, 600.0)
     spring = spring_high_waters(fes, 600.0)
     surge10 = to_10min(pd.Series(np.nan_to_num(gtsm_surge), index=pd.date_range(start, periods=n_hours, freq="h")))
     rows, profiles = [], {}
@@ -329,13 +328,14 @@ def main() -> None:
     parser.add_argument("--sample", type=int, default=None, help="score N random sites (seed 0)")
     parser.add_argument("--tag", default="", help="suffix for the output files")
     parser.add_argument("--record-cache", default=None,
-                        help="storm-tide product cache_dir: score on production's 1950-2024 GTSM record")
+                        help="storm-tide product cache_dir: score on production's GTSM record (from RECORD_START)")
     args = parser.parse_args()
     out = Path(args.out_dir)
     if args.record_cache:
         cache = Path(args.record_cache)
-        record = {"stores": [str(out / "gtsm_surge_{}_{}".format(*EARLY_YEARS)), str(out / "gtsm_surge")],
-                  "basis": (str(cache / "fes2022_record_re.npy"), str(cache / "fes2022_record_im.npy")),
+        record = {"stores": [str(p) for p in record_stores(out / "gtsm_surge_{}_{}".format(*EARLY_YEARS),
+                                                           out / "gtsm_surge")],
+                  "basis": (str(cache / f"fes2022_{RECORD_BASIS}_re.npy"), str(cache / f"fes2022_{RECORD_BASIS}_im.npy")),
                   "start": RECORD_START}
     else:
         record = {"stores": [str(out / "gtsm_surge")],

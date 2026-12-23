@@ -111,22 +111,13 @@ global-input twins are local_validation.yml's).
 
 ## Boundary forcing
 
-- [ ] **#32** Open from the study's implementation plan: TC Gaussian width (fixed 8 h HWHM or scaled by the TC/ETC RP100 ratio); CHS chart datum -> CGVD2013 at Saint John and the source of N_CGG2013; QA of FES MHWS at basin heads (see the FES2022 heads item); not yet on disk: the Daigle 2020 PDF, the CAN-EWLAT bundle, UK CFB 2018.
 - [ ] **#33** FES2022 at fjord and estuary heads: the version rule decides each coastline node's atlas on its own MHWS (`node_atlas`, preparation/prepare_storm_tide_product.py:275). On the rebuilt product it fires at the SE Alaska and BC fjords (FES2022 / FES2014 nodes: 542 Lynn Canal 599 / 297, 505 647 / 101, 506 896 / 15, 509 956 / 44; RP100 maxima 5.5-6.7 m, none above 10 m at RP10). Open: heads not caught by any atlas: moderate errors (Juneau, the Salish Sea, Port Phillip too high; the upper St Lawrence too low), and heads where FES2014 may be low as well with no gauge to check it (Penzhina Bay, Incheon).
-- [ ] **#34** FES version rule (`consistent_version_flag`, src/tide_prediction.py:262): apply the gauge veto to the rule itself, not only to its growth (wrong flag at the Saguenay mouth, id_coast_glob_11746); 41 flagged stations have no gauge within 150 km.
-- [ ] **#35** GTSM's tide is 7-8 % too large (S2 +20 %, M2 +6 % vs GESLA): check the GTSM v3 validation (radiational S2, SAL) and the tide run's MSL epoch (data suggest 1986-2005 plus ~2.6 mm/yr); decide how the surge part is treated before replacing only the tide (H1).
-- [ ] **#36** TC stations: STORM-forced GTSM (test 10) for the cyclone tail and TC hydrograph shapes (the product has none: donor-gauge / Gaussian shapes); COAST-RP_TC stays ~0.10 m low at RP100; rerun `studies/boundary_forcing/open_guesses.py tc_mask tc_scale` when test 10 replaces the TC part.
-- [ ] **#37** Return periods above 250 y: flag RP250-1000 as extrapolated; extend `RPS` (`studies/boundary_forcing/surge_correction.py:57`) to 1000 and compare the convolution's GPD tail with COAST-RP's.
-- [ ] **#38** Per-station 5-95 % band above RP100 (review decision 1): not built.
-- [ ] **#40** National design levels (WBI, CFB, Daigle 2020) in the level validation, if data are available.
-- [ ] **#41** Along-water interpolation of station levels (`src/along_water.py`): the tide neighbours and the coastline nodes' stations use it; the eikonal seeds still interpolate stations and nodes in a straight line within their ocean component. With nodes ~3 km apart a seed's nearest points are local except across isthmuses a few km wide: score it with the leave-one-out test at headlands and estuary heads before wiring it into the seeds.
 - [ ] **#42** Tide correction radius (`CORRECTION_KM` 25 km, src/tide_correction.py:39, also the through-water search limit): grow it? Needs a physical reason; on the production path the radius barely matters and 10 km is best for macrotidal coasts (docs/findings/storm_tide_product.md).
 - [ ] **#43** The 29 extreme tide factors after kriging (< 0.5 or > 2; Khepupara 3.6 next to the gauge, Moulmein, Teknaf, Requa): check against official tidal datums (NOAA, CHS, BOM) and decide per site.
 - [ ] **#44** Product hydrographs whose maximum lies off time 0 by > 1 cm (445 stations at RP100 north of 60 S on the 2026-11 build; recount on the rebuilt product): `time_within_peak` and the common shape reference then use an off-centre peak; check the high-water selection of `station_hydrographs` (src/storm_tide_product.py:684).
 - [ ] **#45** South Bay forcing nodes: FES2022 M2 is 1.5-1.6 m south of 37.52 N (NOAA 0.92-0.95 m); the 25 km median factor reached 0.83-0.96 (Dumbarton needs 0.68): check the kriged factor there; 13,905 nodes with FES2022 > 1.5 x FES2014 have no gauge within 25 km.
 - [ ] **#46** `studies/boundary_forcing/sill_experiment.py:183` and `surge_tail_check.py:64` read the 1979-2024 generator profiles (`generator_*` without the `_1950` tag); regenerate fig31 from the rebuilt product's durations.
 - [ ] **#47** `studies/boundary_forcing/INPUT_ANALYSIS.md` §8.4 (against COAST-RP, at the gauges) describes the 2026-11-07 build: refresh after the rebuild. Its open questions (§8): FES-tide recombination of COAST-RP, surge deficit, FES basin-head rule, TC hydrograph source; absolute MSL + MDT deferred.
-- [ ] **#85** Land motion (decided and built: climate-only fingerprint in production, AR6 1-degree VLM grid added in the analysis, `src/land_motion.py`; SLR_-1000 and SLR_2500 in the level set; production run). Open: the interpolation axis `slr_interp` (`config.yml:508-511`, 0-2000 mm) vs the modelled -1000-2500 mm; the population the end levels clamp (fingerprint < 0.1 next to the ice sheets: ~0.5 M people) on the production run's exposure.
 - [ ] **#143** Tide windows of neighbouring coastline nodes: the window rule (`TIDE_WINDOW_REFERENCE`, `high_water_window`) is in the rebuilt product. Open: re-measure §3.4 item 8 of docs/storm_tide_hydrographs.md:190 (3.2 %, 2.0 cm) on it. Switches remain where neighbours' targets straddle the band edge (~10 % of pairs); in mixed tides a switch moves to another spring tide and jumps by decimetres (Oregon outer coast > 25 cm 22 -> 15 % of neighbours, p90 unchanged at 0.35 m). Fewer switches would need a date shared over a region (e.g. per station), not per point.
 - [ ] **#144** Station hydrographs are not reproducible across machines (src/storm_tide_product.py:525,
   src/storm_tide_hydrograph.py:121): GTSM surges sit on a 1 mm grid, so the 13-h running mean (`np.convolve`,
@@ -136,6 +127,27 @@ global-input twins are local_validation.yml's).
   2026-12-11 at RP2-RP20 (up to 4.3 cm, shape up to 0.08 of the peak); g * (1 +- 1e-15) flips them back
   and forth and reproduces the stored file exactly at 3 of 4 stations. Levels are unaffected. Fix (changes
   results where ties exist): make the argmax exact, e.g. the running mean as integer-mm sums over the count.
+- [ ] **#169** Wave setup (built, `src/wave_setup.py`, `stp.WAVE_SETUP` on): all 6,073 ERA5 wave cells are downloaded; the 1,493 stations with no wave cell within the download's 100 km snap get no setup. Exposure e = Σ over 10° directions of the Hs-weighted share of tail storms from that direction (ERA5 mwd) × min(fetch / 50 km, 1) on that ray (fetch 50 km as Collings et al. 2024). Open: check the setup against data that see it (CoSMoS, the EA zones), not harbour gauges.
+- [ ] **#186** After the product rebuild, rerun `open_guesses.py long_record` (studies/boundary_forcing/open_guesses.py:325; its 1979-2024 shapes now pool over sea within 400 km as production) and then `boundary_uncertainty.py`, whose `record` component reads it; the long_record output on `<data_root>` pairs a 300 km great-circle product with great-circle pools.
+- [ ] **#179** RFA v2 datum (`studies/coastal_rfa/rfa_data.py` `PRIMARY`): as published its EGM08 levels lie
+  ~0.45 m above single-site gauge levels at every RP; with `mdt_convention_shift` added the bias is < 0.1 m
+  outside cyclone areas. Confirm with the authors whether their MDT kept the T/P level surface and mean tide.
+  Ask also why 0.4 % of curves fall with RP (only from RP50 up, 95 % GTSM regions, 86 of 6704 1° regions, up to
+  3.9 m; likely the per-RP RBF blending of regional curves). The `coastal_rfa` source continues a falling tail
+  with the RP-to-RP growth of the nearest rising curve of the same setup class and record type within 100 km
+  (`src/coastal_rfa.py` `repair_falling_tails`); `smoothed_levels.py` still uses the running maximum.
+- [ ] **#181** RFA v2 setup-class switches step by 0.6 m (median, RP100) between points 1 km apart; seeding
+  SFINCS and the eikonal solver needs them smoothed: straight-line Gaussian, sigma 2 km (decided). Any 2 km kernel,
+  straight-line or along-coast, lifts sheltered points by ~0.1 m (+0.23 m at TC gauges without setup): 69 % of sheltered stations have an
+  exposed RFA point within 3 km (`studies/coastal_rfa/smoothed_levels.py`, tables/smoothed_*.csv, fig07).
+  Ask the authors for both RFA runs (with and without setup) at every point, to blend by a continuous exposure
+  as production does (`wave_setup.exposure`) instead of smoothing a binary class.
+- [ ] **#187** Adopting RFA v2 drops RP25 and RP250 (not in the dataset; decided, no interpolation): change the
+  return-period lists in config.yml and check every scenario that names them, on go-ahead.
+- [ ] **#188** Coastline nodes without an RFA v2 point within 6 km (small islands, atolls, reefs; fig08a): no tile
+  loses its forcing (the one tile whose search box has no RFA level is hop 2, forced by its neighbours); 691 nodes
+  take the inverse-distance fallback within 25 km (33,600 people within 5 km), 62 beyond 25 km get none (2 people);
+  271 offshore COAST-RP stations (wind farms, platforms) also get none. Proposed: keep the fallback, leave the rest.
 
 ## Local-input validation
 
@@ -161,12 +173,12 @@ global-input twins are local_validation.yml's).
 
 ## Exposure and adaptation
 
-- [ ] **#65** The protection rule (`protection.rule: water_level`) breaches fully at the smallest exceedance
-  of the design level (exposure 0 -> ff x population), and SLR uses up a standard fast where the storm-tide curve is flat: RP100 lies above RP1 by 0.41 m (station median of the
+- [ ] **#65** Decided: the breach stays binary per 30 m pixel (exposed once its event depth exceeds the design
+  depth); state it as an assumption in the methods. Background: SLR uses up a standard fast where the storm-tide curve is flat: RP100 lies above RP1 by 0.41 m (station median of the
   storm-tide product, RP1 extrapolated from RP2 and RP5; 0.30 m weighted by the people within 10 km; 5-95 % of
-  stations 0.10-1.02 m), RP1000 by 0.58 m (0.48 m). Freeboard or an overtopping volume would soften it; decide
-  whether the binary breach stays as a stated assumption.
-- [ ] **#67** The exposure passes still read chunks_dir/flood_frac_dir and `AnalysisContext.slr_scenarios` in `analysis/compute_exposure_analysis.py` `_load_chunk` (:211,220) and `analysis/_common.py:67-89`: switch to the merged root with src/output_paths and to `waterlevel_names`.
+  stations 0.10-1.02 m), RP1000 by 0.58 m (0.48 m). Freeboard or an overtopping volume would soften it.
+- [ ] **#190** `<run_root>/merged_results/chunks/flood_fraction/` on `<data_root>` is orphaned by the 30 m exposure rules: delete it with a harness step after the postprocess rerun has written `chunks/exposure_fractions/`, `chunks/design/` and `chunks/land/`.
+- [ ] **#191** `sfincs_tiles/exposure_depth_pass.py:8` docstring names `rasters.average_pool_to_grid`, which no longer exists; reword when sfincs_tiles/ is free (no HPC batch running).
 - [ ] **#68** Deltas (`deltas_ssp126.yml`, `deltas_ssp245.yml`) simulate RP100 only but compute exposure: their EAI is
   the trapezoid from the static flood (p = 1) to RP100, about half the RP100 exposure (before the p = 1
   anchor: the tail alone, 1 %). Neither is an annual figure: drop exposure for the deltas, give them more
@@ -177,17 +189,21 @@ global-input twins are local_validation.yml's).
 - [ ] **#69** `docs/methods_04a_SFINCSvalidation.md:26,50` give per-tile statistics of the 1,500-tile run (boundary cells, nearest-shape share, hydrograph windows); recount them on `sfincs_comparison`'s 1,591 tiles, and fix the tile count at :30.
 - [ ] **#70** `snakemake_workflow/config/data_catalog_validation.yml` (protected) says "Defences and wave run-up treatment not reviewed" for every benchmark; the publisher facts are in `docs/methods_04b_MapsValidation.md:204`. Update `known_caveats` on approval.
 - [ ] **#165** 1 km false-alarm buffer: `docs/methods_04b_MapsValidation.md:63` calls the strict CSI the result and the buffered one comparison-only; `docs/findings/local_input_validation.md:65` calls the buffer the project standard. Decide which, then align both.
+- [ ] **#174** `docs/findings/storm_tide_product.md:237-247` says the SLR fingerprint keeps AR6 vertical land motion ("Both stay: VLM scales with the fingerprint"); production builds it without (`SLR_COMPONENT`, preparation/prepare_boundary_conditions.py:53; climate-only fingerprint in production, AR6 VLM grid added in the analysis, `src/land_motion.py`): mark it as superseded by that decision or move it.
 - [ ] **#166** `validation/run_validation.py` scores GBR at RP100 twice (`validate_country.py`, then `run_multi_rp_summary.py`); let the multi-RP step reuse the RP100 metrics if the local run time matters.
+- [ ] **#167** `analysis/plot_protection_failure_map.py` (countries where 2020 FLOPROS defences fail by 2100 per SSP, p50): Failure = 2100 defended EAI >= 2020 undefended EAI (both 2020 population). `flood_totals/` has no static flood, so the script sums the undefended static flood at SLR_0 from the chunk rasters (~14 min, cached in the out dir); adding it to `compute_flood_totals.py` (RP1 rows) would remove that and give the 2020 undefended baseline of #156 directly.
+- [ ] **#168** Continent pathways (`compute_custom_pathways.py`, `compute_adaptation_pathways.py`, `compute_tipping_points_summary.py`: `--continent-eai-threshold` default 5,000,000, not in config) use one absolute threshold for every continent. Under the water-level protection rule (`protection.rule`, since 6b28fcb) baseline EAI in 2100 (SSP2, p50) is Asia 62 M, Africa 18 M, North America 2.6 M, South America 1.8 M, Europe 1.8 M, Oceania 0.55 M, so Europe, the Americas and Oceania show "no adaptation needed by 2150". Decide: per-continent or relative thresholds (e.g. a multiple of 2020 EAI), and move the value to `visualization.tipping_points`.
 
 ## Figures
 
+- [ ] **#167** Production validation figures without the deliverable trimmings: `diagnose_disagreement.py` and `compare_local_inputs.py` maps (`<figures_root>/<run>/validation/causes/`, `local_inputs/`, 22 PNGs) and `plot_agreement_map.py`'s `tile_coverage_*.png` have no caption `.txt`, no PDF and carry titles; none of the validation maps writes a PDF. Restyle through `src/figure_style` if they go into the paper.
 - [ ] **#71** Maps draw land their own way, not with `add_land` (`src/figure_style.py:247`, DeltaDTM land): cartopy Natural Earth `LAND` (`sfincs_tiles/plot_validation_results.py:110`, `case_studies/global_deltas/plot_delta_flood_map.py:64`, `studies/boundary_forcing/plot_gauge_validation.py:204`), a mask raster (`validation/plot_agreement_map.py:129`). Switching changes the land source, so it is a restyle: decide per figure. `preparation/plot_domain_maps.py:33` defines its own `LAND_COLOR` (#d8d8d4 vs #cfcfcf).
 - [ ] **#72** Measure colours: `plot_timeseries.py` and `plot_extended_pathways.py` read `visualization.measure_colors` (protected `config.yml:616`), the same values as `MEASURE_COLORS` (`src/figure_style.py:76`, no code user); `MEASURE_PAIR_COLORS` (`:87`, `plot_custom_pathways.py`) gives one measure two hues ("avoid" green in one, blue in the other). Define them once in the style module, then merge the hues or accept two measure-colour identities for two figure families.
 - [ ] **#73** `analysis/plot_custom_pathways.py` (a `run_analysis` step) deviates from the figure rules: 6.8 in per panel column (`:169,215`; ~476 mm for three countries, not 180 mm), a rotated bold SSP row label (`:230-231`). Restyle only on request.
 
-- [ ] **#154** `analysis/plot_adaptation_potential_map.py` and `analysis/plot_exposure_change_figure.py` are not `run_analysis` steps: registering them needs `analysis.*` switches in protected `config.yml`. Their coastlines (`src/coastline_maps.py`) come from Natural Earth 10m via cartopy (downloaded on first use), not the data catalog.
+- [ ] **#154** The coastline figures (`plot_exposure_change_figure.py`, `plot_adaptation_potential_map.py`, `plot_protection_failure_map.py`; `analysis.plot_*` switches, off in the case-study overlays) take their coastlines from Natural Earth 10m via cartopy, not the data catalog: the first run downloads them unless `country_coastlines_ne10m_simplified.gpkg` is already in the figures dir (it is for main_production).
 - [ ] **#155** `analysis/plot_adaptation_potential_map.py`: a country's whole coastline carries its value, so long, sparsely exposed coasts (Russian/Canadian Arctic, Greenland) dominate the eye; the Caspian shore counts as coast. Option: draw only coast segments next to exposed cells.
-- [ ] **#156** (Numbers from before the p = 1 static anchor of the EAI integral; recheck on the production run's figures.) 2020 baseline EAI (4.0 M/yr, `main_production__eikonal_landcover_best_per_tile`) is ~8x below DIVA-based estimates (31-34 M/yr); 2100 (57-133 M/yr) sits in the lower half of the published range. Unprotected EAI at SLR_0 with the pipeline's integration (`_trapezoid_eai`, `src/exposure_analysis.py:43`: RP2-1000 plus tail, nothing above p = 0.5) is 35.6 M/yr: FLOPROS removes 89 %, what a uniform RP25 standard would remove; the excluded sub-RP2 band is <= 31.8 M/yr. Open: (a) exact share of the 102.5 M RP100-floodplain population with a standard >= 100 (country bounds 6-48 % raw, 6-66 % as applied) needs flood totals per geogunit_107 (`compute_flood_totals.py` rerun); (b) `_snap_rp` (`analysis/compute_exposure_analysis.py:580`) rounds each standard up to the next modelled RP (median x1.34, 1,430 of 3,638 units >= x1.5): interpolate or state; (c) 1,857 units fall back to the riverine standard, 882 to default_rp 2; (d) IND/BGD: COAST-RP (probabilistic tide + surge, no wave setup) vs Kirezci et al. 2023 linear tide + surge with wave setup; (e) whether growth-factor maps (`plot_exposure_change_figure.py`) should depend on this denominator.
+- [ ] **#156** (Numbers from before the p = 1 static anchor of the EAI integral; recheck on the production run's figures.) 2020 baseline EAI (4.0 M/yr, `main_production__eikonal_landcover_best_per_tile`) is ~8x below DIVA-based estimates (31-34 M/yr); 2100 (57-133 M/yr) sits in the lower half of the published range. Unprotected EAI at SLR_0 with the pipeline's integration (`_trapezoid_eai`, `src/exposure_analysis.py:43`: RP2-1000 plus tail, nothing above p = 0.5) is 35.6 M/yr: FLOPROS removes 89 %, what a uniform RP25 standard would remove; the excluded sub-RP2 band is <= 31.8 M/yr. Open: (a) exact share of the 102.5 M RP100-floodplain population with a standard >= 100 (country bounds 6-48 % raw, 6-66 % as applied) needs flood totals per geogunit_107 (`compute_flood_totals.py` rerun); (b) `_snap_rp` (`analysis/compute_exposure_analysis.py:580`) rounds each standard up to the next modelled RP (median x1.34, 1,430 of 3,638 units >= x1.5): interpolate or state; (c) 1,857 units fall back to the riverine standard, 882 to default_rp 2; (d) IND/BGD: COAST-RP (probabilistic tide + surge, no wave setup) vs Kirezci et al. 2023 linear tide + surge with wave setup; (e) whether growth-factor maps (`plot_exposure_change_figure.py`) should depend on this denominator. Recomputed from p = 1 (static anchor, as the 4.04 M): undefended EAI at SLR_0 is 51.5 M/yr with the defended static flood (0) and 53.4 M/yr with the undefended one (7.6 M people, summed from the chunk rasters); FLOPROS removes 92 %, not 89 %; the 35.6 M and 31.8 M above leave the p 0.5-1 band out.
 - [ ] **#74** `analysis/plot_extended_pathways.py:148` and `analysis/plot_timeseries.py:105,163` use `ax.set_title`; `sfincs_tiles/exposure_depth.py` X4/X5 are 9.5 in wide, X5 has a title and no caption .txt. Restyle on request. `docs/figure_scripts/generate_fast_marching_example.py:90` `_map_axes` repeats `generate_flood_variant_examples.py:291` `_hide_axes_frame`.
 - [ ] **#81** `sfincs_tiles/plot_depth_accuracy.py` (`depth_accuracy_by_run.png`): at six swept variants the
   column headers fill the 180 mm width, so the column gaps are uneven (0.3-0.6 in) and one more variant or a
@@ -205,6 +221,8 @@ global-input twins are local_validation.yml's).
   (`validation/diagnose_disagreement.py`, attenuation too strong) are most of England's FZ3 miss area
   (Humber/Ouse/Trent, Fens, tidal Thames, Parrett) and of SF Bay's (Delta). Options: seed river-coded estuary banks with the IDW forcing
   up to a tidal limit, or recode tidal estuaries as ocean. Changes results globally; decide before a rerun.
+  A ready rule (Collings et al. 2026, Suppl. S1): rivers within 500 km of the ocean kept where an erode/dilate at
+  30 m width leaves them connected to it; lakes kept where the GOAS ocean mask covers them (lagoons).
 - [ ] **#152** Benchmarks against the SFINCS-calibrated friction (`validation/sweep_forcing_friction.py`, RP250 vs EA
   FZ3): Humber tiles 795/804 run at 0.4/0.45 (CSI 0.19), but factor 0.1 gives CSI 0.67 at bias 1.01 (0.05: 0.68,
   bathtub 0.66); Somerset tiles 794/803 at 0.4/0.6 (CSI 0.50) peak at 0.2 (0.68, EB 0.93) and balance at 0.5 (0.60).
@@ -220,7 +238,7 @@ global-input twins are local_validation.yml's).
   `preparation/build_wales_fine_tiles.py:45`) against our forcing, and their DEM (EA/NRW LiDAR) elevation at the
   benchmark's flooded and dry edges; (b) high-resolution DEMs (Wales 2 m, England LiDAR, SF Bay USGS 10 m) for
   embankments next to false alarms and misses that DeltaDTM does not resolve.
-  First pass (`validation/compare_local_inputs.py`, scratch `.cleanup_baseline/validation_production/local/`): Welsh
+  First pass (`validation/compare_local_inputs.py`, `<run_root>/validation/local_inputs/` of production): Welsh
   false alarms sit on ground the lidar puts 3.8-7.2 m above DeltaDTM; English ones (Somerset, Wash, Humber, Thames)
   stay below the EA level and sea-connected even over the lidar's cell maxima, Lancashire's are cut by crests (68 %);
   SF Bay's half above the CoSMoS level or behind 10 m crests. Somerset's attenuation misses lie behind lidar crests (6 %
@@ -239,7 +257,7 @@ global-input twins are local_validation.yml's).
 ## Not planned
 
 - [ ] **#107** Harness `release` (`hpc/harness.py:462`) counts every submitted job against the budget, also one waiting on others: a sweep's post jobs (afterany on all its tile jobs) stay QUEUED until tile jobs end, though they can never run alongside them. Kept: they lose no time.
-- [ ] **#76** Flood fraction in the merge pass and one merge process per chunk: would save ~35 core-hours of process
+- [ ] **#76** Exposure fractions in the merge pass and one merge process per chunk: would save ~35 core-hours of process
   start-up and one read per chunk (~10 minutes on the 200-core budget), but needs the exposure grid before
   the merge and restructures the postprocess DAG.
 - [ ] **#83** The IJsselmeer and Markermeer are ocean-coded (mask code 1) and 8-connected to the Wadden Sea and the North Sea in the old grid's masks (tiles 1270 and 1272; find their production-grid tiles), so the eikonal seeds and SFINCS forces them with North Sea storm tides behind the Afsluitdijk (docs/findings/sfincs_coast_boundary.md, stage 0). Other dammed water bodies coded as sea are likely. A fix would recode them as lake (a list, or a rule for sea cut off by a dam).

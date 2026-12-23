@@ -42,22 +42,23 @@ GROUPS = ("all", "non-TC-dominated gauges", "TC-dominated gauges", "stations wit
 RANGE_BINS = (0, 1, 2, 4, 20)  # gauge spring tidal range (m), the classes of generator_validation
 MIN_REGION_GAUGES = 15  # smaller AR6 regions are scored together as "other"
 ATLASES = ("fes2022", "fes2014")
-PRODUCTION_RECORD = "1950-2024"
+PRODUCTION_RECORD = f"{stp.RECORD_FIRST_YEAR}-2024"
 BUILD_CHUNK = 2000  # stations per rebuild: bounds the hydrograph array in memory
 
 
 class GaugeCheck:
     """Production's station inputs at the ratio gauges (r and tide factor left one out), rebuilt on demand."""
 
-    def __init__(self, out: Path, sources: Path, cfg: dict):
+    def __init__(self, out: Path, sources: Path, cfg: dict, workers: int = 1):
         self.out, self.cfg = out, cfg
         self.cache = cache = Path(cfg["storm_tide_product"]["cache_dir"])
         # record -> (surge stores, FES bases, start, hours); 1979-2024 is the GTSM-ERA5 store alone
+        start_1950 = np.datetime64("1950-01-01T00:00")
         self.records = {
-            PRODUCTION_RECORD: ((cache / "gtsm_surge_stations_{}_{}".format(*stp.EARLY_YEARS), cache / "gtsm_surge_stations"),
-                                {a: (cache / f"{a}_record_re.npy", cache / f"{a}_record_im.npy",
-                                     cache / f"{a}_nodal_re.npy", cache / f"{a}_nodal_im.npy") for a in ATLASES},
-                                stp.RECORD_START, len(stp.record_times())),
+            "1950-2024": ((cache / "gtsm_surge_stations_{}_{}".format(*stp.EARLY_YEARS), cache / "gtsm_surge_stations"),
+                          {a: (cache / f"{a}_record_1950_re.npy", cache / f"{a}_record_1950_im.npy",
+                               cache / f"{a}_nodal_re.npy", cache / f"{a}_nodal_im.npy") for a in ATLASES},
+                          start_1950, len(np.arange(start_1950, tp.HOURLY_END, np.timedelta64(1, "h")))),
             "1979-2024": (cache / "gtsm_surge_stations",
                           {a: (cache / f"{a}_hourly_re.npy", cache / f"{a}_hourly_im.npy",
                                cache / f"{a}_nodal_re.npy", cache / f"{a}_nodal_im.npy") for a in ATLASES},
@@ -92,10 +93,14 @@ class GaugeCheck:
         tg_lonlat = tide_gauges[["lon", "lat"]].to_numpy(dtype=float)
         tg_tree = BallTree(np.radians(tg_lonlat[:, ::-1]), metric="haversine")
         self.todo, meta = [], []
-        for name, k, dist in zip(ratio_gauges[near], i[near, 0], d[near, 0] * stp.EARTH_RADIUS_KM):
+        self.land = stp.spread_land(catalog_source_path(cfg, "land_polygons"))
+        # production's r at each gauge's station, that gauge left out (over sea as production)
+        r_loo = stp.station_ratios(stations.iloc[i[near, 0]], gauges, self.land, workers,
+                                   leave_out=ratio_gauges[near].to_numpy()).r_idw.to_numpy()
+        for name, k, dist, r in zip(ratio_gauges[near], i[near, 0], d[near, 0] * stp.EARTH_RADIUS_KM, r_loo):
             st = stations.index[k]
             others = gauges.drop(index=name)
-            r = float(stp.station_ratios(stations.iloc[[k]], others).r_idw.iloc[0])
+            r = float(r)
             a = self.lev.atlas.loc[st]
             sid = stations.station_id.loc[st]
             # the gauge's own site (and its duplicate records) leaves the tide factor
@@ -249,7 +254,7 @@ def main() -> None:
     dest = Path(args.out_dir) if args.out_dir else study_dir(args.config) / "product_checks"
     dest.mkdir(parents=True, exist_ok=True)
     sources = Path(args.sources_dir) if args.sources_dir else study_dir(args.config) / "level_sources"
-    check = GaugeCheck(out, sources, load_config(args.config, args.override))
+    check = GaugeCheck(out, sources, load_config(args.config, args.override), args.workers)
     res = check.table(check.levels(args.workers))
     res.to_parquet(dest / "gauge_check.parquet")
     columns = {"COAST-RP": "coast_rp", "new, r left out": "new_loo", "new, r = 1, no TC": "new_loo_r1",

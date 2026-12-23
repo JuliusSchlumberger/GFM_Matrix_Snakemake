@@ -36,12 +36,11 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_gtsm_series import load_series, station_series  # noqa: E402
 from logs import configure_logging  # noqa: E402
-from tide_prediction import HOURLY_END, HOURLY_START, on_hourly_grid  # noqa: E402
+from tide_prediction import HOURLY_END, HOURLY_START, YEAR_COVERAGE, on_hourly_grid  # noqa: E402
 from study_paths import catalog_path  # noqa: E402
 
 WINDOW_HR = 72  # +-72 h, the length of a COAST-HG hydrograph (149 h)
 WINDOW_COVERAGE = 0.9
-YEAR_COVERAGE = 0.8
 FRACTIONS = (0.1, 0.25, 0.5, 0.75, 1.0)
 SITES_PER_TASK = 10
 N_HOURS = int((HOURLY_END - HOURLY_START) / np.timedelta64(1, "h"))

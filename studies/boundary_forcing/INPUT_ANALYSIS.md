@@ -1283,7 +1283,7 @@ where they have a physical reason and score at least as well; none is tuned to t
 | tide-factor neighbours | tide gauges within 25 km reached through water outside the OSM land polygons | all within 25 km; through GEBCO water; FES amplitude within x1.1-1.5 | through OSM water: fjords better, no region more than 5 mm worse (E. North America, RP100 MAE 0.352 vs 0.347 m) |
 | IBTrACS mask | 300 km, ±24 h, 34 kt, all track points | without extratropical points; no mask (§8.6) | keep |
 | surge ratio r | r at RP10 for every RP; power law on S10 where sparse | r at RP2 / RP50; power law with depth, shelf and range; median r; r = 1 | keep |
-| record | 1950-2024 | 1979-2024 | keep |
+| record | 1979-2024 | 1950-2024 | 1979: one IBTrACS mask over the whole record |
 | GTSM despike | 2 m, >= 5 jumps (§8.6) | its loss near cyclone tracks | keep |
 | surge-tide independence | skew surge independent of the high water | skew-surge quantiles by high-water tertile | keep |
 | seasonal cycle | none added to the GTSM residual | gauge - GTSM monthly cycle at the annual-maximum months | not added |
@@ -1354,8 +1354,10 @@ where they have a physical reason and score at least as well; none is tuned to t
 - *Record.* On 1979-2024 instead of 1950-2024 the RP100 MAE is 0.212 against 0.215 m overall;
   regions differ by up to 1.6 cm either way (S. Australia 0.157 against 0.173 m, N. Europe 0.171
   against 0.181 m; N.W. North America 0.287 against 0.278 m). The gauge records mostly cover the
-  later years, which favours the shorter record at the gauges. Production keeps 75 years, which
-  hold more extreme events per station for the GPD tail. The per-RP hydrograph generator's
+  later years, which favours the shorter record at the gauges. Production uses 1979-2024: before
+  1979 IBTrACS gives no wind for most North and South Indian Ocean and South Pacific storms (masked
+  as whole tracks) and half the later storm count in the East Pacific of 1950-1965 (unmasked), so
+  the ETC sample would not be cyclone-free in the same way across basins and eras. The per-RP hydrograph generator's
   overflow ratios move by at most 0.09 (§8.3).
 - *Despike.* At the 9,232 stations with a TC part, the despike drops no hour within the mask
   hours (one hour elsewhere): it does not remove cyclone surges.
@@ -1462,7 +1464,7 @@ Then, each with `--out-dir <study>/level_sources` (18 and 19 read it as `--sourc
     `level_product_qa.py`, `product_gauge_scores.py`, `station_interpolation.py` and
     `product_durations.py` with `--product-dir <storm_tide_product_dir>` (their default
     `--out-dir`); `open_guesses.py cap despike tc_mask fes_rule peaks long_record
-    pooled_shape tide_correction tile_interpolation --product-dir <storm_tide_product_dir>
+    tide_correction tile_interpolation --product-dir <storm_tide_product_dir>
     --out-dir <study>/product_checks/open_guesses`; after
     step 22's `tide_neighbours`, `boundary_uncertainty.py --check-dir <study>/product_checks
     --tide-dir <dir>/tide_neighbours`. Then `make_boundary_forcing_figures.py` for fig12-fig31: it
