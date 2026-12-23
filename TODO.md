@@ -144,6 +144,13 @@ global-input twins are local_validation.yml's).
   as production does (`wave_setup.exposure`) instead of smoothing a binary class.
 - [ ] **#187** Adopting RFA v2 drops RP25 and RP250 (not in the dataset; decided, no interpolation): change the
   return-period lists in config.yml and check every scenario that names them, on go-ahead.
+- [ ] **#192** RFA v2 as published has implausible tails in the northern Gulf of Mexico: GESLA-region curves at
+  Atchafalaya Bay reach ~11 m at RP100 and ~44 m at RP1000 (production RP100 2.3 m); 2963 RFA points exceed 25 m
+  at RP1000, most of those above 15 m in the Louisiana/Mississippi delta. On our points: 41 beyond the hydrograph
+  file's int16 range (so the `rfa` step of `hpc/plans/boundary_forcing_rfa.yml` failed), 1216 with RP1000 > 15 m.
+  Not from the falling-tail repair. For now the coastal_rfa source keeps them as published (its hydrograph file
+  takes the finest int16 step that holds them, `storm_tide_product.hydrograph_scale_m`: 2 mm); open which
+  dataset to use and how to compensate (ask the authors; likely river stage in delta gauges).
 - [ ] **#188** Coastline nodes without an RFA v2 point within 6 km (small islands, atolls, reefs; fig08a): no tile
   loses its forcing (the one tile whose search box has no RFA level is hop 2, forced by its neighbours); 691 nodes
   take the inverse-distance fallback within 25 km (33,600 people within 5 km), 62 beyond 25 km get none (2 people);

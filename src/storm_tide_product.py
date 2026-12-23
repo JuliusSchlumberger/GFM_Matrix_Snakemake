@@ -164,6 +164,8 @@ NODE_BLOCK_DEG = 1.0  # one water window per block: 6,186 blocks, ~50 nodes each
 NODE_LAND_SIMPLIFY_DEG = LAND_SIMPLIFY_DEG
 # The hydrograph file stores millimetres as int16 (+-32.767 m); a node per coastline cell makes float32 ~14 GB.
 HYDROGRAPH_SCALE_M = 0.001
+# Coarser int16 steps for a source with higher levels (hydrograph_scale_m); the file records its step.
+HYDROGRAPH_SCALES_M = (0.001, 0.002, 0.005, 0.01)
 HYDROGRAPH_FILL = -32768
 TASK_SIZE = 25
 # Coastline nodes
@@ -1342,17 +1344,26 @@ def node_hydrographs(t10: np.ndarray, mhws_m: float, levels_m: np.ndarray, parts
     return hyd
 
 
-def pack_hydrographs(levels_m: np.ndarray) -> np.ndarray:
-    """Levels (m) as int16 millimetres (HYDROGRAPH_SCALE_M) for the hydrograph file; NaN -> HYDROGRAPH_FILL.
+def pack_hydrographs(levels_m: np.ndarray, scale_m: float = HYDROGRAPH_SCALE_M) -> np.ndarray:
+    """Levels (m) as int16 steps of `scale_m` for the hydrograph file; NaN -> HYDROGRAPH_FILL.
 
-    Raises ValueError beyond +-32.767 m: no storm tide reaches that, so such a level is an error upstream.
+    Raises ValueError beyond +-32767 steps (+-32.767 m at the product's 1 mm): no storm tide reaches
+    that, so such a level is an error upstream.
     """
-    mm = np.rint(np.asarray(levels_m, dtype=np.float64) / HYDROGRAPH_SCALE_M)
-    finite = np.isfinite(mm)
-    if finite.any() and np.abs(mm[finite]).max() > np.iinfo(np.int16).max:
+    steps = np.rint(np.asarray(levels_m, dtype=np.float64) / scale_m)
+    finite = np.isfinite(steps)
+    if finite.any() and np.abs(steps[finite]).max() > np.iinfo(np.int16).max:
         raise ValueError(f"hydrograph level {np.abs(levels_m[finite]).max():.2f} m beyond the file's int16 "
-                         f"range (+-{np.iinfo(np.int16).max * HYDROGRAPH_SCALE_M:.3f} m)")
-    return np.where(finite, mm, HYDROGRAPH_FILL).astype(np.int16)
+                         f"range (+-{np.iinfo(np.int16).max * scale_m:.3f} m)")
+    return np.where(finite, steps, HYDROGRAPH_FILL).astype(np.int16)
+
+
+def hydrograph_scale_m(max_abs_level_m: float) -> float:
+    """Finest of HYDROGRAPH_SCALES_M whose int16 range holds `max_abs_level_m`."""
+    for scale in HYDROGRAPH_SCALES_M:
+        if max_abs_level_m <= np.iinfo(np.int16).max * scale:
+            return scale
+    raise ValueError(f"level {max_abs_level_m:.2f} m beyond every hydrograph file step {HYDROGRAPH_SCALES_M}")
 
 
 def _node_tides(chunk: list[dict], bases: dict):
@@ -1436,7 +1447,7 @@ def _node_hydrograph_task(args) -> list[tuple[int, np.ndarray]]:
 
 
 def build_node_hydrographs(todo: list[dict], bases: dict, workers: int, parts_path: Path, ratios_path: Path,
-                           hyd: np.ndarray) -> None:
+                           hyd: np.ndarray, scale_m: float = HYDROGRAPH_SCALE_M) -> None:
     """Hydrographs of the coastline nodes in `todo` at their levels, packed into hyd[node] (`pack_hydrographs`).
 
     Each node as in `build_nodes` without "tc", plus "levels_m" (RPS, m above local MSL).
@@ -1447,7 +1458,7 @@ def build_node_hydrographs(todo: list[dict], bases: dict, workers: int, parts_pa
     with process_pool(workers) as pool:
         for k, node_hyd in enumerate(pool.map(_node_hydrograph_task, tasks)):
             for node, h in node_hyd:
-                hyd[node] = pack_hydrographs(h)
+                hyd[node] = pack_hydrographs(h, scale_m)
             if k % 200 == 0:
                 logger.info("  %d/%d node hydrographs", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
 
@@ -1511,13 +1522,15 @@ def export_levels(lev: pd.DataFrame, coast_rp_path: Path, dest: Path, nodes: pd.
 
 
 def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path, nodes: pd.DataFrame | None = None,
-                       node_hyd: np.ndarray | None = None, rps: tuple[int, ...] = RPS) -> None:
+                       node_hyd: np.ndarray | None = None, rps: tuple[int, ...] = RPS,
+                       scale_m: float = HYDROGRAPH_SCALE_M) -> None:
     """Write `storm_tide_hydrograph` (stations, return_period, time): 10-min steps over
     +-HALF_WINDOW_HR around the peak at time 0, m above local MSL as int16 millimetres
     (`pack_hydrographs`), all NaN at a point without hydrographs (`event_volume.load_coast_hg`,
     `build_coast_forcing.read_hydrographs`). The coastline `nodes` (lon, lat) and their packed
     hydrographs `node_hyd` follow the stations, station_id "node_<n>", as in `export_levels`. A chunk
-    holds one return period, as every reader takes one. `rps`: the return periods of hyd's axis 1.
+    holds one return period, as every reader takes one. `rps`: the return periods of hyd's axis 1;
+    `scale_m`: the int16 step, that of the packed `node_hyd` too.
     """
     n_nodes = 0 if nodes is None else len(nodes)
     half = hyd.shape[2] // 2
@@ -1535,12 +1548,12 @@ def export_hydrographs(lev: pd.DataFrame, hyd: np.ndarray, dest: Path, nodes: pd
         var = nc.createVariable(GENERATOR_VARIABLE, "i2", ("stations", "return_period", "time"), zlib=True,
                                 complevel=1, chunksizes=(min(128, len(ids)), 1, hyd.shape[2]),
                                 fill_value=HYDROGRAPH_FILL)
-        var.setncatts({"units": "m", "vertical_reference": "local mean sea level", "scale_factor": HYDROGRAPH_SCALE_M,
+        var.setncatts({"units": "m", "vertical_reference": "local mean sea level", "scale_factor": scale_m,
                        "add_offset": 0.0, "coordinates": "station_id station_x_coordinate station_y_coordinate"})
         var.set_auto_maskandscale(False)
         block = 4096
         for i in range(0, len(lev), block):
-            packed = pack_hydrographs(hyd[i:i + block])
+            packed = pack_hydrographs(hyd[i:i + block], scale_m)
             var[i:i + len(packed)] = packed
         for i in range(0, n_nodes, block):
             packed = np.asarray(node_hyd[i:i + block])

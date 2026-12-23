@@ -194,7 +194,7 @@ def main() -> None:
         ax.plot(RPS, q[1], color=style["color"], ls=style["ls"], label="Stations" if name == "station" else "Coastline nodes")
     ax.axhline(0, color="0.6", linewidth=0.5)
     ax.set_xscale("log")
-    ax.set_xticks(RPS, [str(rp) for rp in RPS])
+    ax.set_xticks(RPS, ["" if rp == 500 else str(rp) for rp in RPS])  # 500 and 1000 collide at this width
     ax.minorticks_off()
     ax.set_xlabel("Return period (years, log scale)")
     ax.set_ylabel("RFA v2 − production (m)")

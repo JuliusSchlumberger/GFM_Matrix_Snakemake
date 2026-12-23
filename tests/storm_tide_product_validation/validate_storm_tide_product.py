@@ -895,10 +895,11 @@ def _hydrograph_rebuild(tmp_path: Path, station_factor: float = 1.0, ratio: floa
         return [{"station": t["station"], "rp": rp, "tide_level_ratio": ratio} for t in todo for rp in t["levels_m"]
                 if np.isfinite(t["levels_m"][rp])]
 
-    def nodes_built(todo, bases, workers, parts_path, ratios_path, hyd):
+    def nodes_built(todo, bases, workers, parts_path, ratios_path, hyd, scale_m=stp.HYDROGRAPH_SCALE_M):
         seen["nodes"], seen["node_ratios"] = todo, np.load(ratios_path)
         for n in todo:
-            hyd[n["node"]] = stp.pack_hydrographs(np.full((len(n["levels_m"]), stp.N_STEPS), n["levels_m"][:, None]))
+            hyd[n["node"]] = stp.pack_hydrographs(np.full((len(n["levels_m"]), stp.N_STEPS), n["levels_m"][:, None]),
+                                                  scale_m)
 
     fields = {k: nodes[k].to_numpy() for k in prep.NODE_FIELDS}
     fields["tide_factor"] = fields["tide_factor"] * node_factor
@@ -1004,6 +1005,34 @@ def test_station_hydrographs_at_other_return_periods_match_production_at_the_sha
         assert np.nanmax(again[j]) == pytest.approx(levels[rp], abs=1e-4)  # peaks at its level, new RPs too
         if rp in RPS:
             np.testing.assert_array_equal(again[j], hyd[RPS.index(rp)])
+
+
+def test_hydrograph_file_step_is_the_finest_that_holds_the_levels() -> None:
+    import storm_tide_product as stp
+    assert stp.hydrograph_scale_m(30.0) == stp.HYDROGRAPH_SCALE_M
+    assert stp.hydrograph_scale_m(44.0) == 0.002
+    with pytest.raises(ValueError, match="beyond every"):
+        stp.hydrograph_scale_m(400.0)
+    with pytest.raises(ValueError, match="int16"):
+        stp.pack_hydrographs(np.array([44.0]))  # the product's 1 mm step still refuses it
+
+
+def test_hydrographs_on_levels_beyond_the_mm_range_keep_them_at_a_coarser_step(tmp_path: Path) -> None:
+    import xarray as xr
+    from boundaries import PRODUCT_HYDROGRAPHS_FILENAME
+    from event_volume import GENERATOR_VARIABLE
+    station_levels = np.full((2, len(RPS)), np.nan)
+    station_levels[0] = [4.0 + 0.1 * j for j in range(len(RPS))]
+    station_levels[0, -1] = 44.25  # as RFA v2 publishes at Atchafalaya Bay, RP1000
+    node_levels = np.full((3, len(RPS)), 5.0)
+    node_levels[1, -1] = 42.23
+    dest = tmp_path / "other"
+    _hydrograph_rebuild(tmp_path, rebuild={"dest": dest, "station_levels": station_levels, "node_levels": node_levels})
+    with xr.open_dataset(dest / PRODUCT_HYDROGRAPHS_FILENAME) as ds:
+        var = ds[GENERATOR_VARIABLE]
+        assert var.encoding["scale_factor"] == 0.002
+        assert float(var.sel(return_period=RPS[-1]).isel(stations=3).max()) == pytest.approx(42.23, abs=0.001)
+        assert float(var.sel(return_period=100).isel(stations=2).max()) == pytest.approx(5.0, abs=0.001)
 
 
 def test_station_hydrographs_leave_a_return_period_without_a_level_empty() -> None:

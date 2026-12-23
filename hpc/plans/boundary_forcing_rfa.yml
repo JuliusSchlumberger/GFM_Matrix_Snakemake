@@ -47,4 +47,7 @@ steps:
       for s in ingest smoothness rp_growth compare_levels gauge_scores boundary_feasibility smoothed_levels; do
         "$PY" studies/coastal_rfa/$s.py || exit 1
       done
-      "$PY" studies/coastal_rfa/compare_sources.py --rfa-config "$(gfm_hpc config coastal_rfa --hpc)"
+      RFA_CONFIG="$(gfm_hpc config coastal_rfa --hpc)"
+      "$PY" studies/coastal_rfa/compare_sources.py --rfa-config "$RFA_CONFIG" || exit 1
+      RFA_DIR="$(gfm_hpc config coastal_rfa --hpc --key boundary_conditions.coastal_rfa.product_dir)"
+      "$PY" studies/coastal_rfa/node_comparison.py --rfa-levels "$RFA_DIR/GFM_storm_tide_levels.nc"

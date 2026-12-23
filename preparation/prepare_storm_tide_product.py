@@ -852,7 +852,8 @@ def rebuild_hydrographs(config: dict, dest: Path | None = None, station_levels: 
 
     `station_levels` (stations, rps) and `node_levels` (nodes, rps): m above local MSL in the product's
     station and node order, NaN where a point has no level at a return period (no hydrograph there);
-    `rps` may hold return periods the product has not. The product's caches and intermediates are
+    `rps` may hold return periods the product has not; the file's int16 step is the finest that holds
+    those levels (`hydrograph_scale_m`). The product's caches and intermediates are
     read, never written; its tide-at-peak shares are checked at its own return periods where a
     hydrograph is built, and the coastline nodes take them there (the rebuilt ones elsewhere).
     """
@@ -910,6 +911,11 @@ def rebuild_hydrographs(config: dict, dest: Path | None = None, station_levels: 
         raise ValueError(f"node_levels {levels.shape}, expected {(len(current), len(rps))}")
     for n in todo_nodes:
         n["levels_m"] = levels[n["node"]]
+    scale_m = stp.HYDROGRAPH_SCALE_M
+    if station_levels is not None:  # another source's levels, as given: the finest step that holds them
+        scale_m = stp.hydrograph_scale_m(float(np.nanmax(np.abs(np.concatenate([station_levels.ravel(),
+                                                                               levels.ravel()])))))
+        logger.info("Hydrograph file step %.3f m (range +-%.2f m)", scale_m, np.iinfo(np.int16).max * scale_m)
 
     logger.info("Hydrographs at %d stations on their current levels", len(todo))
     out.root.mkdir(parents=True, exist_ok=True)
@@ -954,12 +960,13 @@ def rebuild_hydrographs(config: dict, dest: Path | None = None, station_levels: 
     node_hyd = np.lib.format.open_memmap(node_tmp, mode="w+", dtype=np.int16,
                                          shape=(len(nodes), len(rps), stp.N_STEPS))
     node_hyd[:] = stp.HYDROGRAPH_FILL
-    stp.build_node_hydrographs(todo_nodes, paths.station_bases, workers, out.surge_parts, node_ratios, node_hyd)
+    stp.build_node_hydrographs(todo_nodes, paths.station_bases, workers, out.surge_parts, node_ratios, node_hyd,
+                               scale_m)
     node_hyd.flush()
     del node_hyd
     node_tmp.replace(out.node_hydrographs)
     stp.export_hydrographs(lev, np.load(out.hydrographs, mmap_mode="r"), out.root / PRODUCT_HYDROGRAPHS_FILENAME,
-                           current, np.load(out.node_hydrographs, mmap_mode="r"), rps=rps)
+                           current, np.load(out.node_hydrographs, mmap_mode="r"), rps=rps, scale_m=scale_m)
     logger.info("Storm-tide hydrographs rewritten in %s; levels unchanged", out.root)
 
 

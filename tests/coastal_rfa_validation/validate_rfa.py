@@ -133,3 +133,18 @@ def test_hydrograph_window_stats_give_peak_and_mean_and_nan_without_a_hydrograph
     peak, mean = cs.window_stats(hyd)
     np.testing.assert_allclose(peak, [1.0, np.nan, 0.4])
     np.testing.assert_allclose(mean, [0.5, np.nan, 0.3])
+
+
+def test_node_comparison_differences_each_pair_per_group_and_leave_out_nodes_without_a_class() -> None:
+    import node_comparison as nc
+
+    prod_ns = np.zeros((4, 2))
+    levels = {"prod_ns": prod_ns, "prod": prod_ns + [[0.0], [0.0], [0.4], [0.4]], "coast_rp": prod_ns + 0.1,
+              "rfa": prod_ns + [[0.0], [0.1], [0.5], [np.nan]]}
+    groups = {"rfa_setup_class": np.array(["no setup", "no setup", "setup", None], dtype=object)}
+    t = nc.difference_table(levels, groups, [10, 100]).set_index(["comparison", "return_period", "group", "value"])
+    setup = "production setup (with - without)"
+    assert np.isclose(t.loc[(setup, "RP10", "all", "all"), "median_m"], 0.2)
+    assert np.isclose(t.loc[(setup, "RP10", "rfa_setup_class", "setup"), "median_m"], 0.4)
+    assert t.loc[("RFA v2 - production with setup", "RP10", "all", "all"), "n"] == 3  # NaN left out
+    assert ("RFA v2 - COAST-RP", "RP100", "rfa_setup_class", "None") not in t.index
