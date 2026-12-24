@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "studies" / "boundary_forcing"))
 
-from level_product_gauges import GAUGE_RPS, MIN_REGION_GAUGES, breakdown_groups, scores  # noqa: E402
+from level_product_gauges import GAUGE_RPS, MIN_REGION_GAUGES, GaugeCheck, breakdown_groups, scores  # noqa: E402
 
 
 def _gauges() -> pd.DataFrame:
@@ -40,3 +40,17 @@ def test_default_scores_keep_the_tc_groups() -> None:
     out = scores(_gauges(), {"new": "new"})
     assert "split" not in out and out.gauges.iloc[0] == "all"
     assert out.n[out.gauges == "TC-dominated gauges"].eq(0).all()
+
+
+def test_wave_inputs_follow_the_product_station_and_skip_stations_without_waves() -> None:
+    check = GaugeCheck.__new__(GaugeCheck)
+    check.cache = Path("cache")
+    check.stations = pd.DataFrame(index=pd.Index([10, 11, 12], name="station"))
+    check.lev = pd.DataFrame({"setup_gpd_shape": [-0.1, np.nan, 0.05], "wave_exposure": [0.4, 0.2, 0.0]},
+                             index=check.stations.index)
+    check.wave_rows = np.array([3, 4, -1])
+    inputs = check.wave_inputs(10)
+    assert inputs["wave_row"] == 3 and inputs["pooled_shape_setup"] == -0.1 and inputs["wave_exposure"] == 0.4
+    assert check.wave_inputs(11) == {} and check.wave_inputs(12) == {}
+    check.wave_rows = None
+    assert check.wave_inputs(10) == {}

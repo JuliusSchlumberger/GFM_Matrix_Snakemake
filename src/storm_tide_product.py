@@ -1,13 +1,13 @@
 """Storm-tide RP levels and per-RP hydrographs at the COAST-RP stations from GTSM-ERA5, FES and gauges.
 
 ETC levels: skew surges of the GTSM-ERA5 surge residual (RECORD_START-2024) on the hourly FES
-tide, a GPD on their declustered tail, positive skew surges scaled by the gauge ratio r,
+tide, a GPD on their declustered tail, positive skew surges scaled by r (1 unless SURGE_RATIO),
 convolved with the FES high waters of one nodal cycle (`skew_surge`). The GPD shape is pooled:
 each station takes the shape that maximises the summed profile likelihood of the stations within
 POOL_KM (`pooled_shapes`), the scale is its own. Both POOL_KM and IDW_RADIUS_KM count over sea
 (`neighbours_within`). At stations with a COAST-RP_TC part, cycles
 within TC_MASK_KM / TC_MASK_HR of an IBTrACS tropical storm leave the ETC fit (`tc_hours`).
-r is the inverse-distance mean, within IDW_RADIUS_KM, of the GESLA gauges' ratio of gauge to
+With SURGE_RATIO, r is the inverse-distance mean, within IDW_RADIUS_KM, of the GESLA gauges' ratio of gauge to
 GTSM skew surge at RATIO_RP, both built as at a station (`gauge_ratios`; TC-dominated gauges too, their
 r cyclone-masked; at least MIN_NEIGHBOURS); with fewer, the gauges' power law of r in the station's own GTSM skew
 surge at RATIO_RP (`ratio_covariate`: r falls as the surge grows, the large ratios sit where
@@ -19,8 +19,8 @@ combines its own two parts. RP levels solve rate(z) = -ln(1 - 1/RP), m above loc
 Flags (`station_flags`): tail_uncertain (GPD shape > TAIL_UNCERTAIN_SHAPE), tc_coast (a COAST-RP_TC
 part), fallback_r (r from the covariate fallback).
 Band (`level_band`): BAND_QUANTILES of the RP levels over BAND_BOOTSTRAPS resamples of the station's
-years, each with a GPD shape drawn from the pooled profile likelihood (`pooled_shape_draws`) and r drawn
-from the gauges' leave-one-out error (`ratio_log_sd`); the TC part and the tide are held.
+years, each with a GPD shape drawn from the pooled profile likelihood (`pooled_shape_draws`) and, with
+SURGE_RATIO, r drawn from the gauges' leave-one-out error (`ratio_log_sd`); the TC part and the tide are held.
 Wave setup (WAVE_SETUP): where a station has an ERA5 wave cell, a second model is fitted to its
 setup skew surges, r x S (S > 0) + SETUP_FRACTION x Hs at each high water (`setup_sample`), with a GPD shape
 pooled from their own profiles as the surge shape is. A station or node takes the quantile blend
@@ -101,6 +101,10 @@ SPREAD_OVER_SEA = True
 # Wave setup on the skew surge where a station has an ERA5 wave cell, scaled by the point's exposure
 # (`wave_setup`; TODO #169 decisions: 20 % of Hs, no de-shoaling) | False: surge only.
 WAVE_SETUP = True
+# Gauge surge ratio r on the positive GTSM skew surges (`station_ratio`) | False: r = 1. Off: GESLA is
+# spatially skewed and its skew surges carry local effects (wave setup, harbour response) that GTSM and
+# the setup model do not share. The gauge ratios are still built (gauges/gauges.parquet) for the studies.
+SURGE_RATIO = False
 SEA_CELL_M, SEA_SUPERSAMPLE, SEA_BLOCK_DEG = 2000.0, 4, 2.0
 # Stations
 IDW_RADIUS_KM = 400.0  # leave-one-out MAE of r hardly changes between 250 and 1000 km

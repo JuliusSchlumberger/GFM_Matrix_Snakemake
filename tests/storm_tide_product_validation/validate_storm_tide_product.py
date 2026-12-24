@@ -405,6 +405,18 @@ def test_station_fit_has_no_shape_cap_and_takes_the_pooled_shape() -> None:
     assert row["gpd_shape"] == row["gpd_shape_mle"]
 
 
+def test_fixed_r_of_one_ignores_the_gauge_ratio_inputs() -> None:
+    st, g, th, years = _synthetic_station()
+    plain, _, plain_corrected, _ = station_surge_model(st, g, th, years)
+    gauge_inputs = {**st, "r_idw": 1.8, "r_covariate": (-0.3, 0.5)}
+    row, _, corrected, _ = station_surge_model(gauge_inputs, g, th, years)
+    assert row["r"] == plain["r"] == 1.0
+    assert skew_level(corrected, 100) == pytest.approx(skew_level(plain_corrected, 100))
+    scaled_row, _, scaled_corrected, _ = station_surge_model({k: v for k, v in gauge_inputs.items() if k != "r"},
+                                                             g, th, years)
+    assert scaled_row["r"] == 1.8 and skew_level(scaled_corrected, 100) > skew_level(corrected, 100)
+
+
 def test_cyclone_mask_drops_the_masked_cycles_from_the_fit() -> None:
     st, g, th, years = _synthetic_station()
     storm = np.arange(5000, 5049)

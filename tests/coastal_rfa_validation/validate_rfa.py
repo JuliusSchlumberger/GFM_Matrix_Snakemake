@@ -135,16 +135,66 @@ def test_hydrograph_window_stats_give_peak_and_mean_and_nan_without_a_hydrograph
     np.testing.assert_allclose(mean, [0.5, np.nan, 0.3])
 
 
-def test_node_comparison_differences_each_pair_per_group_and_leave_out_nodes_without_a_class() -> None:
+def test_node_comparison_summarises_pairs_per_class_and_ranks_regions() -> None:
     import node_comparison as nc
 
-    prod_ns = np.zeros((4, 2))
-    levels = {"prod_ns": prod_ns, "prod": prod_ns + [[0.0], [0.0], [0.4], [0.4]], "coast_rp": prod_ns + 0.1,
-              "rfa": prod_ns + [[0.0], [0.1], [0.5], [np.nan]]}
-    groups = {"rfa_setup_class": np.array(["no setup", "no setup", "setup", None], dtype=object)}
-    t = nc.difference_table(levels, groups, [10, 100]).set_index(["comparison", "return_period", "group", "value"])
-    setup = "production setup (with - without)"
-    assert np.isclose(t.loc[(setup, "RP10", "all", "all"), "median_m"], 0.2)
-    assert np.isclose(t.loc[(setup, "RP10", "rfa_setup_class", "setup"), "median_m"], 0.4)
-    assert t.loc[("RFA v2 - production with setup", "RP10", "all", "all"), "n"] == 3  # NaN left out
-    assert ("RFA v2 - COAST-RP", "RP100", "rfa_setup_class", "None") not in t.index
+    nodes = pd.DataFrame({
+        "prod_rp100_m": [1.0, 1.0, 2.0, 2.0, 3.0, 3.0], "coast_rp_rp100_m": [1.0, 0.9, 1.5, 1.5, 3.0, np.nan],
+        "rfa_rp100_m": [1.1, 1.0, 2.6, 2.4, 3.0, 3.0], "tc_dominant_rp100": [False, False, True, True, False, False],
+        "exposure_class": nc.exposure_class(np.array([0.0, 0.05, 0.8, 0.9, 0.3, 0.3])),
+        "wave_exposure": [0.0, 0.05, 0.8, 0.9, 0.3, 0.3], "region": ["A", "A", "B", "B", "C", "C"],
+        "rfa_setup": ["no", "no", "yes", "yes", None, "no"], "rfa_record_type": ["gtsm"] * 6})
+    for rp in (2, 10, 50, 1000):
+        for k in ("prod", "coast_rp", "rfa"):
+            nodes[f"{k}_rp{rp}_m"] = nodes[f"{k}_rp100_m"]
+    assert list(nodes.exposure_class) == ["sheltered", "sheltered", "exposed", "exposed", "moderate", "moderate"]
+    overall, by_class = nc.pair_tables(nodes)
+    s = overall.set_index(["pair", "return_period"]).loc[("Production − COAST-RP", "RP100")]
+    assert s.n == 5 and np.isclose(s.share_within_agree, 0.6)  # NaN left out; 0.5 m beyond ±0.25 m
+    c = by_class.set_index(["pair", "return_period", "tc_dominated", "exposure"]).loc[
+        ("RFA v2 − production", "RP2", True, "exposed")]
+    assert np.isclose(c.median_m, 0.5)
+    nc.MIN_REGION_NODES, nc.N_RANKED = 2, 1
+    ranked = nc.ranked_regions(nc.region_table(nodes)).reset_index()
+    assert dict(zip(ranked.group, ranked.region)) == {"RFA v2 higher": "B", "RFA v2 lower": "C", "closest": "C"}
+
+
+def test_node_comparison_keeps_only_nodes_inside_a_tile_search_box() -> None:
+    import geopandas as gpd
+    import node_comparison as nc
+    from shapely.geometry import box
+
+    tiles = gpd.GeoDataFrame(geometry=[box(10.0, 60.0, 11.0, 61.0)], crs="EPSG:4326")
+    nodes = pd.DataFrame({"lon": [10.5, 11.9, 12.5, 10.5], "lat": [60.5, 61.9, 60.5, 68.0]})
+    assert list(nc.in_tile_search(nodes, tiles, buffer_deg=1.0, min_size_deg=2.0)) == [True, True, False, False]
+
+
+def test_node_attribution_gives_the_driving_factor_the_whole_spread() -> None:
+    import node_attribution as na
+
+    rng = np.random.default_rng(0)
+    driver = np.repeat(np.array(["a", "b", "c"], dtype=object), 200)
+    noise = rng.choice(np.array(["x", "y"], dtype=object), size=600)
+    d = np.select([driver == "a", driver == "b"], [-1.0, 0.0], 2.0)
+    explained = na.explained_spread(d, {"driver": driver, "noise": noise}).set_index("factor")
+    assert np.isclose(explained.at["driver", "alone"], 1.0) and explained.at["driver", "unique"] > 0.99
+    assert explained.at["noise", "alone"] < 0.01 and abs(explained.at["noise", "unique"]) < 1e-9
+    assert np.isclose(explained.shapley.sum(), explained.all_factors.iloc[0])
+    assert explained.at["driver", "shapley"] > 0.99 and explained.at["noise", "shapley"] < 0.01
+    classes = na.quantile_classes(np.r_[np.arange(10.0), np.nan])
+    assert classes[-1] == na.NO_VALUE and len(set(classes[:-1])) == na.N_QUANTILE_BINS
+    assert sorted(["> 0.5 m", "no TC part", "0–0.5 m", "< 0 m"], key=na._class_order) == [
+        "no TC part", "< 0 m", "0–0.5 m", "> 0.5 m"]
+
+
+def test_published_rfa_takes_the_nearest_point_within_reach_plus_the_datum_shift() -> None:
+    import coastal_rfa as cr
+    import node_comparison as nc
+
+    points = pd.DataFrame({"lon": [0.0, 1.0], "lat": [0.0, 0.0]})
+    levels = np.tile(np.arange(len(cr.RFA_RPS), dtype=float), (2, 1)) + np.array([[0.0], [10.0]])
+    nodes = pd.DataFrame({"lon": [0.01, 0.98, 0.5], "lat": [0.0, 0.0, 0.0]})
+    nc.published_rfa_at_nodes(nodes, points, levels, np.array([0.5, -0.5, 0.0]))
+    i100 = cr.RFA_RPS.index(100)
+    assert np.allclose(nodes.rfa_rp100_m[:2], [i100 + 0.5, i100 + 10 - 0.5])
+    assert np.isnan(nodes.rfa_rp100_m[2]) and list(nodes.rfa_support) == ["nearest point", "nearest point", "none"]

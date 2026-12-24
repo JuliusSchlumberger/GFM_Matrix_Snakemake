@@ -582,8 +582,8 @@ def tc_shift_fit(paths: _Paths, stations: pd.DataFrame, todo: list[dict], gauges
     """COAST-RP_TC shift (m) over all TC-dominated gauges, and per IBTrACS basin as validation.
 
     Each TC-dominated gauge with a reference level takes the nearest station within
-    stp.GAUGE_STATION_KM, rebuilt as in `todo` (mask, pooled shape) with r computed without the
-    gauge, at every stp.TC_TRIAL_SHIFTS_M. The product applies the all-basin shift: per-basin fits
+    stp.GAUGE_STATION_KM, rebuilt as in `todo` (mask, pooled shape; with stp.SURGE_RATIO, r computed without the
+    gauge), at every stp.TC_TRIAL_SHIFTS_M. The product applies the all-basin shift: per-basin fits
     score no better with the gauges within 300 km of the scored gauge left out of the fit
     (`review_diagnostics.py basin_fit_cv`). The basin-left-out values (`stp.loo_basin_fit`) go to
     tc_shifts.csv as the out-of-basin check. Writes tc_shifts.csv and tc_shift_gauges.parquet.
@@ -595,13 +595,12 @@ def tc_shift_fit(paths: _Paths, stations: pd.DataFrame, todo: list[dict], gauges
     k, dist = stp.nearest(stations[["lon", "lat"]].to_numpy(dtype=float), tcd[["lon", "lat"]].to_numpy(dtype=float))
     near = dist <= stp.GAUGE_STATION_KM
     tcd = tcd[near].assign(station=k[near], station_km=dist[near])
-    loo_r = stp.station_ratios(stations.iloc[tcd.station.to_numpy()], gauges, land, workers,
-                               leave_out=tcd.index.to_numpy()).r_idw.to_numpy()
-    inputs = []
-    for j, (name, g) in enumerate(tcd.iterrows()):
-        st = int(g.station)
-        inputs.append({**todo[st], "station": j, "r_idw": float(loo_r[j]),
-                       "r_covariate": stp.ratio_covariate(gauges.drop(index=name))})
+    inputs = [{**todo[int(g.station)], "station": j} for j, (_, g) in enumerate(tcd.iterrows())]
+    if stp.SURGE_RATIO:
+        loo_r = stp.station_ratios(stations.iloc[tcd.station.to_numpy()], gauges, land, workers,
+                                   leave_out=tcd.index.to_numpy()).r_idw.to_numpy()
+        for item, r, name in zip(inputs, loo_r, tcd.index):
+            item.update({"r_idw": float(r), "r_covariate": stp.ratio_covariate(gauges.drop(index=name))})
     logger.info("COAST-RP_TC shift fit at %d TC-dominated gauges", len(inputs))
     trials = np.array(stp.TC_TRIAL_SHIFTS_M)
     lev = stp.trial_levels(inputs, stores, paths.station_bases, workers, trials, stp.RECORD_START)
@@ -733,19 +732,26 @@ def run(config: dict, force: bool = True) -> None:
                                                index=np.flatnonzero(gauge_has_tc)),
                                   len(stp.record_times()), ibtracs_path, stp.RECORD_START)
         gauges = gauge_table(pairs, hc_gauge, hc_fes, paths, gauge_tide, gauge_pooled, gauge_mask, workers)
-    ratios = stp.station_ratios(stations, gauges, land, workers)
-    covariate = stp.ratio_covariate(gauges)
-    loo = stp.ratio_loo_errors(gauges, land, workers)
-    ratios["r_log_sd"] = stp.ratio_log_sd(loo[["lon", "lat"]].to_numpy(dtype=float), loo.log_err.to_numpy(),
-                                          loo.fallback.to_numpy(), lonlat, ~np.isfinite(ratios.r_idw.to_numpy()))
-    for item, r, sd in zip(todo, ratios.r_idw.to_numpy(), ratios.r_log_sd.to_numpy()):
-        item.update({"r_idw": float(r), "r_covariate": covariate, "r_log_sd": float(sd)})
+    if stp.SURGE_RATIO:
+        ratios = stp.station_ratios(stations, gauges, land, workers)
+        covariate = stp.ratio_covariate(gauges)
+        loo = stp.ratio_loo_errors(gauges, land, workers)
+        fallback_r = ~np.isfinite(ratios.r_idw.to_numpy())
+        ratios["r_log_sd"] = stp.ratio_log_sd(loo[["lon", "lat"]].to_numpy(dtype=float), loo.log_err.to_numpy(),
+                                              loo.fallback.to_numpy(), lonlat, fallback_r)
+        for item, r, sd in zip(todo, ratios.r_idw.to_numpy(), ratios.r_log_sd.to_numpy()):
+            item.update({"r_idw": float(r), "r_covariate": covariate, "r_log_sd": float(sd)})
+    else:
+        ratios = pd.DataFrame(index=stations.index)
+        fallback_r = np.zeros(len(stations), dtype=bool)
+        for item in todo:
+            item["r"] = 1.0
     tc_shift = tc_shift_fit(paths, stations, todo, gauges, ibtracs_path, stores, land, workers)
     for k in np.flatnonzero(has_tc):
         todo[k]["tc_shift_m"] = tc_shift
     node_fetch = station_directions = None
     if stp.WAVE_SETUP:
-        # after the gauge calibrations (r, TC shift): harbour gauges see no setup
+        # after the gauge calibrations (TC shift, r with stp.SURGE_RATIO): harbour gauges see no setup
         wave_rows = station_wave_cells(paths, Path(catalog.get_source("era5_waves").path), stations, workers)
         station_fetch, node_fetch = wave_fetch(config, paths, stations, all_land, workers)
         stores_by_name = {name: str(path) for name, path in paths.wave_stores.items()}
@@ -790,8 +796,7 @@ def run(config: dict, force: bool = True) -> None:
     lev["tide_factor"], lev["tide_gauges"] = atlas["tide_factor"], atlas["tide_gauges"]
     lev["tc_basin"] = basin.astype(str)
     lev["tc_shift_m"] = [item.get("tc_shift_m", np.nan) for item in todo]
-    lev[list(stp.FLAG_COLUMNS)] = stp.station_flags(lev.gpd_shape.to_numpy(), has_tc,
-                                                    ~np.isfinite(lev.r_idw.to_numpy())).to_numpy()
+    lev[list(stp.FLAG_COLUMNS)] = stp.station_flags(lev.gpd_shape.to_numpy(), has_tc, fallback_r).to_numpy()
     for j, rp in enumerate(stp.RPS):
         lev[f"coast_rp_rp{rp}_m"] = coast[:, j]
         lev[f"coast_rp_etc_rp{rp}_m"] = etc[rp].to_numpy()

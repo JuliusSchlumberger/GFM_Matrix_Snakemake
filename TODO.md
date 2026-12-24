@@ -155,6 +155,18 @@ global-input twins are local_validation.yml's).
   loses its forcing (the one tile whose search box has no RFA level is hop 2, forced by its neighbours); 691 nodes
   take the inverse-distance fallback within 25 km (33,600 people within 5 km), 62 beyond 25 km get none (2 people);
   271 offshore COAST-RP stations (wind farms, platforms) also get none. Proposed: keep the fallback, leave the rest.
+- [ ] **#193** Wave setup overshoots the gauges and was never scored: `GaugeCheck` rebuilds without it (no
+  `wave_row`, studies/boundary_forcing/level_product_gauges.py:113-117), so the recorded RP100 MAE 0.212 m is the
+  no-setup product. With production's setup (src/storm_tide_product.py:24) at 614 gauges, r left out: RP100
+  median / MAE +0.170 / 0.336 m against -0.000 / 0.207 m without; +0.15 m even at sheltered gauges (station
+  exposure 0.20), +0.31 m at open non-TC ones. Setup adds a median 0.13 m (p90 0.64 m) at RP100. Not through r:
+  r from sheltered gauges only differs by 0.02 and scores the same. r = 1 with setup scores better (0.298 m) only
+  by cancelling. Open: whether gauges (harbours) can judge setup at all, and which reference can.
+- [ ] **#194** Rebuild the product with `stp.SURGE_RATIO = False` (src/storm_tide_product.py:107; `hpc/gfm_hpc.py
+  product --submit`, the TC shift refits with r = 1), then rescore it at the gauges with setup and replace the
+  return-level table of docs/storm_tide_hydrographs.md:418 (scored with r on, no setup). `GaugeCheck`
+  (studies/boundary_forcing/level_product_gauges.py:113) still rebuilds with r and without setup: make it follow
+  production's switches.
 
 ## Local-input validation
 

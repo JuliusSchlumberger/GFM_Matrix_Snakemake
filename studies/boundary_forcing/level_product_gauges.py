@@ -2,8 +2,8 @@
 
 Each gauge with a ratio takes its nearest product station within stp.GAUGE_STATION_KM; that
 station is rebuilt from production's inputs (1950-2024 record, IBTrACS mask, pooled GPD shape,
-COAST-RP_TC shift, atlas) with r and the tide factor computed without the gauge, so no gauge
-calibrates itself; the tide factor keeps production's through-water rule where the product has
+COAST-RP_TC shift, atlas, wave setup with stp.WAVE_SETUP) with the tide factor and, with
+stp.SURGE_RATIO, r computed without the gauge, so no gauge calibrates itself (r = 1 without it); the tide factor keeps production's through-water rule where the product has
 its station links. The all-basin shift is fitted at all TC-dominated gauges, the scored one
 among them (1 of ~170). The
 reference is the gauge's own skew-surge convolution of test 9 (`surge_correction.py`: gauge surge
@@ -35,6 +35,7 @@ from logs import configure_logging  # noqa: E402
 import storm_tide_product as stp  # noqa: E402
 import tide_correction as tdc  # noqa: E402
 import tide_prediction as tp  # noqa: E402
+import wave_setup as ws  # noqa: E402
 from study_paths import study_dir  # noqa: E402
 
 GAUGE_RPS = (2, 5, 10, 25, 50, 100)
@@ -82,6 +83,7 @@ class GaugeCheck:
         for a in hc:
             hc[a][:, tp.seasonal_columns(models[a])] = 0.0
         self.mh = mh = np.load(cache / "fes_mhws.npz")
+        self.wave_rows = self._wave_rows() if stp.WAVE_SETUP else None
         tc_levels = stp.coast_rp_levels(coast_rp.parent / "COAST-RP_TC.nc")
         self.tc_levels = tc_levels[np.isfinite(tc_levels).all(axis=1)]
         self.coast = coast = stp.coast_rp_levels(coast_rp).to_numpy()
@@ -117,11 +119,33 @@ class GaugeCheck:
                     "pooled_shape": float(self.lev.gpd_shape.loc[st])}
             if np.isfinite(self.lev.tc_shift_m.loc[st]):
                 item["tc_shift_m"] = float(self.lev.tc_shift_m.loc[st])
-            self.todo.append(item)
+            if not stp.SURGE_RATIO:
+                item["r"] = 1.0
+            self.todo.append({**item, **self.wave_inputs(st)})
             meta.append({"file_name": name, "station": st, "station_km": dist, "r_loo": r, "tide_factor_loo": f})
         self.meta = pd.DataFrame(meta)
         print(f"{len(self.todo)} of {len(ratio_gauges)} ratio gauges within {stp.GAUGE_STATION_KM:.0f} km "
               "of a station", flush=True)
+
+    def _wave_rows(self) -> np.ndarray:
+        """Each product station's row in the cached ERA5 wave stores, -1 without a wave cell."""
+        sc = pd.read_csv(catalog_source_path(self.cfg, "era5_waves") / "station_cells.csv")
+        if (sc.station_id.to_numpy() != self.stations.station_id.to_numpy()).any():
+            raise ValueError("ERA5 station_cells.csv does not list the product's stations in order")
+        row = {c: k for k, c in enumerate(pd.read_csv(self.cache / "era5_wave_cells.csv").cell_id)}
+        return np.array([row[c] if ok else -1 for c, ok in zip(sc.cell_id, sc.has_cell.astype(bool))], dtype=np.int64)
+
+    def wave_inputs(self, station) -> dict:
+        """Production's wave-setup inputs of product `station` (none without stp.WAVE_SETUP or a wave cell)."""
+        if self.wave_rows is None:
+            return {}
+        k = self.stations.index.get_loc(station)
+        shape = self.lev.setup_gpd_shape.loc[station]
+        if self.wave_rows[k] < 0 or not np.isfinite(shape):
+            return {}
+        return {"wave_stores": {name: str(self.cache / f"era5_{name}_cells.npy") for name in ws.WAVE_SCALES},
+                "wave_row": int(self.wave_rows[k]), "pooled_shape_setup": float(shape),
+                "wave_exposure": float(self.lev.wave_exposure.loc[station])}
 
     def tc_hours(self, record: str = PRODUCTION_RECORD, **mask) -> dict:
         with_tc = self.picked[self.picked.station_id.isin(self.tc_levels.index)]
@@ -158,7 +182,7 @@ class GaugeCheck:
                 item["tc"] = self.tc_levels.loc[s.station_id].to_numpy()
                 if np.isfinite(s.tc_shift_m):
                     item["tc_shift_m"] = float(s.tc_shift_m)
-            out.append({**item, **station_keys})
+            out.append({**item, **self.wave_inputs(st), **station_keys})
         return out
 
     def build(self, stations: pd.Index, workers: int, record: str = PRODUCTION_RECORD, **kw) -> pd.DataFrame:
@@ -204,6 +228,8 @@ class GaugeCheck:
             res[f"coast_rp_rp{rp}_m"] = at[f"coast_rp_rp{rp}_m"].to_numpy()
             res[f"new_rp{rp}_m"] = at[f"rp{rp}_m"].to_numpy()
             res[f"new_loo_rp{rp}_m"] = loo[f"rp{rp}_m"].reindex(res.index)
+            no_setup = loo[f"rp{rp}_no_setup_m"] if f"rp{rp}_no_setup_m" in loo else loo[f"rp{rp}_m"]
+            res[f"new_loo_no_setup_rp{rp}_m"] = no_setup.fillna(loo[f"rp{rp}_m"]).reindex(res.index)
             res[f"new_loo_r1_rp{rp}_m"] = loo[f"etc_raw_rp{rp}_m"].reindex(res.index)
         return res
 
@@ -257,8 +283,8 @@ def main() -> None:
     check = GaugeCheck(out, sources, load_config(args.config, args.override), args.workers)
     res = check.table(check.levels(args.workers))
     res.to_parquet(dest / "gauge_check.parquet")
-    columns = {"COAST-RP": "coast_rp", "new, r left out": "new_loo", "new, r = 1, no TC": "new_loo_r1",
-               "new, r in sample": "new"}
+    columns = {"COAST-RP": "coast_rp", "new, r left out": "new_loo", "new, no setup": "new_loo_no_setup",
+               "new, r = 1, no TC": "new_loo_r1", "new, r in sample": "new"}
     summary = scores(res, columns)
     summary.to_csv(dest / "gauge_check_summary.csv", index=False)
     scores(res, columns, breakdown_groups(res)).to_csv(dest / "gauge_check_breakdown.csv", index=False)

@@ -51,9 +51,10 @@ def cell_medians(lon, lat, values, cell_deg: float = 1.0, stat: str = "median") 
 
 
 def global_map(ax, lon, lat, values, breaks, cmap: str, extend: str = "both", high_on_top: bool = True,
-               label: str = "", cbar: bool = True, s: float = 2.0, stat: str = "median", ticks=None):
-    """1-degree `stat` of `values` on an Equal Earth map, high |values| drawn last; returns the scatter."""
-    cells = cell_medians(lon, lat, values, stat=stat)
+               label: str = "", cbar: bool = True, s: float = 2.0, stat: str = "median", ticks=None,
+               cell_deg: float = 1.0):
+    """`stat` of `values` per cell_deg cell on an Equal Earth map, high |values| drawn last; returns the scatter."""
+    cells = cell_medians(lon, lat, values, cell_deg=cell_deg, stat=stat)
     order = np.argsort(np.abs(cells["median"].to_numpy()) if high_on_top else np.arange(len(cells)))
     cells = cells.iloc[order]
     ax.set_global()

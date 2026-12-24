@@ -3,8 +3,8 @@
 **Outcome:** the production product (`src/storm_tide_product.py`, `preparation/prepare_storm_tide_product.py`,
 `boundary_conditions.storm_tide_source: gfm_product`) fits each station on the 1950-2024 record with
 the IBTrACS mask at stations with a COAST-RP TC part, a GPD shape pooled over 300 km without a cap,
-COAST-RP_TC raised by one shift for all cyclone basins (0.223 m), the gauge ratio r with a covariate
-fallback, a kriged gauge correction of the FES tide with through-water (OSM) neighbours, and
+COAST-RP_TC raised by one shift for all cyclone basins (fitted at each build; 0.223 m with the gauge ratio r),
+no gauge surge ratio (r = 1, `stp.SURGE_RATIO`; decision 3 scores r), wave setup, a kriged gauge correction of the FES tide with through-water (OSM) neighbours, and
 coastline nodes. Method and gauge validation: `studies/boundary_forcing/INPUT_ANALYSIS.md` §8 (§8.7 for
 the production levels); figures `figS4_cyclone_raise` (`<data_root>/figures/input_forcing_qa/`) and
 `gauge_validation_{regions,tide_neighbours}` (`<data_root>/investigations/boundary_forcing/figures/`). Study data:
