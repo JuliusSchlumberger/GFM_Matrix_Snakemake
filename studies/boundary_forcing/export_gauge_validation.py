@@ -2,15 +2,13 @@
 
 Reads the --out-dir outputs of the §10 step 22 scripts: level_product_gauges.py (--levels-dir),
 open_guesses.py ingredients (--ingredients-dir, its ingredients/ folder), review_diagnostics.py
-(--review-dir, one folder per stage) and its shift_bootstrap stage on production's shift-fit
-gauges (--bootstrap-dir); and production's levels, tide gauges and COAST-RP_TC shifts
-(--product-dir). The stations' tide factor with all gauges within 25 km is recomputed here from
+(--review-dir, one folder per stage); and production's levels and tide gauges (--product-dir). The stations' tide factor with all gauges within 25 km is recomputed here from
 production's tide gauges, beside production's through-water factor. Writes CSV only; read them
 with keep_default_na=False ("NA" is the North Atlantic basin).
 
 Usage:
     python studies/boundary_forcing/export_gauge_validation.py --levels-dir <dir> --ingredients-dir <dir>
-        --review-dir <dir> --bootstrap-dir <dir> --product-dir <storm_tide_product_dir>
+        --review-dir <dir> --product-dir <storm_tide_product_dir>
         [--out-dir <study>/tables/gauge_validation]
 """
 
@@ -32,19 +30,11 @@ COPIES = {
     "levels_summary.csv": ("levels_dir", "gauge_check_summary.csv"),
     "levels_breakdown.csv": ("levels_dir", "gauge_check_breakdown.csv"),
     "ingredients_scores.csv": ("ingredients_dir", "scores.csv"),
-    "tc_raise_cv_scores.csv": ("review_dir", "basin_fit_cv/scores.csv"),
-    "tc_raise_cv_fits.csv": ("review_dir", "basin_fit_cv/fits.csv"),
-    "tc_shift_bootstrap.csv": ("bootstrap_dir", "shift_bootstrap/shifts.csv"),
-    "tc_mask_et_scores.csv": ("review_dir", "tc_mask_et/scores.csv"),
-    "tc_mask_et_maxima.csv": ("review_dir", "tc_mask_et/maxima_loss.csv"),
     "tide_neighbours_amplitude_scores.csv": ("review_dir", "tide_neighbours/amplitude_scores.csv"),
     "tide_neighbours_level_scores.csv": ("review_dir", "tide_neighbours/level_scores.csv"),
-    "r_by_rp.csv": ("review_dir", "gauge_series/r_by_rp.csv"),
-    "r_fallback_scores.csv": ("review_dir", "gauge_series/r_fallback_scores.csv"),
     "surge_tide_dependence.csv": ("review_dir", "gauge_series/tide_dependence.csv"),
     "seasonal_gap.csv": ("review_dir", "gauge_series/seasonal_gap.csv"),
     "despike_near_tracks.csv": ("review_dir", "despike_tracks/stations.parquet"),
-    "tc_shifts_production.csv": ("product_dir", "tc_shifts.csv"),
 }
 
 
@@ -57,7 +47,7 @@ def _read(path: Path) -> pd.DataFrame:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("levels-dir", "ingredients-dir", "review-dir", "bootstrap-dir", "product-dir"):
+    for name in ("levels-dir", "ingredients-dir", "review-dir", "product-dir"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--out-dir", default=None, help="default: <study>/tables/gauge_validation")
     args = parser.parse_args()

@@ -1,4 +1,4 @@
-"""studies/coastal_rfa/rfa.py on synthetic points, levels and hydrographs."""
+"""The coastal RFA review (studies/coastal_rfa) on synthetic points and levels."""
 
 import sys
 from pathlib import Path
@@ -8,131 +8,10 @@ import pandas as pd
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "studies" / "coastal_rfa"))
-import rfa  # noqa: E402
 
 
 def _coast(n: int = 50, spacing_deg: float = 0.009):
     return np.zeros(n), np.arange(n) * spacing_deg  # ~1 km apart along a meridian
-
-
-def test_ln_rp_interpolation_is_exact_for_a_gumbel_line():
-    rps = np.array(rfa.RFA_RPS, dtype=float)
-    levels = (1.0 + 0.3 * np.log(rps))[None, :]
-    out = rfa.interp_ln_rp(levels, rfa.RFA_RPS, (25, 250))
-    np.testing.assert_allclose(out[0], 1.0 + 0.3 * np.log([25, 250]))
-
-
-def test_neighbour_pairs_are_unique_ordered_and_within_range():
-    lon, lat = _coast()
-    pairs = rfa.neighbour_pairs(lon, lat, max_km=1.5)
-    assert (pairs.i < pairs.j).all()
-    assert not pairs.duplicated(["i", "j"]).any()
-    assert pairs.distance_km.max() <= 1.5
-    assert len(pairs) == len(lon) - 1  # second neighbours lie 2 km away
-
-
-def test_jump_cause_takes_setup_before_record_type_before_region():
-    pairs = pd.DataFrame({"i": [0, 0, 0, 0], "j": [1, 2, 3, 4]})
-    setup = np.array([0, 1, 0, 0, 0])
-    record = np.array(["gtsm", "gesla", "gesla", "gtsm", "gtsm"])
-    region = np.array(["a", "b", "b", "b", "a"])
-    assert list(rfa.jump_cause(pairs, setup, record, region)) == ["setup class", "record type", "1° region", "none"]
-
-
-def test_decreasing_rows_flags_only_falling_curves():
-    levels = np.array([[1.0, 1.1, 1.2], [1.0, 0.9, 1.2], [1.0, 1.0, 1.0]])
-    assert list(rfa.decreasing_rows(levels)) == [False, True, False]
-
-
-def test_match_within_takes_the_median_of_points_in_range():
-    lon, lat = _coast(5)
-    values = np.arange(5, dtype=float)[:, None]
-    med, count = rfa.match_within(rfa.ball_tree(lon, lat), values, [0.0, 50.0], [lat[2], 0.0], radius_km=1.5)
-    assert count.tolist() == [3, 0]
-    assert med[0, 0] == 2.0 and np.isnan(med[1, 0])
-
-
-def test_gaussian_smooth_keeps_a_constant_and_damps_a_step():
-    lon, lat = _coast(41)
-    tree = rfa.ball_tree(lon, lat)
-    np.testing.assert_allclose(rfa.gaussian_smooth(tree, np.full(41, 2.0), lon, lat, 2.0), 2.0)
-    step = np.where(np.arange(41) < 20, 0.0, 1.0)
-    smooth = rfa.gaussian_smooth(tree, step, lon, lat, 2.0)
-    assert np.abs(np.diff(smooth)).max() < np.abs(np.diff(step)).max()
-    assert np.all(np.diff(smooth) >= -1e-12)
-
-
-def test_gaussian_smooth_of_columns_equals_smoothing_each_column():
-    lon, lat = _coast(41)
-    tree = rfa.ball_tree(lon, lat)
-    values = np.column_stack([np.arange(41.0), np.where(np.arange(41) < 20, 0.0, 1.0)])
-    both = rfa.gaussian_smooth(tree, values, lon, lat, 2.0)
-    for k in range(2):
-        np.testing.assert_allclose(both[:, k], rfa.gaussian_smooth(tree, values[:, k], lon, lat, 2.0))
-
-
-def test_monotone_in_rp_never_falls_and_keeps_rising_curves():
-    levels = np.array([[1.0, 1.2, 1.4], [1.0, 1.3, 1.1]])
-    out = rfa.monotone_in_rp(levels)
-    np.testing.assert_array_equal(out[0], levels[0])
-    np.testing.assert_array_equal(out[1], [1.0, 1.3, 1.3])
-
-
-def test_rescaling_reproduces_the_product_hydrograph_and_shift_keeps_its_shape():
-    t = np.arange(-432, 433) / 6.0
-    tide = 1.5 * np.cos(2 * np.pi * t / 12.42)
-    negative = np.full_like(t, -0.05)
-    shape = np.exp(-0.5 * (t / 8.0) ** 2)
-    hydrograph = tide + negative + 0.8 * shape
-    base, a = rfa.split_hydrograph(hydrograph, shape, negative, tide_peak_m=1.5)
-    assert abs(a - 0.8) < 1e-9
-    back, a_back = rfa.rescaled(base, shape, hydrograph.max())
-    np.testing.assert_allclose(back, hydrograph, atol=1e-6)
-    higher, a_high = rfa.rescaled(base, shape, hydrograph.max() + 0.5)
-    assert a_high > a_back and abs(higher.max() - hydrograph.max() - 0.5) < 1e-6
-    shifted = rfa.shifted(hydrograph, hydrograph.max() + 0.5)
-    np.testing.assert_allclose(shifted - hydrograph, 0.5)
-    # A shift raises the low tides too, a rescale leaves them in place.
-    assert rfa.event_measures(shifted, 1 / 6)["mean_level_m"] > rfa.event_measures(higher, 1 / 6)["mean_level_m"]
-
-
-def test_epoch_offset_is_the_2011_to_2020_part_of_the_2020_offset():
-    np.testing.assert_allclose(rfa.epoch_offset_m(np.array([0.049])), 0.049 * 8.5 / 15.0)
-
-
-def test_coast_walk_keeps_a_constant_and_never_crosses_between_separate_coasts():
-    lon_a, lat_a = _coast(30)
-    lon = np.concatenate([lon_a, lon_a + 0.05])  # a parallel shore ~5.5 km away, beyond edge_km
-    lat = np.concatenate([lat_a, lat_a])
-    walk, step_var = rfa.coast_walk(lon, lat, edge_km=1.5)
-    np.testing.assert_allclose(rfa.walk_smooth(walk, np.full(60, 2.0), 10), 2.0)
-    values = np.r_[np.zeros(30), np.ones(30)]
-    np.testing.assert_array_equal(rfa.walk_smooth(walk, values, 50), values)
-    step = np.where(np.arange(30) < 15, 0.0, 1.0)
-    smooth = rfa.walk_smooth(walk[:30, :30], step, rfa.walk_steps(step_var[:30], 2.0))
-    assert np.abs(np.diff(smooth)).max() < 1.0
-    assert np.all(np.diff(smooth) >= -1e-12)
-
-
-def test_source_comparison_summarises_differences_per_point_kind_and_skips_missing_levels() -> None:
-    import compare_sources as cs
-
-    kind = cs.point_kind(np.array(["1", "2", "node_0", "node_1"], dtype=object))
-    assert list(kind) == ["station", "station", "node", "node"]
-    diff = np.array([[0.1, 0.2], [0.3, np.nan], [-0.1, -0.2], [np.nan, np.nan]])
-    s = cs.difference_summary(diff, kind, [10, 100]).set_index(["return_period", "points"])
-    assert s.loc[("RP10", "all"), "n"] == 3 and s.loc[("RP10", "all"), "n_without"] == 1
-    assert np.isclose(s.loc[("RP10", "station"), "median_m"], 0.2)
-    assert s.loc[("RP100", "node"), "n"] == 1 and np.isclose(s.loc[("RP100", "node"), "median_m"], -0.2)
-
-
-def test_hydrograph_window_stats_give_peak_and_mean_and_nan_without_a_hydrograph() -> None:
-    import compare_sources as cs
-
-    hyd = np.array([[0.0, 1.0, 0.5], [np.nan, np.nan, np.nan], [0.2, np.nan, 0.4]])
-    peak, mean = cs.window_stats(hyd)
-    np.testing.assert_allclose(peak, [1.0, np.nan, 0.4])
-    np.testing.assert_allclose(mean, [0.5, np.nan, 0.3])
 
 
 def test_node_comparison_summarises_pairs_per_class_and_ranks_regions() -> None:
@@ -187,6 +66,30 @@ def test_node_attribution_gives_the_driving_factor_the_whole_spread() -> None:
         "no TC part", "< 0 m", "0–0.5 m", "> 0.5 m"]
 
 
+def test_setup_factor_per_pair_is_added_setup_flag_disagreement_or_flag() -> None:
+    import node_attribution as na
+
+    nodes = pd.DataFrame({"prod_rp100_m": [1.0, 1.3, 2.0, 1.0], "prod_no_setup_rp100_m": [1.0, 1.0, 1.2, np.nan],
+                          "wave_exposure": [0.0, 0.3, 0.8, 0.0], "rfa_setup": ["yes", "no", "yes", None]})
+    added = na.setup_classes(nodes, "Production − COAST-RP", 100)[na.SETUP_ADDED_FACTOR]
+    assert list(added) == ["< 0.01 m", "0.25–0.5 m", "> 0.5 m", na.NO_VALUE]
+    disagreement = na.setup_classes(nodes, "RFA v2 − production", 100)[na.SETUP_DISAGREEMENT_FACTOR]
+    assert list(disagreement) == ["> 0.5 RFA more", "−0.5 to −0.1", "0.1 to 0.5", na.NO_VALUE]
+    flag = na.setup_classes(nodes, "RFA v2 − COAST-RP", 100)[na.RFA_FLAG_FACTOR]
+    assert list(flag) == ["yes", "no", "yes", na.NO_VALUE]
+    assert sorted(set(disagreement), key=na._class_order) == [
+        na.NO_VALUE, "−0.5 to −0.1", "0.1 to 0.5", "> 0.5 RFA more"]
+
+
+def test_each_pair_has_its_factor_set_and_rfa_pairs_skip_production_only_factors() -> None:
+    import node_attribution as na
+
+    assert set(na.PAIR_FACTORS) == set(na.FIGURES.values())
+    for pair in ("RFA v2 − production", "RFA v2 − COAST-RP"):
+        assert set(na.PAIR_FACTORS[pair]) == {"TC-dominated", "RFA record type"}
+    assert "MHWS (m)" in na.PAIR_FACTORS["Production − COAST-RP"]
+
+
 def test_published_rfa_takes_the_nearest_point_within_reach_plus_the_datum_shift() -> None:
     import coastal_rfa as cr
     import node_comparison as nc
@@ -198,3 +101,122 @@ def test_published_rfa_takes_the_nearest_point_within_reach_plus_the_datum_shift
     i100 = cr.RFA_RPS.index(100)
     assert np.allclose(nodes.rfa_rp100_m[:2], [i100 + 0.5, i100 + 10 - 0.5])
     assert np.isnan(nodes.rfa_rp100_m[2]) and list(nodes.rfa_support) == ["nearest point", "nearest point", "none"]
+
+
+def test_regional_zoom_reports_peak_levels_per_area_and_country() -> None:
+    import regional_zoom as rz
+
+    rz.MIN_COUNTRY_POINTS = 2
+    nodes = pd.DataFrame({"lon": [-75.0, -74.0, -70.0, 0.0], "lat": [20.0, 20.5, 19.0, 0.0],
+                          "region": ["A, CUB", "B, CUB", "C, DOM", "D, XXX"]})
+    for rp in rz.ZOOM_RPS:
+        for prefix in rz.DATASETS.values():
+            nodes[f"{prefix}_rp{rp}_m"] = [1.0, 3.0, 2.0, 9.0]
+    areas, countries = rz.area_tables(nodes)
+    top = areas.set_index(["area", "return_period", "dataset"]).loc[("Caribbean", "RP100", "RFA v2")]
+    assert top.n == 3 and top.max_m == 3.0 and top.max_region == "B, CUB" and top.median_m == 2.0
+    assert set(countries.country) == {"CUB"}
+    fits = rz.area_correlation(nodes)
+    assert len(fits) == len(rz.AREAS) * len(rz.ZOOM_RPS)
+    carib = fits[fits.area == "Caribbean"].iloc[0]
+    assert carib.n == 3 and np.isclose(carib.pearson_r, 1.0) and np.isclose(carib.slope, 1.0)
+
+
+def test_fit_stats_recovers_a_noise_free_line() -> None:
+    import rfa_figures as rf
+
+    x = np.array([0.5, 1.0, 2.0, 4.0, np.nan])
+    s = rf.fit_stats(x, 2.0 + 0.5 * x)
+    assert s["n"] == 4 and np.isclose(s["slope"], 0.5) and np.isclose(s["intercept_m"], 2.0)
+    assert np.isclose(s["pearson_r"], 1.0) and np.isclose(s["spearman_rho"], 1.0)
+    assert rf.level_limits(x, [-0.4, 3.2]) == (-1.0, 4.0)
+
+
+def test_level_correlation_fits_every_pair_and_return_period_and_draws_them(tmp_path) -> None:
+    import level_correlation as lc
+
+    rng = np.random.default_rng(0)
+    nodes = pd.DataFrame({"lon": np.zeros(200), "lat": np.zeros(200)})
+    for rp in lc.RPS:
+        base = rng.gamma(2.0, 1.0, 200) + np.log(rp)
+        nodes[f"coast_rp_rp{rp}_m"] = base
+        nodes[f"prod_rp{rp}_m"] = base + 0.2
+        nodes[f"rfa_rp{rp}_m"] = base + rng.normal(0, 0.5, 200)
+    fits = lc.correlation_table(nodes)
+    assert len(fits) == len(lc.FIGURES) * len(lc.RPS)
+    prod = fits[fits.pair == "Production − COAST-RP"]
+    assert np.allclose(prod.pearson_r, 1.0) and np.allclose(prod.intercept_m, 0.2)
+    assert (fits[fits.pair == "RFA v2 − COAST-RP"].pearson_r < 1.0).all()
+    lc.rf.apply_style()
+    lc.figure_pair(nodes, "RFA v2 − production", fits, tmp_path / "fig08")
+    assert (tmp_path / "fig08.png").exists()
+
+
+def test_rfa_modification_stages_add_up_and_end_at_the_coastal_rfa_source(tmp_path) -> None:
+    import coastal_rfa as cr
+    import rfa_modifications as rm
+
+    rng = np.random.default_rng(1)
+    lon, lat = _coast(60)
+    setup = (np.arange(60) // 10) % 2
+    points = pd.DataFrame({"lon": lon, "lat": lat, "setup": setup, "record_type": "gtsm"})
+    growth = np.log(np.array(cr.RFA_RPS, dtype=float))
+    levels = 1.0 + 0.6 * setup[:, None] + 0.3 * growth[None, :] + rng.normal(0, 0.02, (60, 1))
+    levels[7] += 3.0  # outlier
+    levels[33, 6:] = levels[33, 5] - 0.2  # falls after RP50
+    q_lon, q_lat = lon + 0.002, lat
+    kw = {"sigma_km": 2.0, "coast_km": 5.0, "donor_km": 100.0, "outlier_km": 5.0, "outlier_m": 1.0,
+          "outlier_neighbours": 6}
+    stages, counts = rm.stage_levels(points, levels, q_lon, q_lat, q_lon, q_lat, **kw)
+    source, _, _ = cr.support_levels(points, levels, q_lon, q_lat, **kw)
+    np.testing.assert_allclose(stages["smoothed"], source)
+    assert counts["outliers"] == 1 and counts["falling"] == 1
+    assert not cr.falling(stages["falling tails repaired"]).any()
+    changes = rm.step_changes(stages)
+    steps = sum(changes[s] for s in rm.STAGES[1:])
+    np.testing.assert_allclose(steps, changes["all steps"])
+    assert np.nanmax(np.abs(changes["outliers left out"][7])) > 2.0
+    table = rm.change_table(changes)
+    assert len(table) == len(rm.STEPS) * len(rm.RPS)
+    extremes = rm.extremes_table(stages["published"][:, cr.RFA_RPS.index(rm.EXTREME_RP)], changes)
+    assert list(extremes.stage) == list(rm.STAGES)
+    published = stages["published"][:, [cr.RFA_RPS.index(rp) for rp in rm.RPS]]
+    versions = rm.level_versions(published, changes)
+    levels = rm.level_table(versions)
+    assert len(levels) == 2 * len(rm.RPS)
+    np.testing.assert_allclose(versions["Modified"], stages["smoothed"][:, [cr.RFA_RPS.index(rp) for rp in rm.RPS]])
+    rm.rf.apply_style()
+    rm.figure_modifications(pd.Series(q_lon), pd.Series(q_lat), changes, versions, levels, tmp_path / "fig03")
+    assert (tmp_path / "fig03.png").exists()
+
+
+def test_rfa_handling_smoothing_damps_a_setup_step_and_hydrograph_helpers_hold(tmp_path) -> None:
+    import rfa_handling as rh
+
+    lon, lat = _coast(80)
+    points = pd.DataFrame({"lon": lon, "lat": lat})
+    level = np.where(np.arange(80) < 40, 1.0, 1.6)  # a 0.6 m setup-class step
+    q_lon, q_lat = lon[::2] + 0.001, lat[::2]
+    smooth = rh.smoothing_table(points, level, q_lon, q_lat, sigmas_km=(0.0, 1.0, 2.0, 5.0), pair_km=3.0)
+    assert smooth.loc[0, "change_p99_m"] == 0.0
+    assert smooth.loc[0, "jump_p99_m"] > 0.2  # one pair of ~40 spans the step
+    assert (np.diff(smooth.jump_p99_m) < 0).all() and (np.diff(smooth.change_p99_m) > 0).all()
+
+    cov = rh.coverage_table(np.array([1.0, 4.0, 7.0, 30.0, 200.0]), no_level_km=6.0)
+    assert cov.n_nodes.sum() == 5 and cov.loc[cov.from_km == 6.0, "n_nodes"].item() == 1
+
+    hyd = np.array([[0.0, 2.0, 1.0], [np.nan, np.nan, np.nan]])
+    peak, mean = rh.window_stats(hyd)
+    assert peak[0] == 2.0 and mean[0] == 1.0 and np.isnan(peak[1])
+    assert np.isclose(rh.mean_level_ratio(np.array([1.0, -0.5, 0.1]), np.array([0.3, -0.15, 5.0])), 0.3)
+    is_station = np.array([True, True, True, False])
+    assert rh.example_row(np.array([0.0, 0.5, 1.0, 9.0]), is_station) == 2
+
+    rh.rf.apply_style()
+    hours = np.linspace(-72, 72, 145)
+    example = {"station_id": "x", "hours": hours, "Production": np.exp(-(hours / 10) ** 2),
+               "RFA v2 source": 1.5 * np.exp(-(hours / 10) ** 2)}
+    rng = np.random.default_rng(2)
+    peak_diff = rng.normal(0, 0.5, 500)
+    rh.figure_forcing(smooth, 2.0, peak_diff, 0.3 * peak_diff, example, tmp_path / "fig02")
+    assert (tmp_path / "fig02.png").exists()

@@ -311,13 +311,17 @@ def resolve_ssp_scenario_eai(
     years: list[int],
     slr_traj: "pd.DataFrame",
     isos: list[str],
+    bound: int = 0,
+    median_traj: "pd.DataFrame | None" = None,
 ) -> pd.DataFrame:
     """Resolve per-country EAI at each (SSP, year) as ``EAI_{SSP}_{year}`` columns, one row per `isos`.
 
     `slr_traj` (global-mean SLR in mm, indexed by year) gives the year's level; each land-motion class
     of `eai_by_class` (index ISO, class; columns the modelled levels) is read at its shifted level
     (`land_motion.eai_at_shifted_levels`), summed per country and scaled by its growth factor. SSPs
-    missing from `slr_traj` are skipped; a country without classes has EAI 0.
+    missing from `slr_traj` are skipped; a country without classes has EAI 0. bound -1 / +1: `slr_traj`
+    holds the p17 / p83 trajectories and `median_traj` the p50; each class stands at its likely-range
+    bound (`land_motion.shifted_levels_mm`).
     """
     from land_motion import eai_at_shifted_levels
     from population_growth import interpolate_growth_factor
@@ -338,9 +342,11 @@ def resolve_ssp_scenario_eai(
         if ssp not in slr_traj.columns:
             continue
         traj_mm = slr_traj[ssp].to_numpy(dtype=float)
+        median_mm = None if median_traj is None else median_traj[ssp].to_numpy(dtype=float)
         for yr in years:
             slr_at_yr = float(np.interp(float(yr), traj_years, traj_mm))
-            eai = eai_at_shifted_levels(eai_by_class, slr_mm_values, slr_at_yr, yr)
+            median_at_yr = None if median_mm is None else float(np.interp(float(yr), traj_years, median_mm))
+            eai = eai_at_shifted_levels(eai_by_class, slr_mm_values, slr_at_yr, yr, bound, median_at_yr)
             growth = np.array([interpolate_growth_factor(growth_df, ssp, iso, yr, default=1.0) for iso in isos])
             columns[f"EAI_{ssp}_{yr}"] = eai.reindex(isos, fill_value=0.0).to_numpy() * growth
     return pd.DataFrame(columns, index=pd.Index(isos, name="ISO"))

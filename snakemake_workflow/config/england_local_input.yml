@@ -50,6 +50,9 @@ adaptation:
   # and adaptation.slr_intensities - must also be restricted to SLR_0, or production's
   # default SLR_500/SLR_1000 adaptation levels leak back in with no local cache for them.
   slr_intensities: []
+# Design levels too: only SLR_0 is modelled.
+protection:
+  extra_design_waterlevel_names: []
 
 simulation:
   dem_source_manifest: "{processed_inputs_dir}/tilings_fine/england_all_england/dem_source_manifest.csv"

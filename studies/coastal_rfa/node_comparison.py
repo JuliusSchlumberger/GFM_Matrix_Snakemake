@@ -13,10 +13,10 @@ coastal_rfa source does (no smoothing, outlier removal or tail repair); with --r
 coastal_rfa source's node levels instead.
 Explanatory classes: production's TC dominance at RP100 and wave exposure (setup blend weight, 0
 sheltered to 1 exposed); for RFA v2 - production also the nearest RFA point's setup flag and record
-type, how the RFA level was found and production's surge-ratio fallback. Regions: Natural Earth
+type and how the RFA level was found. Regions: Natural Earth
 states and provinces (10m, cartopy), each node to the nearest.
-Writes <study>/tables/node_*.csv and <study>/figures/fig10_node_agreement, fig12_rfa_production
-(node_attribution.py draws fig11).
+Writes <study>/tables/node_*.csv and <study>/figures/fig04_node_agreement, fig06_rfa_production
+(node_attribution.py draws fig05).
 
 Usage:
     python studies/coastal_rfa/node_comparison.py [--rfa-levels <coastal_rfa product_dir>/GFM_storm_tide_levels.nc]
@@ -44,7 +44,7 @@ from boundaries import station_search_bounds  # noqa: E402
 
 log = logging.getLogger(__name__)
 RP = 100
-TABLE_RPS = (2, 10, 50, 100, 1000)
+TABLE_RPS = (2, 10, 50, 100, 1000)  # in RFA v2, the storm-tide product and COAST-RP
 COAST_KM = 5.0
 AGREE_M = 0.25
 MIN_REGION_NODES = 200
@@ -121,9 +121,8 @@ def node_inputs(product_dir: Path, rfa_levels: Path | None, rfa: tuple[pd.DataFr
     COAST-RP: a node takes its nearest station's.
     """
     nodes = pd.read_parquet(product_dir / POINT_FILES[points], columns=[
-        "lon", "lat", "wave_exposure", *[f"tc_dominant_rp{rp}" for rp in TABLE_RPS], "flag_fallback_r",
-        f"rp{RP}_no_setup_m",
-        *[f"rp{rp}_m" for rp in TABLE_RPS]])
+        "lon", "lat", "wave_exposure", *[f"tc_dominant_rp{rp}" for rp in TABLE_RPS],
+        *[f"rp{rp}{part}_m" for rp in TABLE_RPS for part in ("", "_no_setup")]])
     stations = pd.read_parquet(product_dir / "levels.parquet",
                                columns=["lon", "lat", *[f"coast_rp_rp{rp}_m" for rp in TABLE_RPS]])
     n_stations = pq.ParquetFile(product_dir / "levels.parquet").metadata.num_rows
@@ -133,9 +132,9 @@ def node_inputs(product_dir: Path, rfa_levels: Path | None, rfa: tuple[pd.DataFr
         published_rfa_at_nodes(nodes, *rfa, datum_shift_m(product_dir)[rows])
     else:
         _source_rfa_at_nodes(nodes, rfa_levels, rows, product_dir)
-    nodes[f"prod_no_setup_rp{RP}_m"] = nodes.pop(f"rp{RP}_no_setup_m")
     for rp in TABLE_RPS:
         nodes[f"prod_rp{rp}_m"] = nodes.pop(f"rp{rp}_m")
+        nodes[f"prod_no_setup_rp{rp}_m"] = nodes.pop(f"rp{rp}_no_setup_m")
         nodes[f"coast_rp_rp{rp}_m"] = stations[f"coast_rp_rp{rp}_m"].to_numpy()[near]
     nodes["exposure_class"] = exposure_class(nodes.wave_exposure.to_numpy())
     return nodes
@@ -250,14 +249,16 @@ def driver_table(nodes: pd.DataFrame) -> pd.DataFrame:
         "Wave exposure (production)": nodes.exposure_class,
         "Setup flag of nearest RFA point": nodes.rfa_setup,
         "Record type of nearest RFA point": nodes.rfa_record_type,
-        "RFA level found": nodes.rfa_support.map({"rfa": "within 5 km", "rfa_fallback": "5-25 km (fallback)",
+        "RFA level found": nodes.rfa_support.map({"rfa": "within 6 km (3 sigma)",
                                                   "nearest point": f"within {COAST_KM:g} km"}),
-        "Production surge ratio": nodes.flag_fallback_r.map({True: "regional fallback", False: "own gauges"}),
     }
     rows = []
     for factor, values in factors.items():
         values = values.to_numpy()
-        for v in [v for v in pd.unique(values) if v is not None and v == v]:
+        classes = [v for v in pd.unique(values) if v is not None and v == v]
+        if len(classes) < 2:
+            continue
+        for v in classes:
             rows.append({"factor": factor, "value": str(v), **summarise(d[values == v])})
     return pd.DataFrame(rows)
 
@@ -344,10 +345,14 @@ def figure_agreement(overall: pd.DataFrame, by_class: pd.DataFrame, path: Path) 
     rf.plt.close(fig)
 
 
-def figure_rfa_production(ranked: pd.DataFrame, drivers: pd.DataFrame, path: Path) -> None:
+def figure_rfa_production(ranked: pd.DataFrame, drivers: pd.DataFrame, path: Path, points: str = "nodes") -> None:
+    from matplotlib.lines import Line2D
+
     st = PAIRS["RFA v2 − production"][2]
-    fig, (ax, bx) = rf.plt.subplots(1, 2, figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 120 / 25.4),
+    fig, (ax, bx) = rf.plt.subplots(1, 2, figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 128 / 25.4),
                                     gridspec_kw={"width_ratios": [1.0, 1.0], "wspace": 0.95})
+    handles = [Line2D([], [], ls="none", color=st["color"], marker=st["marker"], ms=4, label="median"),
+               Line2D([], [], color=st["color"], linewidth=1.5, label=f"25–75 % of {points}")]
     for a, table, key, label in ((ax, ranked, "group", "region"), (bx, drivers, "factor", "value")):
         y, labels, gaps = [], [], []
         pos = 0
@@ -365,9 +370,12 @@ def figure_rfa_production(ranked: pd.DataFrame, drivers: pd.DataFrame, path: Pat
             a.text(0.0, -top - 0.1, name, transform=a.get_yaxis_transform(), ha="left", va="center", fontsize=7,
                    color="0.3", fontweight="bold")
         a.axvline(0, color="0.6", linewidth=0.5)
+        a.set_ylim(y.min() - 1, 1.0)  # room above the first group header for the panel letter
         a.set_xlabel(f"RFA v2 − production at RP{RP} (m)")
-    rf.panel_letters(ax, "a", fontsize=9)
-    rf.panel_letters(bx, "b", fontsize=9)
+        a.legend(handles=handles, frameon=False, fontsize=6, loc="upper center", bbox_to_anchor=(0.5, -0.1),
+                 ncol=2, handlelength=1.5, columnspacing=1.2)
+    rf.panel_letters(ax, "a", fontsize=9, label="Regions, ranked")
+    rf.panel_letters(bx, "b", fontsize=9, label="Factor classes")
     rf.save_figure(fig, path)
     rf.plt.close(fig)
 
@@ -407,7 +415,7 @@ def main() -> None:
              f"RFA v2: {rfa_levels or sp.rfa_path()}.")
     datasets = datasets_note(rfa_levels, points) + " " + nodes_note(len(nodes), n_all, points)
     r100 = overall[overall.return_period == f"RP{RP}"].set_index("pair")
-    path = figures / f"fig10_node_agreement{sfx}"
+    path = figures / f"fig04_node_agreement{sfx}"
     figure_agreement(overall, by_class, path)
     rf.write_caption(path, [
         f"Production and RFA v2 are centred on each other at every return period, both above COAST-RP; at RP{RP} "
@@ -423,8 +431,8 @@ def main() -> None:
         "COAST-RP.",
         stamp,
     ])
-    path = figures / f"fig12_rfa_production{sfx}"
-    figure_rfa_production(ranked, drivers, path)
+    path = figures / f"fig06_rfa_production{sfx}"
+    figure_rfa_production(ranked, drivers, path, points)
     rf.write_caption(path, [
         f"RFA v2 and production differ most in {ranked[ranked.group == 'RFA v2 higher'].region.iloc[0]} (RFA higher) "
         f"and {ranked[ranked.group == 'RFA v2 lower'].region.iloc[0]} (RFA lower) and agree closest in "
@@ -438,8 +446,8 @@ def main() -> None:
         f"tables/node_rfa_production_regions{sfx}.csv.",
         f"(b) The same over all {points} per class: production's TC dominance and wave exposure, the setup flag and "
         f"record type of the nearest RFA point (within {COAST_KM:g} km; gesla: regional curves from tide gauges, "
-        f"gtsm: from GTSM, non_r: no region), whether an RFA point lay within 5 km of the {unit} (else the 5–25 km "
-        f"fallback) and whether production's surge ratio came from the {unit}'s own gauges or the regional fallback.",
+        f"gtsm: from GTSM, non_r: no region), whether an RFA point lay within 6 km (3 sigma) of the {unit}; "
+        "a factor with one class only is left out.",
         stamp,
     ])
     log.info("tables in %s, figures in %s", tables, figures)

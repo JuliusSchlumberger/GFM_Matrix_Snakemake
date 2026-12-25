@@ -10,8 +10,8 @@ import xarray as xr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from land_motion import (  # noqa: E402
-    LAND_MOTION_COLUMN, LandMotion, ar6_land_motion_rate_mm_per_yr, binned_land_motion_mm_per_yr,
-    eai_at_shifted_levels, nearest_land_motion, shifted_levels_mm, year_level_reached,
+    LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN, LandMotion, ar6_land_motion_rate_mm_per_yr, binned_land_motion_mm_per_yr,
+    eai_at_shifted_levels, eai_past_end_levels, nearest_land_motion, shifted_levels_mm, year_level_reached,
 )
 
 
@@ -51,6 +51,27 @@ def test_each_class_is_read_at_its_shifted_level_and_held_at_the_end_levels() ->
     assert out["AAA"] == pytest.approx(12.0 + 24.0)
     assert out["BBB"] == pytest.approx(4.0)
     assert eai_at_shifted_levels(eai, levels, level_mm=500.0, year=2020)["AAA"] == pytest.approx(2 * 20.0)
+
+
+def test_eai_past_the_end_levels_is_split_off_below_and_above() -> None:
+    levels = [-1000.0, 0.0, 1000.0]
+    index = pd.MultiIndex.from_tuples([("AAA", -20.0), ("AAA", 2.5), ("BBB", 20.0)], names=["ISO", LAND_MOTION_COLUMN])
+    eai = pd.DataFrame([[1.0, 10.0, 30.0], [0.0, 10.0, 30.0], [1.0, 2.0, 4.0]], index=index)
+    parts = eai_past_end_levels(eai, levels, level_mm=500.0, year=2100)
+    # AAA -20: 500 - 1600 mm, held at -1000 mm (1); AAA 2.5: 700 mm (24); BBB: 2100 mm, held at 1000 mm (4).
+    assert parts.loc["AAA"].tolist() == pytest.approx([25.0, 1.0, 0.0])
+    assert parts.loc["BBB"].tolist() == pytest.approx([4.0, 0.0, 4.0])
+    assert parts["eai"].equals(eai_at_shifted_levels(eai, levels, level_mm=500.0, year=2100))
+
+
+def test_bounded_eai_reads_each_class_at_its_quadrature_bound() -> None:
+    # Median 500 mm, p83 800 mm (+300) and a 5 mm/yr half-width (+400 by 2100): the class stands at
+    # 500 + 500 = 1000 mm on the p83 bound and 0 mm on the p17 bound. EAI 10 -> 30 from 0 to 1000 mm.
+    index = pd.MultiIndex.from_tuples([("AAA", 0.0, 5.0)], names=["ISO", LAND_MOTION_COLUMN, LAND_MOTION_BAND_COLUMN])
+    eai = pd.DataFrame([[10.0, 30.0]], index=index)
+    assert eai_at_shifted_levels(eai, [0.0, 1000.0], 800.0, 2100, 1, 500.0)["AAA"] == pytest.approx(30.0)
+    assert eai_at_shifted_levels(eai, [0.0, 1000.0], 200.0, 2100, -1, 500.0)["AAA"] == pytest.approx(10.0)
+    assert eai_at_shifted_levels(eai, [0.0, 1000.0], 500.0, 2100)["AAA"] == pytest.approx(20.0)
 
 
 def test_likely_range_bounds_sit_the_quadrature_sum_away_from_the_median() -> None:

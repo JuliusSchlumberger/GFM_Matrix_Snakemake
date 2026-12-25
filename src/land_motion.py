@@ -4,7 +4,7 @@ The SLR levels leave land motion out (`prepare_boundary_conditions`): the analys
 at level + rate x (year - 2020), its land motion in global-mean SLR units (AR6 rate / climate
 fingerprint). On the likely range (p17 / p83) the climate and land-motion deviations add in
 quadrature. Entry points: `ar6_land_motion_rate_mm_per_yr`, `binned_land_motion_mm_per_yr`,
-`shifted_levels_mm`, `eai_at_shifted_levels`, `load_land_motion`.
+`shifted_levels_mm`, `eai_at_shifted_levels`, `eai_past_end_levels`, `load_land_motion`.
 """
 
 from __future__ import annotations
@@ -129,16 +129,33 @@ def interp_rows(levels_mm: np.ndarray, values: np.ndarray, query_mm: np.ndarray)
 
 
 def eai_at_shifted_levels(eai_by_class: pd.DataFrame, slr_mm_values: list[float], level_mm: float,
-                          year: float) -> pd.Series:
+                          year: float, bound: int = 0, median_mm: float | None = None) -> pd.Series:
     """Return per-country EAI with each land-motion class read at its shifted level, summed over classes.
 
     `eai_by_class`: index (ISO, LAND_MOTION_COLUMN, ...), one column per modelled level `slr_mm_values`;
     the median land motion. Linear between levels and held at the lowest and highest; clipped to >= 0.
+    bound -1 / +1: `level_mm` is the global p17 / p83 and `median_mm` the p50 (`shifted_levels_mm`); the
+    index then also needs LAND_MOTION_BAND_COLUMN.
     """
+    return eai_past_end_levels(eai_by_class, slr_mm_values, level_mm, year, bound, median_mm)["eai"]
+
+
+def eai_past_end_levels(eai_by_class: pd.DataFrame, slr_mm_values: list[float], level_mm: float,
+                        year: float, bound: int = 0, median_mm: float | None = None) -> pd.DataFrame:
+    """Return per-country EAI at the shifted levels (`eai`) and the parts held at the end levels.
+
+    `below` / `above`: EAI of the classes whose shifted level lies under the lowest / over the highest
+    modelled level, read there. `above` understates EAI: fast-sinking land, or a climate fingerprint
+    near zero next to the ice sheets, which inflates land motion in global-mean units.
+    """
+    x = np.asarray(slr_mm_values, float)
     rate = eai_by_class.index.get_level_values(LAND_MOTION_COLUMN).to_numpy(dtype=float)
-    query = shifted_levels_mm(level_mm, rate, year)
-    values = np.clip(interp_rows(np.asarray(slr_mm_values, float), eai_by_class.to_numpy(float), query), 0.0, None)
-    return pd.Series(values, index=eai_by_class.index).groupby(level=0).sum()
+    band = eai_by_class.index.get_level_values(LAND_MOTION_BAND_COLUMN).to_numpy(dtype=float) if bound else 0.0
+    query = shifted_levels_mm(level_mm, rate, year, bound, median_mm, band)
+    values = np.clip(interp_rows(x, eai_by_class.to_numpy(float), query), 0.0, None)
+    parts = pd.DataFrame({"eai": values, "below": np.where(query < x[0], values, 0.0),
+                          "above": np.where(query > x[-1], values, 0.0)}, index=eai_by_class.index)
+    return parts.groupby(level=0).sum()
 
 
 @dataclass

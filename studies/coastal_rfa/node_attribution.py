@@ -1,19 +1,20 @@
 """Map where COAST-RP, production and RFA v2 differ at the tile nodes and attribute the spread to causes.
 
-One figure per pair (fig11a production - COAST-RP, fig11b RFA v2 - production, fig11c RFA v2 -
+One figure per pair (fig05a production - COAST-RP, fig05b RFA v2 - production, fig05c RFA v2 -
 COAST-RP): the RP100 difference map, each factor's share of the node-to-node variance across the return
-periods of node_comparison.TABLE_RPS, and the difference per class of the four leading factors across
-them. Shares are Shapley values of the R² of a linear model on the factors' classes (Lindeman, Merenda and
+periods of node_comparison.TABLE_RPS, and the difference per class of the three leading factors across
+the return periods. Shares are Shapley values of the R² of a linear model on the factors' classes (Lindeman, Merenda and
 Gold, 1980): variance two factors explain together is split between them, and the shares add up to the
-model's R². Factors, per point: production's wave exposure and ERA5 Hs (wave setup), production's TC
-dominance and COAST-RP's TC-over-ETC level at each return period (cyclones), the gauge-to-GTSM surge ratio
-r and where it came from (production's gauge correction), the FES2022 MHWS (tidal range; RFA scales its
-index flood with the FES2022 tidal range), the pair's mean level (the mean, not either dataset alone, so a
-dataset's own errors do not make the trend; Bland and Altman, 1986), and the nearest RFA point's setup
-flag and record type. Station attributes come from the nearest product station, Hs from the nearest wave-climate cell.
+model's R². Wave setup enters per pair as the difference it can make: production - COAST-RP the setup
+production adds (production with minus without setup; COAST-RP has none), RFA v2 - production how far the
+RFA setup flag (1 or 0) and production's wave exposure (0 to 1) disagree, RFA v2 - COAST-RP the RFA setup
+flag. Further factors (PAIR_FACTORS): production's TC dominance at each return period in every pair;
+for production - COAST-RP also COAST-RP's TC-over-ETC level and the FES2022 MHWS (production scales the tide with gauges); for the RFA pairs the nearest RFA
+point's record type. Station
+attributes come from the nearest product station.
 RFA v2 as in node_comparison: the published levels, datum converted, unless --rfa-levels is given;
 --points stations runs it at the COAST-RP/GTSM stations (outputs suffixed _stations).
-Writes <study>/tables/node_attribution_*.csv and <study>/figures/fig11a-c.
+Writes <study>/tables/node_attribution_*.csv and <study>/figures/fig05a-c.
 
 Usage:
     python studies/coastal_rfa/node_attribution.py [--rfa-levels <coastal_rfa product_dir>/GFM_storm_tide_levels.nc]
@@ -41,7 +42,9 @@ import coastal_rfa as cr  # noqa: E402
 log = logging.getLogger(__name__)
 RPS = nc.TABLE_RPS
 MAP_RP = nc.RP
-N_KEY_FACTORS = 4
+N_KEY_FACTORS = 3  # with the shares, (b)-(e) fill a 2 x 2 grid
+KEY_CELLS = ((0, 1), (1, 0), (1, 1))
+LEGEND_SHORT_LABEL = 14  # characters; longer labels get two legend columns
 MIN_CLASS_POINTS = 30
 CELL_DEG = 3.0
 N_QUANTILE_BINS = 5
@@ -49,16 +52,48 @@ DIFF_BREAKS = [-1.0, -0.5, -0.25, -0.1, 0.1, 0.25, 0.5, 1.0]
 DIFF_TICKS = [-1.0, -0.5, -0.1, 0.1, 0.5, 1.0]
 TC_OVER_ETC_BREAKS = [-np.inf, 0.0, 0.5, np.inf]
 NO_VALUE = "none"
-LEVEL_FACTOR = "Level, pair mean (m)"
-ORDINAL_FACTORS = ("Wave exposure", "ERA5 Hs p99 (m)", "COAST-RP TC − ETC", "Surge ratio r", "MHWS (m)",
-                   LEVEL_FACTOR)
+SETUP_ADDED_FACTOR = "Setup production adds"
+SETUP_ADDED_BREAKS_M = [-np.inf, 0.01, 0.1, 0.25, 0.5, np.inf]
+SETUP_ADDED_LABELS = ("< 0.01 m", "0.01–0.1 m", "0.1–0.25 m", "0.25–0.5 m", "> 0.5 m")
+SETUP_DISAGREEMENT_FACTOR = "Setup disagreement"
+SETUP_DISAGREEMENT_BREAKS = [-np.inf, -0.5, -0.1, 0.1, 0.5, np.inf]
+SETUP_DISAGREEMENT_LABELS = ("< −0.5 production more", "−0.5 to −0.1", "−0.1 to 0.1 agree", "0.1 to 0.5",
+                             "> 0.5 RFA more")
+RFA_FLAG_FACTOR = "RFA setup flag"
+ORDINAL_FACTORS = (SETUP_ADDED_FACTOR, SETUP_DISAGREEMENT_FACTOR, "COAST-RP TC − ETC", "MHWS (m)")
+RFA_PAIR_FACTORS = ("TC-dominated", "RFA record type")
+PAIR_FACTORS = {  # besides each pair's setup factor (`setup_classes`)
+    "Production − COAST-RP": ("TC-dominated", "COAST-RP TC − ETC", "MHWS (m)"),
+    "RFA v2 − production": RFA_PAIR_FACTORS,
+    "RFA v2 − COAST-RP": RFA_PAIR_FACTORS,
+}
+FACTOR_NOTES = {
+    "TC-dominated": "TC-dominated: production's flag at each return period (its level set by the STORM cyclone "
+                    "rate, which the RFA records do not hold)",
+    "COAST-RP TC − ETC": "COAST-RP TC − ETC: COAST-RP's TC level minus its ETC level at each return period at "
+                         "the nearest station (no TC part outside the TC basins)",
+    "MHWS (m)": "MHWS: FES2022 mean high water springs at the nearest station (the tidal range production's "
+                "gauge-scaled tide works on)",
+    "RFA record type": "RFA record type of the nearest RFA point within {km:g} km (gesla: tide-gauge regions, "
+                       "gtsm: GTSM-ERA5 regions, non_r: no region, nearest GTSM-ERA5 record)",
+}
 KEY_COLORS = ("#E69F00", "#56B4E9", "#009E73", "#CC79A7")
 KEY_MARKERS = ("o", "s", "^", "D")
 CLASS_COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00")
+SETUP_NOTES = {
+    "Production − COAST-RP": "setup production adds, production with minus without wave setup at each return "
+                             "period (COAST-RP has none), in classes < 0.01, 0.01–0.1, 0.1–0.25, 0.25–0.5 and "
+                             "> 0.5 m",
+    "RFA v2 − production": "setup disagreement, the RFA setup flag of the nearest RFA point (1 yes, 0 no) minus production's wave "
+                           "exposure (0 to 1, the weight of its setup model), in classes < −0.5 (production sees "
+                           "more setup relevance), −0.5 to −0.1, −0.1 to 0.1 (agree), 0.1 to 0.5 and > 0.5 (the "
+                           "RFA sees more)",
+    "RFA v2 − COAST-RP": "RFA setup flag of the nearest RFA point (COAST-RP has no setup)",
+}
 FIGURES = {
-    "fig11a_production_minus_coast_rp": "Production − COAST-RP",
-    "fig11b_rfa_minus_production": "RFA v2 − production",
-    "fig11c_rfa_minus_coast_rp": "RFA v2 − COAST-RP",
+    "fig05a_production_minus_coast_rp": "Production − COAST-RP",
+    "fig05b_rfa_minus_production": "RFA v2 − production",
+    "fig05c_rfa_minus_coast_rp": "RFA v2 − COAST-RP",
 }
 
 
@@ -68,6 +103,9 @@ def quantile_classes(x: np.ndarray, unit: str = "", ordinal: bool = False) -> np
     out = np.full(len(x), NO_VALUE, dtype=object)
     ok = np.isfinite(x)
     edges = np.unique(np.quantile(x[ok], np.linspace(0, 1, N_QUANTILE_BINS + 1)))
+    if len(edges) < 2:
+        out[ok] = f"{edges[0]:.2f}{unit}".replace("-", "−") if len(edges) else NO_VALUE
+        return out
     k = np.clip(np.searchsorted(edges, x[ok], side="right") - 1, 0, len(edges) - 2)
     labels = np.array([f"{lo:.2f}–{hi:.2f}{unit}".replace("-", "−") for lo, hi in zip(edges[:-1], edges[1:])],
                       dtype=object)
@@ -78,24 +116,38 @@ def quantile_classes(x: np.ndarray, unit: str = "", ordinal: bool = False) -> np
     return out
 
 
-def add_context(nodes: pd.DataFrame, product_dir: Path, wave_climate: pd.DataFrame) -> None:
-    """Add the nearest station's r, FES2022 MHWS and COAST-RP TC-over-ETC level, and the nearest wave cell's Hs."""
+def add_context(nodes: pd.DataFrame, product_dir: Path) -> None:
+    """Add the nearest station's FES2022 MHWS and COAST-RP TC-over-ETC level."""
     stations = pd.read_parquet(product_dir / "levels.parquet", columns=[
-        "lon", "lat", "r", "mhws_fes2022_m", *[f"coast_rp_{part}_rp{rp}_m" for rp in RPS for part in ("etc", "tc")]])
+        "lon", "lat", "mhws_fes2022_m", *[f"coast_rp_{part}_rp{rp}_m" for rp in RPS for part in ("etc", "tc")]])
     near, _ = cr.nearest(cr.ball_tree(stations.lon, stations.lat), nodes.lon, nodes.lat)
     st = stations.iloc[near].reset_index(drop=True)
-    nodes["gauge_ratio_r"] = st.r.to_numpy()
     nodes["mhws_m"] = st.mhws_fes2022_m.to_numpy()
     for rp in RPS:
         nodes[f"coast_rp_tc_over_etc_rp{rp}_m"] = (st[f"coast_rp_tc_rp{rp}_m"] - st[f"coast_rp_etc_rp{rp}_m"]).to_numpy()
-    cell, _ = cr.nearest(cr.ball_tree(wave_climate.lon, wave_climate.lat), nodes.lon, nodes.lat)
-    nodes["hs_p99_m"] = wave_climate.hs_p99_m.to_numpy()[cell]
 
 
-def pair_mean_level_m(nodes: pd.DataFrame, pair: str, rp: int) -> np.ndarray:
-    """Mean of the pair's two RP levels: the level size, neither dataset's alone."""
+def binned_classes(x: np.ndarray, breaks: list[float], names: tuple[str, ...]) -> np.ndarray:
+    """Label of the `breaks` interval each value falls in; NaN -> NO_VALUE."""
+    x = np.asarray(x, dtype=float)
+    out = np.full(len(x), NO_VALUE, dtype=object)
+    ok = np.isfinite(x)
+    out[ok] = np.array(names, dtype=object)[np.searchsorted(breaks, x[ok], side="right") - 1]
+    return out
+
+
+def setup_classes(nodes: pd.DataFrame, pair: str, rp: int) -> dict[str, np.ndarray]:
+    """The wave-setup factor of `pair` at `rp` (see the module docstring)."""
     a, b, _ = nc.PAIRS[pair]
-    return 0.5 * (nodes[f"{a}_rp{rp}_m"] + nodes[f"{b}_rp{rp}_m"]).to_numpy()
+    if {a, b} == {"prod", "coast_rp"}:
+        added = nodes[f"prod_rp{rp}_m"].to_numpy() - nodes[f"prod_no_setup_rp{rp}_m"].to_numpy()
+        return {SETUP_ADDED_FACTOR: binned_classes(added, SETUP_ADDED_BREAKS_M, SETUP_ADDED_LABELS)}
+    flag = pd.Series(nodes.rfa_setup, dtype=object).map({"yes": 1.0, "no": 0.0}).to_numpy(dtype=float)
+    if {a, b} == {"rfa", "prod"}:
+        disagreement = flag - nodes.wave_exposure.to_numpy(dtype=float)
+        return {SETUP_DISAGREEMENT_FACTOR: binned_classes(disagreement, SETUP_DISAGREEMENT_BREAKS,
+                                                          SETUP_DISAGREEMENT_LABELS)}
+    return {RFA_FLAG_FACTOR: binned_classes(flag, [-np.inf, 0.5, np.inf], ("no", "yes"))}
 
 
 def factor_classes(nodes: pd.DataFrame, pair: str, rp: int) -> dict[str, np.ndarray]:
@@ -112,19 +164,17 @@ def factor_classes(nodes: pd.DataFrame, pair: str, rp: int) -> dict[str, np.ndar
             v = v.map(mapping)
         return v.where(v.notna(), NO_VALUE).to_numpy(dtype=object)
 
-    return {
-        "Wave exposure": labels(nodes.exposure_class, {k: f"{nc.EXPOSURE_LETTERS[k]} {k}" for k in
-                                                       nc.EXPOSURE_CLASSES}),
-        "ERA5 Hs p99 (m)": quantile_classes(nodes.hs_p99_m),
-        "RFA setup flag": labels(nodes.rfa_setup),
-        "TC-dominated": labels(nodes[f"tc_dominant_rp{rp}"], {True: "yes", False: "no"}),
-        "COAST-RP TC − ETC": tc_class,
-        "Surge ratio r": quantile_classes(nodes.gauge_ratio_r),
-        "Source of r": labels(nodes.flag_fallback_r, {True: "regional fallback", False: "own gauges"}),
-        "MHWS (m)": quantile_classes(nodes.mhws_m),
-        LEVEL_FACTOR: quantile_classes(pair_mean_level_m(nodes, pair, rp), ordinal=True),
-        "RFA record type": labels(nodes.rfa_record_type),
+    candidates = {
+        "TC-dominated": lambda: labels(nodes[f"tc_dominant_rp{rp}"], {True: "yes", False: "no"}),
+        "COAST-RP TC − ETC": lambda: tc_class,
+        "MHWS (m)": lambda: quantile_classes(nodes.mhws_m),
+        "RFA record type": lambda: labels(nodes.rfa_record_type),
     }
+    classes = {**setup_classes(nodes, pair, rp), **{name: candidates[name]() for name in PAIR_FACTORS[pair]}}
+    constant = [name for name, c in classes.items() if len(pd.unique(c)) < 2]
+    if constant:
+        log.info("%s RP%d: no spread in %s, left out", pair, rp, ", ".join(constant))
+    return {name: c for name, c in classes.items() if name not in constant}
 
 
 def _dummies(classes: np.ndarray) -> np.ndarray:
@@ -167,7 +217,7 @@ def explained_spread(d: np.ndarray, factors: dict[str, np.ndarray]) -> pd.DataFr
     return pd.DataFrame(rows).assign(all_factors=r2[full]).sort_values("shapley", ascending=False)
 
 
-_NAMED_ORDER = (NO_VALUE, "no TC part", "no", "yes", "S sheltered", "M moderate", "E exposed")
+_NAMED_ORDER = (NO_VALUE, "no TC part", "no", "yes", *SETUP_DISAGREEMENT_LABELS)
 
 
 def _class_order(value: str) -> tuple:
@@ -197,12 +247,11 @@ def key_factors(explained: pd.DataFrame) -> list[str]:
     return list(explained.groupby("factor").shapley.mean().sort_values(ascending=False).index[:N_KEY_FACTORS])
 
 
-def _spread_labels(y: np.ndarray, gap: float) -> np.ndarray:
-    order = np.argsort(y)
-    out = np.array(y, dtype=float)
-    for i in range(1, len(order)):
-        out[order[i]] = max(out[order[i]], out[order[i - 1]] + gap)
-    return out
+def _legend_below(ax) -> None:
+    labels = ax.get_legend_handles_labels()[1]
+    ncol = min(len(labels), 3 if max(len(t) for t in labels) <= LEGEND_SHORT_LABEL else 2)
+    ax.legend(frameon=False, fontsize=6, loc="upper center", bbox_to_anchor=(0.5, -0.3), ncol=ncol,
+              handlelength=1.5, columnspacing=1.2)
 
 
 def _rp_axis(ax) -> np.ndarray:
@@ -213,9 +262,10 @@ def _rp_axis(ax) -> np.ndarray:
 
 def figure_pair(nodes: pd.DataFrame, pair: str, explained: pd.DataFrame, classes: pd.DataFrame,
                 path: Path) -> list[str]:
-    """Draw one pair's figure; returns the key factors shown in (c)-(f)."""
-    fig = rf.plt.figure(figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 235 / 25.4))
-    rows = fig.add_gridspec(3, 1, height_ratios=[1.0, 0.6, 1.05], hspace=0.28)
+    """Draw one pair's figure; returns the key factors shown in (c)-(e)."""
+    fig = rf.plt.figure(figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 225 / 25.4))
+    rows = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.45], hspace=0.18)
+    grid = rows[1].subgridspec(2, 2, hspace=1.05, wspace=0.3)
     ax = fig.add_subplot(rows[0], projection=rf.MAP_PROJ)
     sc = rf.global_map(ax, nodes.lon, nodes.lat, nc.diff(nodes, pair, MAP_RP), DIFF_BREAKS, rf.DIFF_CMAP,
                        cbar=False, s=7, cell_deg=CELL_DEG)
@@ -226,35 +276,29 @@ def figure_pair(nodes: pd.DataFrame, pair: str, explained: pd.DataFrame, classes
     cb.set_label(f"Difference at RP{MAP_RP} (m)")
 
     key = key_factors(explained)
-    bx = fig.add_subplot(rows[1].subgridspec(1, 2, width_ratios=[1.0, 0.32], wspace=0.0)[0])
+    bx = fig.add_subplot(grid[0, 0])
     x = _rp_axis(bx)
-    ends = {}
-    for factor, rows_f in explained.groupby("factor"):
-        share = 100 * rows_f.set_index("return_period").shapley.reindex([f"RP{rp}" for rp in RPS]).to_numpy()
-        if factor in key:
-            k = key.index(factor)
-            bx.plot(x, share, color=KEY_COLORS[k], marker=KEY_MARKERS[k], ms=4, linewidth=1.2, zorder=3)
-            ends[factor] = share[-1]
-        else:
-            bx.plot(x, share, color="0.75", linewidth=0.6, zorder=1)
     total = 100 * explained.groupby("return_period").all_factors.first().reindex([f"RP{rp}" for rp in RPS])
-    bx.plot(x, total.to_numpy(), color="0.2", linestyle="--", linewidth=0.8)
-    ends["all factors"] = total.iloc[-1]
-    names = list(ends)
-    lo, hi = bx.get_ylim()
-    for name, y in zip(names, _spread_labels(np.array([ends[n] for n in names]), 0.07 * (hi - lo))):
-        color = KEY_COLORS[key.index(name)] if name in key else "0.2"
-        bx.annotate(name, (x[-1], ends[name]), xytext=(x[-1] + 0.25, y), fontsize=6.5, color=color, va="center",
-                    annotation_clip=False)
+    bx.plot(x, total.to_numpy(), color="0.2", linestyle="--", linewidth=0.8, label="all factors")
+    for k, factor in enumerate(key):
+        share = 100 * explained[explained.factor == factor].set_index("return_period").shapley.reindex(
+            [f"RP{rp}" for rp in RPS]).to_numpy()
+        bx.plot(x, share, color=KEY_COLORS[k], marker=KEY_MARKERS[k], ms=4, linewidth=1.2, zorder=3, label=factor)
+    others = sorted(set(explained.factor) - set(key))
+    for i, factor in enumerate(others):
+        share = 100 * explained[explained.factor == factor].set_index("return_period").shapley.reindex(
+            [f"RP{rp}" for rp in RPS]).to_numpy()
+        bx.plot(x, share, color="0.75", linewidth=0.6, zorder=1, label="other factors" if i == 0 else None)
     bx.set_ylim(0, None)
     bx.set_xlabel("Return period (years)")
     bx.set_ylabel("Share of variance (%)")
-    rf.panel_letters(bx, "b", fontsize=8)
+    _legend_below(bx)
+    rf.panel_letters(bx, "b", fontsize=8, label="Variance explained per factor")
 
-    grid = rows[2].subgridspec(2, 2, hspace=0.6, wspace=0.95)
     axes = []
     for k, factor in enumerate(key):
-        cx = fig.add_subplot(grid[k // 2, k % 2], sharey=axes[0] if axes else None)
+        row, col = KEY_CELLS[k]
+        cx = fig.add_subplot(grid[row, col], sharey=axes[0] if axes else None)
         axes.append(cx)
         x = _rp_axis(cx)
         sub = classes[(classes.factor == factor) & (classes.n >= MIN_CLASS_POINTS)]
@@ -270,12 +314,10 @@ def figure_pair(nodes: pd.DataFrame, pair: str, explained: pd.DataFrame, classes
             else:
                 cx.plot(x, med, color=palette[real.index(value)], marker="o", ms=2.5, linewidth=1.0, label=value)
         cx.axhline(0, color="0.6", linewidth=0.5)
-        cx.legend(frameon=False, fontsize=6, loc="center left", bbox_to_anchor=(1.0, 0.5), handlelength=1.5)
-        if k % 2 == 0:
-            cx.set_ylabel("Difference (m)")
-        if k // 2 == 1:
-            cx.set_xlabel("Return period (years)")
-        rf.panel_letters(cx, "cdef"[k], fontsize=8, label=factor)
+        cx.set_ylabel("Difference (m)")
+        cx.set_xlabel("Return period (years)")
+        _legend_below(cx)
+        rf.panel_letters(cx, "cde"[k], fontsize=8, label=factor)
     rf.save_figure(fig, path)
     rf.plt.close(fig)
     return key
@@ -301,7 +343,7 @@ def main() -> None:
     sfx = "" if points == "nodes" else "_stations"
     unit = points[:-1]
     nodes, n_all = nc.tile_nodes(product_dir, rfa_levels, points)
-    add_context(nodes, product_dir, pd.read_parquet(sp.data_dir() / "wave_climate.parquet"))
+    add_context(nodes, product_dir)
     rf.apply_style()
     all_explained, all_classes = [], []
     for name, pair in FIGURES.items():
@@ -317,6 +359,8 @@ def main() -> None:
         path = figures / f"{name}{sfx}"
         key = figure_pair(nodes, pair, explained, classes, path)
         lead = explained[explained.factor == key[0]].set_index("return_period").shapley
+        shown = set(explained.factor)
+        notes = [SETUP_NOTES[pair]] + [FACTOR_NOTES[f].format(km=nc.COAST_KM) for f in PAIR_FACTORS[pair] if f in shown]
         rf.write_caption(path, [
             f"{pair}: \"{key[0]}\" carries the largest share of the {unit}-to-{unit} variance averaged over the "
             f"return periods ({100 * lead.min():.0f}–{100 * lead.max():.0f} %), followed by "
@@ -329,18 +373,9 @@ def main() -> None:
             "over every order of adding the factors, so variance two factors explain together is split between "
             f"them and the shares add up to the R² of all factors, dashed). Coloured: the {N_KEY_FACTORS} factors "
             "with the largest share averaged over the return periods; grey: the others (tables/"
-            f"node_attribution_explained{sfx}.csv). Continuous factors in five equal-count classes. Wave exposure: "
-            "production's setup weight (S ≤ 0.1, M 0.1–0.5, E > 0.5); ERA5 Hs p99: 99th percentile of the nearest "
-            "wave-climate cell; TC-dominated: production's flag at each return period; COAST-RP TC − ETC: COAST-RP's "
-            "TC level minus its ETC level at each return period at the nearest station (no TC part outside the TC "
-            "basins); surge ratio r: production's ratio of gauge to GTSM skew surge at the nearest station, and "
-            "whether it came from the station's own gauges or the regional fallback; MHWS: FES2022 mean high water "
-            "springs at the nearest station (the atlas RFA takes its tidal range from); level, pair mean: the mean "
-            "of the pair's two levels at each return period, in quintiles per return period (a difference that "
-            f"grows with it means the first dataset of the pair varies more between {points} than the second); RFA "
-            f"flag and record type of the nearest RFA point within {nc.COAST_KM:g} km (gesla: tide-gauge regions, "
-            "gtsm: GTSM-ERA5 regions, non_r: no region, nearest GTSM-ERA5 record).",
-            "(c–f) Median difference per class of the key factors across the return periods; ordered classes from "
+            f"node_attribution_explained{sfx}.csv). Continuous factors in five equal-count classes unless "
+            "named. Factors: " + "; ".join(notes) + ".",
+            "(c–e) Median difference per class of the key factors across the return periods; ordered classes from "
             f"dark to light; none (dashed grey): no value; classes with fewer than {MIN_CLASS_POINTS} {points} at a "
             f"return period left out there. Spread and {unit} counts per class in "
             f"tables/node_attribution_classes{sfx}.csv.",

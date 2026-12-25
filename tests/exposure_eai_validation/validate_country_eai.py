@@ -104,6 +104,22 @@ def test_likely_range_adds_climate_and_land_motion_deviations_in_quadrature() ->
     assert evaluator.along([500.0], [0.0], [2100], 0, [500.0]).tolist() == pytest.approx([2.0])
 
 
+def test_equivalent_level_adds_the_eai_weighted_mean_land_motion_shift() -> None:
+    # Sinking 5 mm/yr carries 3x the EAI of rising 5 mm/yr: in 2100 the mean shift is
+    # (3 x 400 - 1 x 400) / 4 = +200 mm. One class alone gives its own shift; no EAI gives the global level.
+    grid = _land_motion_grid({("AAA", 5.0, 0.0): [3.0, 3.0, 3.0, 3.0], ("AAA", -5.0, 0.0): [1.0, 1.0, 1.0, 1.0],
+                              ("BBB", 5.0, 0.0): [2.0, 2.0, 2.0, 2.0], ("CCC", 5.0, 0.0): [0.0, 0.0, 0.0, 0.0]})
+    assert CountryEAI(grid, "AAA").equivalent_level([500.0, 500.0], [0.0, 0.0], [2020, 2100]).tolist() == \
+        pytest.approx([500.0, 700.0])
+    assert CountryEAI(grid, "BBB").equivalent_level([500.0], [0.0], [2100]).tolist() == pytest.approx([900.0])
+    assert CountryEAI(grid, "CCC").equivalent_level([500.0], [0.0], [2100]).tolist() == pytest.approx([500.0])
+    # Several countries, or every row: their EAI summed. AAA + BBB: (3 + 2 - 1) x 400 / 6 = +266.7 mm.
+    both = CountryEAI(grid, ["AAA", "BBB"])
+    assert both.equivalent_level([500.0], [0.0], [2100]).tolist() == pytest.approx([500.0 + 1600.0 / 6.0])
+    assert both.along([500.0], [0.0], [2100]).tolist() == pytest.approx([6.0])
+    assert CountryEAI(grid, None).along([500.0], [0.0], [2100]).tolist() == pytest.approx([6.0])
+
+
 def test_slr_pathway_interpolates_the_trajectory_between_years() -> None:
     traj = pd.DataFrame({"ssp245": [0.0, 100.0, 300.0]}, index=[2020, 2050, 2100])
     assert slr_pathway(traj, "ssp245", [2020, 2035, 2075]).tolist() == pytest.approx([0.0, 50.0, 200.0])

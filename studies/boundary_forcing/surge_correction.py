@@ -1,4 +1,4 @@
-"""Tests 2, 5 and 9: skew-surge convolution at the gauges and a gauge-calibrated surge correction.
+"""Tests 2 and 5: skew-surge convolution at the gauges, the reference of the product checks.
 
 One estimator for every combination of surge and tide (INPUT_ANALYSIS.md §8.1, tests 2 and 5):
 skew surge per tidal cycle (highest level in the cycle minus the predicted high water, cycles
@@ -9,26 +9,18 @@ of the tide, the annual rate of a level z is
     lambda(z) = cycles per year x theta x mean over predicted high waters t_k of P(S > z - t_k),
 over the predicted high waters, and the RP level solves
 lambda(z) = -ln(1 - 1/RP). Surge sources, on the same years (years with >= YEAR_COVERAGE of their
-cycles observed in both the gauge and the GTSM-on-FES skew surges, as in production
-`storm_tide_product._ratio_site`):
+cycles observed in both the gauge and the GTSM-on-FES skew surges):
   gauge  GESLA record with each year's mean removed, minus its harmonic tide (`gesla_harm`)
   gtsm   GTSM surge residual + the GTSM harmonic tide (`gtsm_harm`), minus that tide
 Tides (seasonal Sa / Ssa left in the surge): gauge and GTSM hourly over 1979-2024, FES2022 at the
 gauge at FES_STEP_MIN over one nodal cycle. Combinations:
 gauge_gauge (the reference), gtsm_gtsm (should reproduce COAST-RP's ETC levels), gtsm_fes (the
 tide-corrected level of test 5) and gtsm_gaugetide (only the surge differs from the reference).
+gtsmfes is GTSM's skew surge on the hourly FES2022 tide (surge + FES tide minus FES tide), as in the
+storm-tide product. sites.parquet (gauge_gauge_rp{RP}_m) is the gauge reference of
+`level_product_gauges.GaugeCheck`.
 
-Test 9: the surge deficit as the ratio r = gauge / GTSM skew-surge level at RP 10, applied to
-GTSM's positive skew surges. Predicted per gauge by leave-one-out from the other gauges: a global
-median, or an inverse-distance mean within RADII_KM (gauges on the same GTSM station or within
-SAME_SITE_KM excluded, at least MIN_NEIGHBOURS, else the global median). Scored on the total
-levels with the gauge tide (surge error only) and with the FES tide (production). Stability: r
-from the first and second half of each record. `ratio_fes` is r with GTSM's skew surges taken on
-the hourly FES2022 tide instead of GTSM's own (surge + FES tide minus FES tide), the basis of
-the storm-tide product (src/storm_tide_product.py), where GTSM's tide is not available at every
-station.
-
-Writes <out-dir>/surge_correction/{sites.parquet, estimator.csv, deficit.csv, correction.csv}.
+Writes <out-dir>/surge_correction/{sites.parquet, estimator.csv, deficit.csv}.
 
 Usage:
     python studies/boundary_forcing/surge_correction.py --out-dir <study>/level_sources [--workers 3]
@@ -41,7 +33,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.neighbors import BallTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_gtsm_series import load_series, station_series  # noqa: E402
@@ -49,18 +40,12 @@ from fes_tide_stats import STEP_MIN as FES_STEP_MIN  # noqa: E402
 from levels_tides import SEASONAL, fes_cache  # noqa: E402
 from logs import configure_logging  # noqa: E402
 from tide_prediction import HOURLY_START, YEAR_COVERAGE, on_hourly_grid, remove_annual_means  # noqa: E402
-from skew_surge import (  # noqa: E402
-    scaled, skew_level, skew_surges, surge_model, tide_peaks, total_level)
+from skew_surge import skew_level, skew_surges, surge_model, tide_peaks, total_level  # noqa: E402
 from tide_statistics import high_waters  # noqa: E402
-from earth import EARTH_RADIUS_KM
 from storm_tide_product import _STATION_ERRORS  # noqa: E402
 
 RPS = (2, 5, 10, 25, 50, 100)
 MIN_YEARS = 15
-RATIO_RP = 10
-RADII_KM = (250, 500, 1000)
-SAME_SITE_KM = 10.0
-MIN_NEIGHBOURS = 3
 SITES_PER_TASK = 10
 COMBINATIONS = {"gauge_gauge": ("gauge", "gauge"), "gtsm_gtsm": ("gtsm", "gtsm"), "gtsm_fes": ("gtsm", "fes"),
                 "gtsm_gaugetide": ("gtsm", "gauge")}
@@ -91,18 +76,11 @@ def _site_models(out: Path, site: dict, surge: np.ndarray, surge_idx: np.ndarray
     common = sorted(years["gauge"][1] & years["gtsmfes"][1])
     if len(common) < MIN_YEARS:
         return None
-    half = common[len(common) // 2]
     models = {}
-    for name in ("gauge", "gtsm"):
+    for name in ("gauge", "gtsm", "gtsmfes"):
         (yr, _, hw), s = years[name], skew[name]
-        for part, keep in (("all", np.isin(yr, common)), ("first", np.isin(yr, common) & (yr < half)),
-                           ("second", np.isin(yr, common) & (yr >= half))):
-            ok = keep & np.isfinite(s)
-            n_yr = len([y for y in common if (part == "all") or (part == "first") == (y < half)])
-            models[(name, part)] = surge_model(s[ok], hw[ok], n_yr)
-    (yr, _, hw), s = years["gtsmfes"], skew["gtsmfes"]
-    ok = np.isin(yr, common) & np.isfinite(s)
-    models[("gtsmfes", "all")] = surge_model(s[ok], hw[ok], len(common))
+        ok = np.isin(yr, common) & np.isfinite(s)
+        models[name] = surge_model(s[ok], hw[ok], len(common))
     steps = {"gauge": 1.0, "gtsm": 1.0, "fes": FES_STEP_MIN / 60.0}
     return {"models": models, "peaks": {k: tide_peaks(t, steps[k]) for k, t in tides.items() if k in steps},
             "n_years": len(common)}
@@ -131,41 +109,15 @@ def _site_task(args) -> tuple[list[dict], list[str]]:
     return rows, skipped
 
 
-def levels_row(m: dict, ratio: float = 1.0) -> dict:
-    """Total RP levels of every combination, the GTSM surge scaled by `ratio`."""
+def levels_row(m: dict) -> dict:
+    """Total RP levels of every combination."""
     row = {}
     for combo, (surge, tide) in COMBINATIONS.items():
-        model = m["models"][(surge, "all")]
-        if surge == "gtsm" and ratio != 1.0:
-            model = scaled(model, ratio)
+        model = m["models"][surge]
         v, w, cyc = m["peaks"][tide]
         for rp in RPS:
             row[f"{combo}_rp{rp}_m"] = total_level(model, v, w, cyc, rp)
     return row
-
-
-def loo_ratio(sites: pd.DataFrame, radius_km: float | None) -> np.ndarray:
-    """Leave-one-out prediction of each site's skew-surge ratio from the other calibration sites."""
-    cal = sites[sites.calibrate & np.isfinite(sites.ratio)]
-    ll = np.radians(cal[["lat", "lon"]].to_numpy())
-    tree = BallTree(ll, metric="haversine")
-    pred = np.full(len(sites), np.nan)
-    for k, (_, s) in enumerate(sites.iterrows()):
-        others = cal[(cal.index != s.name) & (cal.gtsm_index != s.gtsm_index)]
-        fallback = float(others.ratio.median())
-        if radius_km is None:
-            pred[k] = fallback
-            continue
-        i, d = tree.query_radius(np.radians([[s.lat, s.lon]]), r=radius_km / EARTH_RADIUS_KM, return_distance=True)
-        i, d = i[0], d[0] * EARTH_RADIUS_KM
-        nb = cal.iloc[i]
-        keep = (nb.index != s.name) & (nb.gtsm_index != s.gtsm_index).to_numpy() & (d > SAME_SITE_KM)
-        if keep.sum() < MIN_NEIGHBOURS:
-            pred[k] = fallback
-            continue
-        w = 1.0 / d[keep]
-        pred[k] = float(np.sum(w * nb.ratio.to_numpy()[keep]) / w.sum())
-    return pred
 
 
 def _stats(x: pd.Series) -> pd.Series:
@@ -215,7 +167,7 @@ def main() -> None:
     ex = pd.read_parquet(out / "extremes.parquet").set_index(["file_name", "source"])
     rows = []
     for f, m in by_site.items():
-        g, t = m["models"][("gauge", "all")], m["models"][("gtsm", "all")]
+        g, t = m["models"]["gauge"], m["models"]["gtsm"]
         e = ex.loc[(f, "gesla")]
         etc, tc = e[f"coast_rp_etc_rp{100}_m"], e[f"coast_rp_tc_rp{100}_m"]
         row = {"file_name": f, "n_years": m["n_years"], "region": sets.loc[f, "region"],
@@ -226,17 +178,11 @@ def main() -> None:
         for rp in RPS:
             row[f"skew_gauge_rp{rp}_m"] = skew_level(g, rp)
             row[f"skew_gtsm_rp{rp}_m"] = skew_level(t, rp)
-            row[f"skew_gtsmfes_rp{rp}_m"] = skew_level(m["models"][("gtsmfes", "all")], rp)
+            row[f"skew_gtsmfes_rp{rp}_m"] = skew_level(m["models"]["gtsmfes"], rp)
             row[f"gev_gauge_rp{rp}_m"] = e[f"rp{rp}_m"]
             row[f"coast_rp_etc_rp{rp}_m"] = e.get(f"coast_rp_etc_rp{rp}_m", np.nan)
-        for part in ("first", "second"):
-            row[f"ratio_{part}"] = (skew_level(m["models"][("gauge", part)], RATIO_RP)
-                                    / skew_level(m["models"][("gtsm", part)], RATIO_RP))
         rows.append(row | levels_row(m))
     s = pd.DataFrame(rows).set_index("file_name")
-    s["ratio"] = s[f"skew_gauge_rp{RATIO_RP}_m"] / s[f"skew_gtsm_rp{RATIO_RP}_m"]
-    s["ratio_fes"] = s[f"skew_gauge_rp{RATIO_RP}_m"] / s[f"skew_gtsmfes_rp{RATIO_RP}_m"]
-    s["calibrate"] = s.station_class != "tc_dominated"
 
     est = []
     for rp in RPS:
@@ -268,43 +214,13 @@ def main() -> None:
     deficit = pd.DataFrame(deficit)
     deficit.round(3).to_csv(dest / "deficit.csv", index=False)
 
-    corr = []
-    preds = {"none": np.ones(len(s)), "global": loo_ratio(s, None),
-             **{f"idw{r:g}km": loo_ratio(s, r) for r in RADII_KM}}
-    for name, pred in preds.items():
-        s[f"pred_ratio_{name}"] = pred
-        lev = pd.DataFrame([levels_row(by_site[f], p) for f, p in zip(s.index, pred)], index=s.index)
-        for rp in RPS:
-            ref = s[f"gauge_gauge_rp{rp}_m"]
-            for label, col in (("surge only (gauge tide)", "gtsm_gaugetide"), ("production (FES tide)", "gtsm_fes")):
-                x = lev[f"{col}_rp{rp}_m"] - ref
-                for cls in ("calibration", "tc_dominated"):
-                    sel = s.calibrate if cls == "calibration" else ~s.calibrate
-                    corr.append({"correction": name, "rp": rp, "levels": label, "sites": cls, **_stats(x[sel])})
-    corr = pd.DataFrame(corr)
-    corr.round(3).to_csv(dest / "correction.csv", index=False)
     s.to_parquet(dest / "sites.parquet")
 
-    cal = s[s.calibrate]
-    nn = BallTree(np.radians(cal[["lat", "lon"]].to_numpy()), metric="haversine")
-    d, i = nn.query(np.radians(cal[["lat", "lon"]].to_numpy()), k=6)
     with pd.option_context("display.width", 250, "display.max_rows", 500):
         print("\nEstimator and error decomposition (m)")
         print(est[est.rp.isin([10, 100])].round(3).to_string(index=False))
         print("\nSkew-surge deficit (gauge vs GTSM, same years)")
         print(deficit[deficit.rp.isin([10, 100])].round(3).to_string(index=False))
-        print("\nTest 9: leave-one-out correction (total level - gauge convolution, m)")
-        print(corr[corr.rp.isin([10, 100])].round(3).to_string(index=False))
-        print("\nStability of the ratio (calibration sites)")
-        ok = np.isfinite(cal.ratio_first) & np.isfinite(cal.ratio_second)
-        print(f"  first vs second half: r = {np.corrcoef(cal.ratio_first[ok], cal.ratio_second[ok])[0, 1]:.2f}, "
-              f"median |diff| {np.median(np.abs(cal.ratio_first[ok] - cal.ratio_second[ok])):.3f}")
-        for k in range(1, 6):
-            far = d[:, k] * EARTH_RADIUS_KM
-            sel = far > SAME_SITE_KM
-            r_nb = cal.ratio.to_numpy()[i[:, k]]
-            print(f"  neighbour {k}: median distance {np.median(far[sel]):.0f} km, "
-                  f"r = {np.corrcoef(cal.ratio.to_numpy()[sel], r_nb[sel])[0, 1]:.2f}")
     print(f"\n{len(skipped)} of {len(sites)} site(s) skipped" + (f": {' '.join(skipped)}" if skipped else ""))
 
 

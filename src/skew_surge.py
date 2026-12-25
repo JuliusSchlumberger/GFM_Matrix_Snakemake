@@ -17,9 +17,9 @@ from earth import HOURS_PER_YEAR
 from tide_statistics import high_waters, peak_values
 
 THRESHOLD_Q = 0.995
-# 4-day storm window of Sweet et al. (2020, 2022) and Collings et al. (2024), about the length of surge
-# storms (Haigh et al., 2016); in hours, so it does not depend on the tide type
-DECLUSTER_HR = 96
+# GTSM-ERA5-E's own declustering window (Aleksandrova et al., 2026, Sect. 2.2); in hours, so it does
+# not depend on the tide type
+DECLUSTER_HR = 72
 SPIKE_M = 2.0  # GTSM residual jumps no storm produces within the SPIKE_HALF_HR median window
 SPIKE_HALF_HR = 2
 LEVEL_SEARCH_M = 20.0  # above the highest high water: the upper bracket of the level search
@@ -98,20 +98,6 @@ def profile_loglik(x: np.ndarray, shapes: np.ndarray) -> np.ndarray:
         left = loglik(c) >= loglik(d)
         hi, lo = np.where(left, d, hi), np.where(left, lo, c)
     return loglik((lo + hi) / 2.0)
-
-
-def scaled(model: dict, r: float) -> dict:
-    """The model of r x S for S > 0 (the negative skew surges stay as they are)."""
-    srt = model["sorted"]
-    return {**model, "sorted": np.sort(np.where(srt > 0, r * srt, srt)), "u": model["u"] * r if model["u"] > 0
-            else model["u"], "scale": model["scale"] * r}
-
-
-def shifted(model: dict, d: float) -> dict:
-    """The model of S + d for S > 0 (the negative skew surges stay as they are)."""
-    srt = model["sorted"]
-    return {**model, "sorted": np.sort(np.where(srt > 0, srt + d, srt)), "u": model["u"] + d if model["u"] > 0
-            else model["u"]}
 
 
 def exceedance(model: dict, s: np.ndarray) -> np.ndarray:

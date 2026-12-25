@@ -2,7 +2,8 @@
 
 Maps: each country's coastline coloured by its EAI increase factor (end year / reference year)
 and sized by the absolute increase, one panel per mapped SSP. Time series: global EAI per SSP
-along the AR6 p50 sea-level-rise trajectory, with the p17-p83 trajectories as a band. EAI comes
+along the AR6 p50 sea-level-rise trajectory, with its likely range (p17-p83, land-motion range added
+in quadrature, `land_motion.shifted_levels_mm`) as end-year bars. EAI comes
 from `exposure_analysis.resolve_ssp_scenario_eai` on the baseline land-motion matrix, the code
 that writes exposure_baseline_ssp.csv; its p50 must match that table.
 
@@ -40,7 +41,7 @@ from figure_style import (  # noqa: E402
     DOUBLE_COLUMN_MM, MM_PER_INCH, SSP_COLORS, SSP_LINESTYLES, SSP_MARKERS, apply_style, panel_letters, save_figure,
     write_caption,
 )
-from land_motion import land_motion_matrix_name  # noqa: E402
+from land_motion import PERCENTILE_BOUND, land_motion_matrix_name  # noqa: E402
 from population_growth import load_ssp_growth_factors  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -67,13 +68,16 @@ def eai_by_slr_quantile(
     """Return per-country EAI_{SSP}_{year} tables for each SLR trajectory quantile in SLR_QUANTILES.
 
     `trajectories` has {SSP}_{quantile} columns in mm relative to REFERENCE_YEAR; population
-    follows each SSP's median growth factors in every quantile.
+    follows each SSP's median growth factors in every quantile. p17 / p83 add each class's land-motion
+    likely range to the climate one in quadrature.
     """
-    out = {}
-    for q in SLR_QUANTILES:
-        traj = trajectories[[f"{s}_{q}" for s in ssps]].rename(columns=lambda c: c.rsplit("_", 1)[0])
-        out[q] = resolve_ssp_scenario_eai(by_class, slr_mm, growth_df, ssps, years, traj, isos)
-    return out
+    def quantile(q: str) -> pd.DataFrame:
+        return trajectories[[f"{s}_{q}" for s in ssps]].rename(columns=lambda c: c.rsplit("_", 1)[0])
+
+    median = quantile("p50")
+    return {q: resolve_ssp_scenario_eai(by_class, slr_mm, growth_df, ssps, years, quantile(q), isos,
+                                        PERCENTILE_BOUND[q], median)
+            for q in SLR_QUANTILES}
 
 
 def check_median_matches_table(p50: pd.DataFrame, table: pd.DataFrame) -> None:
@@ -186,7 +190,8 @@ def _caption(change: dict[str, pd.DataFrame], global_eai: dict[str, pd.DataFrame
         f"(c) Global expected annual people exposed per SSP (colour and line style per SSP); bars right of the axis: {end_year} range with median marker. In {end_year}: {ranges}.",
         "Lines and maps follow each SSP's median (p50) global-mean sea-level-rise trajectory (AR6) and SSP population "
         "projection, including vertical land motion; existing protection standards (FLOPROS) are kept unchanged. "
-        "Bars: p17–p83 sea-level-rise trajectories with the same population; population uncertainty is not shown.",
+        "Bars: likely range (p17–p83) of the sea-level-rise trajectory and of AR6 vertical land motion, added in "
+        "quadrature as independent, with the same population; population uncertainty is not shown.",
         f"Projection: Equal Earth (WGS84), latitudes {LAT_RANGE_DEG[0]:g} to {LAT_RANGE_DEG[1]:g} degrees. "
         "Land in light grey.",
     ]

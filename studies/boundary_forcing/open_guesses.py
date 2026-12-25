@@ -2,8 +2,8 @@
 
 Stages (each writes <out-dir>/<stage>*.parquet for the figure script):
   cap       the GPD shape: production's 300 km pooled shape against each station's own maximum-
-            likelihood shape without a cap and capped at 0.5 / 0.35 / 0.25 / 0.2; at the ratio gauges
-            (r and tide factor left out) and RP100 / RP1000 at stations with a heavy own shape
+            likelihood shape without a cap and capped at 0.5 / 0.35 / 0.25 / 0.2; at the scored gauges
+            (tide factor left out) and RP100 / RP1000 at stations with a heavy own shape
   despike   GTSM residual jumps per station on the production record: largest hourly jump, the
             number above 1-3 m (how many stations each (jump, count) threshold sends to COAST-RP),
             and the hours the despike removes, within the IBTrACS mask hours and outside (with the
@@ -13,26 +13,24 @@ Stages (each writes <out-dir>/<stage>*.parquet for the figure script):
   fes_rule  FES2022 / FES2014 MHWS at the gauges and at the stations the version rule flags
   peaks     hydrographs whose maximum is not at time 0: how many, how far, and the tide's
             diurnal inequality there
-  r_variants  the gauge ratio r, left one out: production; fallback 1; calibration without gauges
-            whose GTSM skew surge is below R_MIN_SKEW_M; an additive offset
   long_record  every product station rebuilt on GTSM-ERA5 1979-2024 under production's rules (its own
-            1979-2024 pooled shape, r held) against production's 1950-2024: GPD shape, RP100 and
+            1979-2024 pooled shape) against production's 1950-2024: GPD shape, RP100 and
             RP1000; and each period's own masked skew-surge fit (an ERA5 homogeneity check)
   tide_correction  FES tide amplitude against short harmonic fits of every usable coastal GESLA
             site: FES at the gauge, the current forcing (IDW of the stations), and both corrected by
             the other gauges within TIDE_KM (gauge left out)
-  tile_interpolation  test 4 at the ratio gauges: IDW of the knn nearest stations' levels against IDW
+  tile_interpolation  test 4 at the scored gauges: IDW of the knn nearest stations' levels against IDW
             of their skew-surge distributions (quantile average) convolved with the local FES tide at
             the gauge, each with and without the gauge tide correction (gauge left out of the tide)
   coastline_nodes  the production forcing with coastline nodes (src/coastline_nodes.py): IDW of the
             knn nearest stations and nodes together, as the tile seeds take them, for the tide at the
-            tide-correction gauges and the levels at the ratio gauges (after tide_correction and
+            tide-correction gauges and the levels at the scored gauges (after tide_correction and
             tile_interpolation)
   shape_noise  the stations' MLE GPD shapes against the shapes a light tail (shape 0, or the
             median shape) gives from each station's number of storms: is the heavy tail noise?
-  ingredients  production at the ratio gauges with one ingredient taken out at a time (INGREDIENTS),
+  ingredients  production at the scored gauges with one ingredient taken out at a time (INGREDIENTS),
             scored by TC group, region and tidal range: which ingredient moves which region
-Production is `level_product_gauges.GaugeCheck` on --product-dir. Gauge reference: test 9's
+Production is `level_product_gauges.GaugeCheck` on --product-dir. Gauge reference: test 2's
 convolution of the gauge's own skew surges on its own tide.
 
 Usage:
@@ -69,14 +67,7 @@ PRODUCTION = "production"
 SHAPES = {f"pooled {stp.POOL_KM:g} km over sea ({PRODUCTION})": {}, "own, no cap": OWN_SHAPE,
           **{f"own, cap {c:g}": {**OWN_SHAPE, "shape_cap": c} for c in (0.5, 0.35, 0.25, 0.2)}}
 CAP_SAMPLE_MIN_SHAPE = 0.2  # stations whose own shape any tested cap would bind
-TC_MASKS = {f"300 km, +-24 h, 34 kt ({PRODUCTION})": {},
-            "no mask": None,
-            "150 km, +-24 h, 34 kt": {"radius_km": 150.0},
-            "500 km, +-24 h, 34 kt": {"radius_km": 500.0},
-            "300 km, +-12 h, 34 kt": {"half_hr": 12},
-            "300 km, +-48 h, 34 kt": {"half_hr": 48},
-            "300 km, +-24 h, 64 kt": {"min_wind_kt": 64.0}}
-NO_MASK_NO_RAISE = "no mask, no raise of COAST-RP_TC"
+TC_MASKS = {f"COAST-RP's rule ({PRODUCTION})": {}, "no mask": None}
 JUMPS_M = (1.0, 2.0, 3.0)
 NOISE_N_GRID = np.unique(np.geomspace(10, 400, 32).round().astype(int))
 NOISE_REPS = 2000
@@ -87,9 +78,8 @@ SHORT_RECORD = "1979-2024"
 PARITY_STATIONS = 24
 # production with one ingredient taken out (levels keywords; mask_hours {} is "no mask")
 INGREDIENTS = {"production": {}, "no IBTrACS mask": {"mask_hours": {}}, "own GPD shape": {"pooled_shape": np.nan},
-               "no TC shift": {"tc_shift_m": 0.0}, "no tide factor": {"tide_corrected": False},
+               "no tide factor": {"tide_corrected": False},
                "1979-2024 record": {"record": SHORT_RECORD}}
-R_MIN_SKEW_M = 0.2  # below it the ratio rests on a GTSM skew surge of a few decimetres
 TIDE_KM = (10.0, 25.0, 50.0, 100.0, 200.0)
 BLEND_QUANTILES = np.linspace(0.0, 1.0, 2001)
 INTERP_CHUNK = 20
@@ -177,10 +167,9 @@ def despike(check: GaugeCheck, dest: Path, workers: int) -> None:
 
 def tc_mask(check: GaugeCheck, dest: Path, workers: int) -> None:
     rows = []
-    variants = {name: (({} if mask is None else check.tc_hours(**mask)), {}) for name, mask in TC_MASKS.items()}
-    variants[NO_MASK_NO_RAISE] = ({}, {"tc_shift_m": 0.0})
-    for name, (hours, keys) in variants.items():
-        rows.append(scores(check.table(check.levels(workers, hours, **keys)), {name: "new_loo"}))
+    for name, mask in TC_MASKS.items():
+        hours = {} if mask is None else check.tc_hours(**mask)
+        rows.append(scores(check.table(check.levels(workers, hours)), {name: "new_loo"}))
         print(f"  {name}", flush=True)
     s = pd.concat(rows)
     s.to_parquet(dest / "tc_mask_scores.parquet")
@@ -233,61 +222,6 @@ def peaks(check: GaugeCheck, dest: Path) -> None:
     off = p[p.offset_hr != 0]
     print(f"{len(off)} of {len(p)} hydrographs ({len(off) / len(p):.1%}) peak off time 0; by RP:", flush=True)
     print((p.assign(off=p.offset_hr != 0).groupby("rp").off.mean() * 100).round(1).to_string(), flush=True)
-
-
-def _idw(at: pd.DataFrame, cal: pd.DataFrame, value: str) -> tuple[float, int]:
-    """IDW of `value` over `cal` within the production radius at one site, and the neighbour count."""
-    from sklearn.neighbors import BallTree
-    tree = BallTree(np.radians(cal[["lat", "lon"]].to_numpy()), metric="haversine")
-    i, d = tree.query_radius(np.radians(at[["lat", "lon"]].to_numpy()), r=stp.IDW_RADIUS_KM / stp.EARTH_RADIUS_KM,
-                             return_distance=True)
-    i, d = i[0], d[0]
-    if len(i) < stp.MIN_NEIGHBOURS:
-        return np.nan, len(i)
-    w = 1.0 / np.maximum(d * stp.EARTH_RADIUS_KM, 1.0)
-    return float(np.sum(w * cal[value].to_numpy()[i]) / w.sum()), len(i)
-
-
-def r_variants(check: GaugeCheck, dest: Path, workers: int) -> None:
-    gauges = pd.read_parquet(check.out / "gauges" / "gauges.parquet")
-    gauges["offset_m"] = gauges.skew_gauge_m - gauges.skew_gtsmfes_m
-    cal_all = gauges[gauges.calibrate & np.isfinite(gauges.ratio_fes)]
-    keys = {v: [] for v in ("fallback 1", f"calibration skew >= {R_MIN_SKEW_M:g} m", "additive")}
-    neighbours = []
-    for name in check.meta.file_name.to_numpy():
-        at, cal = gauges.loc[[name]], cal_all.drop(index=name, errors="ignore")
-        r, n = _idw(at, cal, "ratio_fes")
-        neighbours.append(n)
-        keys["fallback 1"].append({"r": r if n >= stp.MIN_NEIGHBOURS else 1.0})
-        big = cal[cal.skew_gtsmfes_m >= R_MIN_SKEW_M]
-        rb, nb = _idw(at, big, "ratio_fes")
-        keys[f"calibration skew >= {R_MIN_SKEW_M:g} m"].append(
-            {"r": rb if nb >= stp.MIN_NEIGHBOURS else float(big.ratio_fes.median())})
-        d, nd = _idw(at, cal, "offset_m")
-        keys["additive"].append({"surge_offset_m": d if nd >= stp.MIN_NEIGHBOURS else float(cal.offset_m.median())})
-    out = check.table(check.levels(workers))
-    out["neighbours"] = neighbours
-    out = out.rename(columns={f"new_loo_rp{rp}_m": f"{PRODUCTION}_rp{rp}_m" for rp in GAUGE_RPS})
-    for variant, extra in keys.items():
-        loo = _with(check, extra, workers)
-        for rp in GAUGE_RPS:
-            out[f"{variant}_rp{rp}_m"] = loo[f"new_loo_rp{rp}_m"]
-        out[f"{variant}_value"] = [next(iter(e.values())) for e in extra]
-        print(f"  {variant}", flush=True)
-    out.to_parquet(dest / "r_variants.parquet")
-    rows = []
-    sparse = out.neighbours < stp.MIN_NEIGHBOURS
-    for label, sel in (("non-TC-dominated", out.station_class != "tc_dominated"),
-                       (f"non-TC-dominated, < {stp.MIN_NEIGHBOURS} gauges within 500 km",
-                        (out.station_class != "tc_dominated") & sparse)):
-        for rp in (10, 100):
-            for variant in [PRODUCTION, *keys]:
-                e = (out[f"{variant}_rp{rp}_m"] - out[f"gauge_rp{rp}_m"])[sel].dropna()
-                rows.append({"gauges": label, "rp": rp, "variant": variant, "n": len(e), "median": e.median(),
-                             "mae": e.abs().mean(), "p10": e.quantile(0.1), "p90": e.quantile(0.9)})
-    s = pd.DataFrame(rows).round(3)
-    s.to_parquet(dest / "r_variants_scores.parquet")
-    print(s.to_string(index=False), flush=True)
 
 
 def _kept(skew: np.ndarray, hw_years: np.ndarray, lo: int, hi: int) -> tuple[np.ndarray, int]:
@@ -343,7 +277,8 @@ def long_record(check: GaugeCheck, dest: Path, workers: int) -> None:
     prof = pd.read_parquet(profiles)
     lonlat = lev.loc[product, ["lon", "lat"]].to_numpy(dtype=float)
     shape = pd.Series(stp.pooled_shapes(lev.loc[prof.index, ["lon", "lat"]].to_numpy(dtype=float), prof.to_numpy(), lonlat,
-                                        land=check.land, workers=workers), index=product)
+                                        land=stp.spread_land(catalog_source_path(check.cfg, "land_polygons")),
+                                        workers=workers), index=product)
     short = check.build(product, workers, SHORT_RECORD, pooled_shape=shape)
 
     stores, bases, start, _ = check.records[PRODUCTION_RECORD]
@@ -473,7 +408,7 @@ class _Models:
                 keep = (idx >= 0) & (idx < len(th))
                 g[idx[keep]] = station_series(series, pos[st["gtsm_index"]])[keep]
             years = tp.hour_years(np.arange(len(th)), self.start)
-            self.cache[key] = (stp.station_surge_model(st, g, th, years)[2], self.tide(st["atlas"], st["hc"]))
+            self.cache[key] = (stp.station_surge_model(st, g, th, years)[1], self.tide(st["atlas"], st["hc"]))
         return self.cache[key]
 
 
@@ -488,8 +423,8 @@ def _interp_task(args) -> list[dict]:
             tc = stp.tc_input_levels(st)
             fits.append(corrected)
             tcs.append(tc)
-            levels.append(stp.rp_levels(None, corrected, t10, tc))
-            levels_corr.append(stp.rp_levels(None, corrected, t10 * f, tc) if f != 1.0 else levels[-1])
+            levels.append(stp.rp_levels(corrected, t10, tc))
+            levels_corr.append(stp.rp_levels(corrected, t10 * f, tc) if f != 1.0 else levels[-1])
         w = gauge["weights"]
         row = {"file_name": gauge["file_name"]}
         for name, lvs in (("current", levels), ("current_tide_corrected", levels_corr)):
@@ -499,7 +434,7 @@ def _interp_task(args) -> list[dict]:
         blend = _blend(fits, w)
         t10 = models.tide(gauge["atlas"], gauge["hc"])
         for name, factor in (("decomposed", 1.0), ("decomposed_tide_corrected", gauge["factor"])):
-            lv = stp.rp_levels(None, blend, t10 * factor, tc)
+            lv = stp.rp_levels(blend, t10 * factor, tc)
             for rp in stp.RPS:
                 row[f"{name}_rp{rp}_m"] = lv[f"rp{rp}_m"]
         out.append(row)
@@ -573,8 +508,6 @@ def tile_interpolation(check: GaugeCheck, dest: Path, workers: int) -> None:
             print(f"  {min((k + 1) * INTERP_CHUNK, len(tasks))}/{len(tasks)} gauges", flush=True)
     built = pd.DataFrame(rows).set_index("file_name")
     loo = built[[f"current_rp{rp}_m" for rp in stp.RPS]].rename(columns=lambda c: c.replace("current_", ""))
-    for rp in stp.RPS:
-        loo[f"etc_raw_rp{rp}_m"] = np.nan
     table = check.table(loo)
     variants = {"current: IDW of station levels": "current", "current, station tides corrected": "current_tide_corrected",
                 "decomposed: IDW surge + local FES tide": "decomposed",
@@ -598,11 +531,11 @@ def _node_eval_task(args) -> list[dict]:
         for e in gauge["entities"]:
             if e["kind"] == "station":
                 corrected, t10 = models.station(e["st"], e["factor"])
-                levels.append(stp.rp_levels(None, corrected, t10 * e["factor"], stp.tc_input_levels(e["st"])))
+                levels.append(stp.rp_levels(corrected, t10 * e["factor"], stp.tc_input_levels(e["st"])))
             else:
                 blend = _blend([models.station(st, f)[0] for st, f in zip(e["stations"], e["station_factors"])], e["weights"])
                 tc = _blend_tc([stp.tc_input_levels(st) for st in e["stations"]], e["weights"])
-                levels.append(stp.rp_levels(None, blend, models.tide(e["atlas"], e["hc"]) * e["factor"], tc))
+                levels.append(stp.rp_levels(blend, models.tide(e["atlas"], e["hc"]) * e["factor"], tc))
         row = {"file_name": gauge["file_name"], "node_weight": gauge["node_weight"]}
         for rp in stp.RPS:
             row[f"nodes_rp{rp}_m"] = float(np.sum([wk * lv[f"rp{rp}_m"] for lv, wk in zip(levels, gauge["weights"])]))
@@ -641,7 +574,7 @@ def coastline_nodes(check: GaugeCheck, dest: Path, workers: int) -> None:
     both = np.vstack([st_lonlat, n_lonlat])
     both_tree = BallTree(np.radians(both[:, ::-1]), metric="haversine")
     seeds = {}
-    for name, q in (("tide", tg_lonlat), ("ratio", rg_lonlat)):
+    for name, q in (("tide", tg_lonlat), ("scored", rg_lonlat)):
         d, i = both_tree.query(np.radians(q[:, ::-1]), k=k_near)
         w = np.maximum(d * stp.EARTH_RADIUS_KM, 1e-3) ** -power
         seeds[name] = (i, w / w.sum(axis=1, keepdims=True))
@@ -712,7 +645,7 @@ def coastline_nodes(check: GaugeCheck, dest: Path, workers: int) -> None:
     s.to_parquet(root / "tide_scores.parquet")
     print(s.to_string(index=False), flush=True)
 
-    i, w = seeds["ratio"]
+    i, w = seeds["scored"]
     nb_all = {n: st_tree.query(np.radians(n_lonlat[[n], ::-1]), k=k_near) for n in used_nodes}
     near_st = lev.index[np.unique(np.concatenate([i[i < len(st_lonlat)]] + [nb[1][0] for nb in nb_all.values()]))]
     todo_all = dict(zip(near_st, _raw_inputs(check, near_st)))
@@ -838,7 +771,7 @@ def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stages", nargs="+", choices=("cap", "despike", "tc_mask", "fes_rule", "peaks", "shape_noise",
-                                                       "r_variants", "long_record", "tide_correction",
+                                                       "long_record", "tide_correction",
                                                        "tile_interpolation", "coastline_nodes", "ingredients"))
     parser.add_argument("--product-dir", required=True)
     parser.add_argument("--out-dir", required=True, help="output directory")
@@ -851,14 +784,14 @@ def main() -> None:
     dest = Path(args.out_dir)
     dest.mkdir(parents=True, exist_ok=True)
     sources = Path(args.sources_dir) if args.sources_dir else study_dir(args.config) / "level_sources"
-    check = GaugeCheck(out, sources, load_config(args.config, args.override), args.workers)
+    check = GaugeCheck(out, sources, load_config(args.config, args.override))
     for stage in args.stages:
         print(f"== {stage}", flush=True)
-        if stage in ("cap", "despike", "tc_mask", "fes_rule", "shape_noise", "r_variants",
+        if stage in ("cap", "despike", "tc_mask", "fes_rule", "shape_noise",
                      "long_record", "tide_correction", "tile_interpolation", "coastline_nodes",
                      "ingredients"):
             {"cap": cap, "despike": despike, "tc_mask": tc_mask, "fes_rule": fes_rule, "shape_noise": shape_noise, "ingredients": ingredients,
-             "r_variants": r_variants, "long_record": long_record,
+             "long_record": long_record,
              "tide_correction": tide_correction,
              "tile_interpolation": tile_interpolation, "coastline_nodes": coastline_nodes}[stage](check, dest, args.workers)
         else:

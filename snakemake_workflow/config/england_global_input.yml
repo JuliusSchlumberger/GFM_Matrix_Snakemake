@@ -37,3 +37,6 @@ boundary_conditions:
 # merged_waterlevel_names() unions this with waterlevel_names.
 adaptation:
   slr_intensities: []
+# Design levels too: only SLR_0 is modelled.
+protection:
+  extra_design_waterlevel_names: []

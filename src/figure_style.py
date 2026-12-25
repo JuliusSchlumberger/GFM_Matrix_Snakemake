@@ -119,11 +119,6 @@ STORM_CLASS_STYLES = {
     "extratropical": ("#0072B2", "o"),
     "tropical cyclone": ("#D55E00", "^"),
 }
-TC_RAISE_STYLES = {
-    "none": ("#000000", "X"),
-    "shift": ("#0072B2", "o"),
-    "factor": ("#009E73", "D"),
-}
 TIDE_NEIGHBOUR_STYLES = {
     "within 25 km": ("#E69F00", "s"),
     "through GEBCO water": ("#D55E00", "^"),
@@ -136,6 +131,16 @@ FLOOD_MODEL_STYLES = {
     "eikonal_landcover": ("#CC79A7", "o"),
     "eikonal_uniform": ("#0072B2", "s"),
     "straight_line": ("#009E73", "^"),
+}
+
+# Uncertainty-source identity (analysis/compute_uncertainty_budget.py, config uncertainty): (colour, marker), Okabe-Ito.
+UNCERTAINTY_SOURCE_STYLES = {
+    "slr_land_motion": ("#0072B2", "o"),
+    "dem_bias_pronk_2024": ("#E69F00", "s"),
+    "dem_bias_lidar_gauges": ("#D55E00", "v"),
+    "method_sfincs": ("#009E73", "^"),
+    "dem_noise_pronk_2024_rmse": ("#CC79A7", "D"),
+    "dem_noise_pronk_2024_mae": ("#CC79A7", "d"),
 }
 
 # Return-period identity: return period (years) -> position on SEQUENTIAL_CMAP, light to dark as it rises.

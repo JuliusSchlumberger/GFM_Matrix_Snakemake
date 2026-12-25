@@ -19,12 +19,13 @@ from flood_model import _idw_nearest_k  # noqa: E402
 from skew_surge import cluster_excesses, profile_loglik, skew_level, skew_surges, surge_model, total_level  # noqa: E402
 from prepare_boundary_conditions import area_mean, nearest_slr_m  # noqa: E402
 from storm_tide_product import (  # noqa: E402
-    BLEND_QUANTILES, FAILED_LEVEL_SOURCE, FLAG_COLUMNS, NODE_LEVEL_SOURCE, RPS, SHAPE_GRID, blended_model, export_levels, loo_basin_fit,
-    model_vector, pooled_shapes, ratio_covariate, running_mean, station_basins, station_flags, station_ratio, station_ratios,
-    MAX_KINK_M, kinked, smoothed_surge_parts, station_hydrographs, station_product, station_records, station_surge_model, tc_hours, tc_input_levels, trial_root)
+    BLEND_QUANTILES, FAILED_LEVEL_SOURCE, FLAG_COLUMNS, NODE_LEVEL_SOURCE, RPS, SHAPE_GRID, blended_model, export_levels,
+    model_vector, pooled_shapes, running_mean, station_basins, station_flags,
+    MAX_KINK_M, kinked, smoothed_surge_parts, station_hydrographs, station_product, station_records, station_surge_model, tc_hours, tc_hs_at_rps, tc_input_levels,
+    tc_with_setup)
 import storm_tide_product as stp  # noqa: E402
 from storm_tide_hydrograph import gaussian_shape, shape_kink  # noqa: E402
-from tide_prediction import consistent_version_flag, remove_annual_means  # noqa: E402
+from tide_prediction import consistent_version_flag  # noqa: E402
 from tide_statistics import high_waters  # noqa: E402
 
 HOURS = np.arange(24 * 30, dtype=float)
@@ -98,57 +99,17 @@ def test_idw_power_weights_the_nearest_station_more() -> None:
     assert p3 == pytest.approx(27 / 28)
 
 
-def test_station_ratio_needs_three_gauges() -> None:
-    gauges = pd.DataFrame({"lat": [0.0, 0.1, 0.2, 40.0], "lon": [0.0, 0.0, 0.0, 0.0],
-                           "ratio_fes": [3.0, 3.0, 3.0, 1.1], "calibrate": True})
-    stations = pd.DataFrame({"lat": [0.05, -40.0], "lon": [0.0, 0.0]})
-    r = station_ratios(stations, gauges)
-    assert r.r_idw.iloc[0] == pytest.approx(3.0)
-    assert np.isnan(r.r_idw.iloc[1]) and r.r_neighbours.iloc[1] == 0
-
-
-def test_tc_dominated_gauges_calibrate_station_r_only_with_their_switch(monkeypatch) -> None:
-    gauges = pd.DataFrame({"lat": [0.0, 0.1, 0.2, 0.3], "lon": 0.0, "ratio_fes": [1.0, 1.0, 1.0, 5.0],
-                           "calibrate": [True, True, True, False]})
-    stations = pd.DataFrame({"lat": [0.15], "lon": [0.0]})
-    monkeypatch.setattr(stp, "RATIO_CALIBRATE_TC", False)
-    assert station_ratios(stations, gauges).r_idw.iloc[0] == pytest.approx(1.0)
-    monkeypatch.setattr(stp, "RATIO_CALIBRATE_TC", True)
-    assert station_ratios(stations, gauges).r_idw.iloc[0] > 1.0
-
-
-def test_gauges_behind_a_land_wall_leave_station_r_only_over_sea(monkeypatch) -> None:
-    # three gauges ~110 km east of the station, a wall of land from 6 S to 6 N between them
-    gauges = pd.DataFrame({"lat": [-0.1, 0.0, 0.1], "lon": 1.0, "ratio_fes": 2.0, "calibrate": True})
-    stations = pd.DataFrame({"lat": [0.0], "lon": [0.0]})
+def test_neighbours_behind_a_land_wall_count_only_over_sea(monkeypatch) -> None:
+    # three points ~110 km east of the query, a wall of land from 6 S to 6 N between them
+    points = np.array([[1.0, -0.1], [1.0, 0.0], [1.0, 0.1]])
     land = np.array([box(0.45, -6.0, 0.55, 6.0)])
     monkeypatch.setattr(stp, "SPREAD_OVER_SEA", False)
-    assert station_ratios(stations, gauges, land).r_idw.iloc[0] == pytest.approx(2.0)
+    assert len(stp.neighbours_within(points, np.array([[0.0, 0.0]]), 400.0, land)[0][0]) == 3
     monkeypatch.setattr(stp, "SPREAD_OVER_SEA", True)
-    over_sea = station_ratios(stations, gauges, land)
-    assert np.isnan(over_sea.r_idw.iloc[0]) and over_sea.r_neighbours.iloc[0] == 0
+    assert len(stp.neighbours_within(points, np.array([[0.0, 0.0]]), 400.0, land)[0][0]) == 0
     short_wall = np.array([box(0.45, -6.0, 0.55, 1.0)])
-    km = stp.neighbours_within(gauges[["lon", "lat"]].to_numpy(), np.array([[0.0, 0.0]]), 400.0, short_wall)[1][0]
+    km = stp.neighbours_within(points, np.array([[0.0, 0.0]]), 400.0, short_wall)[1][0]
     assert len(km) == 3 and 200.0 < km.min() < 400.0  # around the wall's end at 1 N, not 111 km straight
-
-
-def test_station_r_left_out_matches_a_rebuild_without_that_gauge() -> None:
-    gauges = pd.DataFrame({"lat": [0.0, 0.5, 1.0, 1.5], "lon": 0.0, "ratio_fes": [1.0, 2.0, 3.0, 4.0],
-                           "calibrate": True}, index=[10, 11, 12, 13])
-    stations = pd.DataFrame({"lat": [0.2, 1.2], "lon": [0.0, 0.0]})
-    loo = station_ratios(stations, gauges, leave_out=np.array([10, 13])).r_idw.to_numpy()
-    assert loo[0] == pytest.approx(station_ratios(stations.iloc[[0]], gauges.drop(index=10)).r_idw.iloc[0])
-    assert loo[1] == pytest.approx(station_ratios(stations.iloc[[1]], gauges.drop(index=13)).r_idw.iloc[0])
-
-
-def test_a_higher_idw_power_pulls_station_r_to_the_nearest_gauge(monkeypatch) -> None:
-    gauges = pd.DataFrame({"lat": [0.0, 1.0, 2.0], "lon": 0.0, "ratio_fes": [2.0, 1.0, 1.0], "calibrate": True})
-    stations = pd.DataFrame({"lat": [0.1], "lon": [0.0]})
-    r = {}
-    for power in (1, 2, 3):
-        monkeypatch.setattr(stp, "RATIO_IDW_POWER", power)
-        r[power] = station_ratios(stations, gauges).r_idw.iloc[0]
-    assert 1.0 < r[1] < r[2] < r[3] < 2.0
 
 
 def test_gtsm_surge_loses_each_years_mean_only_with_its_switch(monkeypatch) -> None:
@@ -167,21 +128,9 @@ def test_a_capped_shape_keeps_rp100_within_reach_of_a_heavy_tailed_record() -> N
     s[rng.choice(len(s), 40, replace=False)] = 0.3 + 0.2 * rng.pareto(1.0, 40)  # a shape-1 tail
     hw = np.arange(len(s)) * 12.42
     open_model = surge_model(s, hw, 20)
-    capped = surge_model(s, hw, 20, max_shape=stp.REFERENCE_MAX_SHAPE)
-    assert open_model["shape"] > stp.REFERENCE_MAX_SHAPE == capped["shape"]
+    capped = surge_model(s, hw, 20, max_shape=0.35)
+    assert open_model["shape"] > 0.35 == capped["shape"]
     assert skew_level(capped, 100) < skew_level(open_model, 100)
-
-
-def test_ratio_covariate_recovers_a_power_law_and_falls_back_to_it() -> None:
-    s10 = np.array([0.1, 0.2, 0.5, 1.0, 2.0])
-    gauges = pd.DataFrame({"skew_gtsmfes_m": s10, "ratio_fes": 1.03 * s10 ** -0.32, "calibrate": True})
-    slope, intercept = ratio_covariate(gauges)
-    assert slope == pytest.approx(-0.32) and np.exp(intercept) == pytest.approx(1.03)
-    model = {"sorted": np.linspace(0.0, 1.0, 100)}
-    st = {"r_idw": np.nan, "r_covariate": (slope, intercept)}
-    with patch("storm_tide_product.skew_level", return_value=0.1):
-        assert station_ratio(st, model) == pytest.approx(1.03 * 0.1 ** -0.32)
-        assert station_ratio({**st, "r_idw": 1.2}, model) == 1.2
 
 
 def test_storm_tide_source_picks_the_files() -> None:
@@ -211,7 +160,7 @@ def test_export_levels_appends_the_coastline_nodes(tmp_path: Path) -> None:
                        coords={"station_id": ("stations", ["a", "b"]), "station_x_coordinate": ("stations", [0.0, 1.0]),
                                "station_y_coordinate": ("stations", [50.0, 50.0])})
     coast.to_netcdf(tmp_path / "coast_rp.nc")
-    lev = pd.DataFrame({"station_id": ["a", "b"], "level_source": ["product", None], "r": [1.1, np.nan],
+    lev = pd.DataFrame({"station_id": ["a", "b"], "level_source": ["product", None],
                         "atlas": ["fes2022", "fes2022"], "gpd_shape": [0.1, np.nan],
                         **{f"rp{rp}_m": [3.0, np.nan] for rp in RPS}, **{c: [True, False] for c in FLAG_COLUMNS}})
     nodes = pd.DataFrame({"lon": [0.5], "lat": [50.1], "atlas": ["fes2014"], "gpd_shape": [0.05],
@@ -223,7 +172,7 @@ def test_export_levels_appends_the_coastline_nodes(tmp_path: Path) -> None:
         assert ds.storm_tide_rp_0100.values.tolist() == [3.0, 2.0, 4.0]
         assert ds.level_source.values.tolist() == ["product", "coast_rp", NODE_LEVEL_SOURCE]
         assert ds.station_x_coordinate.values[2] == 0.5
-        assert ds.flag_fallback_r.values.tolist() == [1, 0, 1]
+        assert ds.flag_tc_coast.values.tolist() == [1, 0, 1] and "r" not in ds
 
 
 def test_export_levels_keeps_failed_stations_marked_with_coast_rp_levels(tmp_path: Path) -> None:
@@ -231,7 +180,7 @@ def test_export_levels_keeps_failed_stations_marked_with_coast_rp_levels(tmp_pat
                        coords={"station_id": ("stations", ["a", "b"]), "station_x_coordinate": ("stations", [0.0, 1.0]),
                                "station_y_coordinate": ("stations", [50.0, 50.0])})
     coast.to_netcdf(tmp_path / "coast_rp.nc")
-    lev = pd.DataFrame({"station_id": ["a", "b"], "level_source": ["product", FAILED_LEVEL_SOURCE], "r": [1.1, np.nan],
+    lev = pd.DataFrame({"station_id": ["a", "b"], "level_source": ["product", FAILED_LEVEL_SOURCE],
                         "atlas": ["fes2022", "fes2022"], "gpd_shape": [0.1, np.nan],
                         **{f"rp{rp}_m": [3.0, np.nan] for rp in RPS}, **{c: [True, False] for c in FLAG_COLUMNS}})
     export_levels(lev, tmp_path / "coast_rp.nc", tmp_path / "levels.nc")
@@ -293,17 +242,6 @@ def test_pooled_shape_draws_peak_at_the_pooled_shape_and_widen_for_correlated_po
     assert spread[0] > spread[1]
 
 
-def test_ratio_log_sd_takes_nearby_gauges_and_the_fallback_gauges_median() -> None:
-    gauges = np.array([[0.0, 0.0], [0.1, 0.0], [20.0, 0.0], [40.0, 0.0]])
-    err = np.array([0.1, -0.1, 0.5, 0.3])
-    fallback = np.array([False, False, False, True])
-    query = np.array([[0.05, 0.0], [10.0, 50.0], [0.05, 0.0]])
-    sd = stp.ratio_log_sd(gauges, err, fallback, query, np.array([False, False, True]), radius_km=100.0)
-    assert sd[0] == pytest.approx(stp.MAD_TO_SD * 0.1)
-    assert sd[1] == pytest.approx(stp.MAD_TO_SD * 0.1)  # none near: median of the IDW gauges |0.1, 0.1, 0.5|
-    assert sd[2] == pytest.approx(stp.MAD_TO_SD * 0.3)
-
-
 class _NoResampling:
     def __init__(self, seed) -> None:
         pass
@@ -314,16 +252,13 @@ class _NoResampling:
     def choice(self, a, p=None):
         return a[np.argmax(p)]
 
-    def normal(self, *args):
-        return 0.0
-
 
 def _band_station():
     st, g, th, years = _synthetic_station()
     t10 = np.cos(2 * np.pi * np.arange(6 * 24 * 400) / 6 / 12.42)
     base = {**st, "pooled_shape": 0.1, "tc": None, "coast_rp": np.zeros(len(RPS))}
     row, *_ = station_product(base, g, th, t10, years)
-    sample = stp._station_fit(base, g, th, years)[3]
+    sample = stp._station_fit(base, g, th, years)[2]
     return base, row, sample, t10
 
 
@@ -331,7 +266,7 @@ def test_level_band_collapses_to_the_level_without_resampling() -> None:
     base, row, sample, t10 = _band_station()
     probs = (SHAPE_GRID == 0.1).astype(float)
     with patch.object(stp.np.random, "default_rng", _NoResampling):
-        band = stp.level_band({**base, "shape_probs": probs, "r_log_sd": 0.0}, sample, row["r"], t10, None, n_boot=2)
+        band = stp.level_band({**base, "shape_probs": probs}, sample, t10, None, n_boot=2)
     for rp in RPS:
         assert band[f"rp{rp}_p05_m"] == pytest.approx(row[f"rp{rp}_m"], abs=0.002)
         assert band[f"rp{rp}_p95_m"] == pytest.approx(row[f"rp{rp}_m"], abs=0.002)
@@ -340,12 +275,12 @@ def test_level_band_collapses_to_the_level_without_resampling() -> None:
 def test_level_band_brackets_the_level_and_widens_with_return_period() -> None:
     base, row, sample, t10 = _band_station()
     probs = np.exp(-((SHAPE_GRID - 0.1) / 0.05) ** 2)
-    st = {**base, "shape_probs": probs / probs.sum(), "r_log_sd": 0.1}
-    band = stp.level_band(st, sample, row["r"], t10, None, n_boot=100)
+    st = {**base, "shape_probs": probs / probs.sum()}
+    band = stp.level_band(st, sample, t10, None, n_boot=100)
     width = np.array([band[f"rp{rp}_p95_m"] - band[f"rp{rp}_p05_m"] for rp in RPS])
     assert all(band[f"rp{rp}_p05_m"] < row[f"rp{rp}_m"] < band[f"rp{rp}_p95_m"] for rp in RPS)
     assert (np.diff(width) > 0).all()
-    assert band == stp.level_band(st, sample, row["r"], t10, None, n_boot=100)
+    assert band == stp.level_band(st, sample, t10, None, n_boot=100)
 
 
 def test_station_product_writes_a_band_only_with_shape_probs() -> None:
@@ -354,7 +289,7 @@ def test_station_product_writes_a_band_only_with_shape_probs() -> None:
     base = {**st, "pooled_shape": 0.1, "tc": None, "coast_rp": np.zeros(len(RPS))}
     assert "rp100_p05_m" not in station_product(base, g, th, t10, years)[0]
     with patch.object(stp, "BAND_BOOTSTRAPS", 20):
-        row = station_product({**base, "shape_probs": (SHAPE_GRID == 0.1).astype(float), "r_log_sd": 0.05},
+        row = station_product({**base, "shape_probs": (SHAPE_GRID == 0.1).astype(float)},
                               g, th, t10, years)[0]
     assert np.isfinite(row["rp100_p05_m"]) and np.isfinite(row["rp100_p95_m"])
 
@@ -381,7 +316,7 @@ def _synthetic_station(n_years: int = 20, seed: int = 0):
     hw = high_waters(th, 3600.0)
     g[hw] += genpareto.rvs(0.5, scale=0.005, size=len(hw), random_state=rng)
     years = 1950 + hours // 8766
-    return {"station": 0, "atlas": "fes2022", "mhws_m": 1.0, "r": 1.0}, g, th, years
+    return {"station": 0, "atlas": "fes2022", "mhws_m": 1.0}, g, th, years
 
 
 def _yearly_storms(th):
@@ -397,80 +332,23 @@ def _yearly_storms(th):
 
 def test_station_fit_has_no_shape_cap_and_takes_the_pooled_shape() -> None:
     st, g, th, years = _synthetic_station()
-    row, _, _, _ = station_surge_model(st, g, th, years)
+    row, _, _ = station_surge_model(st, g, th, years)
     assert row["gpd_shape"] == row["gpd_shape_mle"] > 0.35
-    row, model, _, _ = station_surge_model({**st, "pooled_shape": 0.12}, g, th, years)
+    row, model, _ = station_surge_model({**st, "pooled_shape": 0.12}, g, th, years)
     assert model["shape"] == pytest.approx(0.12) and row["gpd_shape_mle"] > 0.35
-    row, _, _, _ = station_surge_model({**st, "pooled_shape": np.nan}, g, th, years)
+    row, _, _ = station_surge_model({**st, "pooled_shape": np.nan}, g, th, years)
     assert row["gpd_shape"] == row["gpd_shape_mle"]
-
-
-def test_fixed_r_of_one_ignores_the_gauge_ratio_inputs() -> None:
-    st, g, th, years = _synthetic_station()
-    plain, _, plain_corrected, _ = station_surge_model(st, g, th, years)
-    gauge_inputs = {**st, "r_idw": 1.8, "r_covariate": (-0.3, 0.5)}
-    row, _, corrected, _ = station_surge_model(gauge_inputs, g, th, years)
-    assert row["r"] == plain["r"] == 1.0
-    assert skew_level(corrected, 100) == pytest.approx(skew_level(plain_corrected, 100))
-    scaled_row, _, scaled_corrected, _ = station_surge_model({k: v for k, v in gauge_inputs.items() if k != "r"},
-                                                             g, th, years)
-    assert scaled_row["r"] == 1.8 and skew_level(scaled_corrected, 100) > skew_level(corrected, 100)
 
 
 def test_cyclone_mask_drops_the_masked_cycles_from_the_fit() -> None:
     st, g, th, years = _synthetic_station()
     storm = np.arange(5000, 5049)
     g[storm] += 3.0  # a step, not a spike: despike keeps it
-    open_row, open_model, _, _ = station_surge_model(st, g, th, years)
-    row, model, _, _ = station_surge_model({**st, "tc_hours": storm}, g, th, years)
+    open_row, open_model, _ = station_surge_model(st, g, th, years)
+    row, model, _ = station_surge_model({**st, "tc_hours": storm}, g, th, years)
     assert open_row["tc_masked_share"] == 0.0 and 0.0 < row["tc_masked_share"] < 0.001
     assert len(model["sorted"]) < len(open_model["sorted"])
     assert open_model["sorted"].max() > 2.5 > model["sorted"].max()
-
-
-def _ratio_gauge(tmp_path: Path, gauge_extra=None) -> dict:
-    """A gauge recording GTSM's surge on the station tide (+ gauge_extra) over 20 years from RECORD_START."""
-    st, g, th, _ = _synthetic_station()
-    n = len(th)
-    # no yearly mean, which the gauge record loses and GTSM keeps; the store holds millimetres
-    g = np.round(remove_annual_means(np.arange(n), th + g, stp.RECORD_START) - th, 3)
-    times = stp.RECORD_START + np.arange(n).astype("timedelta64[h]")
-    store = tmp_path / "store"
-    store.mkdir()
-    pd.DataFrame({"gtsm_index": [7]}).to_parquet(store / "stations.parquet")
-    np.save(store / "time.npy", times.astype("datetime64[ns]"))
-    np.save(store / "series.npy", np.rint(g * 1000).astype(np.int16)[None, :])
-    obs = th + g + (0.0 if gauge_extra is None else gauge_extra)
-    (tmp_path / "records").mkdir()
-    np.savez(tmp_path / "records" / "gauge.npz", t=times.astype("datetime64[s]"), z=obs.astype(np.float64))
-    t10 = np.interp(np.arange(0, 60 * 24, 1 / 6), np.arange(60 * 24), th[:60 * 24])  # 60 days at 10 min
-    bases = []
-    for k, column in enumerate((th, np.zeros(n), t10, np.zeros(len(t10)))):
-        bases.append(tmp_path / f"b{k}.npy")
-        np.save(bases[-1], np.asarray(column, dtype=np.float64)[:, None])
-    return {"records": tmp_path / "records", "store": store, "bases": {"fes2022": tuple(bases)},
-            "site": {"file_name": "gauge", "gtsm_index": 7, "hc_gauge": np.array([1.0 + 0j]), "atlas": "fes2022",
-                     "hc": np.array([1.0 + 0j]), "pooled_shape": 0.1, "tc_hours": None}}
-
-
-def test_gauge_ratio_is_one_where_the_gauge_records_gtsm_on_the_station_tide(tmp_path: Path) -> None:
-    inp = _ratio_gauge(tmp_path)
-    row = stp.gauge_ratios([inp["site"]], inp["records"], inp["store"], inp["bases"], 1).iloc[0]
-    assert row.ratio_fes == pytest.approx(1.0, abs=0.01)
-    assert row.ratio_shape == 0.1 and row.n_years == 20 and row.first_year == stp.RECORD_FIRST_YEAR
-
-
-def test_gauge_ratio_masks_the_cyclone_cycles_on_the_gauge_side_too(tmp_path: Path) -> None:
-    storm = np.zeros(20 * 8766)
-    storm[5000:5009] = 3.0  # a cyclone the gauge records and GTSM misses
-    inp = _ratio_gauge(tmp_path, storm)
-    open_row = stp.gauge_ratios([inp["site"]], inp["records"], inp["store"], inp["bases"], 1).iloc[0]
-    masked = {**inp["site"], "tc_hours": np.arange(4990, 5060)}
-    row = stp.gauge_ratios([masked], inp["records"], inp["store"], inp["bases"], 1).iloc[0]
-    assert open_row.ratio_fes > 1.05
-    assert row.ratio_fes == pytest.approx(1.0, abs=0.01) and 0.0 < row.tc_masked_share < 0.001
-    # the COAST-RP_TC reference keeps the cyclone: a TC-dominated gauge's extremes are its cyclones
-    assert row[f"gauge_rp{stp.REFERENCE_RP}_m"] == open_row[f"gauge_rp{stp.REFERENCE_RP}_m"]
 
 
 def test_tc_dominated_station_takes_its_gtsm_event_shape() -> None:
@@ -542,32 +420,71 @@ def test_events_without_surge_take_the_gaussian_and_peak_at_the_centre() -> None
             assert shape_kink(hyd[j][np.isfinite(hyd[j])]) < MAX_KINK_M
 
 
-def test_tc_shift_reaches_the_tc_levels() -> None:
-    assert tc_input_levels({"tc": np.array([1.0, 2.0]), "tc_shift_m": 0.2}) == pytest.approx([1.2, 2.2])
+def test_tc_input_levels_are_coast_rp_tc_as_published() -> None:
+    assert tc_input_levels({"tc": np.array([1.0, 2.0])}).tolist() == [1.0, 2.0]
     assert tc_input_levels({"tc": None}) is None
 
 
-def test_trial_root_interpolates_a_rising_bias_and_otherwise_takes_the_nearest_trial() -> None:
-    trials = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
-    assert trial_root(trials, np.array([-0.25, -0.15, -0.05, 0.05, 0.15])) == pytest.approx(0.25)
-    assert trial_root(trials, np.array([0.1, 0.2, 0.3, 0.4, 0.5])) == 0.0  # clamped to the range
-    assert trial_root(trials, np.array([-0.2, -0.03, -0.03, 0.1, 0.2])) == pytest.approx(0.1)
+def test_tc_hs_at_rps_ranks_the_cyclone_peaks_on_the_record() -> None:
+    years = 10
+    swh = np.full(int(years * stp.HOURS_PER_YEAR), 1.0)
+    swh[[100, 101]] = [4.0, 6.0]  # one cyclone, peak 6 m
+    swh[[500, 900]] = [3.0, 8.0]  # two cyclones, 3 m and 8 m
+    hs = tc_hs_at_rps({"swh": swh, "tc_hours": np.array([100, 101, 500, 900])})
+    at = dict(zip(stp.RPS, hs))
+    # peaks 8, 6, 3 m at RP 10, 5 and 3.3 years
+    assert at[2] == 0.0 and at[5] == pytest.approx(6.0) and at[10] == pytest.approx(8.0)
+    assert at[1000] == pytest.approx(8.0)
+    assert np.all(np.diff(hs) >= 0)
 
 
-def test_loo_basin_fit_leaves_the_basin_out_and_falls_back_to_all_gauges() -> None:
-    trials = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
-    # each gauge's error rises with the shift; its zero sits at the gauge's own 'true' shift
-    true = {"NA": 0.3, "WP": 0.1, "SP": 0.2}
-    basin = np.array(["NA", "NA", "NA", "WP", "WP", "SP"])
-    err = trials[:, None] - np.array([true[b] for b in basin])[None, :]
-    per, all_value = loo_basin_fit(trials, err, basin)
-    assert all_value == pytest.approx(np.median([0.3, 0.3, 0.3, 0.1, 0.1, 0.2]))
-    assert per["NA"] == pytest.approx(0.1)  # median of WP, WP, SP
-    assert per["WP"] == pytest.approx(0.3)  # median of NA x3, SP
-    assert per["SP"] == pytest.approx(0.3)
-    assert per.get("EP", all_value) == all_value
-    lone, lone_all = loo_basin_fit(trials, err[:, :3], basin[:3])
-    assert lone["NA"] == lone_all == pytest.approx(0.3)
+def test_cyclone_hours_closer_than_the_declustering_window_are_one_cyclone() -> None:
+    swh = np.full(1000, 1.0)
+    swh[[10, 10 + stp.DECLUSTER_HR, 500]] = [5.0, 6.0, 4.0]
+    hours = np.array([10, 10 + stp.DECLUSTER_HR, 500])
+    assert stp.cyclone_peaks({"swh": swh, "tc_hours": hours}).tolist() == [4.0, 6.0]
+
+
+def _cyclone_record(n_cyclones: int, years: float = 40.0) -> dict:
+    rng = np.random.default_rng(0)
+    swh = np.full(int(years * stp.HOURS_PER_YEAR), 1.0)
+    hours = np.sort(rng.choice(np.arange(0, len(swh), 2 * stp.DECLUSTER_HR), n_cyclones, replace=False))
+    swh[hours] = 2.0 + rng.exponential(1.0, n_cyclones)
+    return {"swh": swh, "tc_hours": hours}
+
+
+def test_tc_hs_gpd_lets_the_cyclone_hs_grow_beyond_the_record() -> None:
+    st = _cyclone_record(60)
+    held = tc_hs_at_rps(st)
+    gpd = tc_hs_at_rps({**st, "pooled_shape_tc_hs": 0.0})
+    peaks = stp.cyclone_peaks(st)
+    assert held[-1] == pytest.approx(peaks[-1])
+    assert gpd[-1] > peaks[-1] and np.all(np.diff(gpd) > 0)
+    # below the threshold the empirical Hs stays
+    rate = (peaks > np.median(peaks)).sum() / 40.0
+    below = np.asarray(stp.RPS) * rate <= 1.0
+    assert gpd[below] == pytest.approx(held[below])
+
+
+def test_tc_hs_keeps_the_largest_peak_with_too_few_cyclone_excesses() -> None:
+    st = _cyclone_record(2 * stp.MIN_TC_HS_EXCESSES - 1)
+    assert tc_hs_at_rps({**st, "pooled_shape_tc_hs": 0.2})[-1] == pytest.approx(stp.cyclone_peaks(st)[-1])
+    assert stp.cyclone_hs_profile(st) is None
+    assert stp.cyclone_hs_profile(_cyclone_record(20)).shape == stp.SHAPE_GRID.shape
+
+
+def test_tc_hs_at_rps_is_nan_without_cyclone_hours_or_waves() -> None:
+    swh = np.array([1.0, 7.0, 3.0, np.nan, 9.0])
+    assert np.isnan(tc_hs_at_rps({"swh": swh, "tc_hours": None})).all()
+    assert np.isnan(tc_hs_at_rps({"swh": swh, "tc_hours": np.array([3])})).all()
+    assert np.isnan(tc_hs_at_rps({"tc_hours": np.array([1])})).all()
+
+
+def test_tc_setup_adds_the_setup_share_of_the_cyclone_hs_at_the_exposure() -> None:
+    tc, hs = np.array([1.0, 2.0]), np.array([0.0, 4.0])
+    assert tc_with_setup(tc, 0.5, hs) == pytest.approx(tc + stp.SETUP_FRACTION * 0.5 * hs)
+    assert tc_with_setup(tc, 0.0, hs) is tc and tc_with_setup(tc, 1.0, np.full(2, np.nan)) is tc
+    assert tc_with_setup(None, 1.0, hs) is None
 
 
 def test_total_level_of_a_constant_tide_is_the_skew_surge_level() -> None:
@@ -578,30 +495,55 @@ def test_total_level_of_a_constant_tide_is_the_skew_surge_level() -> None:
 
 
 def _ibtracs(path: Path, rows: list[tuple]) -> Path:
-    header = "SID,ISO_TIME,BASIN,LAT,LON,WMO_WIND,USA_WIND\n ,Year-Month-Day,,degrees_north,degrees_east,kts,kts\n"
+    header = ("SID,ISO_TIME,BASIN,LAT,LON,USA_RMW,BOM_RMW,REUNION_RMW\n"
+              " ,Year-Month-Day,,degrees_north,degrees_east,nmile,nmile,nmile\n")
     path.write_text(header + "".join(",".join(map(str, r)) + "\n" for r in rows))
     return path
 
 
 def test_station_basins_keep_the_north_atlantic_code(tmp_path: Path) -> None:
-    path = _ibtracs(tmp_path / "ibtracs.csv", [("a", "1990-09-01 00:00:00", "NA", 25.0, -80.0, 50, " "),
-                                               ("a", "1990-09-01 06:00:00", "NA", 25.5, -80.5, 60, " "),
-                                               ("b", "1990-09-02 00:00:00", "EP", 24.0, -82.0, 40, " ")])
+    path = _ibtracs(tmp_path / "ibtracs.csv", [("a", "1990-09-01 00:00:00", "NA", 25.0, -80.0, " ", " ", " "),
+                                               ("a", "1990-09-01 06:00:00", "NA", 25.5, -80.5, " ", " ", " "),
+                                               ("b", "1990-09-02 00:00:00", "EP", 24.0, -82.0, " ", " ", " ")])
     assert station_basins(np.array([[-80.2, 25.2], [0.0, 0.0]]), path).tolist() == ["NA", "none"]
 
 
-def test_tc_hours_take_storms_with_wind_or_without_any_wind_on_record(tmp_path: Path) -> None:
-    path = _ibtracs(tmp_path / "ibtracs.csv", [("weak", "1950-01-02 00:00:00", "SI", -20.0, 50.0, 20, " "),
-                                               ("strong", "1950-01-03 00:00:00", "SI", -20.0, 50.0, 40, " "),
-                                               ("old", "1950-01-05 00:00:00", "SI", -20.0, 50.0, " ", " ")])
+def test_track_points_reach_stations_within_the_mask_radius_or_five_rmax(tmp_path: Path) -> None:
+    # 300 km north of the station: beyond TC_MASK_KM, inside 5 x Rmax for Rmax 40 nmi (370 km)
+    path = _ibtracs(tmp_path / "ibtracs.csv", [("a", "1990-09-01 00:00:00", "WP", 2.698, 0.0, " ", " ", " "),
+                                               ("b", "1990-09-01 00:00:00", "SP", 2.698, 0.0, " ", 40, " ")])
+    station, point = stp.track_station_pairs(np.array([[0.0, 0.0]]), stp.read_tracks(path, ["BASIN"]))
+    assert station.tolist() == [0] and point.tolist() == [1]
+
+
+def _ibtracs_rmw(path: Path, rows: list[tuple]) -> Path:
+    header = ("SID,ISO_TIME,LAT,LON,USA_RMW,BOM_RMW,REUNION_RMW\n"
+              " ,Year-Month-Day,degrees_north,degrees_east,nmile,nmile,nmile\n")
+    path.write_text(header + "".join(",".join(map(str, r)) + "\n" for r in rows))
+    return path
+
+
+def test_tc_hours_run_from_the_first_point_within_reach_to_48_h_after_the_track_ends(tmp_path: Path) -> None:
+    # a track far (> 250 km), then within 250 km, then far again; its wind does not matter
+    path = _ibtracs_rmw(tmp_path / "ibtracs.csv", [("a", "1950-01-02 00:00:00", -30.0, 50.0, " ", " ", " "),
+                                                   ("a", "1950-01-03 00:00:00", -21.0, 50.0, " ", " ", " "),
+                                                   ("a", "1950-01-04 00:00:00", -30.0, 50.0, " ", " ", " ")])
     stations = pd.DataFrame({"lat": [-20.5, 40.0], "lon": [50.0, 0.0]}, index=[3, 4])
-    hours = tc_hours(stations, 24 * 30, path, np.datetime64("1950-01-01T00:00"), half_hr=1)
+    hours = tc_hours(stations, 24 * 30, path, np.datetime64("1950-01-01T00:00"))
     assert list(hours) == [3]
-    assert hours[3].tolist() == [47, 48, 49, 95, 96, 97]
+    assert hours[3].tolist() == list(range(48, 72 + stp.TC_MASK_AFTER_HR + 1))
+
+
+def test_a_large_radius_of_maximum_wind_widens_the_mask_to_five_times_it(tmp_path: Path) -> None:
+    # 400 km away: inside 5 x 50 nmi (463 km), outside 250 km when the radius is 20 nmi (37 km)
+    station = pd.DataFrame({"lat": [-20.0], "lon": [50.0]})
+    for rmw, masked in ((50, True), (20, False)):
+        path = _ibtracs_rmw(tmp_path / f"ibtracs_{rmw}.csv", [("a", "1950-01-02 00:00:00", -23.6, 50.0, " ", rmw, " ")])
+        assert (0 in tc_hours(station, 24 * 30, path, np.datetime64("1950-01-01T00:00"))) == masked
 
 
 def test_station_flags() -> None:
-    flags = station_flags([0.25, 0.1, np.nan], [True, False, False], [False, True, False])
+    flags = station_flags([0.25, 0.1, np.nan], [True, False, False], [True, False, True])
     assert list(flags.columns) == list(FLAG_COLUMNS)
     assert flags.to_numpy().tolist() == [[True, True, False], [False, False, True], [False, False, False]]
 
@@ -626,30 +568,6 @@ def test_station_records_join_the_early_and_main_surge_stores(tmp_path: Path, mo
     assert g.tolist() == [1.0] * 12 + [2.0] * 12 + [3.0] * 24
     assert th.tolist() == [1.0] * n_hours and t10.tolist() == [1.0] * 6
     assert years[0] == 1950 and len(years) == n_hours
-
-
-def test_tc_shift_fit_applies_the_all_basin_shift_and_reports_the_basin_left_out_fits(tmp_path: Path) -> None:
-    import prepare_storm_tide_product as prep
-    stations = pd.DataFrame({"lon": [-80.0, 120.0, 0.0], "lat": [25.0, 20.0, 50.0]})
-    gauges = pd.DataFrame({"lon": [-80.05, 120.05, 0.0, 60.0], "lat": [25.0, 20.0, 50.0, 0.0],
-                           "station_class": ["tc_dominated", "tc_dominated", "no_tc", "tc_dominated"],
-                           "calibrate": [False, False, True, False], "ratio_fes": [1.1, 1.2, 1.0, 1.0],
-                           "skew_gtsmfes_m": [0.5, 0.6, 0.4, 0.3], "n_years": 30, "first_year": 1990,
-                           "last_year": 2019, "gauge_rp100_m": [2.3, 3.1, 1.0, 1.0]},
-                          index=["us", "cn", "uk", "far"])
-    todo = [{"station": k, "tc": None} for k in range(3)]
-    trials = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
-    # station RP100 = 2.0 / 3.0 + shift: zero bias at 0.3 (us) and 0.1 (cn)
-    levels = pd.DataFrame([2.0 + trials, 3.0 + trials], columns=list(trials))
-    with patch("storm_tide_product.trial_levels", return_value=levels) as tl, \
-            patch("storm_tide_product.station_basins", return_value=np.array(["NA", "WP"], dtype=object)):
-        shift = prep.tc_shift_fit(prep._Paths(tmp_path, tmp_path), stations, todo, gauges, tmp_path,
-                                              [], None, 1)
-    assert [i["station"] for i in tl.call_args[0][0]] == [0, 1]  # "far" has no station within 25 km
-    assert shift == pytest.approx(0.2)
-    table = pd.read_csv(tmp_path / "tc_shifts.csv", keep_default_na=False)
-    assert table.basin.tolist() == ["all", "NA", "WP"] and table.gauges.tolist() == [2, 1, 1]
-    assert table.shift_m.tolist() == pytest.approx([0.2, 0.1, 0.3])
 
 
 def _records_without_series(chunk, *args, **kwargs):
@@ -1095,3 +1013,12 @@ def test_spread_land_reads_the_land_only_with_the_over_sea_switch(tmp_path) -> N
         assert len(stp.spread_land(path)) == 1
     with patch.object(stp, "SPREAD_OVER_SEA", False):
         assert stp.spread_land(path) is None
+
+
+def test_running_mean_gives_bit_identical_means_for_equal_sums_in_any_order() -> None:
+    w = np.zeros((1, 20))
+    w[0, 4:7] = [0.1, 0.2, 0.7]
+    w[0, 13:16] = [0.7, 0.1, 0.2]
+    out = running_mean(w, 3)[0]
+    assert out[5] == out[14]
+    assert int(np.nanargmax(out)) == 5

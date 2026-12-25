@@ -137,7 +137,7 @@ ipcc_ar6_slr_projections:
       Download `ar6-regional-confidence.zip` from the record and unzip it in `inputs/SLR/`. The
       pipeline reads the `total_*` and `verticallandmotion_*` files of
       `<confidence_level>_confidence/<slr_projection>/` (`boundary_conditions.*`, default medium
-      and ssp245; the deltas scenarios also use ssp126).
+      and ssp245).
     source_version: "20210809"
     source_license: CC-BY-4.0
     paper_ref: Garner et al. (2021), IPCC AR6 Sea Level Projections, Version 20210809;

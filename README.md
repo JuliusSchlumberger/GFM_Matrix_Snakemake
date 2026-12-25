@@ -48,7 +48,7 @@ pytest                                       # checks the install, no data neede
 
 With the data in place, the smallest real scenario is the Bangkok / Chao Phraya case study
 (9 tiles, all return periods and sea-level-rise levels). The sequence, with the hop-by-hop
-simulate commands and the exposure and plot scripts, is
+simulate commands, is
 [docs/running.md §4](docs/running.md#4-bangkok--chao-phraya-case-study):
 
 ```
@@ -61,7 +61,6 @@ python preparation/select_country_tiles.py --footprint $CASE --out $SUBSET   # t
 snakemake preprocess --cores 3 --resources mem_mb=8000
 snakemake simulate --cores 3
 snakemake postprocess --cores 3
-python case_studies/bangkok/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH --case-polygon-gpkg $CASE
 ```
 
 The full global grid runs on a SLURM cluster: [docs/hpc.md](docs/hpc.md).
@@ -74,7 +73,6 @@ The full global grid runs on a SLURM cluster: [docs/hpc.md](docs/hpc.md).
 | `preparation/` | global inputs: tile grid, boundary conditions, DeltaDTM mosaics |
 | `snakemake_workflow/` | Snakemake rules and scripts, configs, HPC job generators |
 | `analysis/` | exposure, adaptation pathways, figures |
-| `case_studies/` | Bangkok / Chao Phraya and global deltas ([docs/running.md](docs/running.md)) |
 | `studies/` | research outside the pipeline (boundary forcing, adaptation measures); data under `<data_root>/investigations/` |
 | `validation/` | comparison with national flood maps and the SF Bay benchmark |
 | `sfincs_tiles/` | SFINCS calibration of the eikonal friction (cluster) |

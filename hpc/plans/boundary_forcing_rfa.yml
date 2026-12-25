@@ -7,7 +7,8 @@
 # preprocess, SFINCS or eikonal batch reads the product or WL_scenarios.
 # Three 16-core jobs (profile product), one after the other: ~6 h, ~2 h, ~2 h.
 #   python hpc/harness.py run --plan hpc/plans/boundary_forcing_rfa.yml --allow-destructive
-# The review is optional: leave it out with --only product materialize rfa (run it later with --only study).
+# The review is optional: leave it out with --only product materialize rfa (run it later with
+# --only clean_study study --allow-destructive).
 name: boundary_forcing_rfa
 max_cores: 16
 partition_cores: {}
@@ -35,21 +36,36 @@ steps:
     run: gfm_hpc product --scenario coastal_rfa --submit
     resume: gfm_hpc product --scenario coastal_rfa --skip-existing --submit
 
-  # The review reads the compute nodes' view of config.yml; wave_climate.parquet depends on the ERA5
-  # wave cells only and is kept once written.
+  # The review's outputs of earlier layouts under <study> (figures renumbered, the investigation scripts
+  # and their tables and data gone); the land-polygon cache stays.
+  - id: clean_study
+    destructive: true
+    run: |
+      STUDY="$(gfm_hpc config production --hpc --key paths.investigations_root)/coastal_rfa"
+      test -d "$STUDY" || exit 0
+      cd "$STUDY" || exit 1
+      rm -f -- figures/fig01_smoothness.* figures/fig02_rp_growth.* figures/fig03_vs_coastrp.* \
+        figures/fig04_vs_production.* figures/fig05_gauges.* figures/fig06_boundary.* figures/fig07_smoothed.* \
+        figures/fig08_coverage.* figures/fig09_sources.* figures/fig10_node_agreement* \
+        figures/fig11[abc]_* figures/fig12_rfa_production* figures/fig13_zoom_* figures/fig14[abc]_* \
+        figures/fig15_rfa_modifications* \
+        tables/compare_coastrp.csv tables/compare_production.csv tables/feasibility_*.csv tables/gauge_scores.csv \
+        tables/rp_growth_*.csv tables/smoothed_*.csv tables/smoothness_*.csv tables/sources_*.csv \
+        data/hydrograph_rescaling.parquet data/points.parquet data/production_build.txt \
+        data/smoothed_support.parquet data/stations_tc.parquet data/support.parquet data/wave_climate.parquet
+      rmdir data 2>/dev/null || true
+
+  # The review reads the compute nodes' view of config.yml: fig01-fig02 (rfa_handling: coverage, smoothing,
+  # hydrographs; reads the built coastal_rfa source), fig03 (rfa_modifications), fig04 and fig06
+  # (node_comparison), fig05 (node_attribution), fig07 (regional_zoom), fig08 (level_correlation).
   - id: study
-    after: [rfa]
+    after: [rfa, clean_study]
     job: {profile: product}
     run: |
       export GFM_CONFIG_PATH="$(gfm_hpc config production --hpc)"
-      STUDY="$(gfm_hpc config production --hpc --key paths.investigations_root)/coastal_rfa"
-      test -f "$STUDY/data/wave_climate.parquet" || "$PY" studies/coastal_rfa/wave_climate.py --workers 16 || exit 1
-      for s in ingest smoothness rp_growth compare_levels gauge_scores boundary_feasibility smoothed_levels; do
-        "$PY" studies/coastal_rfa/$s.py || exit 1
+      "$PY" studies/coastal_rfa/rfa_handling.py || exit 1
+      for points in nodes stations; do
+        for s in rfa_modifications node_comparison node_attribution regional_zoom level_correlation; do
+          "$PY" studies/coastal_rfa/$s.py --points $points || exit 1
+        done
       done
-      RFA_CONFIG="$(gfm_hpc config coastal_rfa --hpc)"
-      "$PY" studies/coastal_rfa/compare_sources.py --rfa-config "$RFA_CONFIG" || exit 1
-      "$PY" studies/coastal_rfa/node_comparison.py || exit 1
-      "$PY" studies/coastal_rfa/node_attribution.py || exit 1
-      "$PY" studies/coastal_rfa/node_comparison.py --points stations || exit 1
-      "$PY" studies/coastal_rfa/node_attribution.py --points stations

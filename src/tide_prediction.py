@@ -37,9 +37,9 @@ STEP_MIN = 10
 HOURLY_START = np.datetime64("1979-01-01T00:00")
 # Start of the storm-tide record (GTSM-ERA5 at the stations, the gauges over the same years). IBTrACS, which
 # masks the cyclones out of the ETC fit, is complete from the satellite era on (Dullaart et al., 2021 start in
-# 1980 for this reason). "1950-01-01T00:00" joins the GTSM 1950-1978 store on; before 1979 most N. and S.
-# Indian Ocean and S. Pacific storms carry no wind (masked as whole tracks) and the E. Pacific of 1950-1965
-# has half the later storm count (unmasked surges).
+# 1980 for this reason). "1950-01-01T00:00" joins the GTSM 1950-1978 store on; IBTrACS has half the later
+# tracks per year in the E. Pacific of 1950-1965 and two thirds in the N. Atlantic, whose surges the mask
+# would leave in the ETC fit.
 RECORD_START = np.datetime64("1979-01-01T00:00")
 RECORD_FIRST_YEAR = int(str(RECORD_START)[:4])
 HOURLY_END = np.datetime64("2025-01-01T00:00")

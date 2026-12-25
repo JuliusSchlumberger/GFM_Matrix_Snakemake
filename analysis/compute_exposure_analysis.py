@@ -40,7 +40,9 @@ from config_utils import (  # noqa: E402
 from exposure_fractions import (  # noqa: E402
     FLOODED, FLOODPLAIN, LAND_PIXELS, defended_band, outside_band, read_bands,
 )
-from land_motion import LandMotion, eai_at_shifted_levels, land_motion_matrix_name, load_land_motion  # noqa: E402
+from land_motion import (  # noqa: E402
+    LandMotion, eai_at_shifted_levels, eai_past_end_levels, land_motion_matrix_name, load_land_motion,
+)
 from output_paths import (  # noqa: E402
     design_floodplain, exposure_fractions, exposure_geogunit_grid, exposure_land_grid, exposure_population_grid,
     static_exposure_fractions,
@@ -234,8 +236,18 @@ def _write_base_scenario_files(
             by_class, slr_mm_sorted, growth_df, ssps, output_years, slr_traj, list(eai.index),
         ).to_csv(out_dir / f"exposure_{label}_ssp.csv")
         print(f"  Written: exposure_{label}_ssp.csv")
+        _report_end_levels(label, by_class, slr_mm_sorted, slr_traj, ssps, max(output_years))
     else:
         print(f"  Skipping exposure_{label}_ssp.csv: no SSP growth factors or SLR trajectory available.")
+
+
+def _report_end_levels(label: str, by_class: pd.DataFrame, slr_mm_sorted: list[float], slr_traj,
+                       ssps: list[str], year: int) -> None:
+    for ssp in (s for s in ssps if s in slr_traj.columns):
+        level = float(np.interp(float(year), slr_traj.index.to_numpy(dtype=float), slr_traj[ssp].to_numpy(dtype=float)))
+        parts = eai_past_end_levels(by_class, slr_mm_sorted, level, year).sum()
+        print(f"  {label} {ssp} {year}: EAI held at the end levels {parts['below']:,.0f} (lowest) and "
+              f"{parts['above']:,.0f} (highest) of {parts['eai']:,.0f} people/yr")
 
 
 def _avoid_eai_at_year(avoid_eai: pd.DataFrame, by_class: pd.DataFrame, slr_mm_sorted: list[float],
@@ -370,6 +382,9 @@ def build_exposure_tasks(
     """
     tasks: list[ExposureTask] = [ExposureTask(key="baseline", kind="baseline", design=ctx.slr_baseline)]
     tasks += [ExposureTask(key=f"protect_{s}", kind="protect", design=s, slr_int=s) for s in ctx.slr_intensities]
+    # Extra design levels (protection.extra_design_waterlevel_names): protect only, for the uncertainty budget.
+    tasks += [ExposureTask(key=f"protect_{s}", kind="protect", design=s, slr_int=s) for s in ctx.designs
+              if s != ctx.slr_baseline and s not in ctx.slr_intensities]
     tasks += [ExposureTask(key=f"retreat_{s}", kind="retreat", design=s, slr_int=s, share=shares_by_intensity[s])
               for s in ctx.slr_intensities]
 

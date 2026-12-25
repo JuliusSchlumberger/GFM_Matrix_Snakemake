@@ -42,8 +42,7 @@ rule build_design_depth_chunk:
     """Build one chunk's 30 m design depth at one design SLR: each pixel at its geogunit's FLOPROS RP.
 
     Also writes the design floodplain (share of each exposure cell's land deeper than the threshold),
-    from which retreat moves people. Design SLRs: protection.baseline_waterlevel_name and
-    adaptation.slr_intensities.
+    from which retreat moves people. Design SLRs: config_utils.design_waterlevel_names.
     """
     input:
         waterdepth=lambda wildcards: expand(

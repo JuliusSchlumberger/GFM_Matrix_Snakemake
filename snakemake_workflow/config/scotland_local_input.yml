@@ -34,6 +34,9 @@ adaptation:
   # WATERLEVEL_NAMES (Snakefile) is the UNION of boundary_conditions.waterlevel_names and
   # adaptation.slr_intensities - must also be restricted to SLR_0, same reasoning as England/Wales.
   slr_intensities: []
+# Design levels too: only SLR_0 is modelled.
+protection:
+  extra_design_waterlevel_names: []
 
 simulation:
   preprocessing_inputs_dir: null  # own per-tile inputs under model_outputs

@@ -6,7 +6,7 @@ boundary_conditions.storm_tide_product_dir) and the study's checks of it in --ch
 <study>/product_checks); fig24 instead reads the boundary_conditions files of both
 storm_tide_source runs (COAST-RP_preprocessed.nc, GFM_storm_tide_levels_preprocessed.nc,
 MDT_mapped_on_coastal_points.nc) in --processed-dir (default boundary_conditions.station_inputs_dir).
-Writes figNN_*.png + figNN_*.txt: the methods-text figures, named by its numbering (figS2_...),
+Writes figNN_*.png + figNN_*.txt: the methods-text figures, named by its numbering (fig2_...),
 into --out-dir (default {paths.figures_root}/input_forcing_qa), all others into --study-figures-dir
 (default <study>/figures). Figures carry no titles; everything a reader needs to decode them is in
 the description file.
@@ -46,7 +46,7 @@ from figure_style import (  # noqa: E402
 )
 from config_utils import load_config  # noqa: E402
 from logs import configure_logging  # noqa: E402
-from tide_prediction import VERSION_DIFF_M, VERSION_RATIO, version_flag  # noqa: E402
+from tide_prediction import RECORD_FIRST_YEAR, VERSION_DIFF_M, VERSION_RATIO, version_flag  # noqa: E402
 from regions import ar6_regions  # noqa: E402
 from skew_surge import SPIKE_M  # noqa: E402
 from study_paths import study_dir  # noqa: E402
@@ -1041,85 +1041,48 @@ def fig12_level_product_maps(product: ProductDirs, dest: Path) -> None:
     lev = lev[lev.lat > PRODUCTION_MIN_LAT]
     d = (lev.rp100_m - lev.coast_rp_rp100_m).dropna()
     d = d.iloc[np.argsort(np.abs(d.to_numpy()))]
-    r = lev.r.iloc[np.argsort(np.abs(np.log(lev.r.to_numpy())))]
-    panels = ((d, "RdBu_r", Normalize(-0.5, 0.5), "RP100 level, new - COAST-RP (m)", [-0.5, -0.25, 0, 0.25, 0.5],
-               ["-0.5", "-0.25", "0", "0.25", "0.5"]),
-              (r, "PuOr_r", LogNorm(1 / 1.5, 1.5), "surge ratio r (gauge / GTSM skew surge at RP10)",
-               [1 / 1.5, 0.8, 1, 1.25, 1.5], ["0.67", "0.8", "1", "1.25", "1.5"]))
-    fig = plt.figure(figsize=(10, 10.6))
-    for k, (values, cmap, norm, label, ticks, ticklabels) in enumerate(panels):
-        ax = fig.add_axes([0.02, 0.56 - k * 0.48, 0.96, 0.42], projection=MAP_PROJ)
-        ax.set_global()
-        _land(ax)
-        sc = ax.scatter(lev.loc[values.index, "lon"], lev.loc[values.index, "lat"], c=values, s=3, cmap=cmap,
-                        norm=norm, linewidths=0, transform=PC, zorder=2)
-        ax.spines["geo"].set_edgecolor(MUTED)
-        panel_letters(ax, "ab"[k])
-        cax = fig.add_axes([0.25, 0.54 - k * 0.48, 0.5, 0.014])
-        cb = fig.colorbar(sc, cax=cax, orientation="horizontal", extend="both")
-        cb.ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
-        cb.set_ticks(ticks, labels=ticklabels)
-        cb.set_label(label)
+    fig = plt.figure(figsize=(10, 5.6))
+    ax = fig.add_axes([0.02, 0.12, 0.96, 0.84], projection=MAP_PROJ)
+    ax.set_global()
+    _land(ax)
+    sc = ax.scatter(lev.loc[d.index, "lon"], lev.loc[d.index, "lat"], c=d, s=3, cmap="RdBu_r",
+                    norm=Normalize(-0.5, 0.5), linewidths=0, transform=PC, zorder=2)
+    ax.spines["geo"].set_edgecolor(MUTED)
+    panel_letters(ax, "a")
+    cax = fig.add_axes([0.25, 0.08, 0.5, 0.025])
+    cb = fig.colorbar(sc, cax=cax, orientation="horizontal", extend="both")
+    cb.ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    cb.set_ticks([-0.5, -0.25, 0, 0.25, 0.5], labels=["-0.5", "-0.25", "0", "0.25", "0.5"])
+    cb.set_label("RP100 level, new - COAST-RP (m)")
     save_figure(fig, dest / "fig12_level_product_maps.png")
     plt.close(fig)
     describe(dest / "fig12_level_product_maps.png", f"""
         The level product (ii) at the {d.size:,} COAST-RP stations north of 60 S, the ones production
         uses (Equal Earth projection; land in grey). (a) RP100 level of the new product minus COAST-RP's total RP100
         level: red = the new product is higher; differences beyond ±0.5 m take the end colours
-        ({int((d.abs() > 0.5).sum()):,} stations). Stations closest to zero are drawn first. (b) The
-        surge ratio r applied to the GTSM skew surges: the inverse-distance mean of the gauge ratios
-        within 500 km (at least 3 gauges), otherwise the gauges' power law of r in the station's GTSM
-        RP10 skew surge. Orange = GTSM's surge is too small (r > 1); logarithmic scale, r above 1.5 in the end colour.
+        ({int((d.abs() > 0.5).sum()):,} stations). Stations closest to zero are drawn first.
 
         Reading: most of the coast moves by less than 0.2 m. The large departures are regional:
         lower in the southern North Sea and Dover Strait, where GTSM's tide is too large and the
         FES tide replaces it; lower in Hudson Bay, the Canadian Arctic and parts of Indonesia; higher
-        in the western Baltic, in Japan and East China, where r is above 1.25, in macrotidal basins
+        in the western Baltic, in Japan and East China, in macrotidal basins
         where GTSM's tide is too small (Ungava Bay, Amazon mouth, King Sound), and on hurricane and
         typhoon coasts (US Gulf and south-east coasts, East China), where the ERA5 cyclones stay in
         the ETC fit and add to COAST-RP's TC part. At the TC-dominated gauges this centres the
         levels on the gauge (median -0.03 m against COAST-RP's -0.25 m) but widens the spread: one in
-        ten is 0.5 m or more above it (fig14, fig21). Uniform r marks coasts without 3 gauges within
-        500 km.
+        ten is 0.5 m or more above it (fig14, fig21).
         """)
 
-
-def figS2_surge_ratio_map(product: ProductDirs, dest: Path) -> None:
-    lev = _product(product)
-    lev = lev[lev.lat > PRODUCTION_MIN_LAT]
-    r = lev.r.iloc[np.argsort(np.abs(np.log(lev.r.to_numpy())))]
-    fig = plt.figure(figsize=(10, 5.6))
-    ax = fig.add_axes([0.02, 0.12, 0.96, 0.86], projection=MAP_PROJ)
-    ax.set_global()
-    _land(ax)
-    sc = ax.scatter(lev.loc[r.index, "lon"], lev.loc[r.index, "lat"], c=r, s=3, cmap="PuOr_r",
-                    norm=LogNorm(1 / 1.5, 1.5), linewidths=0, transform=PC, zorder=2)
-    ax.spines["geo"].set_edgecolor(MUTED)
-    cax = fig.add_axes([0.25, 0.08, 0.5, 0.025])
-    cb = fig.colorbar(sc, cax=cax, orientation="horizontal", extend="both")
-    cb.ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
-    cb.set_ticks([1 / 1.5, 0.8, 1, 1.25, 1.5], labels=["0.67", "0.8", "1", "1.25", "1.5"])
-    cb.set_label("surge ratio r (gauge / GTSM skew surge at RP10)")
-    save_figure(fig, dest / "figS2_surge_ratio_map.png")
-    plt.close(fig)
-    describe(dest / "figS2_surge_ratio_map.png", f"""
-        GTSM's skew surge is raised on most coasts: r is above 1 at {(lev.r > 1).mean():.0%} of the
-        {len(lev):,} stations north of 60 S that production uses (median {lev.r.median():.2f}).
-
-        The surge ratio r applied to the GTSM skew surges (Equal Earth projection; land in grey): the
-        inverse-distance mean of the gauge ratios within 500 km (at least 3 gauges), otherwise the gauges'
-        power law of r in the station's GTSM RP10 skew surge. Orange = GTSM's surge is too
-        small (r > 1), purple = too large; logarithmic scale, r beyond 0.67 or 1.5 in the end colours
-        ({int(((lev.r < 1 / 1.5) | (lev.r > 1.5)).sum()):,} stations). Stations closest to r = 1 are drawn
-        first. Uniform r marks coasts without 3 gauges within 500 km.
-        """)
 
 def fig13_level_product_by_rp(product: ProductDirs, dest: Path) -> None:
     lev = _product(product)
+    for rp in PRODUCT_RPS:
+        no_setup = lev.get(f"etc_rp{rp}_no_setup_m", pd.Series(np.nan, index=lev.index))
+        lev[f"etc_surge_rp{rp}_m"] = no_setup.fillna(lev[f"etc_rp{rp}_m"])
     comparisons = (("rp{}_m", "coast_rp_rp{}_m", "total: new - COAST-RP", INK, "-"),
-                   ("etc_raw_rp{}_m", "coast_rp_etc_rp{}_m", "ETC with r = 1 (FES tide only) - COAST-RP ETC",
+                   ("etc_surge_rp{}_m", "coast_rp_etc_rp{}_m", "ETC without wave setup (FES tide only) - COAST-RP ETC",
                     BLUE, "--"),
-                   ("etc_rp{}_m", "coast_rp_etc_rp{}_m", "ETC with r - COAST-RP ETC", ORANGE, "-"))
+                   ("etc_rp{}_m", "coast_rp_etc_rp{}_m", "ETC - COAST-RP ETC", ORANGE, "-"))
     x = np.arange(len(PRODUCT_RPS))
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
     for ax, letter, (label, sel) in zip(axes, "ab", (("no TC part", ~lev.has_tc), ("TC part", lev.has_tc))):
@@ -1147,15 +1110,14 @@ def fig13_level_product_by_rp(product: ProductDirs, dest: Path) -> None:
         The new level product against COAST-RP per return period, (a) at stations without a TC
         component in COAST-RP, (b) at stations with one. Lines are medians over stations of three
         differences. Black: the total level (grey band: 10-90% of stations). Blue dashed: the ETC
-        level with r = 1 minus COAST-RP's ETC level, i.e. only the FES tide replacing GTSM's.
-        Orange: the ETC level with the surge ratio r minus COAST-RP's ETC level. Shaded: RPs above
-        250 y, which extrapolate ~46 years of skew surges.
+        level without wave setup minus COAST-RP's ETC level, i.e. only the FES tide replacing GTSM's.
+        Orange: the ETC level with wave setup minus COAST-RP's ETC level (equal to blue at stations
+        without a wave cell). Shaded: RPs above 250 y, which extrapolate the skew-surge record.
 
-        Reading: without TC (a), the FES tide lowers the levels by 0.05-0.08 m (GTSM's tide is 7-8%
-        too large) and r raises them by about 0.09 m, so the total rises by 0.01-0.07 m; orange and
-        black coincide because there is no TC part. With TC (b), r is applied to the ETC part only
-        while the TC part is COAST-RP's, so the total rises less than the ETC part at high RPs, where
-        TC dominates the combined rate.
+        Reading: without TC (a), the FES tide lowers the levels (GTSM's tide is 7-8% too large) and
+        wave setup raises them; orange and black coincide because there is no TC part. With TC (b),
+        the TC part is COAST-RP's, so the total moves less than the ETC part at high RPs, where TC
+        dominates the combined rate.
         """)
 
 
@@ -1168,7 +1130,7 @@ def fig14_level_product_gauges(product: ProductDirs, dest: Path) -> None:
         ref = g[f"gauge_rp{rp}_m"]
         hi = float(np.nanmax(g[[f"gauge_rp{rp}_m", f"coast_rp_rp{rp}_m", f"new_loo_rp{rp}_m"]].to_numpy())) * 1.03
         for ax, letter, (col, label) in zip(axes[row], "abcd"[2 * row:],
-                                            (("coast_rp", "COAST-RP"), ("new_loo", "new product, r left out"))):
+                                            (("coast_rp", "COAST-RP"), ("new_loo", "new product, tide factor left out"))):
             ax.plot([0, hi], [0, hi], color=MUTED, linewidth=1)
             lines = ["station - gauge: median / MAE"]
             for name, sel, color in groups:
@@ -1187,11 +1149,11 @@ def fig14_level_product_gauges(product: ProductDirs, dest: Path) -> None:
     save_figure(fig, dest / "fig14_level_product_gauges.png")
     plt.close(fig)
     describe(dest / "fig14_level_product_gauges.png", f"""
-        RP levels at the test 9 gauges that have a COAST-RP station within 25 km ({len(g)} gauges)
+        RP levels at the scored gauges that have a COAST-RP station within 25 km ({len(g)} gauges)
         against the gauge's own skew-surge convolution (gauge surge on the gauge tide, the reference
-        of test 9). Left: COAST-RP's total level at the nearest station. Right: the new product at
-        that station with r rebuilt without the gauge (leave-one-out), so that no gauge calibrates
-        itself. Top RP10, bottom RP100. Blue: gauges where ETC dominates; orange: TC-dominated gauges
+        of test 2). Left: COAST-RP's total level at the nearest station. Right: the new product at
+        that station with the tide factor rebuilt without the gauge (leave-one-out), so that no gauge
+        corrects itself. Top RP10, bottom RP100. Blue: gauges where ETC dominates; orange: TC-dominated gauges
         (COAST-RP's TC level above its ETC level at RP100). Boxes: median and mean absolute error of
         station - gauge per group. Levels in m above local mean sea level.
         """)
@@ -1474,7 +1436,7 @@ def fig19_despike(product: ProductDirs, dest: Path) -> None:
     ax.tick_params(axis="x", labelsize=7)
     ax.set(ylim=(len(order) - 0.5, -0.5))
     ax.legend(handles=[Line2D([], [], color=ORANGE, marker="|", linestyle="none", markersize=7,
-                              label="hour within 300 km and 24 h of an IBTrACS storm (cyclone mask)"),
+                              label="hour inside the cyclone mask (COAST-RP's rule)"),
                        Line2D([], [], color=INK, marker="x", linestyle="none", markersize=5,
                               label="hour removed by the despike")],
               frameon=False, fontsize=7, loc="upper left", bbox_to_anchor=(0, -0.07), ncol=2)
@@ -1484,12 +1446,12 @@ def fig19_despike(product: ProductDirs, dest: Path) -> None:
     plt.close(fig)
     n_broken = int((d.level_source == "coast_rp").sum())
     describe(dest / "fig19_despike.png", f"""
-        The despike removes {int(d.removed_hours.sum())} hours in 75 years at {len(d):,} stations:
+        The despike removes {int(d.removed_hours.sum())} hours in 46 years at {len(d):,} stations:
         {int(d.removed_hours[d.level_source == "coast_rp"].sum())} at the {n_broken} broken stations on the Arafura
         coast, whose levels come from COAST-RP, and single hours at {int((~broken).sum())} others; none falls
         within the cyclone mask.
 
-        GTSM-ERA5 surge residual at the {len(d):,} stations north of 60 S, hourly, 1950-2024 (the
+        GTSM-ERA5 surge residual at the {len(d):,} stations north of 60 S, hourly, 1979-2024 (the
         production record). The despike drops an hour more than {SPIKE_M:g} m from the median of the 5 hours
         around it; a station whose residual jumps by more than {SPIKE_M:g} m from one hour to the next at
         least 5 times is broken and takes COAST-RP's levels. (a) Each station's largest change from one
@@ -1497,8 +1459,9 @@ def fig19_despike(product: ProductDirs, dest: Path) -> None:
         the stations where the despike removes hours: squares, broken stations; triangles, the others
         (Severn estuary, two; Black Sea coast of Turkey; one next to the broken stations). Equal Earth
         projection. (c) At those stations, the removed hours (crosses) against the hours of the cyclone
-        mask (orange ticks: within 300 km and 24 h of an IBTrACS storm of at least 34 kt). Stations
-        without ticks never had a storm within 300 km.
+        mask (orange ticks: COAST-RP's cyclone mask: a track point within 250 km, or 5 x its radius of maximum wind where that
+        exceeds 50 km, until 48 h after the track's last point). Stations
+        without ticks were never inside it.
 
         Reading: the median station's largest jump is {d.max_jump_m.median() * 100:.0f} cm. Above
         {SPIKE_M:g} m the jumps cluster on the Arafura coast of New Guinea, where they reach
@@ -1562,8 +1525,8 @@ def fig20_gpd_cap(product: ProductDirs, dest: Path) -> None:
     describe(dest / "fig20_gpd_cap.png", f"""
         The GPD shape of the skew-surge tail: production pools it over 300 km. (a) Each station's own
         maximum-likelihood shape (blue), production's pooled shape (orange) and the gauges' own
-        (black; test 9), with the tested caps dashed. (b) RP100 level minus the gauge's convolution at
-        the ratio gauges, r and tide factor left out, for the pooled shape and for the station's own
+        (black; test 2), with the tested caps dashed. (b) RP100 level minus the gauge's convolution at
+        the scored gauges, tide factor left out, for the pooled shape and for the station's own
         shape with each cap (non-TC- and TC-dominated gauges; MAE solid, median dashed). (c) RP1000 at
         the stations with an own shape above 0.2, relative to production, against that shape.
 
@@ -1598,19 +1561,18 @@ def fig21_tc_mask(product: ProductDirs, dest: Path) -> None:
     save_figure(fig, dest / "fig21_tc_mask.png")
     plt.close(fig)
     s = sc[(sc.gauges == "TC-dominated gauges") & (sc.rp == 100)].set_index("level")
-    prod, bare = variants[0], variants[-1]
+    prod = variants[0]
     describe(dest / "fig21_tc_mask.png", f"""
         The IBTrACS mask of production: at stations with a COAST-RP TC part, tidal cycles near a storm
         leave the ETC fit, so that a cyclone does not count in the ERA5 surge record and again in
-        COAST-RP_TC. Bars: median of station minus gauge at RP10 and RP100 at the ratio gauges, r and
+        COAST-RP_TC. Bars: median of station minus gauge at RP10 and RP100 at the scored gauges,
         tide factor left out; ticks: MAE. (a) TC-dominated gauges, (b) gauges whose station has a TC
-        part. Every variant keeps production's raise of COAST-RP_TC (0.22 m, fitted with the production
-        mask), except the last, which has neither mask nor raise.
+        part; mask: COAST-RP's cyclone mask: a track point within 250 km, or 5 x its radius of maximum wind where that
+        exceeds 50 km, until 48 h after the track's last point.
 
         Reading: at RP100 the TC-dominated gauges' median / MAE are {s.loc[prod, 'median'] * 100:.0f} /
         {s.loc[prod, 'mae'] * 100:.0f} cm in production, {s.loc['no mask', 'median'] * 100:.0f} /
-        {s.loc['no mask', 'mae'] * 100:.0f} cm without the mask and {s.loc[bare, 'median'] * 100:.0f} /
-        {s.loc[bare, 'mae'] * 100:.0f} cm without mask and raise (cyclones then count twice).
+        {s.loc['no mask', 'mae'] * 100:.0f} cm without the mask (cyclones then count twice).
         """)
 
 
@@ -1743,9 +1705,6 @@ def fig23_peak_offsets(product: ProductDirs, dest: Path) -> None:
         """)
 
 
-TC_RAISE_M = 0.223  # tc_shifts.csv, basin "all"
-
-
 def fig24_datum_terms(processed: Path, dest: Path) -> None:
     mdt = xr.open_dataset(processed / "MDT_mapped_on_coastal_points.nc")
     coast = xr.open_dataset(processed / "COAST-RP_preprocessed.nc")
@@ -1762,7 +1721,6 @@ def fig24_datum_terms(processed: Path, dest: Path) -> None:
     t = t[t.lat > PRODUCTION_MIN_LAT]
     t["change"] = t.level_change + t.offset
     unchanged = int((t.level_change.abs() < 1e-4).sum())
-    raised = int((t.level_change - TC_RAISE_M).abs().lt(1e-3).sum())
     panels = (("mdt", Normalize(-1.5, 1.5), "MDT as added: MSL above the DEM's geoid (m)",
                [-1.5, -0.75, 0, 0.75, 1.5]),
               ("offset", Normalize(-0.12, 0.12), "2020 offset, MSL rise 1995-2014 to 2020 (m)",
@@ -1818,9 +1776,7 @@ def fig24_datum_terms(processed: Path, dest: Path) -> None:
         global 4.9 cm on the US Gulf and Atlantic coasts and in South-east Asia. The change is dominated by the
         storm-tide product (median {q.level_change[0.5] * 100:+.1f} cm, 5-95% {q.level_change[0.05]:+.2f}
         to {q.level_change[0.95]:+.2f} m, its pattern as in fig12); the offset adds a few centimetres
-        almost everywhere (median total {q.change[0.5] * 100:+.1f} cm). The step at +{TC_RAISE_M:.2f} m in (d) is
-        tropical stations where COAST-RP's TC part alone sets RP100: the product raises it by this much
-        ({raised:,} stations within 1 mm). {unchanged:,} stations equal COAST-RP within 0.1 mm, the 15 GTSM fallbacks among them.
+        almost everywhere (median total {q.change[0.5] * 100:+.1f} cm). {unchanged:,} stations equal COAST-RP within 0.1 mm, the 15 GTSM fallbacks among them.
         """)
 
 
@@ -1865,7 +1821,7 @@ def fig25_long_record(product: ProductDirs, dest: Path) -> None:
     a, b = d.short_gpd_shape_mle > 0.35, d.gpd_shape_mle > 0.35
     describe(dest / "fig25_long_record.png", f"""
         Every product station rebuilt on GTSM-ERA5 1979-2024 under production's rules (IBTrACS
-        mask, shape pooled over 300 km from 1979-2024 fits, the same gauge ratio r), against
+        mask, shape pooled over 300 km from 1979-2024 fits), against
         production's 1950-2024. (a) Each station's own maximum-likelihood GPD shape of the declustered
         skew surges, 1979-2024 against 1950-2024 (grey lines: 0.35). Stations with a COAST-RP TC part: {int(a[tc].sum())}
         shapes above 0.35 in 46 years, {int(b[tc].sum())} in 75 years, {int((a & b)[tc].sum())} in both;
@@ -1991,7 +1947,7 @@ def fig28_tile_interpolation(product: ProductDirs, dest: Path) -> None:
     save_figure(fig, dest / "fig28_tile_interpolation.png")
     plt.close(fig)
     describe(dest / "fig28_tile_interpolation.png", f"""
-        Test 4, how the coastline level between stations is formed, at the {len(t)} ratio gauges.
+        Test 4, how the coastline level between stations is formed, at the {len(t)} scored gauges.
         Current: inverse-distance weighting (k = 5, power 3) of the nearest stations' RP levels.
         Decomposed: the same weighting of the stations' skew-surge distributions (quantiles and GPD
         parameters averaged), convolved with the FES tide at the gauge. Each with the gauge tide
@@ -2008,8 +1964,8 @@ FIGURES = {"fig01": fig01_tide_scatter, "fig02": fig02_tide_ratio_maps, "fig03":
            "fig04": fig04_fes_versions, "fig05": fig05_basin_heads, "fig06": fig06_rule_sensitivity,
            "fig07": fig07_coast_rp_regions, "fig08": fig08_profiles_by_rp, "fig09": fig09_surge_by_rp,
            "fig10": fig10_generator_acceptance, "fig11": fig11_generator_profiles}
-UNCERTAINTY_COMPONENTS = {"surge_signal": ("gauge ratio r (surge signal)", BLUE), "sampling_pooled": ("GPD sampling", GREEN),
-                          "tide": ("tide (FES)", "#8e5bd0"), "tc": ("TC part", ORANGE), "record": ("record length", MUTED)}
+UNCERTAINTY_COMPONENTS = {"sampling_pooled": ("GPD sampling", GREEN), "tide": ("tide (FES)", "#8e5bd0"),
+                          "tc": ("TC part", ORANGE), "record": ("record length", MUTED)}
 RANGE_GROUPS = ["(0.0, 1.0]", "(1.0, 2.0]", "(2.0, 4.0]", "(4.0, 20.0]"]
 
 
@@ -2025,7 +1981,7 @@ def fig29_level_uncertainty(product: ProductDirs, dest: Path) -> None:
     st = pd.read_parquet(_guesses(product) / "uncertainty" / "stations.parquet")
     fig = plt.figure(figsize=(16, 8.4))
     norm = LogNorm(0.01, 1.0)
-    panels = (("combined_m", "combined (root sum of squares)"), ("surge_signal_m", "gauge ratio r"),
+    panels = (("combined_m", "combined (root sum of squares)"), ("record_m", "record length, 1950 vs 1979 start"),
               ("sampling_pooled_m", "GPD sampling, pooled shape"), ("tide_m", "tide (FES vs gauges)"),
               ("tc_m", "TC part (where it dominates RP100)"))
     for n, (col, title) in enumerate(panels):
@@ -2055,92 +2011,22 @@ def fig29_level_uncertainty(product: ProductDirs, dest: Path) -> None:
     describe(dest / "fig29_level_uncertainty.png", f"""
         Uncertainty of the RP100 storm-tide level at {len(st)} product stations, by source (m; one
         standard error or a typical absolute error; boundary_uncertainty.py).
-        (b) Gauge ratio r: the leave-one-out error of r at the ratio gauges around the station
-        (median of the 5 nearest within 500 km; beyond, that of the gauges with fewer than 3
-        neighbours), times the surge part of the level (RP100 ETC level - MHWS). (c) GPD sampling on
+        (b) Record length: |RP100 1950-2024 - 1979-2024|, every station rebuilt under production's
+        rules. (c) GPD sampling on
         1950-2024 with the IBTrACS mask and the 300 km pooled shape: delta method on the return
         level, the scale's variance given the shape plus the pooled shape's profile-likelihood
         standard error. (d) Tide: relative amplitude error of the tide gauges around the station
         (gauge-corrected where a gauge corrects the station through water, FES otherwise) times MHWS.
-        (e) TC part: the |RP100 error| of the TC-dominated gauges nearby (r and tide factor left out),
-        at stations where the TC part dominates RP100. (a) Root sum of squares of (b)-(e) and the record-length
-        change (|RP100 1950-2024 - 1979-2024|, every station rebuilt under
-        production's rules). (f) The largest component per 5-degree cell.
-        Medians / p90 (m): r {q.loc[0.5, 'surge_signal_m']} / {q.loc[0.9, 'surge_signal_m']},
-        sampling pooled {q.loc[0.5, 'sampling_pooled_m']} / {q.loc[0.9, 'sampling_pooled_m']}
+        (e) TC part: the |RP100 error| of the TC-dominated gauges nearby (tide factor left out),
+        at stations where the TC part dominates RP100. (a) Root sum of squares of (b)-(e). (f) The
+        largest component per 5-degree cell.
+        Medians / p90 (m): sampling pooled {q.loc[0.5, 'sampling_pooled_m']} / {q.loc[0.9, 'sampling_pooled_m']}
         (per-station shape {q.loc[0.5, 'sampling_station_m']} / {q.loc[0.9, 'sampling_station_m']}),
         tide {q.loc[0.5, 'tide_m']} / {q.loc[0.9, 'tide_m']}, TC {q.loc[0.5, 'tc_m']} / {q.loc[0.9, 'tc_m']},
         record {q.loc[0.5, 'record_m']} / {q.loc[0.9, 'record_m']}, combined {q.loc[0.5, 'combined_m']} /
-        {q.loc[0.9, 'combined_m']}. Largest component (share of stations): r {share.get('surge_signal', 0)},
+        {q.loc[0.9, 'combined_m']}. Largest component (share of stations):
         TC {share.get('tc', 0)}, tide {share.get('tide', 0)}, sampling {share.get('sampling_pooled', 0)},
         record {share.get('record', 0)}.
-        """)
-
-
-def fig30_surge_accuracy(product: ProductDirs, dest: Path) -> None:
-    g = pd.read_parquet(_guesses(product) / "uncertainty" / "gauges_surge.parquet")
-    fig = plt.figure(figsize=(16, 8.4))
-    ax = fig.add_subplot(2, 2, 1, projection=MAP_PROJ)
-    _land(ax)
-    sc = ax.scatter(g.lon, g.lat, c=g.ratio_fes, s=10, cmap="RdBu_r", norm=LogNorm(0.5, 2.0), transform=PC,
-                    linewidths=0.2, edgecolors=INK)
-    ax.set_global()
-    fig.colorbar(sc, ax=ax, shrink=0.7, label="r = gauge / GTSM-on-FES skew surge, RP10")
-    panel_letters(ax, "a")
-    ax = fig.add_subplot(2, 2, 2)
-    classes = ["no_tc", "etc_with_tc", "tc_dominated"]
-    for k, (col, color, label) in enumerate((("coast_rp", MUTED, "COAST-RP"), ("raw", ORANGE, "GTSM, r = 1, no TC"),
-                                             ("product", BLUE, "product (r, tide factor left out)"))):
-        for j, cls in enumerate(classes):
-            e = g.loc[g.station_class == cls, f"{col}_rp100_err_m"]
-            x = j + (k - 1) * 0.18
-            ax.plot([x, x], e.quantile([0.1, 0.9]), color=color, linewidth=1.4)
-            ax.plot(x, e.median(), "o", color=color, markersize=5, label=label if j == 0 else None)
-    ax.axhline(0, color=GRID, linewidth=0.8)
-    ax.set_xticks(range(3), [f"{c}\n(n = {(g.station_class == c).sum()})" for c in classes])
-    ax.set(ylabel="RP100 level - gauge (m): median, p10-p90")
-    ax.legend(frameon=False, fontsize=8)
-    style_axes_muted(ax)
-    panel_letters(ax, "b")
-    ax = fig.add_subplot(2, 2, 3)
-    bins = np.linspace(-0.8, 0.8, 41)
-    for sel, color, label in ((g.neighbours >= 3, BLUE, "3 or more gauges near"),
-                              (g.neighbours < 3, ORANGE, "fewer than 3 (covariate fallback)")):
-        ax.hist(g.r_loo_err[sel].clip(-0.8, 0.8), bins=bins, color=color, alpha=0.6,
-                label=f"{label}: n {int(sel.sum())}, MAE {g.r_loo_err[sel].abs().mean():.2f}")
-    ax.set(xlabel="r predicted without the gauge / gauge's r - 1", ylabel="gauges")
-    ax.legend(frameon=False, fontsize=8)
-    style_axes_muted(ax)
-    panel_letters(ax, "c")
-    ax = fig.add_subplot(2, 2, 4)
-    size = g.groupby("region").size()
-    keep = size[size >= 10].index
-    order = g[g.region.isin(keep)].groupby("region").raw_rp100_err_m.median().sort_values().index
-    y = np.arange(len(order))
-    for col, color, label, off in (("raw_rp100_err_m", ORANGE, "GTSM, r = 1, no TC", -0.15),
-                                   ("product_rp100_err_m", BLUE, "product (r, tide factor left out)", 0.15)):
-        s = g.groupby("region")[col].quantile([0.1, 0.5, 0.9]).unstack().loc[order]
-        ax.hlines(y + off, s[0.1], s[0.9], color=color, linewidth=1.4)
-        ax.plot(s[0.5], y + off, "o", color=color, markersize=5, label=label)
-    ax.axvline(0, color=GRID, linewidth=0.8)
-    ax.set_yticks(y, [f"{r} ({size[r]})" for r in order], fontsize=7)
-    ax.set(xlabel="RP100 level - gauge (m): median, p10-p90")
-    ax.legend(frameon=False, fontsize=8)
-    style_axes_muted(ax)
-    panel_letters(ax, "d")
-    fig.tight_layout()
-    save_figure(fig, dest / "fig30_surge_accuracy.png")
-    plt.close(fig)
-    r = g.ratio_fes
-    describe(dest / "fig30_surge_accuracy.png", f"""
-        Accuracy of the GTSM-ERA5 surge signal at the {len(g)} ratio gauges (>= 20 complete years since
-        1979, <= 10 km from a GTSM station). (a) r = the gauge's skew surge at RP10 / GTSM's skew surge
-        on the FES tide at RP10: median {r.median():.2f}, p10-p90 {r.quantile(0.1):.2f}-{r.quantile(0.9):.2f};
-        GTSM-ERA5 underestimates the surge at {(r > 1).mean():.0%} of the gauges. (b) RP100 level minus
-        the gauge's (test 9 convolution of its own skew surges on its own tide), by gauge class:
-        COAST-RP, GTSM alone (r = 1, no TC part) and the product with r and the tide factor left out. (c) How well r is
-        predicted where there is no gauge: r from the neighbouring gauges, or the covariate power law
-        where fewer than 3 lie within 500 km (gauge left out of both), against the gauge's own. (d) GTSM alone and the product by AR6 region (>= 10 gauges).
         """)
 
 
@@ -2181,7 +2067,7 @@ def fig31_duration_uncertainty(product: ProductDirs, dest: Path) -> None:
     describe(dest / "fig31_duration_uncertainty.png", f"""
         Uncertainty of the hydrograph durations T(0.25) and T(0.5): hours the level stays within 25% /
         50% of its peak (above MSL) of the peak. (a, b) By MHWS class at the GESLA gauges: the
-        production generator (13-h smoothed GTSM surge shape of the 1950-2024 record on the FES tide) at RP2 ({r2.file_name.nunique()}
+        production generator (13-h smoothed GTSM surge shape of the {RECORD_FIRST_YEAR}-2024 record on the FES tide) at RP2 ({r2.file_name.nunique()}
         sites) and RP100 ({r100.file_name.nunique()} sites) against the median of the gauge's own events
         in the same RP window; GTSM-ERA5's annual-maximum events against the gauge's; and the spread of
         the gauge's annual maxima (IQR / median), the natural event-to-event variability around any
@@ -2193,19 +2079,19 @@ def fig31_duration_uncertainty(product: ProductDirs, dest: Path) -> None:
         """)
 
 
-PRODUCT_FIGURES = {"fig12": fig12_level_product_maps, "figS2": figS2_surge_ratio_map, "fig13": fig13_level_product_by_rp,
+PRODUCT_FIGURES = {"fig12": fig12_level_product_maps, "fig13": fig13_level_product_by_rp,
                    "fig14": fig14_level_product_gauges, "fig15": fig15_level_product_hydrographs,
                    "fig16": fig16_station_interpolation, "fig17": fig17_level_product_qa,
                    "fig18": fig18_product_durations,
                    "fig19": fig19_despike, "fig20": fig20_gpd_cap, "fig21": fig21_tc_mask, "fig22": fig22_fes_rule,
                    "fig23": fig23_peak_offsets, "fig25": fig25_long_record,
                    "fig27": fig27_tide_correction, "fig28": fig28_tile_interpolation,
-                   "fig29": fig29_level_uncertainty, "fig30": fig30_surge_accuracy,
+                   "fig29": fig29_level_uncertainty,
                    "fig31": fig31_duration_uncertainty}
 
 
 # Figures of the boundary-forcing methods text, written under its numbering; all others go to --study-figures-dir.
-METHODS_TEXT_FIGURES = {"fig14": "fig2_levels_vs_gauges", "figS2": "figS2_surge_ratio_map",
+METHODS_TEXT_FIGURES = {"fig14": "fig2_levels_vs_gauges",
                         "fig29": "figS3_level_uncertainty", "fig27": "figS5_tide_correction",
                         "fig19": "figS1b_despike"}
 

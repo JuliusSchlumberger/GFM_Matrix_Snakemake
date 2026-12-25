@@ -155,8 +155,7 @@ maxima, per AR6 region (fig07; numbers in `fig07_coast_rp_vs_gauges_data.csv` ne
   Interannual MSL variability adds only about 1 cm (test 3), so it needs no extra term.
 
 The default peak level (`storm_tide_source: gfm_product`, §8 below) is a skew-surge convolution of
-GTSM surge with the FES tide and a gauge-calibrated surge correction (tests 2, 5 and 9); COAST-RP
-stays as the `coast_rp` fallback.
+GTSM surge with the FES tide (tests 2 and 5); COAST-RP stays as the `coast_rp` fallback.
 
 ## 4. Hydrograph shapes: COAST-HG, GTSM and the gauges
 
@@ -246,8 +245,7 @@ the way: keeping the observed surge-tide phasing (no gain) and building the shap
 durations as HGRAPHER does (narrower still).
 
 Neither GESLA nor regional pooling supplies the shapes: GESLA is the yardstick the generator is
-scored against but covers too few stations, and pooling was not analysed for shapes (it appears
-only for the surge-deficit correction, test 9). **Acceptance test before production:** at RP2 and
+scored against but covers too few stations, and pooling was not analysed for shapes. **Acceptance test before production:** at RP2 and
 RP10-100 the generator's median T(0.25), T(0.5) and nb24 lie within ±15% of the gauge medians of
 the matching RP class and tidal regime, its profile error is no larger than GTSM's own events', and
 it reproduces the fall of T(0.25) with RP.
@@ -286,8 +284,8 @@ constant t_ref is absorbed into fsf. The real-tile check of this form (test 8) w
 The decisions above are built into one product at the 23,226 COAST-RP stations, made by the
 preparation step `run_preparation.py storm_tide_product` from the raw inputs (GESLA, GTSM-ERA5,
 FES2022/2014, COAST-RP; `src/storm_tide_product.py`, details in
-`INPUT_ANALYSIS.md` §8.4-8.5): GTSM-ERA5 skew surges on the FES tide, scaled by the
-gauge ratio r and convolved with the FES high waters, plus COAST-RP's TC part as a rate; per-RP
+`INPUT_ANALYSIS.md` §8.4-8.5): GTSM-ERA5 skew surges on the FES tide, convolved with the FES
+high waters, plus COAST-RP's TC part as a rate; per-RP
 generator hydrographs at every station. `boundary_conditions.storm_tide_source` switches every
 model between it (default) and COAST-RP / COAST-HG.
 
@@ -297,12 +295,12 @@ model between it (default) and COAST-RP / COAST-HG.
   cyclone mask on the ETC fit with a GPD shape pooled over 300 km, on 1950-2024 (§9); COAST-RP's
   TC part is raised by one shift fitted over the TC-dominated gauges of all basins.
 - **Against COAST-RP** (fig12, fig13): median +0.05 m at RP100 (10-90%: -0.22 to +0.29 m). The FES
-  tide lowers the levels by 0.05-0.08 m and r raises them by 0.06-0.09 m. Large departures are
+  tide lowers the levels by 0.05-0.08 m. Large departures are
   regional: lower in the southern North Sea, higher in the western Baltic, the macrotidal
   basins where GTSM's tide is too small, and on coasts a major hurricane or typhoon struck in
   1979-2024 (Gulf of Mexico, Hangzhou Bay), where the GPD shape, pooled over 300 km, sets the
   RP1000 tail.
-- **Against the gauges** (fig14; 618 gauges, r left one out): RP100 MAE 0.16 m against
+- **Against the gauges** (fig14; 618 gauges, tide factor left one out): RP100 MAE 0.16 m against
   COAST-RP's 0.24 m at ETC gauges, median bias near zero; at TC gauges the median moves from
   -0.25 to +0.01 m, with a wide spread (10-90%: -0.66 to +0.37 m).
 - **Hydrographs** (fig15, fig18): every maximum equals the RP level. The peaks are 2-4x wider
@@ -323,7 +321,7 @@ model between it (default) and COAST-RP / COAST-HG.
 
 ## 9. Review of the estimated rules and test 4
 
-The tail, cyclone and gauge-ratio rules of §8 were estimates; they were reviewed with the tests
+The tail and cyclone rules of §8 were estimates; they were reviewed with the tests
 below (`open_guesses.py`, stage names in brackets).
 
 - **Record length** (`long_record`, fig25): every station rebuilt on GTSM-ERA5 1979-2024 under
@@ -345,26 +343,21 @@ below (`open_guesses.py`, stage names in brackets).
   Alaskan fjords, Ungava and the Fundy tidal rivers. Scaling FES by the gauge/FES ratio kriged from
   the other gauges within 25 km gives 0.123 m (10 / 50 / 100 km: 0.139 / 0.119 / 0.119 m; the
   kriging weights fade with distance, so larger radii add little). This is the gauge override of §7.
-- **Test 4, tile interpolation** (`tile_interpolation`, fig28): at the 618 ratio gauges the
+- **Test 4, tile interpolation** (`tile_interpolation`, fig28): at the 618 scored gauges the
   decomposition (IDW of the stations' skew-surge distributions on the local FES tide) scores as
   the current IDW of station levels (RP100 MAE 0.198 m for both). The gain comes from the
   tide correction: where it exceeds 10% (72 gauges) RP100 MAE drops from 0.359 to 0.321 m with
-  corrected station tides; the corrected local tide does not lower it (0.362 m). The ratio gauges lie at
+  corrected station tides; the corrected local tide does not lower it (0.362 m). The scored gauges lie at
   most 10 km from a station, so estuary heads farther away are tested for the tide only (fig27).
 - **Coastline nodes** (`coastline_nodes`, `src/coastline_nodes.py`): one node per FES2022 grid
   cell of DeltaDTM coastline (455,337) blends its 5 nearest stations' corrected skew-surge models
   on its own gauge-corrected tide; the seeds take IDW over stations and nodes. Tide amplitude
   MAE at 2,373 sites: 0.133 m (stations corrected 0.139, uncorrected nodes 0.183 m); > 10 km from
-  a station 0.236 against 0.249 m. RP100 at the 618 ratio gauges 0.196 m (stations corrected
+  a station 0.236 against 0.249 m. RP100 at the 618 scored gauges 0.196 m (stations corrected
   0.195 m).
-- **Uncertainty** (`boundary_uncertainty.py`, fig29-fig31): RP100 standard
-  uncertainty median 0.12 m (p90 0.35 m), root sum of the gauge ratio r (largest at 62% of
-  stations), GPD sampling (0.09 m per station, 0.02 m pooled), tide, record length and the TC
-  part. Largest where big surges meet sparse gauges (Gulf of Mexico 0.46 m) and on cyclone coasts
-  (0.27 m against 0.10 m). GTSM-ERA5 alone (cyclones masked) is 0.16 m low at RP100 (MAE 0.32 m), r = 1.22 at the
-  median gauge. Where fewer than 3 gauges lie within 500 km, r follows the gauges' power law in
-  the GTSM RP10 skew surge (leave-one-out error 15% against 10% with neighbours).
-  Durations: T(0.25) / T(0.5) at RP2 -18% / -8% against the gauges' events, at RP100 -4% / -3%, within their
+- **Uncertainty** (`boundary_uncertainty.py`, fig29, fig31): RP100 standard uncertainty as the
+  root sum of GPD sampling (0.09 m per station, 0.02 m pooled), tide, record length and the TC
+  part. Durations: T(0.25) / T(0.5) at RP2 -18% / -8% against the gauges' events, at RP100 -4% / -3%, within their
   event-to-event spread except on macrotidal coasts.
 
 ## Figures
@@ -382,10 +375,9 @@ below (`open_guesses.py`, stage names in brackets).
 | `fig09_surge_by_rp` | surge-only profiles and surge durations by RP class, with COAST-HG's surge |
 | `fig10_generator_acceptance` | acceptance test: T(0.25), T(0.5) and next-day high water by RP and tidal class |
 | `fig11_generator_profiles` | median generated hydrographs against the gauges, HGRAPHER and COAST-HG |
-| `fig12_level_product_maps` | RP100 level of the product minus COAST-RP, and the surge ratio r, as maps |
-| `figS2_surge_ratio_map` | the surge ratio r as a map (fig12 panel b alone) |
-| `fig13_level_product_by_rp` | product minus COAST-RP by RP: total, FES tide alone, with r |
-| `fig2_levels_vs_gauges` (fig14) | COAST-RP and the product (r left one out) against the gauges, RP10 and RP100 |
+| `fig12_level_product_maps` | RP100 level of the product minus COAST-RP as a map |
+| `fig13_level_product_by_rp` | product minus COAST-RP by RP: total, ETC without and with wave setup |
+| `fig2_levels_vs_gauges` (fig14) | COAST-RP and the product (tide factor left one out) against the gauges, RP10 and RP100 |
 | `fig15_level_product_hydrographs` | product hydrographs at Dunkerque, Kiel, Galveston and Hiron Point |
 | `fig16_station_interpolation` | leave-one-out interpolation error by neighbours, power and station spacing |
 | `fig17_level_product_qa` | the QA failure modes at three stations, skew surges before and after |
@@ -400,7 +392,6 @@ below (`open_guesses.py`, stage names in brackets).
 | `figS5_tide_correction` (fig27) | FES tide amplitude against GESLA, uncorrected and gauge-corrected; MAE by radius |
 | `fig28_tile_interpolation` | test 4: station-level IDW against surge IDW on the local tide, with and without the tide correction |
 | `figS3_level_uncertainty` (fig29) | RP100 level uncertainty per component and the dominant component per 5-degree cell |
-| `fig30_surge_accuracy` | gauge ratio r, its leave-one-out error, and GTSM / COAST-RP / product RP100 against the gauges |
 | `fig31_duration_uncertainty` | T(0.25) and T(0.5) of the generator, GTSM and COAST-HG against the gauges' events |
 
 ## References

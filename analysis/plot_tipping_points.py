@@ -1,7 +1,8 @@
 """Plot when each country's EAI exceeds a fixed number of people, per SSP and strategy.
 
 Per country: left, the SLR x population-change space with one EAI = threshold isoline per
-strategy (line style) and each SSP's median pathway (colour); right, the crossing year per
+strategy (line style) and each SSP's median pathway (colour) at its land-motion-equivalent level
+(`pathways.CountryEAI.equivalent_level`, weighted on the no-adaptation classes); right, the crossing year per
 strategy, marker = p50 SLR on the reference population variant, bar = SLR p17-p83 range,
 ">" at the right edge = not reached by to_year. EAI along a pathway: bilinear
 interpolation, linearly extrapolated in the population direction outside the matrix.
@@ -96,7 +97,9 @@ def main() -> None:
     iso_to_name = {v: k for k, v in _build_name_to_iso().items()}
 
     grids = {s: load_growth_matrix_csv(_growth_matrix_path(exp_dir, s, design)) for s in strategies}
-    # The threshold contour is drawn on the levels without land motion; the tipping years carry it.
+    # The threshold contours lie on the levels without land motion; the pathways are drawn at their
+    # land-motion-equivalent level, so a pathway meets a contour about when that strategy tips.
+    line_grid = grids.get("baseline") or load_growth_matrix_csv(_growth_matrix_path(exp_dir, "baseline", design))
     planes = {s: load_growth_matrix_csv(exp_dir / f"exposure_{'baseline' if s == 'baseline' else f'{s}_{design}'}"
                                                   "_growth_matrix.csv") for s in strategies}
 
@@ -114,6 +117,9 @@ def main() -> None:
         g_lo = min(-0.5, min(p.min() for p in growth_paths.values()) - 0.05)
         g_hi = max(1.5, max(p.max() for p in growth_paths.values()) + 0.05)
         g_dense = np.linspace(g_lo, g_hi, 121)
+        line_eai = CountryEAI(line_grid, iso)
+        line_x = {(s, v): line_eai.equivalent_level(slr_paths[(s, "p50")], growth_paths[(s, v)], years)
+                  for s in ssps for v in variants}  # mm
 
         crossings: dict[tuple[str, str], dict[tuple[str, str], float | None]] = {}
         for k, strat in enumerate(strategies):
@@ -140,7 +146,7 @@ def main() -> None:
                                  **{f"year_{p}": yrs[(v, p)] for p in ("p17", "p50", "p83")}})
                     t = yrs[(v, "p50")]
                     if t is not None and v == v0:
-                        ax_l.plot(np.interp(t, years, slr_paths[(ssp, "p50")]) / 1000.0,
+                        ax_l.plot(np.interp(t, years, line_x[(ssp, v)]) / 1000.0,
                                   np.interp(t, years, growth_paths[(ssp, v)]) * 100.0,
                                   STRATEGY_MARKERS.get(strat, "o"), ms=14,
                                   mfc="w", mec=s_colors.get(ssp, "grey"), mew=2.6, zorder=7)
@@ -149,14 +155,17 @@ def main() -> None:
         for ssp in ssps:
             c = s_colors.get(ssp, "grey")
             ls = _DEFAULT_SSP_LINESTYLES.get(ssp, "-")  # colour is never the only SSP cue (section 9)
-            x = slr_paths[(ssp, "p50")] / 1000.0
+            x = line_x[(ssp, v0)] / 1000.0
             y = growth_paths[(ssp, v0)] * 100.0
             ax_l.plot(x[:i2100 + 1], y[:i2100 + 1], linestyle=ls, color=c, lw=2.5, zorder=5)
             if to_year > LAST_SSP_YEAR:
+                # Band edges: the variants ending lowest and highest, each at its own x.
+                ends = sorted(variants, key=lambda v: growth_paths[(ssp, v)][-1])
+                for v in {ends[0], ends[-1]}:
+                    ax_l.plot(line_x[(ssp, v)][i2100:] / 1000.0, growth_paths[(ssp, v)][i2100:] * 100.0,
+                              linestyle=ls, color=c, lw=0.8, zorder=4)
                 yv = np.vstack([growth_paths[(ssp, v)][i2100:] for v in variants]) * 100.0
                 ax_l.fill_between(x[i2100:], yv.min(axis=0), yv.max(axis=0), color=c, alpha=0.25, lw=0, zorder=4)
-                ax_l.plot(x[i2100:], yv.min(axis=0), linestyle=ls, color=c, lw=0.8, zorder=4)
-                ax_l.plot(x[i2100:], yv.max(axis=0), linestyle=ls, color=c, lw=0.8, zorder=4)
         ax_l.axhline(0, color="k", lw=0.8, ls="--", alpha=0.5)
         ax_l.set_xlim(0, 1.5)
         ax_l.set_ylim(g_lo * 100.0, g_hi * 100.0)

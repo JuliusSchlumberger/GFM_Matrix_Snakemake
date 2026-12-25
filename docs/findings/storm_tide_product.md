@@ -1,17 +1,17 @@
 # Storm-tide product: decisions of the external review and the gauge checks
 
 **Outcome:** the production product (`src/storm_tide_product.py`, `preparation/prepare_storm_tide_product.py`,
-`boundary_conditions.storm_tide_source: gfm_product`) fits each station on the 1950-2024 record with
-the IBTrACS mask at stations with a COAST-RP TC part, a GPD shape pooled over 300 km without a cap,
-COAST-RP_TC raised by one shift for all cyclone basins (fitted at each build; 0.223 m with the gauge ratio r),
-no gauge surge ratio (r = 1, `stp.SURGE_RATIO`; decision 3 scores r), wave setup, a kriged gauge correction of the FES tide with through-water (OSM) neighbours, and
+`boundary_conditions.storm_tide_source: gfm_product`) fits each station on the 1979-2024 record with
+the IBTrACS mask at stations with a COAST-RP TC part (COAST-RP's own rule for its ETC part), a GPD shape
+pooled over sea within 400 km without a cap, COAST-RP_TC as published with wave setup from ERA5's cyclone Hs
+(the COAST-RP_TC shift of decisions 2 and below is not used),
+no gauge surge ratio r (decision 3), wave setup, a kriged gauge correction of the FES tide with through-water (OSM) neighbours, and
 coastline nodes. Method and gauge validation: `studies/boundary_forcing/INPUT_ANALYSIS.md` §8 (§8.7 for
-the production levels); figures `figS4_cyclone_raise` (`<data_root>/figures/input_forcing_qa/`) and
-`gauge_validation_{regions,tide_neighbours}` (`<data_root>/investigations/boundary_forcing/figures/`). Study data:
+the production levels); figures `gauge_validation_{regions,tide_neighbours}` (`<data_root>/investigations/boundary_forcing/figures/`). Study data:
 `<data_root>/investigations/boundary_forcing/`. Review brief:
 `<data_root>/inputs/Storm-tide product review.md`. Open questions: TODO.md, Boundary forcing.
 
-Scores are at the GESLA gauges, gauge left out of r and of the tide factor; "TC-dominated" are the
+Scores are at the GESLA gauges, gauge left out of the tide factor and, in builds with r, of r; "TC-dominated" are the
 gauges whose COAST-RP station has a dominant TC part.
 
 ## Review decisions 1-6
@@ -35,7 +35,8 @@ gauges whose COAST-RP station has a dominant TC part.
    high ratios are open-ocean islands and Peru-Chile (S10 ~0.1 m), not estuaries. Leave-one-out r
    MAE at the 197 sparse gauges 15 % instead of 23 % (fig30c). It overshoots on calm coasts where
    GTSM is right: East Africa (Zanzibar r 0.79, Lamu 1.08, S10 ~0.24 m) gets r ~1.6, a surge-signal
-   uncertainty of 0.59 m (fig29).
+   uncertainty of 0.59 m (fig29). Closed: production applies no r; the code of this study (`r_variants`,
+   the ratio fallback, `boundary_uncertainty.py`'s surge-signal component, fig30) was last in commit 9466950.
 4. Record length (`long_record`; all 23,211 stations rebuilt on 1950-2024, method unchanged; store
    and FES basis in `<data_root>/investigations/boundary_forcing/product_checks/open_guesses/long_record`): the cyclone
    tail stays. TC-part shapes > 0.35: 737 instead of 753, the 75-year median at those stations still
@@ -43,10 +44,9 @@ gauges whose COAST-RP station has a dominant TC part.
    to +3.2 m from 1950-1978 storms). Without a TC part 33 instead of 70 (heavy ETC shapes are mostly
    noise). Gauge RP100 MAE 0.202 m (75 years) against 0.195 m (46 years), TC-dominated 0.364 against
    0.361 m. Early/late RP10 skew-surge ratio median 1.00 (TC part 1.04, no TC part 0.985): no
-   pre-1979 storm deficit in ERA5. Production uses 1950-2024 (store, FES basis and IBTrACS mask from
-   1950; IBTrACS is less complete before the satellite era; the data catalog's `ibtracs` is the
-   full `ibtracs.ALL.list.v04r01.csv`). The gauge ratios r stay on 1979-2024 (the gauges' GTSM store
-   and hourly basis).
+   pre-1979 storm deficit in ERA5. Production uses 1979-2024 (`tide_prediction.RECORD_START`): IBTrACS,
+   which masks the cyclones, has half the later tracks per year in the East Pacific of 1950-1965 and two
+   thirds in the North Atlantic (the data catalog's `ibtracs` is the full `ibtracs.ALL.list.v04r01.csv`).
 5. Tile interpolation (`tile_interpolation`, `coastline_nodes`): coastline seeds interpolating
    total levels never exceed their nearest stations in an estuary (Fundy: Cape Enrage MHWS 5.0 m
    forces Shepody Bay and Cumberland Basin). FES2022 at coastline points is plausible in places
@@ -59,15 +59,14 @@ gauges whose COAST-RP station has a dominant TC part.
    Khepupara 0.06 vs 0.87 m; Alaska/BC fjords, Ungava, the Fundy tidal rivers: Hantsport 13.8 m
    observed vs 19.3 m, Moncton 8.3 vs 21 m). A gauge correction (median log gauge/FES M2 ratio of
    the other gauges within R) gives MAE 0.099 / 0.089 / 0.095 / 0.103 / 0.116 m for R 10 / 25 / 50 /
-   100 / 200 km (0.121 m uncorrected). With the corrected tides at the 618 ratio gauges, the
+   100 / 200 km (0.121 m uncorrected). With the corrected tides at the 618 scored gauges, the
    decomposition (skew surge interpolated, convolved with the local tide) scores as the total-level
    IDW (RP100 0.195 vs 0.194 m); where the tide correction exceeds 10 % (72 gauges) RP100 0.332 m
    with corrected station tides and 0.350 m with the corrected local tide, against 0.377 m. Built
    into the tiles: coastline nodes (`src/coastline_nodes.py`, one per FES2022 grid cell of DeltaDTM
    coastline) appended to the product levels; each node blends its knn nearest stations' corrected
    skew-surge models by distance and convolves them with its own gauge-corrected FES tide; the seeds
-   take IDW over stations and nodes together. Nodes take their own shape and TC part, and fallback-r
-   if any blended station has it.
+   take IDW over stations and nodes together. Nodes take their own shape and TC part.
 6. Pooled shape (`open_guesses.py pooled_shape`, last in commit 3d7a449): on 1950-2024 with the mask, each station's shape maximises the
    summed profile likelihood of the stations within 100 / 300 / 1000 km (scale per station). Shapes
    > 0.35 at TC-part stations: 753 in the unpooled 46-year fit, 6 per station on 75 masked years, 0
@@ -80,8 +79,7 @@ gauges whose COAST-RP station has a dominant TC part.
    tracks); the wind-only run is in `open_guesses/pooled_shape_wind_only`.
 
 Flags in `levels.parquet` and the levels file: `flag_tail_uncertain` (pooled shape > 0.2),
-`flag_tc_coast` (a COAST-RP TC part; `tc_dominant_rp*` is also stored), `flag_fallback_r` (fewer
-than 3 gauges within 500 km).
+`flag_tc_coast` (a COAST-RP TC part; `tc_dominant_rp*` is also stored), `flag_no_setup` (no wave setup model).
 
 ## First production build against the gauges
 
@@ -125,12 +123,12 @@ builds from production's inputs (in-sample parity with `levels.parquet`: 0.00 m)
 - r: r_rp50 / r_rp10 median 1.01-1.04, r_rp2 / r_rp10 0.97-0.99 (p10-p90 at >= 40 years 0.92-1.11).
   Independent covariates are weak (|Spearman| <= 0.15 for depth, shelf width, tidal range; S10
   -0.58); fallback at the 98 isolated gauges (ln r MAE): power law on S10 0.26, with covariates 0.24,
-  median r 0.45, r = 1 0.56. No change.
+  median r 0.45, r = 1 0.56 (decision 3).
 - Surge-tide independence: q99.9 skew surge top / bottom high-water tertile 0.92-0.96 at gauges
   (GTSM on FES 0.80-0.94); level bias by tidal-range class within +-4 cm.
 - Seasonal gap (gauge minus GTSM monthly cycle in the annual-maximum months): median +2.8 cm, p90
   +8 cm; EAS +7, WNA +7, SEA +5 cm; FES Sa+Ssa there is ~0. Not corrected: a few cm against an RP100
-  MAE of 0.22 m, and r absorbs part of it at gauges.
+  MAE of 0.22 m.
 - Despike: 0 hours dropped within the IBTrACS mask hours at 9,232 TC-part stations.
 
 The production build with both choices (`<data_root>/investigations/boundary_forcing/builds/phase3_build_b`): RP100 MAE 0.215 m
@@ -155,7 +153,7 @@ NWN 0.278 (0.339); RP2 at TC-part stations +0.048 (+0.040), EAS RP2 MAE 0.075 (0
   28.9 km) is worse: +0.84 pp LOO against great-circle kriging (90 % CI +0.50..+1.21), 50 extreme
   station factors instead of 29; its variogram is noisier at short range, and coastline stations
   that snap into rivers shorten their paths (Moulmein 5.5 km straight, 0.4 km by water).
-- Rescored at the 618 ratio gauges (`<data_root>/processed_inputs/storm_tide_product_kriging`):
+- Rescored at the 618 scored gauges (`<data_root>/processed_inputs/storm_tide_product_kriging`):
   RP100 MAE 0.212 m (median factor 0.215), RP2 0.096 (0.100), better at every RP (90 % CI excludes
   0); spring range > 4 m RP10 0.165 (0.189), 2-4 m 0.144 (0.139); hydrograph acceptance unchanged
   (15 of 20).
@@ -180,8 +178,6 @@ NWN 0.278 (0.339); RP2 at TC-part stations +0.048 (+0.040), EAS RP2 MAE 0.075 (0
   gauge ratios by > 0.05, the all-maxima rule 77. Weak maxima in mixed / diurnal tides (Sandakan,
   Kapingamarangi) carry part of GTSM's largest skew surges: GTSM's RP10 skew surge at Sandakan halves
   with either rule, the gauge's does not.
-- Gauge ratios: fitted on gauge vs GTSM-on-FES skew surges over the common years of those two series
-  (the gauge test also required GTSM's harmonic tide, so the gauge sets differ by a few sites).
 - GPD cap: the gauges cannot tell caps apart (RP100 MAE 0.215-0.217 m from none to 0.2); above
   RP100 nothing checks the tail.
 - GTSM despike (|residual - 5-h median| > 2 m; >= 5 jumps > 2 m -> COAST-RP levels, 15 Arafura
@@ -195,13 +191,50 @@ NWN 0.278 (0.339); RP2 at TC-part stations +0.048 (+0.040), EAS RP2 MAE 0.075 (0
   (Tadoussac gauge 2.18 m, FES2022 2.65 m, FES2014 1.38 m). 41 flagged stations have no gauge within
   150 km; Khambhat and Incheon are real macrotidal gulfs where neither atlas is checked. How far a
   gauge value reaches is undefined; moderate inlet errors (0.25-1 m) stay uncaught.
-- No gauge overrides the levels; r carries the gauges' information only through the surge. The
+- Tide factor ratio: leave-one-out at 943 gauges with a FES2022 station within 10 km, MHWS against the
+  long-record gauge MHWS: the 5-constituent amplitude ratio (production) MAE 0.0386 m and 13 gauges above
+  0.25 m (uncorrected 0.0445 m, 23); M2+S2 0.0396 m / 16, M2 alone 0.0400 m / 15. M2+S2 fixes
+  Saint-Francois (-1.03 -> +0.26 m) and loses at Fulford Harbour (+0.20 -> +0.41 m). No ratio fixes the
+  Severn (+0.4 to +0.6 m): its gauges' short fits put FES's main constituents 6 % low (not the nodal
+  modulation: windows at M2 nodal factors 0.98 and 1.03 agree) while their long-record MHWS matches FES,
+  likely the shallow-water constituents the factor scales too. Juneau's gauge lies 25.1 km through water
+  from its station, beyond CORRECTION_KM. Unchecked heads: Penzhina Bay, Incheon.
+- Tide correction radius, same leave-one-out with kriging: 25 km MAE 0.0386 m / 13 gauges > 0.25 m,
+  50 km 0.0388 m / 14 (550 gauges corrected against 398); the kriged weight of a gauge beyond 25 km
+  (< exp(-25/22.6) = 0.33) adds nothing, so CORRECTION_KM stays 25 km.
+- Hydrograph ties: GTSM surges sit on a 1 mm grid, so the 13-h running mean ties at the peak of some annual
+  maxima and the float summation order picked the centre hour (13 of 26 product stations differed between
+  Windows and the HPC at RP2-RP20). `running_mean` sums exact integer micrometres, so equal sums give equal
+  means and `nanargmax` takes the first. On 60 stations the levels are unchanged; 6 stations' RP2-RP10
+  hydrographs move by 1.0-4.8 cm, 4 by under 0.5 mm, the RP25+ hydrographs not at all.
+- Extreme tide factors (< 0.5 or > 2; 29 stations, 650 nodes): right or harmless where the station shares its
+  gauge's damped water (Pamlico/Core Sound, Laguna Madre, Aransas/Copano, Sargent, Matanzas River, Requa,
+  Wainwright, George River, Jackos Point; water path <= 1.5 x straight), in the Bothnian Bay (MHWS 2-4 cm) and at
+  Khepupara (2.85-3.6; FES has almost no tide in the Meghna delta). Wrong at open-coast stations damped by gauges
+  behind a barrier: id_coast_glob_15220 at Ocean City (0.46 from the Chincoteague Bay gauges, path 2-5 x straight)
+  and likely id_coast_glob_15206 at Barnegat (0.39). Suspect records: Westport and West Narrows (Brier Island) fit
+  M2 ~1.1 m against Lighthouse Cove's 2.24 m, giving id_coast_glob_10755 0.49. Barrier rules, leave-one-out at the
+  943 gauges: kriging on water-path distance MAE 0.0392 m / 15 gauges > 0.25 m, dropping gauges with a path more than
+  2 x straight 0.0388 m / 14, production 0.0386 m / 13. Water-path kriging lifts Ocean City to 0.72 and
+  Barnegat to 0.65 but loses in the Salish Sea (Fulford Harbour +0.20 -> +0.41 m), so production keeps
+  straight-line kriging and these stations stay known limits.
+- Hydrograph maxima off time 0: 4.5 % of all hydrographs (median 2.7 cm above the centre), 3.1 % by more than 1 cm.
+  More than 1 cm, north of 60 S: RP2 1,387, RP10 548, RP100 654, RP1000 644 of 22,670 stations; almost all lie on another
+  high water 12-49 h away. Two causes: a broad surge lifting a
+  higher spring high water next to the centred one (mostly RP2-25), and a 2-event median shape above 1 off the
+  centre where one event's surge was larger a day after its water-level peak (RP50+; 258 of the 325 RP100 cases
+  above 5 cm). Every hydrograph still peaks at its return level (`scale_to_peak`) and its users (volume cap, SFINCS
+  forcing) take time and volume above a level, not the peak time; a peak within 12 h of the window edge, where
+  the rise or fall is cut, occurs at 11 stations at RP100 and 15 at RP1000.
+- Tide windows of neighbouring nodes (`TIDE_WINDOW_REFERENCE`, `high_water_window`): switches remain where the
+  neighbours' targets straddle the tolerance band (~10 % of pairs); in mixed tides a switch moves to another spring
+  tide and jumps by decimetres (Oregon outer coast: neighbours > 25 cm apart 22 -> 15 %, p90 unchanged at 0.35 m).
+  Fewer switches would need one date shared over a region (e.g. per station) instead of per point.
+- South San Francisco Bay: FES2022's tide amplitude is 43-48 % too high south of 37.52 N; the kriged factor
+  (0.69-0.92, median 0.73 at the nodes there, from Coyote Creek and Dumbarton at 0.68-0.71) brings the nodes
+  within 2.5 km of a gauge to within 1-3 % (in sample).
+- No gauge overrides the levels; the gauges reach them only through the tide factor. The
   hydrographs of the 15 COAST-RP-fallback stations are Gaussian on the FES tide.
-- Hydrograph maxima off time 0 (3.2 % overall, 3.4 % at RP100; 59 % one day away, 20 % one tidal
-  cycle): a neighbouring high water of the diurnal inequality or spring-neap cycle is higher than the
-  centre one; median excess 1.6 cm, 99 % < 21 cm. The maximum is the RP level, which is what SFINCS
-  uses; recentring the window would be cosmetic. Off-centre peaks of more than 1 cm at 445 stations
-  (RP100, north of 60 S; max 0.86 m over all RPs) are an open check in TODO.md.
 
 ## Per-RP hydrograph generator
 
@@ -232,19 +265,31 @@ RP100).
   ~40 years of ERA5 by 25x, and the surge correction is validated to RP100 only.
 - AR6 global mean: the fingerprints divide by the area-weighted AR6 global mean
   (`prepare_boundary_conditions.area_mean`, preparation/prepare_boundary_conditions.py:191). Against
-  an unweighted mean every SLR fingerprint and the 2020 offset scale by 0.892 (global mean 2100 0.548
-  instead of 0.489 m; median coastal rise at I = 1 m 0.909 instead of 1.019 m).
-- Vertical land motion (VLM): the SLR fingerprint scales the nearest AR6 point's 2100 relative SLR,
-  VLM included, by I / GMSL (`compute_slr_fingerprints`, preparation/prepare_boundary_conditions.py:218);
-  AR6 also gives VLM on its own, linear in time
-  (`inputs/SLR/ar6-regional-confidence/.../verticallandmotion_<ssp>_medium_confidence_values.nc`).
-  Without VLM the 2100 ratio holds across horizons and SSPs below 50 N (change at I = 1 m: median
-  0.01 m, 5-95 % within about +-0.1 to 0.25 m) and drifts only near melting ice in the Arctic.
-  Scaling VLM by I / GMSL overstates it by 10-20 % along the SSP2-4.5 median and 37-76 % along
-  SSP5-8.5, and understates it by 14-21 % along SSP1-2.6. 13 % of the stations take a tide-gauge
-  point, whose VLM extends a straight line through the gauge record by 150-290 years, so neighbouring
-  stations can differ by ~3 m (Chao Phraya gauge 4.60 m at I = 1.5 m, the 202 other upper-Gulf
-  stations 1.48-1.51 m). Both stay: VLM scales with the fingerprint and the gauge points are kept.
+  an unweighted mean every SLR fingerprint and the 2020 offset scale by 0.892 (relative field with
+  VLM: global mean 2100 0.548 instead of 0.489 m; median coastal rise at I = 1 m 0.909 instead of
+  1.019 m).
+- Vertical land motion (VLM): the SLR fingerprint scales the nearest AR6 point's 2100 SLR without
+  VLM (AR6 total - verticallandmotion, `SLR_COMPONENT`, preparation/prepare_boundary_conditions.py:53)
+  by I / GMSL; the exposure analysis adds AR6's 1-degree grid VLM at each pathway's year
+  (`src/land_motion.py`, docs/methods_01 "Sea-level rise"). The reasons: without VLM the 2100 ratio
+  holds across horizons and SSPs below 50 N (change at I = 1 m: median 0.01 m, 5-95 % within about
+  +-0.1 to 0.25 m) and drifts only near melting ice in the Arctic, while scaling VLM by I / GMSL
+  overstates it by 10-20 % along the SSP2-4.5 median and 37-76 % along SSP5-8.5 and understates it by
+  14-21 % along SSP1-2.6. 13 % of the stations take an AR6 tide-gauge point, whose VLM extends a
+  straight line through the gauge record by 150-290 years, so with VLM in the fingerprint neighbouring
+  stations differ by ~3 m (Chao Phraya gauge 4.60 m at I = 1.5 m, the 202 other upper-Gulf stations
+  1.48-1.51 m); the analysis
+  reads VLM from the grid only, which misses such single-gauge subsidence.
+- VLM in global-mean units (rate / fingerprint) reaches -809 to +120 mm/yr where the fingerprint is
+  near zero (Greenland, Iceland, Alaska); those classes leave the modelled levels -1.0 to 2.5 m and are
+  read at the end level. On the production run that holds 12 people/yr of EAI at -1.0 m and < 1 at
+  2.5 m (SSP2 and SSP5 median, 2100 and 2150) against 80-190 M; classes faster than 5 mm/yr carry
+  11,000 people/yr at SLR_0 (Canada, Fennoscandia, Greenland, Iceland, USA). `compute_exposure_analysis.py`
+  prints the held EAI per scenario.
+- Land-motion-equivalent level of a pathway (ember and tipping-point figures): global level plus
+  the EAI-weighted mean shift of a country's classes (`pathways.CountryEAI.equivalent_level`). In 2100
+  on the SSP2 median: USA +176 mm, Netherlands +20, Egypt +13, Nigeria -8, Bangladesh -21, Indonesia
+  -23, China and Vietnam -29, Japan -31, Thailand -35; all countries together +2 mm.
 - FES extraction: pyTMD alters a cached atlas grid in place, so later extraction groups come back
   NaN (never wrong values); `tide_prediction.extract_constants` guards against
   it. Without the guard

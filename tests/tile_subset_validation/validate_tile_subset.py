@@ -78,23 +78,6 @@ def test_a_footprint_subset_is_written_to_out(tmp_path, monkeypatch) -> None:
     assert sorted(written["tile_id"]) == [1, 2, 3] and set(written["component_id"]) == {0}
 
 
-def test_the_delta_subset_holds_the_partners_its_tiles_take(tmp_path) -> None:
-    import build_delta_tile_subset
-    import yaml
-
-    grid, deltas = tmp_path / "tile_grid.gpkg", tmp_path / "deltas.shp"
-    _grid().to_file(grid)
-    gpd.GeoDataFrame({"Id": [7]}, geometry=[box(2.4, 0.4, 2.6, 0.6)], crs="EPSG:4326").to_file(deltas)
-    paths = {"root": tmp_path.as_posix(), "processed_inputs_dir": "{root}/processed_inputs",
-             "figures_root": "{root}/figures", "investigations_root": "{root}/investigations",
-             "run": "{production_run}", "run_root": "{root}/{run}", "production_run": "main_production",
-             "production_run_root": "{root}/{production_run}", "deltas_shapefile": deltas.as_posix()}
-    config = tmp_path / "config.yml"
-    config.write_text(yaml.safe_dump({"paths": paths, "tile_grid": {"path": grid.as_posix()}}))
-    selected = build_delta_tile_subset.build_delta_tile_subset(config, buffer_deg=0.1)
-    assert sorted(selected["tile_id"]) == [1, 2, 3]  # tile 3, its seeding tile 2, and 2's partner 1
-
-
 def test_a_benchmark_without_regions_is_an_error(monkeypatch) -> None:
     from types import SimpleNamespace
 
@@ -118,7 +101,6 @@ def _scenario(name: str) -> dict:
 
 
 def test_case_study_tile_grids_lie_where_their_builders_write_them() -> None:
-    import build_delta_tile_subset
     import build_england_fine_tiles
     import build_sf_bay_fine_tiles
     import build_wales_fine_tiles
@@ -126,8 +108,6 @@ def test_case_study_tile_grids_lie_where_their_builders_write_them() -> None:
 
     production = _scenario("production")
     subsets = tiling_subsets_dir(production["tile_grid"]["path"])
-    for name in ("deltas_ssp126", "deltas_ssp245"):
-        assert Path(_scenario(name)["tile_grid"]["path"]) == subsets / f"{build_delta_tile_subset.SUBSET_NAME}.gpkg"
     # select_country_tiles.py --benchmark-key scotland_sepa_coastal_m --region firth_of_forth
     assert Path(_scenario("scotland_local_input")["tile_grid"]["path"]) == (
         subsets / "calibration" / "scotland_sepa_coastal_m_firth_of_forth.gpkg")

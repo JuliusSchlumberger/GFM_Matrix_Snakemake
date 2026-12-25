@@ -49,7 +49,7 @@ python snakemake_workflow/scripts/materialize_configs.py bangkok_chao_phraya
 export GFM_CONFIG_PATH=snakemake_workflow/config/bangkok_chao_phraya_materialized.yml
 ```
 
-Without arguments it rebuilds every scenario in its `SCENARIOS` list: Bangkok, the two delta runs and the local- and global-input validation cases.
+Without arguments it rebuilds every scenario in its `SCENARIOS` list: Bangkok, the local- and global-input validation cases and the coastal RFA forcing.
 `*_materialized.yml` are generated: rerun the script after editing `config.yml`, `config_local.yml` or the override, never hand-edit them.
 Only Snakemake reads `GFM_CONFIG_PATH`; without it, Snakemake uses `config.yml` + `config_local.yml`, and the Python scripts take the config as `--config <config.yml>`.
 A scenario writes its outputs below its run root `<data_root>/<paths.run>` and its figures to `<data_root>/figures/<paths.run>`; its override sets `paths.run` and `tile_grid.path` ([layout](layout.md)).
@@ -114,7 +114,7 @@ The last one reports the return-period test: its tile jobs, then its runs per sc
 ## 4. Bangkok / Chao Phraya case study
 
 The tiles covering the case polygon and the partner tiles their final depths need; 9 return periods x 7 SLR levels each.
-Outputs go to its run root `<run_root>` = `<data_root>/case_studies/bangkok/chao_phraya/global_input` (`python hpc/gfm_hpc.py config bangkok_chao_phraya --key paths.run_root`), figures to `<data_root>/figures/case_studies/bangkok/chao_phraya/global_input`.
+Outputs go to its run root `<run_root>` = `<data_root>/case_studies/bangkok/chao_phraya/global_input` (`python hpc/gfm_hpc.py config bangkok_chao_phraya --key paths.run_root`).
 Runtime, memory and disk figures for this case are not documented; ask the project maintainers (`<issue_tracker>`, see [data.md](data.md)).
 
 1. Run the preparation once with the default config (no `--config`): its steps are global, and Bangkok overrides none of their settings.
@@ -136,25 +136,14 @@ Runtime, memory and disk figures for this case are not documented; ask the proje
    snakemake simulate --cores 3 --resources mem_mb=8000
    ```
    `python hpc/monitor/check_simulation_progress.py --config $GFM_CONFIG_PATH` then reports every tile's 50 first solves and final depths (45 events, 5 static floods).
-5. Postprocess, case-polygon exposure and plots:
+5. Postprocess:
    ```
    snakemake postprocess --cores 3
-   python case_studies/bangkok/compute_bangkok_case_exposure.py --config $GFM_CONFIG_PATH \
-       --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile
-   python case_studies/bangkok/plot_bangkok_exposure_vs_rp.py \
-       --exposure-csv <run_root>/merged_results/exposure/bangkok_case_exposure.csv \
-       --out-dir <data_root>/figures/case_studies/bangkok/chao_phraya/global_input
-   python case_studies/bangkok/plot_bangkok_case_flood_map.py --config $GFM_CONFIG_PATH \
-       --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile \
-       --return-period RP100
-   python case_studies/bangkok/plot_bangkok_eai_timeseries.py --config $GFM_CONFIG_PATH \
-       --exposure-csv <run_root>/merged_results/exposure/bangkok_case_exposure.csv \
-       --case-polygon-gpkg <run_root>/bangkok_chao_phraya_domain.gpkg --case-polygon-layer bangkok_tile
    ```
 
 No step writes the case polygon `<run_root>/bangkok_chao_phraya_domain.gpkg` (layer `bangkok_tile`, one polygon in EPSG:4326 spanning lon 99.79-101.23, lat 13.03-14.77); obtain it from the project maintainers or supply your own single-polygon layer.
 
-On the HPC, `hpc/plans/case_studies_rerun.yml` runs the whole case study behind its `bangkok` gate ([hpc.md](hpc.md)).
+On the HPC, `hpc/plans/case_studies_rerun.yml` runs steps 2-5 behind its `bangkok` gate ([hpc.md](hpc.md)).
 
 ## 5. Analysis
 
@@ -191,30 +180,3 @@ The scripts it runs, and the ones it does not (fetching, mosaicking, redrawing, 
 | `validation/validate_england_fz2_band.py` | score England Flood Zone 2 against the model's RP100-RP1000 band and map it |
 | `validation/compare_against_published.py` | tabulate our metrics next to published studies |
 | `validation/build_overview_table.py` | build the overview tables from the CSVs above |
-
-## 7. Global deltas
-
-RP100 flood maps for the global deltas under ssp126 and ssp245, from the delta polygons of `paths.deltas_shapefile` ([data.md](data.md#inputs-outside-the-catalogs)); runs boundary conditions, preprocess, wave-by-wave simulate and postprocess per scenario. The Lena and Mackenzie deltas lie north of the grid's 67° N limit (`tile_generation.lat_max_deg`) and get no tiles: the subset builder warns about them, and the flood-extent table lists them at 0 % coverage.
-
-```
-python preparation/build_delta_tile_subset.py
-python case_studies/global_deltas/run_delta_floodmaps.py [--slr-projections ssp126 ssp245] [--stages ...] [--cores 4] [--mem-mb <MB>] [--skip-boundary-conditions]
-```
-
-The delta results are flood hazard only: no protection standards are applied. From the simulated tiles, per delta, scenario and SLR level (all RP100):
-
-```
-python case_studies/global_deltas/compute_delta_flood_extent.py [--slr-projections ssp126 ssp245] [--variant eikonal_landcover_best_per_tile] [--delta-ids <id> ...] [--out <csv>]
-python case_studies/global_deltas/add_slr_year_column.py [--csv <csv>]
-python case_studies/global_deltas/plot_delta_affected_fraction_timeseries.py [--csv <csv>] [--out <png>]
-python case_studies/global_deltas/plot_delta_flood_map.py [--csv <csv>] [--out-dir <dir>]
-```
-
-The runs' roots are `<data_root>/case_studies/global_deltas/ssp126` and `.../ssp245`; by default the table goes one level above them and the figures to `<data_root>/figures/case_studies/global_deltas/`:
-
-| Script | Writes |
-|---|---|
-| `compute_delta_flood_extent.py` | `<data_root>/case_studies/global_deltas/delta_flood_extent.csv`: `flooded_area_km2` (merged depth > 0 inside the delta polygon) and `pct_flooded_of_modeled_area` (of the tile-covered part of the polygon, `delta_area_km2_modeled`); `land_motion_mm_per_yr`, the AR6 land motion at the delta in global-mean SLR units |
-| `add_slr_year_column.py` | adds `year_slr_reached_median` to the CSV in place: the median AR6 trajectory plus the delta's land motion (NaN beyond 2150) |
-| `plot_delta_affected_fraction_timeseries.py` | `delta_affected_fraction_timeseries.png`: % flooded over time on the median AR6 SLR trajectory plus each delta's land motion |
-| `plot_delta_flood_map.py` | `delta_flood_pct_<ssp>.png`: world maps of % flooded per SLR level |

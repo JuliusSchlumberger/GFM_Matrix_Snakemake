@@ -29,11 +29,16 @@ class CountryEAI:
     (`land_motion.shifted_levels_mm`) is held at the modelled ends. A country without rows has EAI 0.
     """
 
-    def __init__(self, grid: tuple[pd.DataFrame, list[float], list[float]], iso: str):
+    def __init__(self, grid: tuple[pd.DataFrame, list[float], list[float]], iso: str | list[str] | None):
+        """`iso`: one country, several (their sum) or None (every row of the matrix)."""
         from land_motion import LAND_MOTION_BAND_COLUMN, LAND_MOTION_COLUMN
 
         eai_grid, slr_mm, growth_fracs = grid
-        rows = eai_grid.loc[[iso]] if iso in eai_grid.index.get_level_values(0) else eai_grid.iloc[:0]
+        if iso is None:
+            rows = eai_grid
+        else:
+            wanted = [iso] if isinstance(iso, str) else list(iso)
+            rows = eai_grid[eai_grid.index.get_level_values(0).isin(wanted)]
         self.slr_mm = np.asarray(slr_mm, float)
         self.growth = np.asarray(growth_fracs, float)
         self.rate = rows.index.get_level_values(LAND_MOTION_COLUMN).to_numpy(dtype=float)
@@ -48,11 +53,31 @@ class CountryEAI:
         bound -1 / +1: `slr_path_mm` is the global p17 / p83 path and `median_path_mm` the p50; each
         class adds its land-motion likely range (`land_motion.shifted_levels_mm`).
         """
-        from land_motion import shifted_levels_mm
-
         years = np.asarray(years, float)
         if not len(self.rate):
             return np.zeros(len(years))
+        return self._class_eai(slr_path_mm, growth_path, years, bound, median_path_mm).sum(axis=0)
+
+    def equivalent_level(self, slr_path_mm, growth_path, years) -> np.ndarray:
+        """Return the global SLR (mm) plus the EAI-weighted mean land-motion shift of the classes.
+
+        The weights are each class's EAI at its shifted level, so the point sits where the classes that
+        carry the exposure stand; exact for a single class. No EAI: the global level.
+        """
+        from land_motion import REFERENCE_YEAR
+
+        years = np.asarray(years, float)
+        slr = np.asarray(slr_path_mm, float)
+        if not len(self.rate):
+            return slr
+        weights = self._class_eai(slr, growth_path, years, 0, None)
+        total = weights.sum(axis=0)
+        shift = (weights * self.rate[:, None] * (years - REFERENCE_YEAR)[None, :]).sum(axis=0)
+        return slr + np.divide(shift, total, out=np.zeros_like(total), where=total > 0)
+
+    def _class_eai(self, slr_path_mm, growth_path, years, bound, median_path_mm) -> np.ndarray:
+        from land_motion import shifted_levels_mm
+
         g = np.asarray(growth_path, float)
         gi = np.clip(np.searchsorted(self.growth, g, side="right") - 1, 0, len(self.growth) - 2)
         gt = (g - self.growth[gi]) / (self.growth[gi + 1] - self.growth[gi])
@@ -66,7 +91,7 @@ class CountryEAI:
         m = self.matrices
         low = m[c, li, gi] + lt * (m[c, li + 1, gi] - m[c, li, gi])
         high = m[c, li, gi + 1] + lt * (m[c, li + 1, gi + 1] - m[c, li, gi + 1])
-        return np.clip(low + gt * (high - low), 0.0, None).sum(axis=0)
+        return np.clip(low + gt * (high - low), 0.0, None)
 
 
 def slr_pathway(slr_traj: pd.DataFrame, column: str, years) -> np.ndarray:

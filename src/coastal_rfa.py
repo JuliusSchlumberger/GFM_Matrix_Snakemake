@@ -25,8 +25,6 @@ AR6_BASELINE_YEAR = 2005.0
 LEVEL_YEAR = 2020.0
 FALL_TOLERANCE_M = 1e-3
 QUERY_CHUNK = 100_000  # query points per neighbour search, bounds memory on dense coasts
-IDW_NEIGHBOURS = 5
-IDW_POWER = 3.0
 
 
 def read_rfa(path: str | Path) -> tuple[pd.DataFrame, np.ndarray]:
@@ -130,24 +128,16 @@ def gaussian_mean(tree: BallTree, values: np.ndarray, lon, lat, sigma_km: float)
     return out
 
 
-def idw(tree: BallTree, values: np.ndarray, lon, lat) -> np.ndarray:
-    """Inverse-distance mean (great circle) of `values` over the IDW_NEIGHBOURS nearest tree points."""
-    dist, idx = tree.query(_radians(lon, lat), k=IDW_NEIGHBOURS)
-    w = 1.0 / np.maximum(dist * EARTH_RADIUS_KM, 1e-3) ** IDW_POWER
-    w /= w.sum(axis=1, keepdims=True)
-    return np.einsum("qk,qkm->qm", w, values[idx])
-
-
 def support_levels(points: pd.DataFrame, levels: np.ndarray, lon, lat, *, sigma_km: float, coast_km: float,
-                   fallback_km: float, donor_km: float, outlier_km: float, outlier_m: float,
+                   donor_km: float, outlier_km: float, outlier_m: float,
                    outlier_neighbours: int) -> tuple[np.ndarray, np.ndarray, dict]:
     """RFA levels (m above EGM2008) at the support points `lon`, `lat`; (levels, source, counts).
 
     RFA points farther than coast_km from every support point (rivers, deltas, lagoons) and outliers
     (`outliers`) are left out, falling tails repaired (`repair_falling_tails`), then each support point
     takes the Gaussian mean of the RFA points within 3 sigma_km, which smooths the steps between the
-    two wave-setup classes; one without any takes the inverse-distance mean of the nearest within
-    fallback_km. `source`: "rfa", "rfa_fallback" or "none" (levels NaN).
+    two wave-setup classes. `source`: "rfa", or "none" (levels NaN) for a point without any; the tile
+    seeds' inverse-distance mean over the nearest points with a level covers those.
     """
     lon, lat = np.asarray(lon, dtype=np.float64), np.asarray(lat, dtype=np.float64)
     _, to_support_km = nearest(ball_tree(lon, lat), points.lon, points.lat)
@@ -159,12 +149,8 @@ def support_levels(points: pd.DataFrame, levels: np.ndarray, lon, lat, *, sigma_
     counts.update({"points": len(points), "beyond_coast": int((~keep).sum()), "outliers": int(bad.sum())})
     tree = ball_tree(pts.lon, pts.lat)
     out = gaussian_mean(tree, lev, lon, lat, sigma_km)
-    _, near_km = nearest(tree, lon, lat)
-    gap = np.isnan(out[:, 0]) & (near_km <= fallback_km)
-    if gap.any():
-        out[gap] = idw(tree, lev, lon[gap], lat[gap])
-    source = np.where(gap, "rfa_fallback", np.where(np.isnan(out[:, 0]), "none", "rfa"))
-    counts.update({"support_fallback": int(gap.sum()), "support_none": int((source == "none").sum())})
+    source = np.where(np.isnan(out[:, 0]), "none", "rfa")
+    counts["support_none"] = int((source == "none").sum())
     return out, source, counts
 
 
@@ -184,7 +170,7 @@ def local_msl_levels(egm2008_m: np.ndarray, geoid_offset_m: np.ndarray, mdt_m: n
     returns rfa + (N_EGM2008 - N_XGM2019e) + epoch offset - MDT - baseline_offset_m, so the scenario
     level is the RFA level on the DEM's level surface at the 2020 sea level, plus the convention shift
     where the pipeline converts the MDT (which brings it to single-site gauge levels outside cyclone
-    areas: studies/coastal_rfa/gauge_scores.py). MDT NaN counts as 0, as in the scenario build.
+    areas, within 0.1 m against ~0.45 m without it). MDT NaN counts as 0, as in the scenario build.
     """
     mdt = np.nan_to_num(np.asarray(mdt_m, dtype=np.float64), nan=0.0)
     shift = np.asarray(geoid_offset_m) + epoch_offset_m(baseline_offset_m) - mdt - np.asarray(baseline_offset_m)

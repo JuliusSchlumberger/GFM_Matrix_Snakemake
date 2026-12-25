@@ -10,7 +10,7 @@ import coastal_rfa as cr  # noqa: E402
 from boundaries import storm_tide_hydrograph_path, storm_tide_levels_path  # noqa: E402
 
 RPS = np.array(cr.RFA_RPS, dtype=float)
-SETTINGS = {"sigma_km": 2.0, "coast_km": 5.0, "fallback_km": 25.0, "donor_km": 100.0, "outlier_km": 5.0,
+SETTINGS = {"sigma_km": 2.0, "coast_km": 5.0, "donor_km": 100.0, "outlier_km": 5.0,
             "outlier_m": 1.0, "outlier_neighbours": 10}
 
 
@@ -52,7 +52,7 @@ def test_outliers_flag_a_spike_but_not_a_setup_class_step() -> None:
     assert flags.tolist() == [i == 10 for i in range(40)]
 
 
-def test_support_levels_keep_a_constant_skip_far_points_and_fall_back_within_range() -> None:
+def test_support_levels_keep_a_constant_and_leave_points_beyond_3_sigma_without_a_level() -> None:
     points = pd.concat([_coast(60), _coast(5, lon0=3.0)], ignore_index=True)  # second group: a far river
     levels = _gumbel(65)
     levels[60:] += 10.0
@@ -61,9 +61,9 @@ def test_support_levels_keep_a_constant_skip_far_points_and_fall_back_within_ran
     lat = np.r_[coast.lat, 0.2, 0.2]
     out, source, counts = cr.support_levels(points, levels, lon, lat, **SETTINGS)
     assert counts["beyond_coast"] == 5
-    assert source.tolist() == ["rfa"] * 60 + ["rfa_fallback", "none"]
-    np.testing.assert_allclose(out[:61], _gumbel(61))
-    assert np.isnan(out[61]).all()
+    assert source.tolist() == ["rfa"] * 60 + ["none", "none"]
+    np.testing.assert_allclose(out[:60], _gumbel(60))
+    assert np.isnan(out[60:]).all() and counts["support_none"] == 2
 
 
 def test_local_msl_levels_plus_the_scenario_terms_give_the_rfa_on_the_dem_surface_at_2020() -> None:

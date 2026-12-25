@@ -10,21 +10,20 @@ ERA5 wave cells, all from the data catalog.
 
 Writes into storm_tide_product.cache_dir (~45 GB; may live off the data root) copies of raw
 inputs and what depends on them alone: FES2022 decompressed, tide bases, GTSM series at the
-stations and gauges (1950-1978 and 1979-2024 stores), GESLA records, FES constants and MHWS at
-the stations and gauges, the coastline nodes and their FES constants and MHWS and their stations through water, the ERA5 Hs and
+stations (1950-1978 and 1979-2024 stores), GESLA records, FES constants and MHWS at
+the stations, the coastline nodes and their FES constants and MHWS and their stations through water, the ERA5 Hs and
 mean wave direction of the stations' wave cells (era5_swh_cells.npy, era5_mwd_cells.npy) and the fetch
 factors per direction of stations and nodes (wave_fetch_factors.npz); deterministic, kept across runs. Into
 boundary_conditions.storm_tide_product_dir (~3 GB):
-  gauges/       gauge table (ratio, class, tidal MHWS), the tide-correction
+  gauges/       gauge table (GTSM point, class, tidal MHWS), the tide-correction
                 gauges (tide_gauges.parquet: short harmonic fits of every coastal GESLA site) and
-                which of them reach each station, node and ratio gauge through water (tide_links_*.npz)
+                which of them reach each station and node through water (tide_links_*.npz)
   stations.csv, shape_profiles.parquet (GPD profile likelihood per station, for the pooled
-  shape), annual_max_skew.parquet (annual maxima of the ETC skew surges, for the pool's effective size), tc_shifts.csv and tc_shift_gauges.parquet (the COAST-RP_TC shift fit, its per-basin
-  validation and its gauges, `tc_shift_fit`), levels.parquet, hydrographs.npy, hydrograph_info.parquet, surge_models.npy
+  shape), annual_max_skew.parquet (annual maxima of the ETC skew surges, for the pool's effective size), levels.parquet, hydrographs.npy, hydrograph_info.parquet, surge_models.npy
   (stp.model_vector per station), surge_parts.npy and hydrograph_tide_ratios.npy (what the nodes' hydrographs
   take from the stations), with stp.WAVE_SETUP setup_shape_profiles.parquet, setup_annual_max_skew.parquet,
   setup_storm_directions.parquet and setup_models.npy (the setup skew surges' profiles, maxima, storm
-  directions and models), node_levels.parquet, node_hydrographs.npy (int16 mm), and the two product files
+  directions and models) and tc_hs_shape_profiles.parquet (the cyclone Hs profiles), node_levels.parquet, node_hydrographs.npy (int16 mm), and the two product files
   (boundaries.PRODUCT_*_FILENAME; each holds the stations, then the coastline nodes).
 force=True (default) recomputes everything outside the cache, and the cached coastline nodes
 (they follow the masks, which fix_ocean_mask edits in place, and the coastline seeding); the nodes'
@@ -85,19 +84,14 @@ class _Paths:
                               for a, b in self.bases.items()}
         self.gtsm_stations = self.cache / "gtsm_surge_stations"
         self.gtsm_stations_early = self.cache / "gtsm_surge_stations_{}_{}".format(*stp.EARLY_YEARS)
-        self.gtsm_gauges = self.cache / "gtsm_surge_gauges"
-        self.gtsm_gauges_early = self.cache / "gtsm_surge_gauges_{}_{}".format(*stp.EARLY_YEARS)
         self.records = self.cache / f"gesla_{FIRST_YEAR}"
         self.gauges = root / "gauges"
         self.tide_gauges = self.gauges / "tide_gauges.parquet"
         self.tide_links_stations = self.gauges / "tide_links_stations.npz"
         self.tide_links_nodes = self.gauges / "tide_links_nodes.npz"
-        self.tide_links_gauges = self.gauges / "tide_links_gauges.npz"
         self.stations = root / "stations.csv"
         self.constants = self.cache / "fes_constants.npz"
         self.mhws = self.cache / "fes_mhws.npz"
-        self.gauge_fes_constants = self.cache / "gauge_fes_constants.npz"
-        self.gauge_fes_mhws = self.cache / "gauge_fes_mhws.npz"
         self.levels = root / "levels.parquet"
         self.hydrographs = root / "hydrographs.npy"
         self.info = root / "hydrograph_info.parquet"
@@ -112,8 +106,6 @@ class _Paths:
         self.node_hydrographs = root / "node_hydrographs.npy"
         self.shape_profiles = root / "shape_profiles.parquet"
         self.annual_maxima = root / "annual_max_skew.parquet"
-        self.tc_shifts = root / "tc_shifts.csv"
-        self.tc_shift_gauges = root / "tc_shift_gauges.parquet"
         self.wave_stores = {name: self.cache / f"era5_{name}_cells.npy" for name in ws.WAVE_SCALES}
         self.wave_cells = self.cache / "era5_wave_cells.csv"
         self.fetch_factors = self.cache / "wave_fetch_factors.npz"
@@ -121,6 +113,7 @@ class _Paths:
         self.setup_profiles = root / "setup_shape_profiles.parquet"
         self.setup_annual_maxima = root / "setup_annual_max_skew.parquet"
         self.setup_models = root / "setup_models.npy"
+        self.tc_hs_profiles = root / "tc_hs_shape_profiles.parquet"
 
 
 def _store_covers(store: Path, gtsm_index) -> bool:
@@ -139,12 +132,12 @@ def _bases(models: dict, paths: _Paths, atlases) -> None:
         tp.cached_basis(models[atlas], tp.nodal_times(), n_re, n_im, np.float64 if atlas == "fes2022" else np.float32)
 
 
-def gauge_pairs(gesla_dir: Path, gtsm_dir: Path, paths: _Paths, coast_rp: Path, gtsm_lonlat: np.ndarray, model22,
-                workers: int) -> tuple[pd.DataFrame, np.ndarray]:
-    """The GESLA gauges with their GTSM point, station class and tidal MHWS, and their harmonic constants.
+def gauge_pairs(gesla_dir: Path, paths: _Paths, coast_rp: Path, gtsm_lonlat: np.ndarray, model22,
+                workers: int) -> pd.DataFrame:
+    """The GESLA gauges with their GTSM point, station class and tidal MHWS (gauges/gauges.parquet).
 
     Constants (gauge, constituent) are fitted on the hourly FES2022 basis, Sa/Ssa zeroed (gauges/gauge_constants.npz
-    keeps them with FES2022's). Writes the gauges' GESLA records and GTSM series into the cache.
+    keeps them with FES2022's). Writes the gauges' GESLA records into the cache.
     """
     paths.gauges.mkdir(parents=True, exist_ok=True)
     logger.info("GESLA sites and records")
@@ -152,13 +145,6 @@ def gauge_pairs(gesla_dir: Path, gtsm_dir: Path, paths: _Paths, coast_rp: Path, 
     records = stp.extract_gauge_records(gesla_dir, pairs, paths.records, workers)
     pairs["good_years"] = records.good_years.reindex(pairs.file_name).to_numpy()
     pairs["station_class"] = stp.gauge_station_class(pairs, coast_rp.parent).to_numpy()
-    pairs["calibrate"] = pairs.station_class != "tc_dominated"
-    for store in stp.record_stores(paths.gtsm_gauges_early, paths.gtsm_gauges):
-        years = stp.EARLY_YEARS if store == paths.gtsm_gauges_early else None
-        if not _store_covers(store, pairs.gtsm_index):
-            logger.info("GTSM surge %s at %d gauges", "-".join(map(str, years)) if years else "from 1979",
-                        pairs.gtsm_index.nunique())
-            extract_series(gtsm_dir, pairs.gtsm_index.to_numpy(), store, workers, years=years)
     logger.info("Gauge tides: harmonic fits and FES2022 at the gauges")
     h_re, h_im, n_re, n_im = paths.bases["fes2022"]
     hc_gauge = stp.fit_gauge_tides(pairs, paths.records, (h_re, h_im), workers)
@@ -166,39 +152,12 @@ def gauge_pairs(gesla_dir: Path, gtsm_dir: Path, paths: _Paths, coast_rp: Path, 
     np.savez(paths.gauges / "gauge_constants.npz", file_name=pairs.file_name.to_numpy(dtype=str),
              gauge=hc_gauge, fes=hc_fes)
     seasonal = tp.seasonal_columns(model22)
-    hg, hf = hc_gauge.copy(), hc_fes.copy()
-    hg[:, seasonal] = hf[:, seasonal] = 0.0
-    pairs["mhws_gauge_m"] = stp.nodal_mhws((n_re, n_im), hg, workers)
-    pairs["mhws_fes2022_m"] = stp.nodal_mhws((n_re, n_im), hf, workers)
-    return pairs, hg, hf
-
-
-def gauge_table(pairs: pd.DataFrame, hc_gauge: np.ndarray, hc_fes: np.ndarray, paths: _Paths, gauge_tide: dict,
-                pooled: np.ndarray, tc_hours: dict, workers: int) -> pd.DataFrame:
-    """Gauge ratios (`stp.gauge_ratios`) joined to the gauge pairs (gauges/gauges.parquet).
-
-    Each gauge's GTSM side is built as at a station there: `gauge_tide` (`point_tides` at the gauges),
-    `pooled` (the pooled GPD shape at each gauge) and `tc_hours` (gauge row -> cyclone mask hours), each
-    as the stp.RATIO_* switches select (`hc_fes`: FES2022 at the gauge, without its seasonal constituents).
-    A gauge needs MIN_YEARS good years and its GTSM point within GAUGE_GTSM_KM.
-    """
-    extremes = ((pairs.good_years >= stp.MIN_YEARS) & (pairs.gtsm_dist_km <= stp.GAUGE_GTSM_KM)
-                & np.isfinite(hc_gauge).all(axis=1)).to_numpy()
-    sites = []
-    for k in np.flatnonzero(extremes):
-        atlas, hc = (gauge_tide["atlas"][k], gauge_tide["hc"][k]) if stp.RATIO_STATION_TIDE else ("fes2022", hc_fes[k])
-        sites.append({"file_name": pairs.file_name.iloc[k], "gtsm_index": int(pairs.gtsm_index.iloc[k]),
-                      "hc_gauge": hc_gauge[k], "atlas": atlas, "hc": hc,
-                      "pooled_shape": float(pooled[k]) if stp.RATIO_POOLED_SHAPE else np.nan,
-                      "tc_hours": tc_hours.get(k) if stp.RATIO_TC_MASK else None})
-    logger.info("Gauge surge ratios at %d gauges", len(sites))
-    ratios = stp.gauge_ratios(sites, paths.records, stp.record_stores(paths.gtsm_gauges_early, paths.gtsm_gauges),
-                              paths.station_bases, workers)
-    table = pairs.assign(atlas=gauge_tide["atlas"], tide_factor=gauge_tide["tide_factor"]).set_index("file_name") \
-        .join(ratios)
+    hc_gauge[:, seasonal] = hc_fes[:, seasonal] = 0.0
+    pairs["mhws_gauge_m"] = stp.nodal_mhws((n_re, n_im), hc_gauge, workers)
+    pairs["mhws_fes2022_m"] = stp.nodal_mhws((n_re, n_im), hc_fes, workers)
+    table = pairs.set_index("file_name")
     table.to_parquet(paths.gauges / "gauges.parquet")
-    logger.info("%d gauges, %d with a ratio (%d calibrate)", len(table), int(table.ratio_fes.notna().sum()),
-                len(stp.calibration_gauges(table)))
+    logger.info("%d gauges", len(table))
     return table
 
 
@@ -401,11 +360,13 @@ def setup_shapes(paths: _Paths, todo: list[dict], stations: pd.DataFrame, pool: 
 
     Profiles, annual maxima and storm directions (`ws.storm_directions`) of the setup series
     (`stp.build_profiles` with setup) of the inputs with "wave_row" >= 0, written once; each such input
-    gains "pooled_shape_setup" and "shape_probs_setup". Returns (station, ws.N_DIRECTIONS) storm
-    directions, zero rows where a station has none.
+    gains "pooled_shape_setup" and "shape_probs_setup", and each with "tc_hours" "pooled_shape_tc_hs": the
+    shape maximising the summed cyclone Hs profiles within stp.POOL_KM over sea (stations with at least
+    stp.MIN_TC_HS_EXCESSES cyclone excesses). Returns (station, ws.N_DIRECTIONS) storm directions, zero
+    rows where a station has none.
     """
     with_waves = [item for item in todo if item.get("wave_row", -1) >= 0]
-    outputs = (paths.setup_profiles, paths.setup_annual_maxima, paths.setup_storm_directions)
+    outputs = (paths.setup_profiles, paths.setup_annual_maxima, paths.setup_storm_directions, paths.tc_hs_profiles)
     if not all(path.exists() for path in outputs):
         logger.info("GPD shape profiles of the setup skew surges at %d stations", len(with_waves))
         prof = stp.build_profiles(with_waves, stores, paths.station_bases, workers, stp.RECORD_START, setup=True)
@@ -414,6 +375,9 @@ def setup_shapes(paths: _Paths, todo: list[dict], stations: pd.DataFrame, pool: 
                                     (paths.setup_storm_directions, "storm_directions",
                                      [f"from_{k * ws.SECTOR_DEG:03.0f}" for k in range(ws.N_DIRECTIONS)])):
             pd.DataFrame(np.vstack(prof[column].to_numpy()), index=prof.index, columns=names).to_parquet(path)
+        tc_hs = prof.tc_hs_profile.dropna()
+        pd.DataFrame(np.vstack(tc_hs.to_numpy()) if len(tc_hs) else np.zeros((0, len(stp.SHAPE_GRID))),
+                     index=tc_hs.index, columns=[f"{x:.2f}" for x in stp.SHAPE_GRID]).to_parquet(paths.tc_hs_profiles)
     prof = pd.read_parquet(paths.setup_profiles)
     annual_max = pd.read_parquet(paths.setup_annual_maxima).reindex(prof.index)
     used = prof.index.intersection(pool)
@@ -424,6 +388,17 @@ def setup_shapes(paths: _Paths, todo: list[dict], stations: pd.DataFrame, pool: 
                                               workers=workers)
     for item, shape, p in zip(with_waves, pooled, probs):
         item["pooled_shape_setup"], item["shape_probs_setup"] = shape, p
+    tc_prof = pd.read_parquet(paths.tc_hs_profiles)
+    tc_prof = tc_prof.loc[tc_prof.index.intersection(pool)]
+    with_cyclones = [item for item in with_waves if item.get("tc_hours") is not None]
+    if len(tc_prof) and with_cyclones:
+        tc_shapes = stp.pooled_shapes(lonlat[stations.index.get_indexer(tc_prof.index)], tc_prof.to_numpy(),
+                                      lonlat[stations.index.get_indexer([item["station"] for item in with_cyclones])],
+                                      land=land, workers=workers)
+        for item, shape in zip(with_cyclones, tc_shapes):
+            item["pooled_shape_tc_hs"] = float(shape)
+        logger.info("Cyclone Hs GPD shape p10/p50/p90 %s at %d stations (%d profiles)",
+                    np.round(np.nanquantile(tc_shapes, [.1, .5, .9]), 2), len(with_cyclones), len(tc_prof))
     directions = pd.read_parquet(paths.setup_storm_directions).reindex(stations.index).fillna(0.0)
     return directions.to_numpy(dtype=float)
 
@@ -503,8 +478,9 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
     hydrographs packed into `paths.node_hydrographs` (`stp.node_hydrographs`).
 
     The nodes and their inputs as in `node_inputs`. A node's TC levels are its stations' weighting over
-    those with a TC part, if the nearest has one. Flags: tail_uncertain and tc_coast from the node's own
-    shape and TC part, fallback_r where any of its stations takes the covariate r. With `node_fetch` (fetch
+    those with a TC part, if the nearest has one, with setup at its exposure from their weighted cyclone
+    Hs per RP (`stp.tc_with_setup`). Flags: tail_uncertain and tc_coast from the node's own
+    shape and TC part, no_setup where none of its weighted stations has a setup model. With `node_fetch` (fetch
     factors per node and direction) and `station_directions` the nodes blend in the stations' setup models
     (`stp.node_model`) at their exposure: their stations' storm directions (`node_storm_directions`) times
     their own fetch factors.
@@ -521,11 +497,18 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
     for k, st in enumerate(todo):
         if st["tc"] is not None:
             tc_used[k] = stp.tc_input_levels(st)
+    tc_hs = (lev[[f"tc_hs_rp{rp}_m" for rp in stp.RPS]].to_numpy(dtype=float) if setup
+             else np.full((len(todo), len(stp.RPS)), np.nan))
     for n in todo_nodes:
         w = n["weights"]
         tc_nb = tc_used[n["neighbours"]]
         has_tc = np.isfinite(tc_nb[:, 0])
         n["tc"] = (w[has_tc] @ tc_nb[has_tc]) / w[has_tc].sum() if has_tc[0] else None
+        if n["tc"] is not None and setup:
+            hs = tc_hs[n["neighbours"]]
+            ok = has_tc & np.isfinite(hs[:, 0])
+            n["tc_hs_m"] = w[ok] @ hs[ok] / w[ok].sum() if ok.any() else np.full(len(stp.RPS), np.nan)
+            n["tc_setup"] = stp.tc_with_setup(n["tc"], n["wave_exposure"], n["tc_hs_m"])
     count = fields["tide_gauges"]
     logger.info("Levels and hydrographs at %d coastline nodes (%d tide-corrected)", len(nodes), int((count > 0).sum()))
     hyd = np.lib.format.open_memmap(paths.node_hydrographs, mode="w+", dtype=np.int16,
@@ -540,8 +523,10 @@ def node_levels(config: dict, paths: _Paths, models: dict, todo: list[dict], lev
         out[name] = fields[name]
     for (rp, col), offset in node_band_offsets(todo_nodes, lev).items():
         out[col] = out[f"rp{rp}_m"].to_numpy() + offset
-    fallback = lev.flag_fallback_r.to_numpy()[fields["neighbours"]].any(axis=1)
-    flags = stp.station_flags(out.gpd_shape.to_numpy(), [n["tc"] is not None for n in todo_nodes], fallback)
+    station_setup = station_has_setup(lev)
+    node_setup = [bool(station_setup[n["neighbours"]][np.asarray(n["weights"]) > 0].any()) if setup else False
+                  for n in todo_nodes]
+    flags = stp.station_flags(out.gpd_shape.to_numpy(), [n["tc"] is not None for n in todo_nodes], node_setup)
     out[list(stp.FLAG_COLUMNS)] = flags.to_numpy()
     return out
 
@@ -577,49 +562,10 @@ def node_band_offsets(todo_nodes: list[dict], lev: pd.DataFrame) -> dict[tuple[i
     return out
 
 
-def tc_shift_fit(paths: _Paths, stations: pd.DataFrame, todo: list[dict], gauges: pd.DataFrame,
-                 ibtracs_path: Path, stores, land, workers: int) -> float:
-    """COAST-RP_TC shift (m) over all TC-dominated gauges, and per IBTrACS basin as validation.
-
-    Each TC-dominated gauge with a reference level takes the nearest station within
-    stp.GAUGE_STATION_KM, rebuilt as in `todo` (mask, pooled shape; with stp.SURGE_RATIO, r computed without the
-    gauge), at every stp.TC_TRIAL_SHIFTS_M. The product applies the all-basin shift: per-basin fits
-    score no better with the gauges within 300 km of the scored gauge left out of the fit
-    (`review_diagnostics.py basin_fit_cv`). The basin-left-out values (`stp.loo_basin_fit`) go to
-    tc_shifts.csv as the out-of-basin check. Writes tc_shifts.csv and tc_shift_gauges.parquet.
-    """
-    ref_col = f"gauge_rp{stp.REFERENCE_RP}_m"
-    if ref_col not in gauges:
-        raise ValueError(f"{paths.gauges / 'gauges.parquet'} has no {ref_col}; rebuild it with force=True")
-    tcd = gauges[(gauges.station_class == "tc_dominated") & np.isfinite(gauges[ref_col])]
-    k, dist = stp.nearest(stations[["lon", "lat"]].to_numpy(dtype=float), tcd[["lon", "lat"]].to_numpy(dtype=float))
-    near = dist <= stp.GAUGE_STATION_KM
-    tcd = tcd[near].assign(station=k[near], station_km=dist[near])
-    inputs = [{**todo[int(g.station)], "station": j} for j, (_, g) in enumerate(tcd.iterrows())]
-    if stp.SURGE_RATIO:
-        loo_r = stp.station_ratios(stations.iloc[tcd.station.to_numpy()], gauges, land, workers,
-                                   leave_out=tcd.index.to_numpy()).r_idw.to_numpy()
-        for item, r, name in zip(inputs, loo_r, tcd.index):
-            item.update({"r_idw": float(r), "r_covariate": stp.ratio_covariate(gauges.drop(index=name))})
-    logger.info("COAST-RP_TC shift fit at %d TC-dominated gauges", len(inputs))
-    trials = np.array(stp.TC_TRIAL_SHIFTS_M)
-    lev = stp.trial_levels(inputs, stores, paths.station_bases, workers, trials, stp.RECORD_START)
-    tcd = tcd.iloc[lev.index]
-    tcd["basin"] = stp.station_basins(tcd[["lon", "lat"]].to_numpy(dtype=float), ibtracs_path)
-    err = lev.to_numpy().T - tcd[ref_col].to_numpy()
-    shifts, all_shift = stp.loo_basin_fit(trials, err, tcd.basin.to_numpy())
-    out = tcd[["station", "station_km", "basin", "n_years", "first_year", "last_year", ref_col]].copy()
-    for t, col in zip(trials, lev.columns):
-        out[f"rp{stp.REFERENCE_RP}_shift_{t:g}_m"] = lev[col].to_numpy()
-    out.to_parquet(paths.tc_shift_gauges)
-    counts = tcd.basin.value_counts()
-    table = pd.DataFrame([{"basin": "all", "shift_m": all_shift, "gauges": len(tcd), "fit_gauges": len(tcd)}]
-                         + [{"basin": b, "shift_m": v, "gauges": int(counts[b]), "fit_gauges": int(len(tcd) - counts[b])}
-                            for b, v in shifts.items()])
-    table.to_csv(paths.tc_shifts, index=False)  # read it with keep_default_na=False: "NA" is the North Atlantic
-    logger.info("COAST-RP_TC shift (m; 'all' applied, basin rows fitted on the other basins), gauge years %d-%d:\n%s",
-                int(tcd.first_year.min()), int(tcd.last_year.max()), table.round(3).to_string(index=False))
-    return all_shift
+def station_has_setup(lev: pd.DataFrame) -> np.ndarray:
+    """Whether each station has a wave setup model (`stp.station_product` writes setup_gpd_shape then)."""
+    return (np.isfinite(lev["setup_gpd_shape"].to_numpy(dtype=float)) if "setup_gpd_shape" in lev
+            else np.zeros(len(lev), dtype=bool))
 
 
 def station_tides(stations: pd.DataFrame, atlas: dict) -> list[dict]:
@@ -646,12 +592,11 @@ def run(config: dict, force: bool = True) -> None:
         Path(catalog.get_source(name).path) for name in ("gesla", "gtsm_era5_surge", "fes2022_ocean_tide", "ibtracs"))
     if force:
         for p in [paths.gauges / n for n in ("gauges.parquet", "gauge_constants.npz", "tide_gauges.parquet",
-                                             "tide_links_stations.npz", "tide_links_nodes.npz",
-                                             "tide_links_gauges.npz")] + [
-                paths.stations, paths.shape_profiles, paths.annual_maxima, paths.tc_shifts, paths.tc_shift_gauges, paths.levels, paths.hydrographs, paths.info,
+                                             "tide_links_stations.npz", "tide_links_nodes.npz")] + [
+                paths.stations, paths.shape_profiles, paths.annual_maxima, paths.levels, paths.hydrographs, paths.info,
                 paths.surge_models, paths.surge_parts, paths.tide_ratios, paths.node_levels, paths.node_hydrographs,
                 paths.coastline_nodes, paths.fetch_factors, paths.setup_profiles, paths.setup_annual_maxima,
-                paths.setup_storm_directions, paths.setup_models,
+                paths.setup_storm_directions, paths.setup_models, paths.tc_hs_profiles,
                 paths.root / PRODUCT_LEVELS_FILENAME, paths.root / PRODUCT_HYDROGRAPHS_FILENAME]:
             if p.exists():
                 p.unlink()
@@ -663,11 +608,8 @@ def run(config: dict, force: bool = True) -> None:
     _bases(models, paths, ("fes2022", "fes2014"))
     gtsm_lonlat, _ = gtsm_stations(gtsm_dir)
 
-    gauges = pd.read_parquet(paths.gauges / "gauges.parquet") if (paths.gauges / "gauges.parquet").exists() else None
-    if gauges is None:
-        pairs, hc_gauge, hc_fes = gauge_pairs(gesla_dir, gtsm_dir, paths, coast_rp, gtsm_lonlat, models["fes2022"], workers)
-    else:
-        pairs = gauges
+    gauges = (pd.read_parquet(paths.gauges / "gauges.parquet") if (paths.gauges / "gauges.parquet").exists()
+              else gauge_pairs(gesla_dir, paths, coast_rp, gtsm_lonlat, models["fes2022"], workers))
 
     if not paths.stations.exists():
         stp.match_stations(coast_rp, gtsm_lonlat).to_csv(paths.stations)
@@ -682,7 +624,7 @@ def run(config: dict, force: bool = True) -> None:
                        years=stp.EARLY_YEARS)
 
     tide_gauges = tide_gauge_table(gesla_dir, paths, models, workers)
-    atlas = station_atlas(paths, stations, models, pairs, tide_gauges, land_path, workers)
+    atlas = station_atlas(paths, stations, models, gauges, tide_gauges, land_path, workers)
     tc_levels = stp.coast_rp_levels(coast_rp.parent / "COAST-RP_TC.nc")
     tc_levels = tc_levels[np.isfinite(tc_levels).all(axis=1)]
     coast = stp.coast_rp_levels(coast_rp).to_numpy()
@@ -717,41 +659,8 @@ def run(config: dict, force: bool = True) -> None:
         annual_max.loc[pool].to_numpy(dtype=float), lonlat, land=land, workers=workers)
     for item, shape, probs in zip(todo, pooled, shape_probs):
         item["pooled_shape"], item["shape_probs"] = shape, probs
-    if gauges is None:
-        # each gauge's GTSM side as at a station there: its station tide, pooled shape and cyclone mask
-        glonlat = pairs[["lon", "lat"]].to_numpy(dtype=float)
-        gauge_tide = point_tides(glonlat, (paths.gauge_fes_constants, paths.gauge_fes_mhws, paths.tide_links_gauges),
-                                 paths, models, atlas["fes2022_ok_lonlat"], tide_gauges, land_path, workers)
-        gauge_pooled = stp.pooled_shapes(lonlat[stations.index.get_indexer(pool)],
-                                         prof.loc[pool].drop(columns="gtsm_jumps").to_numpy(), glonlat, land=land,
-                                         workers=workers)
-        nearest_station, _ = stp.nearest(lonlat, glonlat)
-        gauge_has_tc = has_tc[nearest_station]
-        logger.info("Cyclone mask at the %d gauges whose station has a COAST-RP TC part", int(gauge_has_tc.sum()))
-        gauge_mask = stp.tc_hours(pd.DataFrame({"lon": glonlat[gauge_has_tc, 0], "lat": glonlat[gauge_has_tc, 1]},
-                                               index=np.flatnonzero(gauge_has_tc)),
-                                  len(stp.record_times()), ibtracs_path, stp.RECORD_START)
-        gauges = gauge_table(pairs, hc_gauge, hc_fes, paths, gauge_tide, gauge_pooled, gauge_mask, workers)
-    if stp.SURGE_RATIO:
-        ratios = stp.station_ratios(stations, gauges, land, workers)
-        covariate = stp.ratio_covariate(gauges)
-        loo = stp.ratio_loo_errors(gauges, land, workers)
-        fallback_r = ~np.isfinite(ratios.r_idw.to_numpy())
-        ratios["r_log_sd"] = stp.ratio_log_sd(loo[["lon", "lat"]].to_numpy(dtype=float), loo.log_err.to_numpy(),
-                                              loo.fallback.to_numpy(), lonlat, fallback_r)
-        for item, r, sd in zip(todo, ratios.r_idw.to_numpy(), ratios.r_log_sd.to_numpy()):
-            item.update({"r_idw": float(r), "r_covariate": covariate, "r_log_sd": float(sd)})
-    else:
-        ratios = pd.DataFrame(index=stations.index)
-        fallback_r = np.zeros(len(stations), dtype=bool)
-        for item in todo:
-            item["r"] = 1.0
-    tc_shift = tc_shift_fit(paths, stations, todo, gauges, ibtracs_path, stores, land, workers)
-    for k in np.flatnonzero(has_tc):
-        todo[k]["tc_shift_m"] = tc_shift
     node_fetch = station_directions = None
     if stp.WAVE_SETUP:
-        # after the gauge calibrations (TC shift, r with stp.SURGE_RATIO): harbour gauges see no setup
         wave_rows = station_wave_cells(paths, Path(catalog.get_source("era5_waves").path), stations, workers)
         station_fetch, node_fetch = wave_fetch(config, paths, stations, all_land, workers)
         stores_by_name = {name: str(path) for name, path in paths.wave_stores.items()}
@@ -791,12 +700,11 @@ def run(config: dict, force: bool = True) -> None:
     np.save(paths.tide_ratios, tide_ratio_table(info, len(stations)))
     # station_id is not unique in COAST-RP (offshore "currents_*" points), so its rows join by position
     etc = stp.coast_rp_levels(coast_rp.parent / "COAST-RP_ETC.nc")
-    lev = stations.join(ratios).join(pd.DataFrame(rows).set_index("station"))
+    lev = stations.join(pd.DataFrame(rows).set_index("station"))
     lev["mhws_fes2022_m"], lev["mhws_fes2014_m"] = atlas["mhws"]["fes2022"], atlas["mhws"]["fes2014"]
     lev["tide_factor"], lev["tide_gauges"] = atlas["tide_factor"], atlas["tide_gauges"]
     lev["tc_basin"] = basin.astype(str)
-    lev["tc_shift_m"] = [item.get("tc_shift_m", np.nan) for item in todo]
-    lev[list(stp.FLAG_COLUMNS)] = stp.station_flags(lev.gpd_shape.to_numpy(), has_tc, fallback_r).to_numpy()
+    lev[list(stp.FLAG_COLUMNS)] = stp.station_flags(lev.gpd_shape.to_numpy(), has_tc, station_has_setup(lev)).to_numpy()
     for j, rp in enumerate(stp.RPS):
         lev[f"coast_rp_rp{rp}_m"] = coast[:, j]
         lev[f"coast_rp_etc_rp{rp}_m"] = etc[rp].to_numpy()

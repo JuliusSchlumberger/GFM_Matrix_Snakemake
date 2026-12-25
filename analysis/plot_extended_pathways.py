@@ -4,7 +4,8 @@ SLR: AR6 median trajectories (to 2150). Population: IIASA SSP projections to 210
 illustrative continuation variants (src/population_extension.py; assumptions, not
 projections). EAI along a pathway: src/pathways.py (bilinear interpolation, linear
 extrapolation outside the matrix). extended_pathways.csv holds EAI every 5 years;
-ember_extended_pathways.png only with extended_pathways.ember: true.
+ember_extended_pathways.png only with extended_pathways.ember: true, its pathways drawn at their
+land-motion-equivalent level (`pathways.CountryEAI.equivalent_level`).
 
 Usage:
     python analysis/plot_extended_pathways.py --config snakemake_workflow/config/config.yml \\
@@ -89,7 +90,7 @@ def main() -> None:
     names = {v: k for k, v in _build_name_to_iso().items()}
 
     grids = {l: load_growth_matrix_csv(Path(args.exposure_dir) / f"exposure_{l}_growth_matrix.csv") for l in labels}
-    # Pathway EAI with each place's land motion; the ember panels show the levels without it.
+    # Pathway EAI with each place's land motion; the ember backgrounds show the levels without it.
     land_motion_grids = {l: load_growth_matrix_csv(Path(args.exposure_dir) / land_motion_matrix_name(l)) for l in labels}
     isos = grids[labels[0]][0].index.tolist()
     print(f"Strategies: {labels}; matrix SLR {min(grids[labels[0]][1]) / 1000:g} to {max(grids[labels[0]][1]) / 1000:g} m, "
@@ -132,25 +133,29 @@ def main() -> None:
             cb.ax.yaxis.set_major_formatter(plt.FuncFormatter(_people))
             cb.ax.tick_params(labelsize=9)
             y_lo, y_hi = min(gfr) * 100, max(gfr) * 100
+            evaluator = CountryEAI(land_motion_grids["baseline"], iso)
+            panel_x_hi = x_hi
             for ssp in ssps:
                 c = s_colors.get(ssp, "k")
-                x = slr_paths[ssp] / 1000.0
                 for v in variants:
-                    y = growth_path(iso, ssp, v) * 100.0
+                    g = growth_path(iso, ssp, v)
+                    x, y = evaluator.equivalent_level(slr_paths[ssp], g, years) / 1000.0, g * 100.0
                     y_lo, y_hi = min(y_lo, y.min()), max(y_hi, y.max())
+                    panel_x_hi = max(panel_x_hi, x.max())
                     ax.plot(x[i_end:], y[i_end:], linestyle=var_style[v], color=c, lw=2.0, zorder=5, path_effects=halo)
                     ax.plot(x[-1], y[-1], "s", ms=5, color=c, mec="w", mew=0.8, zorder=6)
-                y = growth_path(iso, ssp, next(iter(variants))) * 100.0
+                g = growth_path(iso, ssp, next(iter(variants)))
+                x, y = evaluator.equivalent_level(slr_paths[ssp], g, years) / 1000.0, g * 100.0
                 ax.plot(x[:i_end + 1], y[:i_end + 1], "-", color=c, lw=2.4, zorder=5, path_effects=halo)
                 ax.plot(x[i_end], y[i_end], "o", ms=6, mfc="w", mec=c, mew=1.8, zorder=7)
-            ax.set_xlim(0, x_hi * 1.02)
+            ax.set_xlim(0, panel_x_hi * 1.02)
             ax.set_ylim(y_lo - 5, y_hi + 5)
             ax.set_title(names.get(iso, iso), fontsize=13)
             ax.set_xlabel("Global mean SLR without land motion (m)", fontsize=11)
             ax.set_ylabel("Population change\nrelative to 2020 (%)", fontsize=11)
         for ax in axes.flat[len(countries):]:
             ax.set_visible(False)
-        handles = [Line2D([], [], color=s_colors.get(s, "k"), lw=2.4, label=f"{ssp_rcp_label(s, rcp)} to {LAST_SSP_YEAR}")
+        handles = [Line2D([], [], color=s_colors.get(s, "k"), lw=2.4, label=f"{ssp_rcp_label(s, rcp)} to {LAST_SSP_YEAR} (median SLR plus land motion)")
                    for s in ssps]
         handles += [Line2D([], [], color="0.3", lw=2.0, ls=var_style[v],
                            label=f"after {LAST_SSP_YEAR}: population {spec['label']}")

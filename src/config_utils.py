@@ -341,8 +341,9 @@ def merged_waterlevel_names(bc_cfg: dict, adapt_cfg: dict) -> list[str]:
 
 
 def design_waterlevel_names(protection_cfg: dict, adapt_cfg: dict) -> list[str]:
-    """Return the design SLRs: protection.baseline_waterlevel_name, then adaptation.slr_intensities, by mm."""
-    names = dict.fromkeys([protection_cfg["baseline_waterlevel_name"], *adapt_cfg["slr_intensities"]])
+    """Return the design SLRs by mm: the baseline, adaptation.slr_intensities and the extra design levels."""
+    names = dict.fromkeys([protection_cfg["baseline_waterlevel_name"], *adapt_cfg["slr_intensities"],
+                           *protection_cfg["extra_design_waterlevel_names"]])
     return sorted(names, key=lambda s: int(s.split("_")[1]))
 
 

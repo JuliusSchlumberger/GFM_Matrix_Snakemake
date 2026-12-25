@@ -195,8 +195,7 @@ of COAST-RP, for return periods of 2 to 1000 years, from one of two sources
 
 - the storm-tide product (default), built by the preparation step from raw
   data: skew surges of the GTSM-ERA5 surge reanalysis laid on the FES tide
-  atlas, scaled by the ratio of gauge to model surge at nearby GESLA tide
-  gauges, combined with COAST-RP's tropical-cyclone part, with one storm-tide
+  atlas, plus wave setup, combined with COAST-RP's tropical-cyclone part, with one storm-tide
   hydrograph per station and return period;
 - COAST-RP itself, with the COAST-HG 100-year hydrograph shape for every
   return period.
@@ -488,8 +487,11 @@ makes them, from public data: [findings/vertical_reference.md](findings/vertical
 - The permanent deformation of the land. GNSS and ICESat-2 heights are tide free; the mean crust lies
   −0.1206 P2(sin φ) m above it (IERS Conventions 2010: +0.06 m at the equator, −0.12 m at the poles).
   The sign is easily reversed: Hughes & Bingham (2008) put tide-free land higher at the equator, and
-  Woodworth et al. (2012) report a sign error in Ekman (1989) for this conversion. Whether DeltaDTM
-  carries it through its ICESat-2 calibration is not established. At the gauges, whose GNSS heights do, the
+  Woodworth et al. (2012) report a sign error in Ekman (1989) for this conversion. DeltaDTM carries the
+  tide-free crust of ICESat-2: its level is set by ATL08 ellipsoidal ground heights taken to EGM2008 with
+  PROJ, with no tide-system step, through a bias correction per 0.5° quarter-tile and by burning in the
+  ground points (Pronk et al., 2024, pp. 4-7), fine enough to follow the P2 term. Land and gauge GNSS heights
+  thus share one convention, and the ICESat-2 check of the land above cannot see the term. At the gauges, the
   P2 slope of the residual is 0.09 [−0.08, 0.27] without the term (XGM2019e offset: 0.03 [−0.12, 0.19]); the term would
   add +0.12, so the data do not support adding it.
 - Beyond degree 719 XGM2019e rests on topographic forward modelling over land and its authors advise that
@@ -498,7 +500,7 @@ makes them, from public data: [findings/vertical_reference.md](findings/vertical
 
 References: Ekman (1989) Bull. Géod. 63, 281-296; Filmer et al. (2018) J. Geod. 92, 1413-1437;
 Hughes & Bingham (2008) Ocean Sci. 4, 15-29; IERS Conventions (2010) IERS Technical Note 36; Jousset et al. (2026) Earth Syst. Sci. Data 18, 2285-2303;
-Mäkinen (2021) J. Geod. 95, 106; Sánchez et al. (2016) J. Geod. 90, 815-835;
+Mäkinen (2021) J. Geod. 95, 106; Pronk et al. (2024) Sci. Data 11, 273; Sánchez et al. (2016) J. Geod. 90, 815-835;
 Seeger & Minderhoud (2026) Nature 652, 667-674, addendum Nature 657, E8-E14; Woodworth et al. (2012) J. Geod. Sci. 2, 302-318; Zingerle et al. (2020) J. Geod. 94, 66.
 
 **Sea-level rise.** Regional sea-level-rise projections (IPCC AR6,
@@ -515,16 +517,36 @@ representing a different amount of global-mean rise. The exposure analysis
 adds the land motion back at each pathway's year: it reads every place at the
 global level plus its land motion since 2020, AR6's 1° grid rate (bilinear)
 divided by the station's pattern value and binned to 0.25 mm/yr
-(`src/land_motion.py`). The outputs with a likely range (p17 / p83: tipping
-points, the split of the EAI change) add AR6's likely range of land motion,
-symmetric and linear in time, to the climate one in quadrature, as independent:
-about 1.2 mm/yr for the median coastal resident, so ±35 mm by 2050 and ±95 mm
-by 2100. Adaptation designs (`adaptation.slr_intensities`) are levels on the
+(`src/land_motion.py`). The grid is AR6's smooth interpolation of tide-gauge
+and GNSS rates: it carries glacial isostatic adjustment and regional trends but
+not the local subsidence of deltas and cities (groundwater extraction, sediment
+compaction), which reaches centimetres per year. Around the upper Gulf of
+Thailand, the Mekong and Red River deltas and Jakarta it even gives slight
+uplift (by 2100 on the SSP2-4.5 median: Thailand -35 mm, Vietnam -29 mm,
+Indonesia -23 mm of global-mean equivalent), so exposure there is
+underestimated and its growth placed too late. The outputs with a likely range (p17 / p83: tipping
+points, the split of the EAI change, the range of global exposure growth) add
+AR6's likely range of land motion, symmetric and linear in time, to the climate
+one in quadrature, as independent: about 1.2 mm/yr for the median coastal
+resident, so ±35 mm by 2050 and ±95 mm by 2100, and 2.5 mm/yr weighted by
+expected annual impact (±200 mm by 2100, more than the climate range below the
+SSP2-4.5 median, -115 mm): it widens the global 2100 exposure range for
+SSP2-4.5 from 68-113 M to 56-120 M people per year. Within a bound every place
+stands at its own upper (or lower) land-motion value at once, before exposure
+is summed over a country or the globe: the land-motion ranges are taken as
+fully correlated in space. That is exact for the climate part, one global
+trajectory, but overstates the aggregate land-motion range where its errors are
+local and independent. Adaptation designs (`adaptation.slr_intensities`) are levels on the
 same axis: a place's protection holds until its own level, land motion
 included, passes the design, so sinking land reaches a design earlier and
 rising land later. The levels below 0 and above 2.0 m hold the places that
 rising and sinking land shift below or above the global level; beyond them a
-place is read at the end level. The pattern is divided by its area-weighted global mean (cos
+place is read at the end level (next to the ice sheets, where the pattern is
+near zero: 12 people/yr of expected annual impact on the production run). The
+impact-matrix figures keep the global level without land motion on their axis
+and draw each pathway at its land-motion-equivalent level: the global level
+plus the mean land-motion shift of the country's places, weighted by their
+expected annual impact. The pattern is divided by its area-weighted global mean (cos
 latitude on the 1° AR6 grid; 0.556 m in 2100, AR6's global mean). Where no reliable regional projection is available near a station,
 the global-mean value is applied uniformly instead, so every station
 always has a usable estimate.
@@ -538,7 +560,9 @@ AR6's global-mean rise from its 1995-2014 baseline to 2020 (0.049 m,
 pattern, so the 0 m scenario is the sea level of 2020, where the analysis's
 sea-level-rise axis starts. Land motion before 2020 is not added: over the
 17 years from the MDT epoch it is about 3 cm or less for 95 % of the
-population within 25 km of a station.
+population within 25 km of a station. The land surface is the DEM's
+(Copernicus DEM, TanDEM-X 2011-2015), so the land motion it misses by 2020
+spans 5-9 years, under half of that.
 
 **Assigning stations to a domain.** For each ocean-fronting simulation
 domain, candidate stations are drawn from within the domain's own
@@ -575,3 +599,60 @@ these final depths. This lets a storm surge or sea-level-rise signal propagate
 progressively further inland, one domain at a time, following the "distance from ocean"
 simulation order; water that would need a second crossing within one hop (from a partner
 back into the domain it came from, or on to a third domain of the same hop) is not passed on.
+
+## 5. Uncertainty of the exposure estimates
+
+`analysis/compute_uncertainty_budget.py` (run-analysis step `compute_uncertainty_budget`, config
+`uncertainty`) gives the range of the no-adaptation expected annual exposed population (EAI) that
+each source of uncertainty alone causes, per country and globally, for SSP2-4.5 and SSP5-8.5 in
+2050 and 2100 (`uncertainty_budget.csv`; the figure `uncertainty_budget.png` shows each range as
+change from the median EAI). The sources are kept apart and not added into one total: their
+correlations with each other are unknown.
+
+**Sea-level rise and land motion.** p17-p83 of the AR6 global-mean trajectory, with AR6's
+land-motion likely range added in quadrature (§4, Sea-level rise). One global trajectory, so the
+country ranges add up to the global one. On the production run it spans 56-120 M people per year
+around a median of 87 M for SSP2-4.5 in 2100.
+
+**Regional DEM bias.** A systematic error of the ground height over a region, 1 sigma from two
+comparisons (`uncertainty.dem_bias_m`), each the RMS of regional biases, sqrt(median^2 + spread^2):
+
+- DeltaDTM minus airborne lidar DTMs in the seven validation areas of Pronk et al. (2024,
+  Table 7, DEM only): -0.02, 0.12, 0.04, 0.61, 0.25, -0.08 and -0.52 m, so 0.32 m (0.27 m without
+  the Marshall Islands, 8,939 cells);
+- ground above the modelled sea, pipeline minus lidar and tide-gauge mean sea level, DEM and vertical
+  reference together (`docs/findings/vertical_reference.md`): 53 England tiles +0.10 m (robust sd
+  0.19 m), 125 US gauges -0.07 m (0.22 m), so 0.23 m. ICESat-2 is not used as a reference: DeltaDTM
+  is corrected with it.
+
+A ground error delta moves the sea against the ground at every return period. The design depth of
+the 2020 defences comes from the same DEM, so the defences move with it: the EAI under the error is
+the median trajectory plus delta, read with the defences designed at delta. The protect matrices of
+the design levels give this exactly at delta = -1, 0, +0.5 and +1 m
+(`protection.extra_design_waterlevel_names` adds the -1 m design, which is not an adaptation option);
+in between the EAI is linear in delta, beyond ±1 m it is held. Read as a plain level shift, the error
+would instead overtop the defences: with the defences designed at today's level the global EAI at
+2020 population rises from 4 M people per year at 0 m to 82 M at +0.5 m, and a +0.5 m error would
+add 85 M instead of 19 M for SSP2-4.5 in 2050. The climate pattern is taken as 1: its median at the
+coastal stations is about 0.9, so the shift is about 10 % too small. The bias is ±1 sigma in every
+year, fully correlated within a country and independent between countries, so the global range is
+the quadrature sum of the country deviations, each side on its own.
+
+**Random DEM error (sensitivity).** Independent per-pixel error of the ground height, the residual of
+DeltaDTM against lidar once the regional bias of 0.32 m is removed in quadrature
+(`uncertainty.dem_noise_m`): 0.67 m from the RMSE of 0.74 m, 0.46 m from the MAE of 0.45 m (sigma =
+1.25 MAE = 0.56 m for normal errors; Pronk et al., 2024, p. 10). Each pixel's flooding is read as a
+bathtub, so the noise only smooths the EAI curve: the expected EAI over ground errors N(0, sigma),
+read as for the bias (nine-node Gauss-Hermite quadrature). Errors in connectivity and in the
+spatial correlation of the noise are not represented. It is not a range but a shift of the expected
+value, upward where the EAI curve is convex.
+
+**Flood model.** The eikonal model against SFINCS taken as truth (`docs/methods_04a_SFINCSvalidation.md`),
+on the 1,591 hop-0 tiles at RP100 and today's sea level, each tile at its own friction value of the
+run (`tile_parameters.csv`): the ratio of the population SFINCS floods to the population the model
+floods, pooled over tiles, is 0.976 (the model exposes 2.4 % more). Resampling the tiles 2,000 times
+(`uncertainty.method_bootstrap_samples`, seed `method_bootstrap_seed`) gives its p17-p83, 0.961-0.989,
+which scales the median EAI: 83-86 M around 87 M for SSP2-4.5 in 2100. The ratio is assumed to hold at
+every return period, sea level and year, and the range is not centred on the median where the model
+is biased. A country pools the tiles by their share of its land area (Natural Earth admin-0 map
+subunits); the 72 countries on one or two tiles (1.7 % of the EAI) get too narrow a range.

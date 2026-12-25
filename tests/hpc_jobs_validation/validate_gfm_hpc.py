@@ -748,33 +748,23 @@ def test_local_validation_figures_go_to_the_local_validation_figures_folder() ->
                     assert cmd[cmd.index(flag) + 1].startswith("{figures_root}/local_validation{variant}"), (name, cmd)
 
 
-def test_case_studies_plan_runs_each_case_study_behind_its_gate() -> None:
+def test_case_studies_plan_runs_the_bangkok_subset_behind_its_gate() -> None:
     import re
 
     path = fx.REPO / "hpc" / "plans" / "case_studies_rerun.yml"
     steps = {s["id"]: s for s in harness.load_plan(path)["steps"]}
-    assert [s for s in steps if "gate" in steps[s]] == ["deltas", "bangkok"]
-    assert {s for s in steps if steps[s].get("destructive")} == {"deltas_boundary_conditions"}
-
-    def gate_of(sid: str) -> str:
-        while "gate" not in steps[sid]:
-            sid = steps[sid]["after"][0]
-        return sid
-
-    for gate, prefix in (("deltas", "deltas_"), ("bangkok", "bangkok_")):
-        assert {gate_of(s) for s in steps if s.startswith(prefix) and "gate" not in steps[s]} == {gate}
-    for case in ("deltas", "bangkok"):
-        chain = [f"{case}_{step}" for step in ("materialize", "subset", "tile_parameters", "run", "check", "analysis")]
-        assert all(a in steps[b]["after"] for a, b in zip(chain, chain[1:]))
-    scripts = re.findall(r"(?:analysis|case_studies/\w+|preparation|snakemake_workflow/scripts)/\w+\.py",
-                         path.read_text())
-    assert {"case_studies/global_deltas/compute_delta_flood_extent.py",
-            "case_studies/bangkok/plot_bangkok_case_flood_map.py"} <= set(scripts)
+    assert [s for s in steps if "gate" in steps[s]] == ["bangkok"]
+    assert not any(steps[s].get("destructive") for s in steps)
+    chain = ["bangkok"] + [f"bangkok_{step}" for step in ("materialize", "subset", "tile_parameters", "run", "check")]
+    assert list(steps) == chain
+    assert all(a in steps[b]["after"] for a, b in zip(chain, chain[1:]))
+    scripts = re.findall(r"(?:analysis|preparation|snakemake_workflow/scripts)/\w+\.py", path.read_text())
+    assert "preparation/select_country_tiles.py" in scripts
     assert all((fx.REPO / s).exists() for s in scripts)
-    # Every run, check and analysis is of production's flood model; only the tile inputs are the base scenario's.
+    # Every run and check is of production's flood model; only the tile inputs are the base scenario's.
     for sid in steps:
         for line in "\n".join(steps[sid].get(c, "") for c in ("run", "resume")).splitlines():
-            if re.search(r"gfm_hpc (run|check-run)|compute_delta_flood_extent", line):
+            if re.search(r"gfm_hpc (run|check-run)", line):
                 assert "--variant $RUN" in line, (sid, line)
 
 

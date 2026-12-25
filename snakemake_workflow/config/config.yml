@@ -9,7 +9,6 @@ paths:
   hydromt_data_catalog: "snakemake_workflow/config/data_catalog_gfm.yml" # relative to the code root
 
   processed_inputs_dir: "{root}/processed_inputs" # derived inputs shared by runs: water levels, tiling
-  deltas_shapefile: "{root}/inputs/DeltasGlobal/all_deltas.shp" # global delta polygons (deltas deliverable)
   # Deliverable figures; a run's go to {figures_root}/{run} (visualization.output_dir).
   figures_root: "{root}/figures"
   investigations_root: "{root}/investigations" # study data and figures, one folder per topic
@@ -113,7 +112,7 @@ tile_generation:
 
 # ── TILE GRID (final manifest; read by run_preparation.py and everything downstream) ──
 # Its folder also holds build/ (tile_generation's files), subsets/ (the case-study tile subsets,
-# preparation/select_country_tiles.py, build_delta_tile_subset.py) and the production tile inputs.
+# preparation/select_country_tiles.py) and the production tile inputs.
 tile_grid:
   path: "{processed_inputs_dir}/tiling/tile_grid.gpkg" # output of preparation, input of simulation
 
@@ -153,7 +152,6 @@ boundary_conditions:
     product_dir: "{processed_inputs_dir}/coastal_rfa_product"
     smoothing_sigma_km: 2.0 # Gaussian across the setup-class steps (~0.6 m median at RP100 between points 1 km apart)
     coast_km: 5.0 # RFA points farther from every product point (rivers, deltas, lagoons) are left out
-    fallback_km: 25.0 # a point with no RFA point within 3 sigma takes the IDW of those within this
     tail_donor_km: 100.0 # a curve falling with RP continues with the growth of the nearest rising one within this
     outlier_km: 5.0 # outlier: RP100 more than outlier_m from the median of its outlier_neighbours
     outlier_m: 1.0 # nearest same-setup-class points within outlier_km
@@ -441,6 +439,10 @@ postprocessing:
 # the design depth (the undefended run at the pixel's FLOPROS standard and the design SLR).
 protection: # Used by: scripts/build_design_depth_chunk.py, compute_exposure_fractions_chunk.py
   baseline_waterlevel_name: "SLR_0" # SLR level at which the protection standard holds
+  # Further design levels, not adaptation options: protect_<level> exposure only, read by
+  # analysis/compute_uncertainty_budget.py as a ground error of the level's offset from the baseline
+  # (one below it for a DEM too high). Each must be one of boundary_conditions.waterlevel_names.
+  extra_design_waterlevel_names: ["SLR_-1000"]
   default_rp: 2 # protection where FLOPROS has neither a coastal nor a riverine standard
 
 exposure: # Used by: scripts/build_design_depth_chunk.py, compute_exposure_fractions_chunk.py
@@ -488,6 +490,33 @@ land_motion: # Used by: analysis/compute_exposure_analysis.py (src/land_motion.p
   # SLR units (rate / climate fingerprint); p17 / p83 outputs add the range to the SLR one in quadrature.
   class_width_mm_per_yr: 0.25
 
+uncertainty: # Used by: analysis/compute_uncertainty_budget.py
+  ssps: [SSP2, SSP5]
+  years: [2050, 2100]
+  # Regional (systematic) error of the ground height (m, 1 sigma): read as a shift of the level by -/+ sigma
+  # (fingerprint taken as 1), the same in every year, fully correlated within a country and independent
+  # between countries. Each value is the RMS of regional biases, sqrt(median^2 + spread^2).
+  dem_bias_m:
+    # DeltaDTM minus airborne lidar DTMs in the 7 validation areas of Pronk et al. (2024), Table 7 (DEM
+    # only): -0.02, 0.12, 0.04, 0.61, 0.25, -0.08, -0.52 m; 0.27 m without the Marshall Islands (8,939 cells).
+    pronk_2024: 0.32
+    # Ground above the modelled sea, pipeline minus lidar and gauge MSL (DEM and vertical reference):
+    # 53 England tiles +0.10 m (robust sd 0.19), 125 US gauges -0.07 m (0.22), pooled
+    # (docs/findings/vertical_reference.md; <data_root>/investigations/vertical_reference/land_summary.csv).
+    lidar_gauges: 0.23
+  # Random (per pixel) error of the ground height (m, 1 sigma), a sensitivity: EAI averaged over level
+  # shifts N(0, sigma), pixels independent, as if each level's extent were a bathtub. Pronk et al. (2024),
+  # all areas: RMSE 0.74 m, MAE 0.45 m (sigma 1.25 x MAE = 0.56 m for normal errors), each with
+  # dem_bias_m.pronk_2024 removed in quadrature.
+  dem_noise_m:
+    pronk_2024_rmse: 0.67
+    pronk_2024_mae: 0.46
+  # Flood-model error, SFINCS taken as truth: ratio of SFINCS to eikonal exposed population at the
+  # calibration's return period (RP100, hop-0 tiles of sfincs_comparison), each tile at the run's own
+  # parameter; resampled over tiles, p17-p83 of the pooled ratio scale the EAI in every year and SLR.
+  method_bootstrap_samples: 2000
+  method_bootstrap_seed: 0
+
 analysis: # Used by: analysis/run_analysis.py
   compute_exposure:      true   # baseline / protect / retreat / avoid / protect_avoid EAI CSVs
   compute_flood_totals:  true   # per-country flooded area/exposed population per (RP, SLR), no
@@ -501,6 +530,7 @@ analysis: # Used by: analysis/run_analysis.py
   compute_adaptation_pathways: true    # adaptation-pathway chains of up to 3 measures (pathways_*.csv)
   plot_custom_pathways:  true  # pathway sequences A-D, SSP2 + SSP5: custom_pathways_*.csv and metro-map figures
   plot_exposure_change:  true  # coastline maps (SSP2, SSP5) + global series of EAI growth 2020-2100
+  compute_uncertainty_budget: true # EAI range per uncertainty source: uncertainty_budget.csv + figure (config uncertainty)
   plot_adaptation_potential: true  # coastline maps of each strategy's EAI reduction, SSP2 2100, design SLR_500
   plot_protection_failure: true    # coastline map: SSPs in which 2020 defences fail by 2100 (sums static flood
   # chunks once, cached in visualization.output_dir)

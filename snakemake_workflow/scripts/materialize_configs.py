@@ -10,7 +10,7 @@ writes. `production` (config.yml itself) has only --variants.
 
 Usage:
     python snakemake_workflow/scripts/materialize_configs.py              # every known scenario
-    python snakemake_workflow/scripts/materialize_configs.py deltas_ssp126 bangkok_chao_phraya
+    python snakemake_workflow/scripts/materialize_configs.py england_local_input bangkok_chao_phraya
     python snakemake_workflow/scripts/materialize_configs.py --out-dir <dir>  # write elsewhere (e.g. to diff)
     python snakemake_workflow/scripts/materialize_configs.py england_local_input --variants all --calibrated
     python snakemake_workflow/scripts/materialize_configs.py production --variants eikonal_landcover_best_per_tile --calibrated
@@ -32,8 +32,6 @@ _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 # Override files (config/<name>.yml) whose materialized sibling the pipeline/launchers use.
 SCENARIOS = [
     "bangkok_chao_phraya",
-    "deltas_ssp126",
-    "deltas_ssp245",
     "england_local_input",
     "england_global_input",
     "wales_local_input",

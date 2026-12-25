@@ -51,7 +51,6 @@ and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inpu
 |---|---|---|
 | production (config.yml) | `main_production` | `tiling/tile_grid.gpkg` |
 | `bangkok_chao_phraya` | `case_studies/bangkok/chao_phraya/global_input` | `tiling/subsets/bangkok_chao_phraya.gpkg` |
-| `deltas_ssp126`, `deltas_ssp245` | `case_studies/global_deltas/ssp126`, `.../ssp245` | `tiling/subsets/deltas_global.gpkg` |
 | `england_local_input`, `england_global_input` | `case_studies/england/all_england/{local,global}_input` | `tilings_fine/england_all_england/`, `tiling/subsets/england_global_input.gpkg` |
 | `wales_local_input`, `wales_global_input` | `case_studies/wales/all_wales/{local,global}_input` | `tilings_fine/wales_all_wales/`, `tiling/subsets/wales_global_input.gpkg` |
 | `scotland_local_input` | `case_studies/scotland/firth_of_forth/local_input` | `tiling/subsets/calibration/scotland_sepa_coastal_m_firth_of_forth.gpkg` |
@@ -67,9 +66,8 @@ and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inpu
 - **Countries without an SSP population projection** keep their 2020 population: `population_growth` is
   `constant_2020` for them (`ssp` for the others) in `merged_results/exposure/population_growth_coverage.csv`
   and in every country table of the figures folder; captions name the plotted ones.
-- **Cross-run outputs**: the global-deltas table `delta_flood_extent.csv` sits one level above the
-  two deltas run roots, its figures one level above their figure folders; the England-Wales
-  local-vs-global exposure table in `<england local_input run root>/validation/local_vs_global_exposure/`.
+- **Cross-run outputs**: the England-Wales local-vs-global exposure table sits in
+  `<england local_input run root>/validation/local_vs_global_exposure/`.
 - `studies/adaptation_measures/validate_adaptation_measures.py` writes to `investigations/adaptation_measures/`.
 
 ## Placeholders
@@ -83,11 +81,10 @@ and `simulation.preprocessing_inputs_dir: null` when it builds its own tile inpu
 ## Tile subsets
 
 Each subset is cut from the current `tiling/tile_grid.gpkg` with production's config and keeps its
-tile ids and hop distances; `hpc/plans/case_studies_rerun.yml` rebuilds them per case study.
+tile ids and hop distances; `hpc/plans/case_studies_rerun.yml` rebuilds Bangkok's, `hpc/plans/local_validation.yml` the others.
 
 | Subset | Command | Needs |
 |---|---|---|
-| deltas | `preparation/build_delta_tile_subset.py` | `paths.deltas_shapefile` |
 | Bangkok | `preparation/select_country_tiles.py --footprint <run_root>/bangkok_chao_phraya_domain.gpkg --out <data_root>/processed_inputs/tiling/subsets/bangkok_chao_phraya.gpkg` | the case polygon in the Bangkok run root ([data.md](data.md#inputs-outside-the-catalogs)) |
 | England, Wales, SF Bay global input | `preparation/select_country_tiles.py --footprint <fine tile_grid.gpkg> --out <data_root>/processed_inputs/tiling/subsets/<case>_global_input.gpkg` | the fine tiling (`build_{england,wales,sf_bay}_fine_tiles.py`) |
 | Scotland | `preparation/select_country_tiles.py --benchmark-key scotland_sepa_coastal_m --region firth_of_forth` | the SEPA benchmark (`data_catalog_validation.yml`) |

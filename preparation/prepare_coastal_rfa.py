@@ -111,7 +111,7 @@ def run(config: dict) -> None:
     points, rfa_levels = cr.read_rfa(rfa_path)
     egm2008, source, counts = cr.support_levels(
         points, rfa_levels, lon, lat, sigma_km=float(rcfg["smoothing_sigma_km"]), coast_km=float(rcfg["coast_km"]),
-        fallback_km=float(rcfg["fallback_km"]), donor_km=float(rcfg["tail_donor_km"]),
+        donor_km=float(rcfg["tail_donor_km"]),
         outlier_km=float(rcfg["outlier_km"]), outlier_m=float(rcfg["outlier_m"]),
         outlier_neighbours=int(rcfg["outlier_neighbours"]))
     logger.info("RFA v2: %s", counts)

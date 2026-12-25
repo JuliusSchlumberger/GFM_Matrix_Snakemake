@@ -1,38 +1,33 @@
 """Storm-tide RP levels and per-RP hydrographs at the COAST-RP stations from GTSM-ERA5, FES and gauges.
 
 ETC levels: skew surges of the GTSM-ERA5 surge residual (RECORD_START-2024) on the hourly FES
-tide, a GPD on their declustered tail, positive skew surges scaled by r (1 unless SURGE_RATIO),
-convolved with the FES high waters of one nodal cycle (`skew_surge`). The GPD shape is pooled:
-each station takes the shape that maximises the summed profile likelihood of the stations within
-POOL_KM (`pooled_shapes`), the scale is its own. Both POOL_KM and IDW_RADIUS_KM count over sea
-(`neighbours_within`). At stations with a COAST-RP_TC part, cycles
-within TC_MASK_KM / TC_MASK_HR of an IBTrACS tropical storm leave the ETC fit (`tc_hours`).
-With SURGE_RATIO, r is the inverse-distance mean, within IDW_RADIUS_KM, of the GESLA gauges' ratio of gauge to
-GTSM skew surge at RATIO_RP, both built as at a station (`gauge_ratios`; TC-dominated gauges too, their
-r cyclone-masked; at least MIN_NEIGHBOURS); with fewer, the gauges' power law of r in the station's own GTSM skew
-surge at RATIO_RP (`ratio_covariate`: r falls as the surge grows, the large ratios sit where
-GTSM's surge is a decimetre). Atlas: FES2022, FES2014 where
+tide, a GPD on their declustered tail, convolved with the FES high waters of one nodal cycle
+(`skew_surge`). The GPD shape is pooled: each station takes the shape that maximises the summed
+profile likelihood of the stations within POOL_KM over sea (`pooled_shapes`, `neighbours_within`),
+the scale is its own. At stations with a COAST-RP_TC part, the cycles of TC-induced surges leave
+the ETC fit as COAST-RP's ETC part removes them (`tc_hours`). Atlas: FES2022, FES2014 where
 `tide_prediction.consistent_version_flag` fires.
-TC: COAST-RP_TC's levels, raised by one shift fitted over the TC-dominated gauges of all basins
-(COAST-RP_TC is low at the gauges; `loo_basin_fit` gives the out-of-basin check), become an annual exceedance rate added to the ETC rate, as COAST-RP
-combines its own two parts. RP levels solve rate(z) = -ln(1 - 1/RP), m above local MSL.
+TC: COAST-RP_TC's levels as published (bias-corrected by its authors) become an annual exceedance rate
+added to the ETC rate, as COAST-RP combines its own two parts (Dullaart et al., 2021, Eq. 1). RP levels solve rate(z) = -ln(1 - 1/RP), m above local MSL.
 Flags (`station_flags`): tail_uncertain (GPD shape > TAIL_UNCERTAIN_SHAPE), tc_coast (a COAST-RP_TC
-part), fallback_r (r from the covariate fallback).
+part), no_setup (no wave setup: no ERA5 wave cell, or WAVE_SETUP off).
 Band (`level_band`): BAND_QUANTILES of the RP levels over BAND_BOOTSTRAPS resamples of the station's
-years, each with a GPD shape drawn from the pooled profile likelihood (`pooled_shape_draws`) and, with
-SURGE_RATIO, r drawn from the gauges' leave-one-out error (`ratio_log_sd`); the TC part and the tide are held.
+years, each with a GPD shape drawn from the pooled profile likelihood (`pooled_shape_draws`); the TC
+part and the tide are held.
 Wave setup (WAVE_SETUP): where a station has an ERA5 wave cell, a second model is fitted to its
-setup skew surges, r x S (S > 0) + SETUP_FRACTION x Hs at each high water (`setup_sample`), with a GPD shape
+setup skew surges, S + SETUP_FRACTION x Hs at each high water (`setup_sample`), with a GPD shape
 pooled from their own profiles as the surge shape is. A station or node takes the quantile blend
 (1 - e) x surge model + e x setup model, e its wave exposure: the storm directions of the setup series'
 extremes times the point's fetch factor per direction (`wave_setup.exposure`). The setup is thus part of
-the surge and its hydrograph; the band blends the two models' offsets alike. TC levels carry no setup.
+the surge and its hydrograph; the band blends the two models' offsets alike. The TC level at each RP
+gains e x SETUP_FRACTION x the ERA5 cyclone peak Hs of that RP, from a GPD on the cyclone peaks with a
+pooled shape (`tc_hs_at_rps`).
 Hydrographs: the FES tide around the high water nearest the median tide-at-peak of the
 station's annual maxima of the RP window, plus their median 13-h smoothed surge, scaled so the
 peak is the RP level (`storm_tide_hydrograph.rp_hydrograph`), also where the TC rate dominates: the
 annual maxima keep the ERA5 cyclones, which the mask takes out of the level fit only.
 Coastline nodes (`coastline_nodes`, one per FES2022 grid cell of DeltaDTM coastline) carry the
-local tide between the stations: the inverse-distance blend of the corrected skew-surge models
+local tide between the stations: the inverse-distance blend of the skew-surge models
 (quantiles and GPD parameters averaged) and TC levels of the stations nearest them through water
 (`water_neighbours`; in a straight line where none lies within NODE_WATER_KM), convolved with the
 node's own gauge-corrected FES tide. Their hydrographs (`node_hydrographs`) are built as the
@@ -62,14 +57,14 @@ from gesla import extract_record
 from gtsm_series import load_series, station_series
 from process_pool import process_pool
 from skew_surge import (
-    LEVEL_SEARCH_M, SPIKE_M, annual_rate, cluster_excesses, despike, etc_rate, level_at_rate, profile_loglik, scaled, shifted, skew_level, skew_surges, surge_model, tide_peaks, total_level)
+    DECLUSTER_HR, LEVEL_SEARCH_M, SPIKE_M, annual_rate, cluster_excesses, despike, etc_rate, level_at_rate, profile_loglik, skew_surges, surge_model, tide_peaks)
 from storm_tide_hydrograph import (
     STEPS_PER_HR, SURGE_SEARCH_HR, annual_maximum_events, gaussian_shape, high_water_window,
     median_surge_parts, rp_event_selection, rp_hydrograph, shape_kink, window_maxima)
 from tide_prediction import (
     FES2022_OK_M, HOURLY_END, HOURLY_START, NODAL_START, RECORD_FIRST_YEAR, RECORD_START, STEP_MIN, YEAR_COVERAGE, fit_constants, hour_years,
     levels, on_hourly_grid, predict, remove_annual_means)
-from earth import EARTH_RADIUS_KM, KM_PER_DEG
+from earth import EARTH_RADIUS_KM, HOURS_PER_YEAR, KM_PER_DEG
 from tide_statistics import high_waters
 from wave_setup import SETUP_FRACTION, station_wave, storm_directions
 
@@ -79,36 +74,20 @@ RPS = (2, 5, 10, 25, 50, 100, 250, 500, 1000)
 # Gauges
 GAUGE_GTSM_KM = 10.0  # gauge to its GTSM station
 SAME_STATION_KM = 0.1  # COAST-RP / COAST-RP_TC rows of one station
-MIN_YEARS = 15  # years covered by both the gauge and GTSM for a ratio; also the gauges' record span
-RATIO_RP = 10
-# Gauge-ratio choices: production's value, then the alternative after "|". The first three
-# act when gauges/gauges.parquet is built (delete it to rebuild the ratios), the last two on every run.
-RATIO_STATION_TIDE = True  # GTSM side on the station tide at the gauge (atlas x tide factor) | False: FES2022 there
-RATIO_POOLED_SHAPE = True  # both sides fit the pooled GPD shape at the gauge | False: each side its own shape
-RATIO_TC_MASK = True  # cyclone mask on both sides where a station would mask | False: every cycle
-RATIO_CALIBRATE_TC = True  # TC-dominated gauges calibrate station r (their r is ETC-only) | False: left out
-RATIO_IDW_POWER = 1  # station r weights its gauges by 1 / d**RATIO_IDW_POWER
-# Skew surge relative to each year's mean sea level, at the stations and on both sides of r: the gauges lose
-# their annual means (datum shifts, sea-level rise), so GTSM's go too | False: GTSM keeps them (r then
-# compares a demeaned gauge with GTSM that is not). Acts on every GTSM read (`record_surge`).
+MIN_YEARS = 15  # years covered by both the gauge and GTSM; also the gauges' record span
+# Skew surge relative to each year's mean sea level, as at the gauges, whose annual means (datum shifts,
+# sea-level rise) are removed | False: GTSM keeps them. Acts on every GTSM read (`record_surge`).
 DEMEAN_GTSM = True
-# Neighbours of r's IDW and of the shape pool: within IDW_RADIUS_KM / POOL_KM along the shortest path over sea
-# (Collings et al., 2026): water outside the land polygons on SEA_CELL_M cells, channels of
-# SEA_CELL_M / SEA_SUPERSAMPLE kept open, one window per SEA_BLOCK_DEG block | False: great circle.
-# Leave-one-out at 727 gauges: mean |ln r error| 0.1353 over sea, 0.1338 great circle (difference within its
-# 95 % bootstrap interval); the pooled shape moves > 0.05 at 849 of 23,205 stations.
+# Neighbours of the shape pool: within POOL_KM along the shortest path over sea (Collings et al., 2026):
+# water outside the land polygons on SEA_CELL_M cells, channels of SEA_CELL_M / SEA_SUPERSAMPLE kept open,
+# one window per SEA_BLOCK_DEG block | False: great circle. The pooled shape moves > 0.05 at 849 of
+# 23,205 stations.
 SPREAD_OVER_SEA = True
 # Wave setup on the skew surge where a station has an ERA5 wave cell, scaled by the point's exposure
 # (`wave_setup`; TODO #169 decisions: 20 % of Hs, no de-shoaling) | False: surge only.
 WAVE_SETUP = True
-# Gauge surge ratio r on the positive GTSM skew surges (`station_ratio`) | False: r = 1. Off: GESLA is
-# spatially skewed and its skew surges carry local effects (wave setup, harbour response) that GTSM and
-# the setup model do not share. The gauge ratios are still built (gauges/gauges.parquet) for the studies.
-SURGE_RATIO = False
 SEA_CELL_M, SEA_SUPERSAMPLE, SEA_BLOCK_DEG = 2000.0, 4, 2.0
 # Stations
-IDW_RADIUS_KM = 400.0  # leave-one-out MAE of r hardly changes between 250 and 1000 km
-MIN_NEIGHBOURS = 3
 GTSM_QA_JUMPS = 5  # hourly residual jumps > SPIKE_M that mark a station's GTSM series unusable
 EARLY_YEARS = (1950, 1978)  # the GTSM store before the main one (gtsm_series.FOLDERS)
 # cache stem of the hourly tide basis over the record; from HOURLY_START it is the hourly basis itself
@@ -122,28 +101,26 @@ SHAPE_GRID = np.round(np.arange(-0.5, 0.805, 0.01), 2)
 BAND_BOOTSTRAPS = 1000
 BAND_QUANTILES = (0.05, 0.95)
 BAND_SEED = 0
-BAND_YEAR_BLOCK_HR = 8784 + 96 + 1
+BAND_YEAR_BLOCK_HR = 8784 + DECLUSTER_HR + 1
 ANNUAL_MAX_YEARS = np.arange(RECORD_FIRST_YEAR, int(str(HOURLY_END)[:4]))
-# |ln r error| median -> standard deviation of a normal ln r error
-MAD_TO_SD = 1.4826
 POOL_KM = 400.0
 TAIL_UNCERTAIN_SHAPE = 0.2
-FLAG_COLUMNS = ("flag_tail_uncertain", "flag_tc_coast", "flag_fallback_r")
-# Cyclone mask: a storm counts where its wind is >= TC_MIN_WIND_KT, and along its whole track where
-# no wind is on record (most pre-1979 South Indian, South Pacific and North Indian tracks)
-TC_MASK_KM, TC_MASK_HR, TC_MIN_WIND_KT = 300.0, 24, 34.0
-BASIN_KM = 300.0  # a station's basin: the most frequent IBTrACS basin of the track points this close
-# COAST-RP_TC shift fit: trial shifts (m) scored at the TC-dominated gauges against the gauge's
-# own skew-surge convolution at REFERENCE_RP; a gauge takes the nearest station within GAUGE_STATION_KM
-TC_TRIAL_SHIFTS_M = (0.0, 0.1, 0.2, 0.3, 0.4)
-REFERENCE_RP = 100
-# A gauge's own GPD shape on 15-20 years with one or two hurricanes runs to ~1 and puts RP100 metres above
-# anything observed (Settlement Point 1.13: 9.3 m from a 1.75 m maximum); Collings et al. (2024) cap at 0.35
-REFERENCE_MAX_SHAPE = 0.35
-GAUGE_STATION_KM = 25.0
+FLAG_COLUMNS = ("flag_tail_uncertain", "flag_tc_coast", "flag_no_setup")
+# Cyclone mask as COAST-RP's ETC part (Dullaart et al., 2021, Methods): a surge is TC-induced from
+# when an IBTrACS track point lies within TC_MASK_KM (TC_MASK_RMAX_FACTOR x its radius of maximum wind
+# where that exceeds TC_MASK_RMAX_KM) until TC_MASK_AFTER_HR after the track's last point
+TC_MASK_KM, TC_MASK_RMAX_FACTOR, TC_MASK_RMAX_KM, TC_MASK_AFTER_HR = 250.0, 5.0, 50.0, 48
+RMAX_COLUMNS = ("USA_RMW", "BOM_RMW", "REUNION_RMW")  # nautical miles; the first one recorded counts
+KM_PER_NMI = 1.852
+# Cyclone Hs tail: a GPD on the cyclone peaks above the station's median peak, its shape pooled over
+# POOL_KM as the surge shape is; a station with fewer excesses keeps the record's largest peak beyond it
+TC_HS_THRESHOLD_Q = 0.5
+MIN_TC_HS_EXCESSES = 3
+GAUGE_STATION_KM = 25.0  # a scored gauge takes the nearest station this close
 # Hydrographs (accepted generator, INPUT_ANALYSIS.md §8.3)
 HALF_WINDOW_HR = 72  # every station; a surge that outlasts the window is cut at its ends
 SMOOTH_HR = 13  # one semidiurnal period: removes the tide-surge interaction ripple of the residual
+MICROMETRES_PER_M = 1_000_000
 MIN_EVENTS = 10
 GAUSSIAN_HALF_WIDTH_HR = 8.0  # surge shape where GTSM gives none (half width at half maximum)
 # Tide window: of the nodal cycle's high waters within TIDE_WINDOW_TOLERANCE_M of the target tide level,
@@ -282,42 +259,6 @@ def gauge_station_class(pairs: pd.DataFrame, coast_rp_dir: Path) -> pd.Series:
                                "no_tc"), index=pairs.file_name)
 
 
-def _ratio_site(site: dict, records: Path, loaded: list, bases: dict) -> dict | None:
-    data = np.load(records / f"{site['file_name']}.npz")
-    idx, z = on_hourly_grid(data["t"], data["z"], RECORD_START)
-    if len(idx) == 0:
-        return None
-    b22, b = bases["fes2022"], bases[site["atlas"]]
-    n_hours = b22[0].shape[0]
-    tide_gauge, tide = predict(b22[0], b22[1], site["hc_gauge"]), predict(b[0], b[1], site["hc"])
-    obs = np.full(n_hours, np.nan)
-    obs[idx] = remove_annual_means(idx, z, RECORD_START)
-    g = record_surge(loaded, site["gtsm_index"], n_hours, RECORD_START)
-    years = hour_years(np.arange(n_hours), RECORD_START)
-    st = {"pooled_shape": site["pooled_shape"], "tc_hours": site["tc_hours"]}
-    # the gauge's residual on its own tide and GTSM on the station tide, through the same sample as a station
-    sides = {"gauge": etc_sample(st, obs - tide_gauge, tide_gauge, years), "gtsm": etc_sample(st, g, tide, years)}
-    common = np.intersect1d(sides["gauge"]["years"], sides["gtsm"]["years"])
-    if len(common) < MIN_YEARS:
-        return None
-    level = {}
-    for name, s in sides.items():
-        keep = np.isin(s["year"], common)
-        level[name] = skew_level(fit_surge_model(st, s["skew"][keep], s["hw"][keep], len(common)), RATIO_RP)
-    # The COAST-RP_TC shift's reference: every cycle (a TC-dominated gauge's extremes are its cyclones), own
-    # shape up to REFERENCE_MAX_SHAPE, on the gauge's 10-min nodal tide as a station's levels are
-    open_side = etc_sample({}, obs - tide_gauge, tide_gauge, years) if site["tc_hours"] is not None else sides["gauge"]
-    keep = np.isin(open_side["year"], common)
-    model = surge_model(open_side["skew"][keep], open_side["hw"][keep], len(common), max_shape=REFERENCE_MAX_SHAPE)
-    reference = total_level(model, *tide_peaks(predict(b22[2], b22[3], site["hc_gauge"]), STEP_MIN / 60.0),
-                            REFERENCE_RP)
-    return {"file_name": site["file_name"], "n_years": len(common), "first_year": int(common[0]),
-            "last_year": int(common[-1]), "skew_gauge_m": level["gauge"], "skew_gtsmfes_m": level["gtsm"],
-            "ratio_fes": level["gauge"] / level["gtsm"] if sides["gtsm"]["qa"]["gtsm_jumps"] < GTSM_QA_JUMPS else np.nan, "ratio_shape": site["pooled_shape"],
-            "gauge_jumps": sides["gauge"]["qa"]["gtsm_jumps"], "gtsm_jumps": sides["gtsm"]["qa"]["gtsm_jumps"],
-            "tc_masked_share": sides["gtsm"]["qa"]["tc_masked_share"], f"gauge_rp{REFERENCE_RP}_m": reference}
-
-
 def _error_text(err: Exception) -> str:
     return f"{type(err).__name__}: {err}"
 
@@ -331,210 +272,131 @@ def _report_failures(failed: list[tuple], what: str, consequence: str) -> None:
                        " ..." if len(ids) > 20 else "")
 
 
-def _ratio_task(args) -> tuple[list[dict], list[tuple]]:
-    sites, records, stores, bases = args
-    loaded = _load_stores(stores, RECORD_START)
-    record_bases = {a: tuple(np.load(p, mmap_mode="r") for p in paths) for a, paths in bases.items()}
-    rows, failed = [], []
-    for site in sites:
-        try:
-            r = _ratio_site(site, Path(records), loaded, record_bases)
-        except _STATION_ERRORS as err:
-            failed.append((site["file_name"], _error_text(err)))
-            continue
-        if r is not None:
-            rows.append(r)
-    return rows, failed
+def read_tracks(ibtracs_path: Path, columns: list[str]) -> pd.DataFrame:
+    """IBTrACS track points with `columns`, LAT, LON and the RMAX_COLUMNS; blanks are NaN."""
+    # keep_default_na=False: the North Atlantic's code "NA" is not a missing value
+    return pd.read_csv(ibtracs_path, usecols=list(dict.fromkeys([*columns, "LAT", "LON", *RMAX_COLUMNS])),
+                       skiprows=[1], keep_default_na=False, na_values=[" ", ""], low_memory=False)
 
 
-def gauge_ratios(sites: list[dict], records: Path, stores, bases: dict, workers: int) -> pd.DataFrame:
-    """ratio_fes = gauge / GTSM skew surge at RATIO_RP per gauge, both sides built as at a station.
+def track_station_pairs(lonlat: np.ndarray, tracks: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """(station, track point) index pairs within the cyclone mask radius of each track point.
 
-    Sites: file_name, gtsm_index, hc_gauge (the gauge's harmonic constants on FES2022's
-    constituents), atlas and hc (the station tide at the gauge: atlas x tide factor), pooled_shape
-    and tc_hours (the cyclone mask, or None), as for a station input. Both sides take
-    `etc_sample` (despiked residual, years covered by both, cyclone mask) and `fit_surge_model`
-    (the pooled shape): r scales exactly the skew surges a station fits. `stores` and `bases` as in
-    `station_records`, on the record axis from RECORD_START. ratio_fes is NaN where GTSM's residual has
-    GTSM_QA_JUMPS (a station there takes COAST-RP's levels); the gauge's residual is despiked only. A gauge whose numbers fail (_STATION_ERRORS) is logged and left out.
+    The radius is COAST-RP's (Dullaart et al., 2021, Methods): TC_MASK_KM, or TC_MASK_RMAX_FACTOR x the
+    point's radius of maximum wind where that exceeds TC_MASK_RMAX_KM. `lonlat` is (station, 2).
     """
-    chunks = [(sites[i:i + TASK_SIZE // 2], str(records), _stores(stores), bases)
-              for i in range(0, len(sites), TASK_SIZE // 2)]
-    rows, failed = [], []
-    with process_pool(workers) as pool:
-        for k, (r, f) in enumerate(pool.map(_ratio_task, chunks)):
-            rows += r
-            failed += f
-            logger.info("  %d/%d gauges", min((k + 1) * (TASK_SIZE // 2), len(sites)), len(sites))
-    _report_failures(failed, "gauge", "have no ratio")
-    return pd.DataFrame(rows).set_index("file_name")
+    rmax_km = tracks[list(RMAX_COLUMNS)].apply(pd.to_numeric, errors="coerce").bfill(axis=1).iloc[:, 0].to_numpy() \
+        * KM_PER_NMI
+    radius_km = np.where(rmax_km > TC_MASK_RMAX_KM, TC_MASK_RMAX_FACTOR * rmax_km, TC_MASK_KM)
+    tree = BallTree(np.radians(np.asarray(lonlat, dtype=float)[:, ::-1]), metric="haversine")
+    near = tree.query_radius(np.radians(tracks[["LAT", "LON"]].to_numpy(dtype=float)), r=radius_km / EARTH_RADIUS_KM)
+    counts = np.array([len(i) for i in near])
+    stations = np.concatenate(near).astype(int) if counts.sum() else np.zeros(0, int)
+    return stations, np.repeat(np.arange(len(tracks)), counts)
 
 
-def calibration_gauges(gauges: pd.DataFrame) -> pd.DataFrame:
-    """Gauges with a ratio that calibrate station r: not TC-dominated unless RATIO_CALIBRATE_TC."""
-    return gauges[(gauges.calibrate | RATIO_CALIBRATE_TC) & np.isfinite(gauges.ratio_fes)]
+def tc_hours(stations: pd.DataFrame, n_hours: int, ibtracs_path: Path, start: np.datetime64) -> dict:
+    """Station -> hourly indices (from `start`) of its TC-induced surges, as COAST-RP's ETC part removes them.
 
-
-def station_ratios(stations: pd.DataFrame, gauges: pd.DataFrame, land=None, workers: int = 1,
-                   leave_out=None) -> pd.DataFrame:
-    """IDW gauge ratio per station within IDW_RADIUS_KM; NaN below MIN_NEIGHBOURS gauges.
-
-    Distances over sea where `land` polygons are given (`neighbours_within`), else great circle.
-    `leave_out`: per station, the index label of a gauge it does without (leave-one-out).
+    From the first point of an IBTrACS track within that point's mask radius (`track_station_pairs`)
+    until TC_MASK_AFTER_HR after the track's last point (Dullaart et al., 2021, Methods). Every track
+    counts, whatever its wind.
     """
-    cal = calibration_gauges(gauges)
-    idx, dist = neighbours_within(cal[["lon", "lat"]].to_numpy(dtype=float),
-                                  stations[["lon", "lat"]].to_numpy(dtype=float), IDW_RADIUS_KM, land, workers)
-    ratio = cal.ratio_fes.to_numpy()
-    r, n = np.full(len(stations), np.nan), np.zeros(len(stations), dtype=int)
-    for k, (i, d) in enumerate(zip(idx, dist)):
-        if leave_out is not None:
-            keep = cal.index[i] != leave_out[k]
-            i, d = i[keep], d[keep]
-        n[k] = len(i)
-        if len(i) >= MIN_NEIGHBOURS:
-            w = 1.0 / np.maximum(d, 1.0) ** RATIO_IDW_POWER
-            r[k] = float(np.sum(w * ratio[i]) / w.sum())
-    return pd.DataFrame({"r_idw": r, "r_neighbours": n}, index=stations.index)
-
-
-def ratio_loo_errors(gauges: pd.DataFrame, land=None, workers: int = 1) -> pd.DataFrame:
-    """lon, lat, ln(r predicted without the gauge / gauge r) and fallback (covariate r) per calibration gauge."""
-    cal = calibration_gauges(gauges)
-    loo = station_ratios(cal[["lon", "lat"]], gauges, land, workers, leave_out=cal.index.to_numpy())
-    pred = loo.r_idw.to_numpy().copy()
-    fallback = ~np.isfinite(pred)
-    for k in np.flatnonzero(fallback):
-        name = cal.index[k]
-        slope, intercept = ratio_covariate(gauges.drop(index=name))
-        pred[k] = np.exp(intercept + slope * np.log(cal.skew_gtsmfes_m.iloc[k]))
-    return pd.DataFrame({"lon": cal.lon.to_numpy(), "lat": cal.lat.to_numpy(),
-                         "log_err": np.log(pred / cal.ratio_fes.to_numpy()), "fallback": fallback}, index=cal.index)
-
-
-def ratio_covariate(gauges: pd.DataFrame) -> tuple[float, float]:
-    """(slope, intercept) of ln r against ln S10 over the calibration gauges.
-
-    S10: the gauge's GTSM-on-FES skew surge at RATIO_RP (m). Least squares in log-log space.
-    """
-    cal = calibration_gauges(gauges)
-    cal = cal[cal.skew_gtsmfes_m > 0]
-    slope, intercept = np.polyfit(np.log(cal.skew_gtsmfes_m), np.log(cal.ratio_fes), 1)
-    return float(slope), float(intercept)
-
-
-def station_ratio(st: dict, model: dict) -> float:
-    """r of a station: st["r_idw"], else st["r_covariate"] at the model's RATIO_RP skew surge."""
-    if np.isfinite(st["r_idw"]):
-        return st["r_idw"]
-    slope, intercept = st["r_covariate"]
-    return float(np.exp(intercept + slope * np.log(skew_level(model, RATIO_RP))))
-
-
-def tc_hours(stations: pd.DataFrame, n_hours: int, ibtracs_path: Path, start: np.datetime64,
-             radius_km: float = TC_MASK_KM, half_hr: int = TC_MASK_HR, min_wind_kt: float = TC_MIN_WIND_KT) -> dict:
-    """Station -> hourly indices (from `start`) within half_hr of a tropical storm passing within radius_km."""
-    tracks = pd.read_csv(ibtracs_path, usecols=["SID", "ISO_TIME", "LAT", "LON", "WMO_WIND", "USA_WIND"],
-                         skiprows=[1], na_values=[" "], low_memory=False)
-    wind = tracks[["WMO_WIND", "USA_WIND"]].apply(pd.to_numeric, errors="coerce").max(axis=1)
-    no_wind = ~wind.notna().groupby(tracks.SID).transform("any")
-    tracks = tracks[(wind >= min_wind_kt) | no_wind]
+    tracks = read_tracks(ibtracs_path, ["SID", "ISO_TIME"])
     hour = ((pd.to_datetime(tracks.ISO_TIME).to_numpy() - np.datetime64(start)) // np.timedelta64(1, "h")).astype(int)
-    tree = BallTree(np.radians(tracks[["LAT", "LON"]].to_numpy(dtype=float)), metric="haversine")
-    near = tree.query_radius(np.radians(stations[["lat", "lon"]].to_numpy()), r=radius_km / EARTH_RADIUS_KM)
-    spread = np.arange(-half_hr, half_hr + 1)
+    track = pd.factorize(tracks.SID)[0]
+    track_end = pd.Series(hour).groupby(track).max().to_numpy() + TC_MASK_AFTER_HR
+    station, point = track_station_pairs(stations[["lon", "lat"]].to_numpy(dtype=float), tracks)
+    pairs = pd.DataFrame({"station": station, "track": track[point], "hour": hour[point]})
+    first = pairs.groupby(["station", "track"]).hour.min().reset_index()
     out = {}
-    for st, idx in zip(stations.index, near):
-        if len(idx):
-            h = np.unique((hour[idx][:, None] + spread).ravel())
-            out[st] = h[(h >= 0) & (h < n_hours)]
+    for k, grp in first.groupby("station"):
+        h = np.unique(np.concatenate([np.arange(a, track_end[t] + 1) for a, t in zip(grp.hour, grp.track)]))
+        h = h[(h >= 0) & (h < n_hours)]
+        if len(h):
+            out[stations.index[k]] = h
     return out
 
 
 def station_basins(lonlat: np.ndarray, ibtracs_path: Path) -> np.ndarray:
-    """Most frequent IBTrACS basin of the track points within BASIN_KM of each point; "none" if none."""
-    # keep_default_na=False: the North Atlantic's code "NA" is not a missing value
-    tracks = pd.read_csv(ibtracs_path, usecols=["BASIN", "LAT", "LON"], skiprows=[1], keep_default_na=False,
-                         low_memory=False)
-    tree = BallTree(np.radians(tracks[["LAT", "LON"]].to_numpy(dtype=float)), metric="haversine")
-    near = tree.query_radius(np.radians(np.asarray(lonlat, dtype=float)[:, ::-1]), r=BASIN_KM / EARTH_RADIUS_KM)
-    basin = tracks.BASIN.to_numpy()
-    out = []
-    for i in near:
-        if not len(i):
-            out.append("none")
-            continue
-        values, counts = np.unique(basin[i], return_counts=True)
-        out.append(str(values[np.argmax(counts)]))
-    return np.array(out, dtype=object)
-
-
-def trial_root(trials: np.ndarray, bias: np.ndarray) -> float:
-    """Trial value where `bias` (one per trial) crosses zero.
-
-    Linear interpolation where the bias rises strictly with the trial (clamped to the trial range),
-    else the trial with the smallest |bias|.
-    """
-    if np.all(np.diff(bias) > 0):
-        return float(np.interp(0.0, bias, trials))
-    return float(trials[np.argmin(np.abs(bias))])
-
-
-def loo_basin_fit(trials, err: np.ndarray, basin: np.ndarray) -> tuple[dict, float]:
-    """Per basin, the trial value zeroing the median error of the other basins' gauges; and over all gauges.
-
-    `err`: (trial, gauge) level - gauge reference (m); `basin`: per gauge. A basin with no other
-    basin's gauges takes the all-gauge value, as does any basin without gauges (dict.get default).
-    """
-    trials, err, basin = np.asarray(trials, dtype=float), np.asarray(err, dtype=float), np.asarray(basin)
-    all_value = trial_root(trials, np.median(err, axis=1))
-    per = {}
-    for b in np.unique(basin):
-        other = basin != b
-        per[str(b)] = trial_root(trials, np.median(err[:, other], axis=1)) if other.any() else all_value
-    return per, all_value
-
-
-def _trial_task(args) -> tuple[list, list[tuple]]:
-    chunk, stores, bases, start, trials = args
-    out, failed = [], []
-    for st, g, th, t10, years in station_records(chunk, stores, bases, start):
-        try:
-            row, _, corrected, _ = station_surge_model(st, g, th, years)
-            if row["gtsm_jumps"] >= GTSM_QA_JUMPS:
-                z = [float(st["coast_rp"][RPS.index(REFERENCE_RP)])] * len(trials)
-            else:
-                z = [rp_levels(None, corrected, t10, tc_input_levels({**st, "tc_shift_m": v}))[f"rp{REFERENCE_RP}_m"]
-                     for v in trials]
-            out.append((st["station"], z))
-        except _STATION_ERRORS as err:
-            failed.append((st["station"], _error_text(err)))
-    return out, failed
-
-
-def trial_levels(todo: list[dict], stores, bases: dict, workers: int, trials=TC_TRIAL_SHIFTS_M,
-                 start: np.datetime64 = HOURLY_START) -> pd.DataFrame:
-    """REFERENCE_RP level (m) per station input (rows, by "station") and trial COAST-RP_TC shift (columns).
-
-    Each trial replaces the input's own "tc_shift_m"; GTSM-QA stations keep COAST-RP's level.
-    A station whose numbers fail (_STATION_ERRORS) is logged and has no row.
-    """
-    tasks = [(todo[i:i + TASK_SIZE], _stores(stores), bases, start, tuple(trials))
-             for i in range(0, len(todo), TASK_SIZE)]
-    rows, failed = {}, []
-    with process_pool(workers) as pool:
-        for res, f in pool.map(_trial_task, tasks):
-            rows.update(dict(res))
-            failed += f
-    _report_failures(failed, "station", "have no trial levels")
-    return pd.DataFrame.from_dict(rows, orient="index", columns=list(trials)).sort_index()
+    """Most frequent IBTrACS basin of the track points whose mask radius reaches each point; "none" if none."""
+    tracks = read_tracks(ibtracs_path, ["BASIN"])
+    station, point = track_station_pairs(lonlat, tracks)
+    out = np.full(len(lonlat), "none", dtype=object)
+    if len(station):
+        counts = pd.DataFrame({"station": station, "basin": tracks.BASIN.to_numpy()[point]}).value_counts()
+        top = counts.reset_index().sort_values(["station", "count", "basin"], ascending=[True, False, True])
+        top = top.drop_duplicates("station")
+        out[top.station.to_numpy()] = top.basin.astype(str).to_numpy()
+    return out
 
 
 def tc_input_levels(st: dict) -> np.ndarray | None:
-    """COAST-RP_TC levels at RPS (m above MSL) of a station input, with its "tc_scale" / "tc_shift_m"."""
-    if st["tc"] is None:
-        return None
-    return st["tc"] * st.get("tc_scale", 1.0) + st.get("tc_shift_m", 0.0)
+    """COAST-RP_TC levels at RPS (m above MSL) of a station input; None without a TC part."""
+    return st["tc"]
+
+
+def cyclone_peaks(st: dict) -> np.ndarray:
+    """Peak ERA5 Hs (m) of each cyclone in a station input's "tc_hours", sorted ascending.
+
+    Runs of cyclone hours less than DECLUSTER_HR apart are one cyclone, as skew-surge clusters are.
+    """
+    hours = st.get("tc_hours")
+    if "swh" not in st or hours is None or not len(hours):
+        return np.zeros(0)
+    hs = st["swh"][hours]
+    runs = np.split(hs, np.flatnonzero(np.diff(hours) > DECLUSTER_HR) + 1)
+    return np.sort([np.nanmax(c) for c in runs if np.isfinite(c).any()])
+
+
+def cyclone_hs_excesses(peaks: np.ndarray) -> tuple[float, np.ndarray]:
+    """Threshold (TC_HS_THRESHOLD_Q of the peaks) and the peaks' excesses above it."""
+    u = float(np.quantile(peaks, TC_HS_THRESHOLD_Q)) if len(peaks) else np.nan
+    return u, peaks[peaks > u] - u
+
+
+def cyclone_hs_profile(st: dict) -> np.ndarray | None:
+    """SHAPE_GRID profile log-likelihood of a station's cyclone Hs excesses; None below MIN_TC_HS_EXCESSES."""
+    _, x = cyclone_hs_excesses(cyclone_peaks(st))
+    return profile_loglik(x, SHAPE_GRID) if len(x) >= MIN_TC_HS_EXCESSES else None
+
+
+def tc_hs_at_rps(st: dict) -> np.ndarray:
+    """ERA5 cyclone peak Hs (m) at RPS from a station input's cyclone hours; NaN without any.
+
+    The k-th largest of the record's cyclone peaks (`cyclone_peaks`) has the RP record years / k; RPS
+    between them interpolate on log RP and RPS more frequent than the most frequent peak get 0. Above
+    the threshold peak (`cyclone_hs_excesses`) a GPD with the shape "pooled_shape_tc_hs" and its own
+    scale gives the Hs, also beyond the record; without that shape or with fewer than
+    MIN_TC_HS_EXCESSES excesses, RPS beyond the record keep the largest peak.
+    """
+    peaks = cyclone_peaks(st)
+    if not len(peaks):
+        return np.full(len(RPS), np.nan)
+    n_years = len(st["swh"]) / HOURS_PER_YEAR
+    rp = n_years / np.arange(len(peaks), 0, -1)
+    out = np.interp(np.log(RPS), np.log(rp), peaks, left=0.0, right=peaks[-1])
+    shape = float(st.get("pooled_shape_tc_hs", np.nan))
+    u, x = cyclone_hs_excesses(peaks)
+    if not np.isfinite(shape) or len(x) < MIN_TC_HS_EXCESSES:
+        return out
+    scale = genpareto.fit(x, f0=shape, floc=0)[2]
+    rate = len(x) / n_years
+    tail = np.asarray(RPS) * rate > 1.0
+    out[tail] = u + genpareto.isf(1.0 / (np.asarray(RPS)[tail] * rate), shape, 0.0, scale)
+    return out
+
+
+def tc_with_setup(tc: np.ndarray | None, e: float, hs_m: np.ndarray) -> np.ndarray | None:
+    """COAST-RP_TC levels plus the wave setup e x SETUP_FRACTION x the cyclone Hs (m) of each RP.
+
+    COAST-RP has no wave setup (Dullaart et al., 2021); ERA5 underestimates Hs in cyclones, so this
+    is a lower bound. Unchanged without a TC part, at e = 0 or without a cyclone Hs.
+    """
+    hs_m = np.asarray(hs_m, dtype=float)
+    if tc is None or e <= 0 or not np.isfinite(hs_m).any():
+        return tc
+    return tc + SETUP_FRACTION * e * np.nan_to_num(hs_m)
 
 
 def pooled_shapes(lonlat: np.ndarray, profiles: np.ndarray, query: np.ndarray, radius_km: float = POOL_KM,
@@ -585,26 +447,6 @@ def pooled_shape_draws(lonlat: np.ndarray, profiles: np.ndarray, annual_max: np.
         w = np.exp(n_eff[k] / len(j) * (total - total.max()))
         probs[k] = w / w.sum()
     return shape, probs, n_eff
-
-
-def ratio_log_sd(gauge_lonlat: np.ndarray, gauge_log_err: np.ndarray, gauge_fallback: np.ndarray,
-                 query: np.ndarray, query_fallback: np.ndarray, radius_km: float = IDW_RADIUS_KM) -> np.ndarray:
-    """Standard deviation of ln r per query from the gauges' leave-one-out ln r errors.
-
-    MAD_TO_SD x the median |error| of the gauges within radius_km (great circle) that predicted r as the
-    query does (IDW, or the covariate where `query_fallback`); the median over all such gauges where none is near.
-    """
-    out = np.full(len(query), np.nan)
-    tree = BallTree(np.radians(gauge_lonlat[:, ::-1]), metric="haversine")
-    near = tree.query_radius(np.radians(query[:, ::-1]), r=radius_km / EARTH_RADIUS_KM)
-    err = np.abs(gauge_log_err)
-    for fallback in (False, True):
-        same = (gauge_fallback == fallback) & np.isfinite(err)
-        overall = float(np.median(err[same])) if same.any() else np.nan
-        for k in np.flatnonzero(query_fallback == fallback):
-            j = near[k][same[near[k]]]
-            out[k] = np.median(err[j]) if not fallback and len(j) else overall
-    return MAD_TO_SD * out
 
 
 def _sea_block_task(args) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -658,10 +500,10 @@ def neighbours_within(source_lonlat: np.ndarray, query_lonlat: np.ndarray, radiu
     return out_i, out_d
 
 
-def station_flags(gpd_shape, has_tc, fallback_r) -> pd.DataFrame:
-    """FLAG_COLUMNS (bool) from the GPD shape, a COAST-RP_TC part and r from the covariate fallback."""
+def station_flags(gpd_shape, has_tc, has_setup) -> pd.DataFrame:
+    """FLAG_COLUMNS (bool) from the GPD shape, a COAST-RP_TC part and a setup model."""
     return pd.DataFrame(dict(zip(FLAG_COLUMNS, (np.asarray(gpd_shape, dtype=float) > TAIL_UNCERTAIN_SHAPE,
-                                                np.asarray(has_tc, dtype=bool), np.asarray(fallback_r, dtype=bool)))))
+                                                np.asarray(has_tc, dtype=bool), ~np.asarray(has_setup, dtype=bool)))))
 
 
 def record_times() -> np.ndarray:
@@ -732,13 +574,17 @@ def running_mean(windows: np.ndarray, width_hr: int) -> np.ndarray:
     """Centred running mean over the finite hours of each row; NaN where the kernel holds none.
 
     Missing hours and the hours beyond the row ends leave the mean instead of counting as zero.
+    The sums are exact integers of micrometres, so equal sums give bit-identical means on every
+    machine and a later argmax breaks a tie by position (float convolution sums in a CPU-dependent
+    order and flips ties of the 1 mm GTSM grid).
     """
-    kernel = np.ones(width_hr)
+    kernel = np.ones(width_hr, dtype=np.int64)
     out = []
     for w in windows:
         finite = np.isfinite(w)
-        total = np.convolve(np.where(finite, w, 0.0), kernel, mode="same")
-        count = np.convolve(finite.astype(float), kernel, mode="same")
+        um = np.rint(np.where(finite, w, 0.0) * MICROMETRES_PER_M).astype(np.int64)
+        total = np.convolve(um, kernel, mode="same") / MICROMETRES_PER_M
+        count = np.convolve(finite.astype(np.int64), kernel, mode="same")
         with np.errstate(invalid="ignore", divide="ignore"):
             out.append(np.where(count > 0, total / count, np.nan))
     return np.vstack(out)
@@ -822,33 +668,34 @@ def fit_surge_model(st: dict, sample: np.ndarray, hw: np.ndarray, n_years: int) 
                        shape=pooled if pooled is not None and np.isfinite(pooled) else None)
 
 
-def setup_sample(sample: dict, r: float, hs: np.ndarray) -> dict:
-    """The skew surges of `sample` (`etc_sample`) with wave setup: r x S (S > 0) + SETUP_FRACTION x Hs.
+def setup_sample(sample: dict, hs: np.ndarray) -> dict:
+    """The skew surges S of `sample` (`etc_sample`) with wave setup: S + SETUP_FRACTION x Hs.
 
     `hs`: hourly Hs (m) on the sample's hour axis, taken at each high water; cycles without Hs are left
-    out. Keeps "raw_skew" (S) and "hs_hw" for resampling r (`level_band`).
+    out. Keeps "raw_skew" (S) and "hs_hw" for the bootstrap (`level_band`).
     """
     hs_hw = hs[sample["hw"]]
     ok = np.isfinite(hs_hw)
     raw = sample["skew"][ok]
-    return {"skew": np.where(raw > 0, r * raw, raw) + SETUP_FRACTION * hs_hw[ok], "hw": sample["hw"][ok],
+    return {"skew": raw + SETUP_FRACTION * hs_hw[ok], "hw": sample["hw"][ok],
             "year": sample["year"][ok], "years": sample["years"], "raw_skew": raw, "hs_hw": hs_hw[ok]}
 
 
 def setup_shape_profile(st: dict, g: np.ndarray, th: np.ndarray,
-                        years: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """SHAPE_GRID profile log-likelihood, ANNUAL_MAX_YEARS maxima and storm directions of a station's setup skew surges.
+                        years: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+    """SHAPE_GRID profile log-likelihood, ANNUAL_MAX_YEARS maxima and storm directions of a station's setup
+    skew surges, and the profile of its cyclone Hs (`cyclone_hs_profile`).
 
     The storm directions (`wave_setup.storm_directions`) are those of the high waters above the GPD
-    threshold of the setup series, which set its extremes. `st` needs "swh" and "mwd" (`station_records`)
-    and its r inputs (`_station_fit`).
+    threshold of the setup series, which set its extremes. `st` needs "swh" and "mwd" (`station_records`).
     """
-    row, _, _, s = _station_fit(st, g, th, years)
-    ss = setup_sample(s, row["r"], st["swh"])
+    _, _, s = _station_fit(st, g, th, years)
+    ss = setup_sample(s, st["swh"])
     amax = pd.Series(ss["skew"]).groupby(ss["year"]).max().reindex(ANNUAL_MAX_YEARS).to_numpy(dtype=float)
     u, x, _ = cluster_excesses(ss["skew"], ss["hw"])
     tail = ss["skew"] > u
-    return profile_loglik(x, SHAPE_GRID), amax, storm_directions(st["mwd"][ss["hw"][tail]], ss["hs_hw"][tail])
+    return (profile_loglik(x, SHAPE_GRID), amax, storm_directions(st["mwd"][ss["hw"][tail]], ss["hs_hw"][tail]),
+            cyclone_hs_profile(st))
 
 
 def shape_profile(st: dict, g: np.ndarray, th: np.ndarray, years: np.ndarray) -> tuple[int, np.ndarray, np.ndarray]:
@@ -859,39 +706,31 @@ def shape_profile(st: dict, g: np.ndarray, th: np.ndarray, years: np.ndarray) ->
     return s["qa"]["gtsm_jumps"], profile_loglik(cluster_excesses(s["skew"], s["hw"])[1], SHAPE_GRID), amax
 
 
-def station_surge_model(st: dict, g: np.ndarray, th: np.ndarray, years: np.ndarray) -> tuple[dict, dict, dict, np.ndarray]:
-    """Row fields, raw and gauge-corrected skew-surge models and the despiked surge of one station.
+def station_surge_model(st: dict, g: np.ndarray, th: np.ndarray, years: np.ndarray) -> tuple[dict, dict, np.ndarray]:
+    """Row fields, skew-surge model and the despiked surge of one station.
 
     `g`: hourly GTSM surge residual (m, NaN missing); `th`: the station's hourly FES tide on the same
-    axis. `st` may set "tc_hours" (`etc_sample`), "pooled_shape" and "shape_cap" (`fit_surge_model`),
-    "r" as a fixed ratio in place of `station_ratio` ("r_idw", "r_covariate"), and "surge_offset_m"
-    adds a gauge offset to the positive skew surges in place of the ratio.
+    axis. `st` may set "tc_hours" (`etc_sample`), "pooled_shape" and "shape_cap" (`fit_surge_model`).
     """
-    row, model, corrected, s = _station_fit(st, g, th, years)
-    return row, model, corrected, s["g"]
+    row, model, s = _station_fit(st, g, th, years)
+    return row, model, s["g"]
 
 
-def _station_fit(st: dict, g: np.ndarray, th: np.ndarray, years: np.ndarray) -> tuple[dict, dict, dict, dict]:
+def _station_fit(st: dict, g: np.ndarray, th: np.ndarray, years: np.ndarray) -> tuple[dict, dict, dict]:
     row = {"station": st["station"], "atlas": st["atlas"], "mhws_m": st["mhws_m"]}
     s = etc_sample(st, g, th, years)
     row.update(s["qa"])
     n_years = len(s["years"])
     model = fit_surge_model(st, s["skew"], s["hw"], n_years)
-    if "surge_offset_m" in st:
-        corrected = shifted(model, st["surge_offset_m"])
-    else:
-        row["r"] = st["r"] if "r" in st else station_ratio(st, model)
-        corrected = scaled(model, row["r"])
     row.update({"n_years": n_years, "gpd_shape": model["shape"], "gpd_shape_mle": model["shape_mle"],
                 "gpd_scale": model["scale"], "theta": model["theta"]})
-    return row, model, corrected, s
+    return row, model, s
 
 
-def _setup_fit(st: dict, sample: dict, r: float | None) -> tuple[dict | None, dict | None]:
-    # the setup model needs Hs and the pooled setup shape; a gauge offset in place of r takes none
-    if not WAVE_SETUP or "swh" not in st or "pooled_shape_setup" not in st or r is None:
+def _setup_fit(st: dict, sample: dict) -> tuple[dict | None, dict | None]:
+    if not WAVE_SETUP or "swh" not in st or "pooled_shape_setup" not in st:
         return None, None
-    ss = setup_sample(sample, r, st["swh"])
+    ss = setup_sample(sample, st["swh"])
     model = fit_surge_model({"pooled_shape": st["pooled_shape_setup"], "shape_cap": st.get("shape_cap")},
                             ss["skew"], ss["hw"], len(ss["years"]))
     return model, ss
@@ -902,21 +741,17 @@ def exposure_blend(surge: dict, setup: dict, e: float) -> dict:
     return blended_model(np.vstack([model_vector(surge), model_vector(setup)]), np.array([1.0 - e, e]))
 
 
-def rp_levels(model: dict | None, corrected: dict, t10: np.ndarray, tc_levels: np.ndarray | None) -> dict:
-    """ETC (raw and corrected) and total RP levels (m) of skew-surge models on the 10-min tide t10.
+def rp_levels(model: dict, t10: np.ndarray, tc_levels: np.ndarray | None) -> dict:
+    """ETC and total RP levels (m) of a skew-surge model on the 10-min tide t10.
 
     `tc_levels`: COAST-RP_TC levels at RPS (m above MSL), added as a rate; None for no TC part.
-    `model` None leaves out the raw ETC levels.
     """
     peaks = tide_peaks(t10, STEP_MIN / 60.0)
-    raw = etc_rate(model, *peaks) if model is not None else None
-    etc = etc_rate(corrected, *peaks)
+    etc = etc_rate(model, *peaks)
     tc = _tc_rate(tc_levels) if tc_levels is not None else (lambda z: 0.0)
     lo, hi = float(peaks[0].min()), float(peaks[0].max()) + LEVEL_SEARCH_M
     out = {}
     for rp, target in zip(RPS, annual_rate(RPS)):
-        if raw is not None:
-            out[f"etc_raw_rp{rp}_m"] = level_at_rate(raw, target, lo, hi)
         out[f"etc_rp{rp}_m"] = level_at_rate(etc, target, lo, hi)
         out[f"rp{rp}_m"] = z = level_at_rate(lambda x: etc(x) + tc(x), target, lo, hi)
         out[f"tc_dominant_rp{rp}"] = bool(tc(z) > etc(z))
@@ -971,16 +806,15 @@ def _levels_at_rates(rate, targets: np.ndarray, lo: float, hi: float) -> np.ndar
     return 0.5 * (lo + hi)
 
 
-def level_band(st: dict, sample: dict, r: float, t10: np.ndarray, tc_levels: np.ndarray | None,
+def level_band(st: dict, sample: dict, t10: np.ndarray, tc_levels: np.ndarray | None,
                n_boot: int | None = None) -> dict:
     """rp{RP}_p05_m / rp{RP}_p95_m (BAND_QUANTILES) of the total RP levels over bootstrap resamples.
 
     Each resample draws the station's calendar years with replacement (`etc_sample` output `sample`),
     refits threshold, extremal index, body and GPD scale with a shape drawn from st["shape_probs"]
-    (over SHAPE_GRID; the own MLE where absent), and scales the positive skew surges by r x exp(e),
-    e ~ N(0, st["r_log_sd"]). The TC part (`tc_levels`) and the tide are held. Seeded per station.
-    A `setup_sample` sample is resampled alike, its setup series rebuilt from S and Hs for each drawn r and
-    refitted, the shape drawn from st["shape_probs_setup"].
+    (over SHAPE_GRID; the own MLE where absent). The TC part (`tc_levels`) and the tide are held.
+    Seeded per station. A `setup_sample` sample is resampled alike, its setup series rebuilt from S and
+    Hs and refitted, the shape drawn from st["shape_probs_setup"].
     """
     n_boot = BAND_BOOTSTRAPS if n_boot is None else n_boot
     rng = np.random.default_rng([BAND_SEED, int(st["station"])])
@@ -988,8 +822,6 @@ def level_band(st: dict, sample: dict, r: float, t10: np.ndarray, tc_levels: np.
     setup = "hs_hw" in sample
     probs = st.get("shape_probs_setup" if setup else "shape_probs")
     probs = probs if probs is not None and np.isfinite(probs).all() else None
-    sd = st.get("r_log_sd", 0.0)
-    sd = float(sd) if sd is not None and np.isfinite(sd) else 0.0
     v, w, cyc_tide = tide_peaks(t10, STEP_MIN / 60.0)
     tc = _tc_rate(tc_levels) if tc_levels is not None else None
     targets = annual_rate(RPS)
@@ -1002,9 +834,7 @@ def level_band(st: dict, sample: dict, r: float, t10: np.ndarray, tc_levels: np.
         hw = np.concatenate([blocks[i][1] + k * BAND_YEAR_BLOCK_HR for k, i in enumerate(pick)])
         if setup:
             shape = float(rng.choice(SHAPE_GRID, p=probs)) if probs is not None else None
-            rb = r * float(np.exp(rng.normal(0.0, sd))) if sd > 0 else r
-            series = (np.where(skew > 0, rb * skew, skew)
-                      + SETUP_FRACTION * np.concatenate([blocks[i][2] for i in pick]))
+            series = skew + SETUP_FRACTION * np.concatenate([blocks[i][2] for i in pick])
             u, x, n_exc = cluster_excesses(series, hw)
             if len(x) < 2:
                 continue
@@ -1015,10 +845,7 @@ def level_band(st: dict, sample: dict, r: float, t10: np.ndarray, tc_levels: np.
             if len(x) < 2:
                 continue
             shape = float(rng.choice(SHAPE_GRID, p=probs)) if probs is not None else float(genpareto.fit(x, floc=0)[0])
-            scale = _gpd_scale(x, shape)
-            rb = r * float(np.exp(rng.normal(0.0, sd))) if sd > 0 else r
-            srt = np.sort(np.where(skew > 0, rb * skew, skew))
-            ub, scb = (u * rb if u > 0 else u), scale * rb
+            srt, ub, scb = np.sort(skew), u, _gpd_scale(x, shape)
         theta, p_u = len(x) / n_exc, n_exc / len(skew)
 
         def rate(z, srt=srt, ub=ub, scb=scb, shape=shape, theta=theta, p_u=p_u):
@@ -1036,35 +863,41 @@ def level_band(st: dict, sample: dict, r: float, t10: np.ndarray, tc_levels: np.
 
 def station_product(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray,
                     years: np.ndarray) -> tuple[dict, np.ndarray, list, np.ndarray, np.ndarray, np.ndarray]:
-    """RP levels (row), hydrographs (RP, N_STEPS), their sources, the corrected and the setup `model_vector`
+    """RP levels (row), hydrographs (RP, N_STEPS), their sources, the surge and the setup `model_vector`
     and the surge parts the hydrographs use (`station_hydrographs`).
 
     `t10`: the station's FES tide, 10-min over one nodal cycle; `g`, `th`, `years` and the `st` keys
-    as in `station_surge_model`, plus "tc_scale" / "tc_shift_m" applied to the COAST-RP_TC levels
-    (m above MSL) before they become a rate. With "swh" and "pooled_shape_setup" (`_setup_fit`) the levels
-    blend in the setup model at the exposure st["wave_exposure"] (`exposure_blend`; rp{RP}_no_setup_m keeps
-    the surge-only ones); the setup vector is the corrected one where there is no setup model. With
+    as in `station_surge_model`, plus "tc" (COAST-RP_TC levels, m above MSL, or None). With "swh" and
+    "pooled_shape_setup" (`_setup_fit`) the levels blend in the setup model at the exposure
+    st["wave_exposure"] (`exposure_blend`) and the TC levels take their setup at that exposure
+    (`tc_with_setup`); rp{RP}_no_setup_m and etc_rp{RP}_no_setup_m keep the surge-only ones and the TC levels
+    without setup. The setup vector is the surge one where there is no setup model. With
     "shape_probs" the row also holds the `level_band` and its offsets from the surge-only and the setup
     levels (rp{RP}_p{q}_offset_m, rp{RP}_p{q}_setup_offset_m), for the nodes.
     """
-    row, model, corrected, sample = _station_fit(st, g, th, years)
+    row, model, sample = _station_fit(st, g, th, years)
     g = sample["g"]
     jumps = row["gtsm_jumps"]
     tc = tc_input_levels(st)
-    setup_model, setup = _setup_fit(st, sample, row.get("r")) if jumps < GTSM_QA_JUMPS else (None, None)
+    setup_model, setup = _setup_fit(st, sample) if jumps < GTSM_QA_JUMPS else (None, None)
     e = float(st.get("wave_exposure", 0.0)) if setup_model is not None else 0.0
-    row.update(rp_levels(model, corrected if e <= 0 else exposure_blend(corrected, setup_model, e), t10, tc))
+    tc_hs = tc_hs_at_rps(st) if setup_model is not None and tc is not None else np.full(len(RPS), np.nan)
+    row.update(rp_levels(model if e <= 0 else exposure_blend(model, setup_model, e), t10,
+                         tc_with_setup(tc, e, tc_hs)))
     row["wave_exposure"] = e
+    row.update({f"tc_hs_rp{rp}_m": h for rp, h in zip(RPS, tc_hs)})
+    row["tc_hs_gpd_shape"] = float(st.get("pooled_shape_tc_hs", np.nan))
     surge_only = setup_only = None
     if setup_model is not None:
-        surge_only = rp_levels(None, corrected, t10, tc) if e > 0 else row
-        setup_only = rp_levels(None, setup_model, t10, tc)
+        surge_only = rp_levels(model, t10, tc) if e > 0 else row
+        setup_only = rp_levels(setup_model, t10, tc_with_setup(tc, 1.0, tc_hs))
         row["setup_gpd_shape"] = setup_model["shape"]
-        row.update({f"rp{rp}_no_setup_m": surge_only[f"rp{rp}_m"] for rp in RPS})
-    if jumps < GTSM_QA_JUMPS and "shape_probs" in st and "surge_offset_m" not in st:
-        band = level_band(st, sample, row["r"], t10, tc)
+        row.update({f"{k}_no_setup_m": surge_only[f"{k}_m"] for rp in RPS for k in (f"rp{rp}", f"etc_rp{rp}")})
+    if jumps < GTSM_QA_JUMPS and "shape_probs" in st:
+        band = level_band(st, sample, t10, tc)
         base = surge_only if surge_only is not None else row
-        band_setup = level_band(st, setup, row["r"], t10, tc) if setup_model is not None else None
+        band_setup = (level_band(st, setup, t10, tc_with_setup(tc, 1.0, tc_hs))
+                      if setup_model is not None else None)
         for col, z in band.items():
             rp = col.split("_")[0]
             offset = z - base[f"{rp}_m"]
@@ -1076,11 +909,11 @@ def station_product(st: dict, g: np.ndarray, th: np.ndarray, t10: np.ndarray,
     if jumps >= GTSM_QA_JUMPS:
         for rp, z in zip(RPS, st["coast_rp"]):
             row[f"rp{rp}_m"] = float(z)
-            row[f"etc_raw_rp{rp}_m"] = row[f"etc_rp{rp}_m"] = np.nan
+            row[f"etc_rp{rp}_m"] = np.nan
 
     hyd, info, parts = station_hydrographs(st, g, th, t10, years, {rp: row[f"rp{rp}_m"] for rp in RPS},
                                            broken_surge=jumps >= GTSM_QA_JUMPS)
-    vector = model_vector(corrected)
+    vector = model_vector(model)
     return row, hyd, info, vector, model_vector(setup_model) if setup_model is not None else vector, parts
 
 
@@ -1211,7 +1044,8 @@ def build_profiles(todo: list[dict], stores, bases: dict, workers: int,
     """GTSM jump count, SHAPE_GRID profile log-likelihood ("profile") and annual maxima ("annual_max") per station.
 
     `stores`, `bases` and `start` as in `station_records`. With `setup`, of the setup skew surges
-    (`setup_shape_profile`) of the stations with waves, the jump count 0, plus their "storm_directions".
+    (`setup_shape_profile`) of the stations with waves, the jump count 0, plus their "storm_directions"
+    and "tc_hs_profile" (None with too few cyclones).
     A station whose numbers fail
     (_STATION_ERRORS) is logged and has no row.
     """
@@ -1220,7 +1054,7 @@ def build_profiles(todo: list[dict], stores, bases: dict, workers: int,
     with process_pool(workers) as pool:
         for k, (res, f) in enumerate(pool.map(_profile_task, tasks)):
             rows += [{"station": s, "gtsm_jumps": j, "profile": p, "annual_max": a,
-                      **({"storm_directions": d[0]} if d else {})} for s, j, p, a, *d in res]
+                      **({"storm_directions": d[0], "tc_hs_profile": d[1]} if d else {})} for s, j, p, a, *d in res]
             failed += f
             if k % 20 == 0:
                 logger.info("  %d/%d station profiles", min((k + 1) * TASK_SIZE, len(todo)), len(todo))
@@ -1399,10 +1233,11 @@ def _node_task(args) -> tuple[list[dict], list[tuple[int, np.ndarray]]]:
     for nodes, t10_all in _node_tides(chunk, bases):
         for j, n in enumerate(nodes):
             m, surge = node_model(models, setup_models, n)
-            row = {"node": n["node"], "gpd_shape": m["shape"], **rp_levels(None, m, t10_all[:, j], n["tc"])}
+            row = {"node": n["node"], "gpd_shape": m["shape"],
+                   **rp_levels(m, t10_all[:, j], n.get("tc_setup", n["tc"]))}
             if setup_models is not None:
                 row["wave_exposure"] = float(n.get("wave_exposure", 0.0))
-                no_setup = rp_levels(None, surge, t10_all[:, j], n["tc"]) if surge is not m else row
+                no_setup = rp_levels(surge, t10_all[:, j], n["tc"]) if surge is not m else row
                 row.update({f"rp{rp}_no_setup_m": no_setup[f"rp{rp}_m"] for rp in RPS})
             rows.append(row)
             if parts is not None:
@@ -1494,7 +1329,7 @@ def export_levels(lev: pd.DataFrame, coast_rp_path: Path, dest: Path, nodes: pd.
                                            {"units": "m", "long_name": f"storm tide, return period {rp} y",
                                             "vertical_reference": "local mean sea level"})
     data["level_source"] = ("stations", source.astype(str))
-    for col in ("r", "atlas", "gpd_shape"):
+    for col in ("atlas", "gpd_shape"):
         data[col] = ("stations", lev[col].to_numpy())
     for col in FLAG_COLUMNS:
         data[col] = ("stations", lev[col].to_numpy(dtype=np.int8))
@@ -1509,7 +1344,7 @@ def export_levels(lev: pd.DataFrame, coast_rp_path: Path, dest: Path, nodes: pd.
         node_data = {name: ("stations", nodes[f"rp{rp}_m"].to_numpy(dtype=np.float64), data[name][2])
                      for rp in RPS for name in [f"storm_tide_rp_{rp:04d}"]}
         node_data.update({"level_source": ("stations", np.full(n_nodes, NODE_LEVEL_SOURCE)),
-                          "r": ("stations", np.full(n_nodes, np.nan)), "atlas": ("stations", nodes.atlas.to_numpy()),
+                          "atlas": ("stations", nodes.atlas.to_numpy()),
                           "gpd_shape": ("stations", nodes.gpd_shape.to_numpy()),
                           **{col: ("stations", nodes[col].to_numpy(dtype=np.int8)) for col in FLAG_COLUMNS}})
         node_ds = xr.Dataset(node_data, coords={

@@ -228,7 +228,8 @@ def _write_config(root: Path) -> Path:
                                 "slr_projection": "ssp245", "confidence_level": "medium"},
         "land_motion": {"ar6_quantile": 0.5, "class_width_mm_per_yr": 0.25},
         "adaptation": {"slr_intensities": DESIGNS},
-        "protection": {"baseline_waterlevel_name": "SLR_0", "default_rp": DEFAULT_RP},
+        "protection": {"baseline_waterlevel_name": "SLR_0", "default_rp": DEFAULT_RP,
+                       "extra_design_waterlevel_names": []},
         "population_growth": {"ssps": ["SSP2"], "output_years": [2100]},
         "visualization": {"growth_rates": {"min": -0.5, "max": 0.5, "step": 0.5},
                           "slr_interp": {"min_mm": 0, "max_mm": 1000, "n_points": len(SLR_AXIS)},
@@ -457,6 +458,20 @@ def test_tasks_need_every_design_share_and_the_outputs_every_task(tmp_path: Path
     with pytest.raises(ValueError, match=r"^1 pass-2 result\(s\) of \d+ exposure task\(s\) missing .*: baseline$"):
         compute_exposure_analysis.write_exposure_outputs(ctx, tasks, results, out)
     assert not out.exists()
+
+
+def test_an_extra_design_level_gets_a_protect_task_only(tmp_path: Path) -> None:
+    import dataclasses
+
+    from config_utils import load_config
+
+    _write_ssp_inputs(tmp_path)
+    _write_station_levels(tmp_path / "wl")
+    ctx = compute_exposure_analysis.load_analysis_context(load_config(_write_config(tmp_path)))
+    ctx = dataclasses.replace(ctx, designs=["SLR_-1000", *ctx.designs])
+    tasks = compute_exposure_analysis.build_exposure_tasks(ctx, {design: {} for design in DESIGNS})
+    extra = [t for t in tasks if t.design == "SLR_-1000"]
+    assert [(t.key, t.kind) for t in extra] == [("protect_SLR_-1000", "protect")]
 
 
 def test_a_configured_ssp_without_a_trajectory_raises(tmp_path: Path) -> None:

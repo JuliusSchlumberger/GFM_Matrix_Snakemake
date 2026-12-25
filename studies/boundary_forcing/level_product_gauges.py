@@ -1,12 +1,12 @@
-"""Storm-tide product at the ratio gauges, with r left one out, against the gauge and COAST-RP (§8.4).
+"""Storm-tide product at the scored gauges, tide factor left one out, against the gauge and COAST-RP (§8.4).
 
-Each gauge with a ratio takes its nearest product station within stp.GAUGE_STATION_KM; that
-station is rebuilt from production's inputs (1950-2024 record, IBTrACS mask, pooled GPD shape,
-COAST-RP_TC shift, atlas, wave setup with stp.WAVE_SETUP) with the tide factor and, with
-stp.SURGE_RATIO, r computed without the gauge, so no gauge calibrates itself (r = 1 without it); the tide factor keeps production's through-water rule where the product has
-its station links. The all-basin shift is fitted at all TC-dominated gauges, the scored one
-among them (1 of ~170). The
-reference is the gauge's own skew-surge convolution of test 9 (`surge_correction.py`: gauge surge
+Scored gauges have stp.MIN_YEARS good years, a GTSM cell within stp.GAUGE_GTSM_KM and a gauge
+reference. Each takes its nearest product station within stp.GAUGE_STATION_KM; that station is
+rebuilt from production's inputs (its record, IBTrACS mask, pooled GPD shape, COAST-RP_TC, atlas,
+wave setup and cyclone Hs shape with stp.WAVE_SETUP) with the tide factor computed without the
+gauge, so no gauge corrects itself; the tide factor keeps production's through-water rule where
+the product has its station links. The
+reference is the gauge's own skew-surge convolution of test 2 (`surge_correction.py`: gauge surge
 on the gauge tide). Reads the product directory of `run_preparation.py storm_tide_product` and its
 cache. `open_guesses.py` reuses `GaugeCheck` for variants of the product's rules.
 
@@ -48,9 +48,9 @@ BUILD_CHUNK = 2000  # stations per rebuild: bounds the hydrograph array in memor
 
 
 class GaugeCheck:
-    """Production's station inputs at the ratio gauges (r and tide factor left one out), rebuilt on demand."""
+    """Production's station inputs at the scored gauges (tide factor left one out), rebuilt on demand."""
 
-    def __init__(self, out: Path, sources: Path, cfg: dict, workers: int = 1):
+    def __init__(self, out: Path, sources: Path, cfg: dict):
         self.out, self.cfg = out, cfg
         self.cache = cache = Path(cfg["storm_tide_product"]["cache_dir"])
         # record -> (surge stores, FES bases, start, hours); 1979-2024 is the GTSM-ERA5 store alone
@@ -87,22 +87,17 @@ class GaugeCheck:
         tc_levels = stp.coast_rp_levels(coast_rp.parent / "COAST-RP_TC.nc")
         self.tc_levels = tc_levels[np.isfinite(tc_levels).all(axis=1)]
         self.coast = coast = stp.coast_rp_levels(coast_rp).to_numpy()
-        ratio_gauges = gauges[np.isfinite(gauges.ratio_fes)].index.intersection(self.reference.index)
+        qa = (gauges.good_years >= stp.MIN_YEARS) & (gauges.gtsm_dist_km <= stp.GAUGE_GTSM_KM)
+        scored = gauges[qa].index.intersection(self.reference.index)
         d, i = BallTree(np.radians(lonlat[:, ::-1]), metric="haversine").query(
-            np.radians(gauges.loc[ratio_gauges, ["lat", "lon"]].to_numpy()), k=1)
+            np.radians(gauges.loc[scored, ["lat", "lon"]].to_numpy()), k=1)
         near = d[:, 0] * stp.EARTH_RADIUS_KM <= stp.GAUGE_STATION_KM
         self.picked = stations.iloc[i[near, 0]]
         tg_lonlat = tide_gauges[["lon", "lat"]].to_numpy(dtype=float)
         tg_tree = BallTree(np.radians(tg_lonlat[:, ::-1]), metric="haversine")
         self.todo, meta = [], []
-        self.land = stp.spread_land(catalog_source_path(cfg, "land_polygons"))
-        # production's r at each gauge's station, that gauge left out (over sea as production)
-        r_loo = stp.station_ratios(stations.iloc[i[near, 0]], gauges, self.land, workers,
-                                   leave_out=ratio_gauges[near].to_numpy()).r_idw.to_numpy()
-        for name, k, dist, r in zip(ratio_gauges[near], i[near, 0], d[near, 0] * stp.EARTH_RADIUS_KM, r_loo):
+        for name, k, dist in zip(scored[near], i[near, 0], d[near, 0] * stp.EARTH_RADIUS_KM):
             st = stations.index[k]
-            others = gauges.drop(index=name)
-            r = float(r)
             a = self.lev.atlas.loc[st]
             sid = stations.station_id.loc[st]
             # the gauge's own site (and its duplicate records) leaves the tide factor
@@ -114,17 +109,12 @@ class GaugeCheck:
                                              links=None if links is None else links[[k]])[0][0])
             item = {"station": len(self.todo), "gtsm_index": int(stations.gtsm_index.loc[st]), "atlas": a,
                     "coast_rp": coast[k], "station_index": st, "hc": hc[a][k], "mhws_m": float(mh[a][k]),
-                    "r_idw": r, "r_covariate": stp.ratio_covariate(others),
                     "tc": self.tc_levels.loc[sid].to_numpy() if sid in self.tc_levels.index else None,
                     "pooled_shape": float(self.lev.gpd_shape.loc[st])}
-            if np.isfinite(self.lev.tc_shift_m.loc[st]):
-                item["tc_shift_m"] = float(self.lev.tc_shift_m.loc[st])
-            if not stp.SURGE_RATIO:
-                item["r"] = 1.0
             self.todo.append({**item, **self.wave_inputs(st)})
-            meta.append({"file_name": name, "station": st, "station_km": dist, "r_loo": r, "tide_factor_loo": f})
+            meta.append({"file_name": name, "station": st, "station_km": dist, "tide_factor_loo": f})
         self.meta = pd.DataFrame(meta)
-        print(f"{len(self.todo)} of {len(ratio_gauges)} ratio gauges within {stp.GAUGE_STATION_KM:.0f} km "
+        print(f"{len(self.todo)} of {len(scored)} scored gauges within {stp.GAUGE_STATION_KM:.0f} km "
               "of a station", flush=True)
 
     def _wave_rows(self) -> np.ndarray:
@@ -143,9 +133,13 @@ class GaugeCheck:
         shape = self.lev.setup_gpd_shape.loc[station]
         if self.wave_rows[k] < 0 or not np.isfinite(shape):
             return {}
-        return {"wave_stores": {name: str(self.cache / f"era5_{name}_cells.npy") for name in ws.WAVE_SCALES},
-                "wave_row": int(self.wave_rows[k]), "pooled_shape_setup": float(shape),
-                "wave_exposure": float(self.lev.wave_exposure.loc[station])}
+        out = {"wave_stores": {name: str(self.cache / f"era5_{name}_cells.npy") for name in ws.WAVE_SCALES},
+               "wave_row": int(self.wave_rows[k]), "pooled_shape_setup": float(shape),
+               "wave_exposure": float(self.lev.wave_exposure.loc[station])}
+        tc_shape = self.lev.get("tc_hs_gpd_shape", pd.Series(dtype=float)).get(station, np.nan)
+        if np.isfinite(tc_shape):
+            out["pooled_shape_tc_hs"] = float(tc_shape)
+        return out
 
     def tc_hours(self, record: str = PRODUCTION_RECORD, **mask) -> dict:
         with_tc = self.picked[self.picked.station_id.isin(self.tc_levels.index)]
@@ -162,7 +156,7 @@ class GaugeCheck:
 
     def station_inputs(self, stations: pd.Index, record: str = PRODUCTION_RECORD, pooled_shape: pd.Series | None = None,
                        **station_keys) -> list[dict]:
-        """Production's inputs of product `stations` (tide factor, r, pooled shape, mask, shift), numbered 0...
+        """Production's inputs of product `stations` (tide factor, pooled shape, mask), numbered 0...
 
         `pooled_shape` (by station) replaces production's GPD shapes; `station_keys` go into every input.
         """
@@ -176,12 +170,10 @@ class GaugeCheck:
         for n, st in enumerate(stations):
             k, s = self.lev.index.get_loc(st), self.lev.loc[st]
             item = {"station": n, "gtsm_index": int(s.gtsm_index), "atlas": s.atlas, "coast_rp": self.coast[k],
-                    "hc": self.hc[s.atlas][k] * s.tide_factor, "mhws_m": float(s.mhws_m), "r": float(s.r), "tc": None,
+                    "hc": self.hc[s.atlas][k] * s.tide_factor, "mhws_m": float(s.mhws_m), "tc": None,
                     "tc_hours": hours.get(st), "pooled_shape": float(shape.loc[st])}
             if s.station_id in self.tc_levels.index:
                 item["tc"] = self.tc_levels.loc[s.station_id].to_numpy()
-                if np.isfinite(s.tc_shift_m):
-                    item["tc_shift_m"] = float(s.tc_shift_m)
             out.append({**item, **self.wave_inputs(st), **station_keys})
         return out
 
@@ -203,7 +195,7 @@ class GaugeCheck:
 
     def levels(self, workers: int, mask_hours: dict | None = None, record: str = PRODUCTION_RECORD,
                tide_corrected: bool = True, **station_keys) -> pd.DataFrame:
-        """Rebuilt levels (gauge, rp{RP}_m / etc_raw_rp{RP}_m); `station_keys` go into every input.
+        """Rebuilt levels (gauge, rp{RP}_m / etc_rp{RP}_m); `station_keys` go into every input.
 
         `mask_hours` None applies production's IBTrACS mask on `record`; {} builds without a mask.
         """
@@ -217,7 +209,7 @@ class GaugeCheck:
         return loo
 
     def table(self, loo: pd.DataFrame) -> pd.DataFrame:
-        """Gauge table: reference, COAST-RP, product in sample and `loo` (r and tide factor left out)."""
+        """Gauge table: reference, COAST-RP, product in sample and `loo` (tide factor left out)."""
         res = self.meta.set_index("file_name").join(self.reference[["region", "station_class"]])
         res["spring_range_m"] = 2.0 * self.gauges.mhws_gauge_m.reindex(res.index)
         at = self.lev.loc[res.station]
@@ -230,7 +222,6 @@ class GaugeCheck:
             res[f"new_loo_rp{rp}_m"] = loo[f"rp{rp}_m"].reindex(res.index)
             no_setup = loo[f"rp{rp}_no_setup_m"] if f"rp{rp}_no_setup_m" in loo else loo[f"rp{rp}_m"]
             res[f"new_loo_no_setup_rp{rp}_m"] = no_setup.fillna(loo[f"rp{rp}_m"]).reindex(res.index)
-            res[f"new_loo_r1_rp{rp}_m"] = loo[f"etc_raw_rp{rp}_m"].reindex(res.index)
         return res
 
 
@@ -280,11 +271,11 @@ def main() -> None:
     dest = Path(args.out_dir) if args.out_dir else study_dir(args.config) / "product_checks"
     dest.mkdir(parents=True, exist_ok=True)
     sources = Path(args.sources_dir) if args.sources_dir else study_dir(args.config) / "level_sources"
-    check = GaugeCheck(out, sources, load_config(args.config, args.override), args.workers)
+    check = GaugeCheck(out, sources, load_config(args.config, args.override))
     res = check.table(check.levels(args.workers))
     res.to_parquet(dest / "gauge_check.parquet")
-    columns = {"COAST-RP": "coast_rp", "new, r left out": "new_loo", "new, no setup": "new_loo_no_setup",
-               "new, r = 1, no TC": "new_loo_r1", "new, r in sample": "new"}
+    columns = {"COAST-RP": "coast_rp", "new, tide factor left out": "new_loo", "new, no setup": "new_loo_no_setup",
+               "new, tide factor in sample": "new"}
     summary = scores(res, columns)
     summary.to_csv(dest / "gauge_check_summary.csv", index=False)
     scores(res, columns, breakdown_groups(res)).to_csv(dest / "gauge_check_breakdown.csv", index=False)

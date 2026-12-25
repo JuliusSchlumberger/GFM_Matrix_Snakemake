@@ -101,12 +101,12 @@ def test_station_waves_read_the_store_on_the_record_axis(tmp_path) -> None:
     assert ws.station_wave(dests["mwd"], "mwd", 0, start, 50)[5] == pytest.approx(mwd[7], abs=0.01)
 
 
-def test_setup_sample_adds_the_setup_share_of_hs_to_the_scaled_skew_surge() -> None:
+def test_setup_sample_adds_the_setup_share_of_hs_to_the_skew_surge() -> None:
     sample = {"skew": np.array([0.5, -0.1, 0.2]), "hw": np.array([0, 2, 4]), "year": np.array([1, 1, 2]),
               "years": np.array([1, 2])}
     hs = np.array([2.0, 0, 1.0, 0, np.nan])
-    ss = stp.setup_sample(sample, 2.0, hs)
-    assert ss["skew"] == pytest.approx([2.0 * 0.5 + ws.SETUP_FRACTION * 2.0, -0.1 + ws.SETUP_FRACTION * 1.0])
+    ss = stp.setup_sample(sample, hs)
+    assert ss["skew"] == pytest.approx([0.5 + ws.SETUP_FRACTION * 2.0, -0.1 + ws.SETUP_FRACTION * 1.0])
     assert ss["raw_skew"] == pytest.approx([0.5, -0.1])
 
 
@@ -126,6 +126,23 @@ def test_station_levels_rise_with_exposure_and_keep_the_surge_only_ones() -> Non
     assert rows[1.0]["rp100_no_setup_m"] == pytest.approx(rows[0.0]["rp100_m"])
     # setup adds at least the setup share of the smallest Hs at every high water
     assert rows[1.0]["rp2_m"] - rows[0.0]["rp2_m"] > ws.SETUP_FRACTION * 1.0 - 0.02
+
+
+def test_tc_levels_take_setup_from_the_cyclone_hs_only_in_the_setup_levels() -> None:
+    base, g, th, t10, years = _setup_station(0.5)
+    storm = np.arange(1000, 1048)
+    base["swh"] = base["swh"].copy()
+    base["swh"][storm] = 8.0
+    tc = np.linspace(3.0, 6.0, len(stp.RPS))  # high enough to set the rare RPs
+    without = stp.station_product({**base, "tc": tc}, g, th, t10, years)[0]
+    with_tc = stp.station_product({**base, "tc": tc, "tc_hours": storm}, g, th, t10, years)[0]
+    assert with_tc["tc_hs_rp1000_m"] == 8.0 and np.isnan(without["tc_hs_rp1000_m"])
+    # one cyclone in the record: RPs more frequent than the record length get no cyclone setup
+    assert with_tc["tc_hs_rp2_m"] == 0.0
+    assert with_tc["rp1000_m"] > without["rp1000_m"]
+    assert with_tc["rp1000_no_setup_m"] == pytest.approx(without["rp1000_no_setup_m"], abs=0.05)
+    # where the TC part dominates, the level rises by about e x 0.2 x the cyclone Hs
+    assert with_tc["rp1000_m"] - without["rp1000_m"] == pytest.approx(0.5 * ws.SETUP_FRACTION * 8.0, abs=0.1)
 
 
 def test_station_without_setup_inputs_is_surge_only() -> None:
@@ -152,7 +169,7 @@ def test_setup_profile_takes_the_storm_directions_of_the_setup_extremes() -> Non
     storms = (np.arange(len(g)) // 24) % 50 == 0  # one day in fifty: 6 m waves from the west
     base["swh"] = np.where(storms, 6.0, 1.0)
     mwd = np.where(storms, 270.0, 90.0)
-    *_, directions = stp.setup_shape_profile({**base, "mwd": mwd}, g, th, years)
+    _, _, directions, _ = stp.setup_shape_profile({**base, "mwd": mwd}, g, th, years)
     assert directions.sum() == pytest.approx(1.0)
     assert directions[_direction(270)] > directions[_direction(90)]
 
