@@ -1,9 +1,11 @@
 """Write the HPC jobs of the seabed slope test: V0 against V4 (local_numerics_test.py) on sweep tiles.
 
-One job per tile (profile sfincs_tile) rebuilds the kept advection-off sweep model, builds V0 and V4,
+N_JOBS jobs (profile sfincs_tile) share the tiles, packed by the sweep run's active cells per average
+timestep. For each tile in turn a job rebuilds the kept advection-off sweep model, builds V0 and V4,
 runs both with the site's SFINCS image on node scratch and copies the tile's models to
-<study>/seabed_slope/models; a tile whose two runs are there is skipped. One job after them all
-writes <study>/seabed_slope/results.csv. Run on the login node (hpc/plans/seabed_slope_test.yml):
+<study>/seabed_slope/models; a tile whose two runs are there is skipped, and a failed tile does not
+stop the job's next one (the job fails at its end). One job after them writes
+<study>/seabed_slope/results.csv. Run on the login node (hpc/plans/seabed_slope_test.yml):
 ``python seabed_slope_jobs.py --submit``.
 """
 
@@ -11,10 +13,12 @@ import argparse
 import shlex
 from pathlib import Path
 
+import pandas as pd
+
 from instability_paths import CONFIG, REPO, study_dir
 
 from config_utils import load_hpc_config  # noqa: E402, I001
-from hpc_common import JobChain, submit_script  # noqa: E402
+from hpc_common import JobChain, lpt_pack, submit_script  # noqa: E402
 
 BASE_DIR_NAME = "sfincs_comparison"
 SCENARIO = "RP100"
@@ -22,29 +26,43 @@ SCENARIO = "RP100"
 # and 996 with heavy overshoot while advection was on.
 TILES = (779, 844, 296, 784, 845, 1117, 373, 985, 423, 368, 541, 635, 986, 1093, 601, 310, 1054, 930,
          518, 926, 54, 221, 996)
-# Local runs took up to 73 min at 2 threads (tile 116); two runs share the job's 4 cores.
-TILE_TIME = "0-08:00:00"
+N_JOBS = 2
+# Local runs took 1-73 min at 2 threads; two runs share a job's 4 cores, about a dozen tiles per job.
+JOB_TIME = "2-00:00:00"
 SUBDIR = "seabed_slope"
+SWEEP_SCAN = "sfincs_comparison_advection_off_scan/runs.csv"
 
 
-def tile_body(tile: int, code_root: str, models_dir: str, container_cmd: str, image: str) -> list[str]:
-    run = f"{SCENARIO}/{tile}"
-    name = f"{SCENARIO}_{tile}"
+def tile_function(code_root: str, models_dir: str, container_cmd: str, image: str) -> list[str]:
+    """Return the bash function `run_tile <tile id>` of the job scripts."""
     q = shlex.quote
-    common = f"--base-dir-name {BASE_DIR_NAME} --models-dir \"$M\""
+    common = f'--base-dir-name {BASE_DIR_NAME} --models-dir "$M"'
     return [
         f"cd {q(code_root)}/studies/sfincs_instability",
-        f"DEST={q(models_dir)}/{name}",
-        'if [[ -f $DEST/V0/run.json && -f $DEST/V4/run.json ]]; then echo "tile done earlier"; exit 0; fi',
-        f'M="${{TMPDIR:-/tmp}}/seabed_slope_{tile}_${{SLURM_JOB_ID:-$$}}"',
-        "trap 'rm -rf \"$M\"' EXIT",
-        f'"$SFINCS_PY" rebuild_local_models.py {run} {common}',
-        f'"$SFINCS_PY" local_numerics_test.py variants {run}:V0,V4 {common}',
-        f'"$GFM_PY" local_numerics_test.py run "$M/{name}/V0" "$M/{name}/V4" --models-dir "$M" '
+        "run_tile() (",
+        "  set -e",
+        f'  t=$1; name={SCENARIO}_$t; DEST={q(models_dir)}/$name',
+        '  if [[ -f $DEST/V0/run.json && -f $DEST/V4/run.json ]]; then echo "tile $t: done earlier"; return 0; fi',
+        '  echo "tile $t: start $(date +%F_%T)"',
+        '  M="${TMPDIR:-/tmp}/seabed_slope_${t}_${SLURM_JOB_ID:-$$}"',
+        "  trap 'rm -rf \"$M\"' EXIT",
+        f'  "$SFINCS_PY" rebuild_local_models.py {SCENARIO}/$t {common}',
+        f'  "$SFINCS_PY" local_numerics_test.py variants {SCENARIO}/$t:V0,V4 {common}',
+        '  "$GFM_PY" local_numerics_test.py run "$M/$name/V0" "$M/$name/V4" --models-dir "$M" '
         f"--container-cmd {q(container_cmd)} --sfincs-image {q(image)} --parallel 2 --threads 2",
         # cp -a keeps the variants' hard links to base; the move publishes only a complete tile.
-        f'mkdir -p {q(models_dir)}; rm -rf "$DEST.tmp" "$DEST"; cp -a "$M/{name}" "$DEST.tmp"; mv "$DEST.tmp" "$DEST"',
+        f'  mkdir -p {q(models_dir)}; rm -rf "$DEST.tmp" "$DEST"; cp -a "$M/$name" "$DEST.tmp"; mv "$DEST.tmp" "$DEST"',
+        ")",
     ]
+
+
+def tile_costs(scan_csv: Path) -> dict[int, float]:
+    """Return each tile's active cells per second of average timestep in the sweep run (its run time's scale)."""
+    runs = pd.read_csv(scan_csv).set_index("tile_id")
+    missing = sorted(set(TILES) - set(runs.index))
+    if missing:
+        raise SystemExit(f"{scan_csv}: no sweep run of tiles {missing}")
+    return {t: float(runs.at[t, "n_active"] / runs.at[t, "avg_dt_s"]) for t in TILES}
 
 
 def main() -> None:
@@ -65,16 +83,20 @@ def main() -> None:
     (jobs_dir / "logs").mkdir(parents=True, exist_ok=True)
 
     chain = JobChain(hpc, jobs_dir, str(jobs_dir))
-    for tile in TILES:
-        chain.add(f"seabed_{tile}", "sfincs_tile", tile_body(tile, code_root, str(models_dir), container_cmd, image),
-                  env="sfincs", resources={"time": TILE_TIME})
+    function = tile_function(code_root, str(models_dir), container_cmd, image)
+    for i, tiles in enumerate(lpt_pack(tile_costs(study_dir() / SWEEP_SCAN), N_JOBS)):
+        chain.add(f"seabed_tiles{i}", "sfincs_tile", [
+            *function, "failed=()",
+            f"for t in {' '.join(map(str, tiles))}; do run_tile \"$t\"; (( $? == 0 )) || failed+=(\"$t\"); done",
+            'if (( ${#failed[@]} )); then echo "failed tiles: ${failed[*]}" >&2; exit 1; fi',
+        ], env="sfincs", resources={"time": JOB_TIME}, errexit=False)
     chain.add("seabed_evaluate", "default", [
         f"cd {shlex.quote(code_root)}/studies/sfincs_instability",
         f'"$GFM_PY" local_numerics_test.py evaluate --base-dir-name {BASE_DIR_NAME} '
         f"--models-dir {shlex.quote(str(models_dir))} --out-dir {shlex.quote(str(out))}",
     ], after=chain.names("seabed_"))
     submit = chain.write_submit("submit_seabed_slope.sh")
-    print(f"{len(TILES)} tile jobs and the evaluation written to {jobs_dir}")
+    print(f"{len(TILES)} tiles in {N_JOBS} jobs and the evaluation written to {jobs_dir}")
     if args.submit:
         submit_script(submit)
 

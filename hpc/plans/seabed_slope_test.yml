@@ -1,8 +1,8 @@
 # Seabed slope test (TODO #89): V0 against V4 (no 1:50 seabed slope cap, both advection off) of
 # studies/sfincs_instability/local_numerics_test.py on 23 tiles of the advection-off sweep (sfincs_comparison,
-# RP100), with the site's SFINCS image, one sfincs_tile job per tile, then <study>/seabed_slope/results.csv
+# RP100), with the site's SFINCS image, the tiles split over 2 sfincs_tile jobs, then <study>/seabed_slope/results.csv
 # (studies/sfincs_instability/seabed_slope_jobs.py). Read-only on the sweep; a tile whose two runs are in
-# <study>/seabed_slope/models is skipped, so a retry runs only the rest.
+# <study>/seabed_slope/models is skipped, so a retry or `resume` runs only the rest.
 #   python hpc/harness.py run --plan hpc/plans/seabed_slope_test.yml
 name: seabed_slope_test
 max_cores: 100
@@ -17,4 +17,6 @@ preamble: |
 steps:
   - id: seabed_slope
     run: |
+      "$PY" studies/sfincs_instability/seabed_slope_jobs.py --submit
+    resume: |
       "$PY" studies/sfincs_instability/seabed_slope_jobs.py --submit
