@@ -1,4 +1,4 @@
-"""What the coastal_rfa source's repairs change in the published RFA v2 levels at the tile nodes (fig03).
+"""What the coastal_rfa source's repairs change in the published Collings et al. levels at the tile nodes (fig03).
 
 The source's steps, applied cumulatively in its own order (coastal_rfa.support_levels): outliers left
 out, falling tails repaired, then the Gaussian smoothing across the wave-setup classes. Before the
@@ -167,7 +167,7 @@ def figure_modifications(lon, lat, changes: dict[str, np.ndarray], versions: dic
     cb = fig.colorbar(sc, ax=maps, orientation="horizontal", fraction=0.05, pad=0.04, extend="both", shrink=0.5,
                       ticks=MAP_TICKS)
     cb.set_ticklabels([f"{v:g}".replace("-", "−") for v in MAP_TICKS])
-    cb.set_label("Modified − published RFA v2 (m)")
+    cb.set_label("Modified − published Collings et al. (m)")
 
     lims = rf.level_limits(*[versions[v][:, RPS.index(rp)] for v in versions for rp in MAP_RPS])
     lv = levels.set_index(["version", "return_period"])
@@ -178,8 +178,8 @@ def figure_modifications(lon, lat, changes: dict[str, np.ndarray], versions: dic
         rf.density_panel(ax, versions["Published"][:, k], versions["Modified"][:, k], lims, lims,
                          {"pearson_r": fit.fit_pearson_r, "spearman_rho": fit.fit_spearman_rho,
                           "slope": fit.fit_slope, "intercept_m": fit.fit_intercept_m})
-        ax.set_xlabel("Published RFA v2 (m)")
-        ax.set_ylabel("Modified RFA v2 (m)")
+        ax.set_xlabel("Published Collings et al. (m)")
+        ax.set_ylabel("Modified Collings et al. (m)")
         rf.panel_letters(ax, letter, fontsize=9, label=f"RP{rp}")
 
     ex = fig.add_subplot(bottom[2])
@@ -219,7 +219,7 @@ def main() -> None:
     rfa_points, rfa_levels = cr.read_rfa(sp.rfa_path())
     stages, counts = stage_levels(rfa_points, rfa_levels, *support_points(), nodes.lon.to_numpy(),
                                   nodes.lat.to_numpy(), **settings)
-    log.info("RFA v2 source steps: %s", counts)
+    log.info("Collings et al., modified steps: %s", counts)
     changes = step_changes(stages)
     n_valid = int(np.isfinite(changes["all steps"][:, 0]).sum())
     lost = {s: int((np.isfinite(stages["published"][:, 0]) & ~np.isfinite(v[:, 0])).sum())
@@ -247,7 +247,7 @@ def main() -> None:
         f"RP{EXTREME_RP}, mostly through the smoothing; the implausible extreme levels stay "
         f"({ex.at['published', above]} {points} above {EXTREME_M:g} m at RP{EXTREME_RP} published, "
         f"{ex.at['smoothed', above]} after all steps).",
-        f"Published: the nearest RFA v2 point's level within {nc.COAST_KM:g} km (as fig04-08). The source's steps, "
+        f"Published: the nearest Collings et al. point's level within {nc.COAST_KM:g} km (as fig04-08). The source's steps, "
         f"applied one after the other in its own order: outliers left out (RP100 more than "
         f"{settings['outlier_m']:g} m from the median of the {settings['outlier_neighbours']} nearest "
         f"same-setup-class points within {settings['outlier_km']:g} km; {counts['outliers']} of "
@@ -260,16 +260,16 @@ def main() -> None:
         f"drops out. Not changed by any step: the regional tails (TODO #192).",
         nc.nodes_note(len(nodes), n_all, points) + f" Shown: the {n_valid} {points} with a level at every stage; "
         + ", ".join(f"{n} lose theirs at '{s}'" for s, n in lost.items()) + ".",
-        f"(a, b) Modified − published RFA v2 at RP{MAP_RPS[0]} and RP{MAP_RPS[1]}, mean per {CELL_DEG:g}° x "
+        f"(a, b) Modified − published Collings et al. at RP{MAP_RPS[0]} and RP{MAP_RPS[1]}, mean per {CELL_DEG:g}° x "
         f"{CELL_DEG:g}° cell; diverging scale centred on 0, the same in both maps. Equal Earth projection "
         "(EPSG:8857).",
-        f"(c, d) Modified against published RFA v2 at the same {points}, RP{MAP_RPS[0]} and RP{MAP_RPS[1]} (r = "
+        f"(c, d) Modified against published Collings et al. at the same {points}, RP{MAP_RPS[0]} and RP{MAP_RPS[1]} (r = "
         + ", ".join(f"{fit.at[f'RP{rp}', 'fit_pearson_r']:.2f}" for rp in MAP_RPS) + "; ρ = "
         + ", ".join(f"{fit.at[f'RP{rp}', 'fit_spearman_rho']:.2f}" for rp in MAP_RPS) + "): "
         + rf.count_classes_note(points) + "; the same axes in both panels, from 0 m to the highest level of either "
         "version at either return period; dashed grey: 1:1; black: least-squares line of modified on published "
         "(r: Pearson correlation, ρ: Spearman rank correlation).",
-        f"(e) Published (blue circles) and modified (orange squares) RFA v2 levels over the {points} per return "
+        f"(e) Published (blue circles) and modified (orange squares) Collings et al. levels over the {points} per return "
         "period: median (marker), 25–75 % (thick bar) and 5–95 % (thin line); the bars show spread between "
         f"{points}, not uncertainty.",
         f"Each step's change per return period (quantiles, share of {points} moved, maxima) in "

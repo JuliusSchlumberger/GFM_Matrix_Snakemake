@@ -24,9 +24,9 @@ DIFF_CMAP = "RdBu_r"
 SEQ_CMAP = "viridis"
 # One colour per dataset across every figure of the review (Okabe-Ito).
 DATASET_STYLES = {
-    "RFA v2": {"color": "#0072B2", "ls": "-", "marker": "o"},
-    "Production": {"color": "#D55E00", "ls": "--", "marker": "s"},
-    "COAST-RP": {"color": "#009E73", "ls": ":", "marker": "^"},
+    "Collings et al.": {"color": "#0072B2", "ls": "-", "marker": "o"},
+    "GFM-ST": {"color": "#D55E00", "ls": "--", "marker": "s"},
+    "Dullaart et al.": {"color": "#009E73", "ls": ":", "marker": "^"},
 }
 COUNT_BREAKS = [1, 10, 100, 1000, 10000, 1e12]  # last edge: open upper class
 COUNT_CMAP = ListedColormap(plt.get_cmap("Blues")(np.linspace(0.3, 1.0, len(COUNT_BREAKS) - 1)))

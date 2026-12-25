@@ -1,15 +1,20 @@
-# Rebuild production's boundary forcing (storm-tide product + WL_scenarios, storm_tide_source gfm_product)
-# and, on it, the coastal RFA v2 forcing of the coastal_rfa scenario (its own WL_scenarios under
-# <data_root>/investigations/coastal_rfa/pipeline), then the coastal RFA review's tables and figures,
-# one after the other in one 16-core job (profile product), so nothing waits in the queue between them.
+# Two alternative steps; run one, selected with --only:
+#   forcing_and_review: rebuild production's boundary forcing (storm-tide product + WL_scenarios,
+#     storm_tide_source gfm_product), then rfa_and_review's stages on it, one after the other in one
+#     16-core job (profile product: the product build needs ~55 GB at 16 workers).
+#   rfa_and_review: on the current product, the coastal RFA v2 forcing of the coastal_rfa scenario (its own
+#     WL_scenarios under <data_root>/investigations/coastal_rfa/pipeline), then the coastal RFA review's
+#     tables and figures, in one 4-core job (profile preprocess: the review scripts run in one process
+#     and the RFA hydrograph rebuild, the only parallel part, takes ~4x as long as on 16 cores).
 # The product build deletes the current product's derived files and production's scenario NetCDFs
 # before it rebuilds them (the GTSM, FES and ERA5 caches stay); the RFA build rewrites the shared MDT
-# and SLR station files with the same content: run it while no preprocess, SFINCS or eikonal batch
+# and SLR station files with the same content: run either while no preprocess, SFINCS or eikonal batch
 # reads the product or WL_scenarios.
-# Each stage leaves a marker in the plan's state dir; `run` clears them, `resume` (after a time limit,
-# or `retry`) skips the stages already done. A failed RFA build leaves out only fig01-fig02, which read
-# it; a failed review script does not stop the others; the job fails if anything did.
-#   python hpc/harness.py run --plan hpc/plans/boundary_forcing_rfa.yml --allow-destructive
+# Each stage leaves a marker per step in the plan's state dir; `run` clears that step's markers, `resume`
+# (after a time limit, or `retry`) skips the stages already done. A failed RFA build leaves out only
+# fig01-fig02, which read it; a failed review script does not stop the others; the job fails if anything did.
+#   python hpc/harness.py run --plan hpc/plans/boundary_forcing_rfa.yml --allow-destructive --only forcing_and_review
+#   python hpc/harness.py run --plan hpc/plans/boundary_forcing_rfa.yml --allow-destructive --only rfa_and_review
 name: boundary_forcing_rfa
 max_cores: 16
 partition_cores: {}
@@ -21,8 +26,8 @@ preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
   failed=()
-  stage() {  # stage <name> <command...>: run once per attempt chain, recorded by a marker
-    local marker="$GFM_HARNESS_STATE_DIR/stage_$1.done"
+  stage() {  # stage <name> <command...>: run once per attempt chain of step $step, recorded by a marker
+    local marker="$GFM_HARNESS_STATE_DIR/stage_${step}_$1.done"
     if [[ -f $marker ]]; then echo "stage $1: done earlier"; return 0; fi
     echo "stage $1: $(date '+%F %T')"
     if "${@:2}"; then touch "$marker"; else echo "stage $1 FAILED"; failed+=("$1"); return 1; fi
@@ -41,8 +46,7 @@ preamble: |
       data/smoothed_support.parquet data/stations_tc.parquet data/support.parquet data/wave_climate.parquet \
       && { rmdir data 2>/dev/null || true; })
   }
-  build_and_review() {
-    stage product gfm_hpc product || return 1  # everything below reads it
+  rfa_and_review() {
     stage materialize "$PY" snakemake_workflow/scripts/materialize_configs.py coastal_rfa || return 1
     local rfa_ok=1
     stage rfa gfm_hpc product --scenario coastal_rfa || rfa_ok=0
@@ -60,12 +64,29 @@ preamble: |
     done
     (( ${#failed[@]} == 0 )) || { echo "failed stages: ${failed[*]}"; return 1; }
   }
+  build_and_review() {
+    stage product gfm_hpc product || return 1  # everything below reads it
+    rfa_and_review
+  }
 
 steps:
   - id: forcing_and_review
     destructive: true
     job: {profile: product}
     run: |
-      rm -f "$GFM_HARNESS_STATE_DIR"/stage_*.done
+      step=forcing_and_review
+      rm -f "$GFM_HARNESS_STATE_DIR"/stage_${step}_*.done
       build_and_review
-    resume: build_and_review
+    resume: |
+      step=forcing_and_review
+      build_and_review
+  - id: rfa_and_review
+    destructive: true
+    job: {profile: preprocess}
+    run: |
+      step=rfa_and_review
+      rm -f "$GFM_HARNESS_STATE_DIR"/stage_${step}_*.done
+      rfa_and_review
+    resume: |
+      step=rfa_and_review
+      rfa_and_review

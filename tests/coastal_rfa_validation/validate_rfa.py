@@ -28,14 +28,14 @@ def test_node_comparison_summarises_pairs_per_class_and_ranks_regions() -> None:
             nodes[f"{k}_rp{rp}_m"] = nodes[f"{k}_rp100_m"]
     assert list(nodes.exposure_class) == ["sheltered", "sheltered", "exposed", "exposed", "moderate", "moderate"]
     overall, by_class = nc.pair_tables(nodes)
-    s = overall.set_index(["pair", "return_period"]).loc[("Production − COAST-RP", "RP100")]
+    s = overall.set_index(["pair", "return_period"]).loc[("GFM-ST − Dullaart et al.", "RP100")]
     assert s.n == 5 and np.isclose(s.share_within_agree, 0.6)  # NaN left out; 0.5 m beyond ±0.25 m
     c = by_class.set_index(["pair", "return_period", "tc_dominated", "exposure"]).loc[
-        ("RFA v2 − production", "RP2", True, "exposed")]
+        ("Collings et al. − GFM-ST", "RP2", True, "exposed")]
     assert np.isclose(c.median_m, 0.5)
     nc.MIN_REGION_NODES, nc.N_RANKED = 2, 1
     ranked = nc.ranked_regions(nc.region_table(nodes)).reset_index()
-    assert dict(zip(ranked.group, ranked.region)) == {"RFA v2 higher": "B", "RFA v2 lower": "C", "closest": "C"}
+    assert dict(zip(ranked.group, ranked.region)) == {"Collings et al. higher": "B", "Collings et al. lower": "C", "closest": "C"}
 
 
 def test_node_comparison_keeps_only_nodes_inside_a_tile_search_box() -> None:
@@ -71,11 +71,11 @@ def test_setup_factor_per_pair_is_added_setup_flag_disagreement_or_flag() -> Non
 
     nodes = pd.DataFrame({"prod_rp100_m": [1.0, 1.3, 2.0, 1.0], "prod_no_setup_rp100_m": [1.0, 1.0, 1.2, np.nan],
                           "wave_exposure": [0.0, 0.3, 0.8, 0.0], "rfa_setup": ["yes", "no", "yes", None]})
-    added = na.setup_classes(nodes, "Production − COAST-RP", 100)[na.SETUP_ADDED_FACTOR]
+    added = na.setup_classes(nodes, "GFM-ST − Dullaart et al.", 100)[na.SETUP_ADDED_FACTOR]
     assert list(added) == ["< 0.01 m", "0.25–0.5 m", "> 0.5 m", na.NO_VALUE]
-    disagreement = na.setup_classes(nodes, "RFA v2 − production", 100)[na.SETUP_DISAGREEMENT_FACTOR]
+    disagreement = na.setup_classes(nodes, "Collings et al. − GFM-ST", 100)[na.SETUP_DISAGREEMENT_FACTOR]
     assert list(disagreement) == ["> 0.5 RFA more", "−0.5 to −0.1", "0.1 to 0.5", na.NO_VALUE]
-    flag = na.setup_classes(nodes, "RFA v2 − COAST-RP", 100)[na.RFA_FLAG_FACTOR]
+    flag = na.setup_classes(nodes, "Collings et al. − Dullaart et al.", 100)[na.RFA_FLAG_FACTOR]
     assert list(flag) == ["yes", "no", "yes", na.NO_VALUE]
     assert sorted(set(disagreement), key=na._class_order) == [
         na.NO_VALUE, "−0.5 to −0.1", "0.1 to 0.5", "> 0.5 RFA more"]
@@ -85,9 +85,9 @@ def test_each_pair_has_its_factor_set_and_rfa_pairs_skip_production_only_factors
     import node_attribution as na
 
     assert set(na.PAIR_FACTORS) == set(na.FIGURES.values())
-    for pair in ("RFA v2 − production", "RFA v2 − COAST-RP"):
+    for pair in ("Collings et al. − GFM-ST", "Collings et al. − Dullaart et al."):
         assert set(na.PAIR_FACTORS[pair]) == {"TC-dominated", "RFA record type"}
-    assert "MHWS (m)" in na.PAIR_FACTORS["Production − COAST-RP"]
+    assert "MHWS (m)" in na.PAIR_FACTORS["GFM-ST − Dullaart et al."]
 
 
 def test_published_rfa_takes_the_nearest_point_within_reach_plus_the_datum_shift() -> None:
@@ -113,7 +113,7 @@ def test_regional_zoom_reports_peak_levels_per_area_and_country() -> None:
         for prefix in rz.DATASETS.values():
             nodes[f"{prefix}_rp{rp}_m"] = [1.0, 3.0, 2.0, 9.0]
     areas, countries = rz.area_tables(nodes)
-    top = areas.set_index(["area", "return_period", "dataset"]).loc[("Caribbean", "RP100", "RFA v2")]
+    top = areas.set_index(["area", "return_period", "dataset"]).loc[("Caribbean", "RP100", "Collings et al.")]
     assert top.n == 3 and top.max_m == 3.0 and top.max_region == "B, CUB" and top.median_m == 2.0
     assert set(countries.country) == {"CUB"}
     fits = rz.area_correlation(nodes)
@@ -144,11 +144,11 @@ def test_level_correlation_fits_every_pair_and_return_period_and_draws_them(tmp_
         nodes[f"rfa_rp{rp}_m"] = base + rng.normal(0, 0.5, 200)
     fits = lc.correlation_table(nodes)
     assert len(fits) == len(lc.FIGURES) * len(lc.RPS)
-    prod = fits[fits.pair == "Production − COAST-RP"]
+    prod = fits[fits.pair == "GFM-ST − Dullaart et al."]
     assert np.allclose(prod.pearson_r, 1.0) and np.allclose(prod.intercept_m, 0.2)
-    assert (fits[fits.pair == "RFA v2 − COAST-RP"].pearson_r < 1.0).all()
+    assert (fits[fits.pair == "Collings et al. − Dullaart et al."].pearson_r < 1.0).all()
     lc.rf.apply_style()
-    lc.figure_pair(nodes, "RFA v2 − production", fits, tmp_path / "fig08")
+    lc.figure_pair(nodes, "Collings et al. − GFM-ST", fits, tmp_path / "fig08")
     assert (tmp_path / "fig08.png").exists()
 
 
@@ -214,8 +214,8 @@ def test_rfa_handling_smoothing_damps_a_setup_step_and_hydrograph_helpers_hold(t
 
     rh.rf.apply_style()
     hours = np.linspace(-72, 72, 145)
-    example = {"station_id": "x", "hours": hours, "Production": np.exp(-(hours / 10) ** 2),
-               "RFA v2 source": 1.5 * np.exp(-(hours / 10) ** 2)}
+    example = {"station_id": "x", "hours": hours, "GFM-ST": np.exp(-(hours / 10) ** 2),
+               "Collings et al., modified": 1.5 * np.exp(-(hours / 10) ** 2)}
     rng = np.random.default_rng(2)
     peak_diff = rng.normal(0, 0.5, 500)
     rh.figure_forcing(smooth, 2.0, {"peak_diff": peak_diff, "mean_diff": 0.3 * peak_diff, "example": example},

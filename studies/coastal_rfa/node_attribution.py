@@ -1,18 +1,18 @@
-"""Map where COAST-RP, production and RFA v2 differ at the tile nodes and attribute the spread to causes.
+"""Map where Dullaart et al., GFM-ST and Collings et al. differ at the tile nodes and attribute the spread to causes.
 
-One figure per pair (fig05a production - COAST-RP, fig05b RFA v2 - production, fig05c RFA v2 -
-COAST-RP): the RP100 difference map, each factor's share of the node-to-node variance across the return
+One figure per pair (fig05a GFM-ST - Dullaart et al., fig05b Collings et al. - GFM-ST, fig05c Collings et al. -
+Dullaart et al.): the RP100 difference map, each factor's share of the node-to-node variance across the return
 periods of node_comparison.TABLE_RPS, and the difference per class of the three leading factors across
 the return periods. Shares are Shapley values of the R² of a linear model on the factors' classes (Lindeman, Merenda and
 Gold, 1980): variance two factors explain together is split between them, and the shares add up to the
-model's R². Wave setup enters per pair as the difference it can make: production - COAST-RP the setup
-production adds (production with minus without setup; COAST-RP has none), RFA v2 - production how far the
-RFA setup flag (1 or 0) and production's wave exposure (0 to 1) disagree, RFA v2 - COAST-RP the RFA setup
-flag. Further factors (PAIR_FACTORS): production's TC dominance at each return period in every pair;
-for production - COAST-RP also COAST-RP's TC-over-ETC level and the FES2022 MHWS (production scales the tide with gauges); for the RFA pairs the nearest RFA
+model's R². Wave setup enters per pair as the difference it can make: GFM-ST - Dullaart et al. the setup
+GFM-ST adds (GFM-ST with minus without setup; Dullaart et al. has none), Collings et al. - GFM-ST how far the
+RFA setup flag (1 or 0) and GFM-ST's wave exposure (0 to 1) disagree, Collings et al. - Dullaart et al. the RFA setup
+flag. Further factors (PAIR_FACTORS): GFM-ST's TC dominance at each return period in every pair;
+for GFM-ST - Dullaart et al. also Dullaart et al.'s TC-over-ETC level and the FES2022 MHWS (GFM-ST scales the tide with gauges); for the RFA pairs the nearest RFA
 point's record type. Station
 attributes come from the nearest product station.
-RFA v2 as in node_comparison: the published levels, datum converted, unless --rfa-levels is given;
+Collings et al. as in node_comparison: the published levels, datum converted, unless --rfa-levels is given;
 --points stations runs it at the COAST-RP/GTSM stations (outputs suffixed _stations).
 Writes <study>/tables/node_attribution_*.csv and <study>/figures/fig05a-c.
 
@@ -52,27 +52,27 @@ DIFF_BREAKS = [-1.0, -0.5, -0.25, -0.1, 0.1, 0.25, 0.5, 1.0]
 DIFF_TICKS = [-1.0, -0.5, -0.1, 0.1, 0.5, 1.0]
 TC_OVER_ETC_BREAKS = [-np.inf, 0.0, 0.5, np.inf]
 NO_VALUE = "none"
-SETUP_ADDED_FACTOR = "Setup production adds"
+SETUP_ADDED_FACTOR = "Setup GFM-ST adds"
 SETUP_ADDED_BREAKS_M = [-np.inf, 0.01, 0.1, 0.25, 0.5, np.inf]
 SETUP_ADDED_LABELS = ("< 0.01 m", "0.01–0.1 m", "0.1–0.25 m", "0.25–0.5 m", "> 0.5 m")
 SETUP_DISAGREEMENT_FACTOR = "Setup disagreement"
 SETUP_DISAGREEMENT_BREAKS = [-np.inf, -0.5, -0.1, 0.1, 0.5, np.inf]
-SETUP_DISAGREEMENT_LABELS = ("< −0.5 production more", "−0.5 to −0.1", "−0.1 to 0.1 agree", "0.1 to 0.5",
+SETUP_DISAGREEMENT_LABELS = ("< −0.5 GFM-ST more", "−0.5 to −0.1", "−0.1 to 0.1 agree", "0.1 to 0.5",
                              "> 0.5 RFA more")
 RFA_FLAG_FACTOR = "RFA setup flag"
-ORDINAL_FACTORS = (SETUP_ADDED_FACTOR, SETUP_DISAGREEMENT_FACTOR, "COAST-RP TC − ETC", "MHWS (m)")
+ORDINAL_FACTORS = (SETUP_ADDED_FACTOR, SETUP_DISAGREEMENT_FACTOR, "Dullaart et al. TC − ETC", "MHWS (m)")
 RFA_PAIR_FACTORS = ("TC-dominated", "RFA record type")
 PAIR_FACTORS = {  # besides each pair's setup factor (`setup_classes`)
-    "Production − COAST-RP": ("TC-dominated", "COAST-RP TC − ETC", "MHWS (m)"),
-    "RFA v2 − production": RFA_PAIR_FACTORS,
-    "RFA v2 − COAST-RP": RFA_PAIR_FACTORS,
+    "GFM-ST − Dullaart et al.": ("TC-dominated", "Dullaart et al. TC − ETC", "MHWS (m)"),
+    "Collings et al. − GFM-ST": RFA_PAIR_FACTORS,
+    "Collings et al. − Dullaart et al.": RFA_PAIR_FACTORS,
 }
 FACTOR_NOTES = {
-    "TC-dominated": "TC-dominated: production's flag at each return period (its level set by the STORM cyclone "
+    "TC-dominated": "TC-dominated: GFM-ST's flag at each return period (its level set by the STORM cyclone "
                     "rate, which the RFA records do not hold)",
-    "COAST-RP TC − ETC": "COAST-RP TC − ETC: COAST-RP's TC level minus its ETC level at each return period at "
+    "Dullaart et al. TC − ETC": "Dullaart et al. TC − ETC: Dullaart et al.'s TC level minus its ETC level at each return period at "
                          "the nearest station (no TC part outside the TC basins)",
-    "MHWS (m)": "MHWS: FES2022 mean high water springs at the nearest station (the tidal range production's "
+    "MHWS (m)": "MHWS: FES2022 mean high water springs at the nearest station (the tidal range GFM-ST's "
                 "gauge-scaled tide works on)",
     "RFA record type": "RFA record type of the nearest RFA point within {km:g} km (gesla: tide-gauge regions, "
                        "gtsm: GTSM-ERA5 regions, non_r: no region, nearest GTSM-ERA5 record)",
@@ -81,19 +81,19 @@ KEY_COLORS = ("#E69F00", "#56B4E9", "#009E73", "#CC79A7")
 KEY_MARKERS = ("o", "s", "^", "D")
 CLASS_COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00")
 SETUP_NOTES = {
-    "Production − COAST-RP": "setup production adds, production with minus without wave setup at each return "
-                             "period (COAST-RP has none), in classes < 0.01, 0.01–0.1, 0.1–0.25, 0.25–0.5 and "
+    "GFM-ST − Dullaart et al.": "setup GFM-ST adds, GFM-ST with minus without wave setup at each return "
+                             "period (Dullaart et al. has none), in classes < 0.01, 0.01–0.1, 0.1–0.25, 0.25–0.5 and "
                              "> 0.5 m",
-    "RFA v2 − production": "setup disagreement, the RFA setup flag of the nearest RFA point (1 yes, 0 no) minus production's wave "
-                           "exposure (0 to 1, the weight of its setup model), in classes < −0.5 (production sees "
+    "Collings et al. − GFM-ST": "setup disagreement, the RFA setup flag of the nearest RFA point (1 yes, 0 no) minus GFM-ST's wave "
+                           "exposure (0 to 1, the weight of its setup model), in classes < −0.5 (GFM-ST sees "
                            "more setup relevance), −0.5 to −0.1, −0.1 to 0.1 (agree), 0.1 to 0.5 and > 0.5 (the "
                            "RFA sees more)",
-    "RFA v2 − COAST-RP": "RFA setup flag of the nearest RFA point (COAST-RP has no setup)",
+    "Collings et al. − Dullaart et al.": "RFA setup flag of the nearest RFA point (Dullaart et al. has no setup)",
 }
 FIGURES = {
-    "fig05a_production_minus_coast_rp": "Production − COAST-RP",
-    "fig05b_rfa_minus_production": "RFA v2 − production",
-    "fig05c_rfa_minus_coast_rp": "RFA v2 − COAST-RP",
+    "fig05a_production_minus_coast_rp": "GFM-ST − Dullaart et al.",
+    "fig05b_rfa_minus_production": "Collings et al. − GFM-ST",
+    "fig05c_rfa_minus_coast_rp": "Collings et al. − Dullaart et al.",
 }
 
 
@@ -117,7 +117,7 @@ def quantile_classes(x: np.ndarray, unit: str = "", ordinal: bool = False) -> np
 
 
 def add_context(nodes: pd.DataFrame, product_dir: Path) -> None:
-    """Add the nearest station's FES2022 MHWS and COAST-RP TC-over-ETC level."""
+    """Add the nearest station's FES2022 MHWS and Dullaart et al. TC-over-ETC level."""
     stations = pd.read_parquet(product_dir / "levels.parquet", columns=[
         "lon", "lat", "mhws_fes2022_m", *[f"coast_rp_{part}_rp{rp}_m" for rp in RPS for part in ("etc", "tc")]])
     near, _ = cr.nearest(cr.ball_tree(stations.lon, stations.lat), nodes.lon, nodes.lat)
@@ -166,7 +166,7 @@ def factor_classes(nodes: pd.DataFrame, pair: str, rp: int) -> dict[str, np.ndar
 
     candidates = {
         "TC-dominated": lambda: labels(nodes[f"tc_dominant_rp{rp}"], {True: "yes", False: "no"}),
-        "COAST-RP TC − ETC": lambda: tc_class,
+        "Dullaart et al. TC − ETC": lambda: tc_class,
         "MHWS (m)": lambda: quantile_classes(nodes.mhws_m),
         "RFA record type": lambda: labels(nodes.rfa_record_type),
     }

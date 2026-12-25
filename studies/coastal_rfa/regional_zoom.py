@@ -1,9 +1,9 @@
-"""Zoom on the Caribbean, the Chinese/Japanese coast and Indonesia: production and RFA v2 peak levels.
+"""Zoom on the Caribbean, the Chinese/Japanese coast and Indonesia: GFM-ST and Collings et al. peak levels.
 
-Per area, maps of production's and RFA v2's levels at RP100 and RP1000 at the tile nodes (or stations)
+Per area, maps of GFM-ST's and Collings et al.'s levels at RP100 and RP1000 at the tile nodes (or stations)
 and their joint density with a least-squares line,
 and tables of the levels per area and per country (median, 95th percentile, maximum and where it lies).
-Inputs as node_comparison (RFA v2: the published levels, datum converted, unless --rfa-levels is given).
+Inputs as node_comparison (Collings et al.: the published levels, datum converted, unless --rfa-levels is given).
 Writes <study>/tables/regional_*.csv and <study>/figures/fig07_zoom_<area>.
 
 Usage:
@@ -35,8 +35,8 @@ AREAS = {
     "china_japan": ("Chinese and Japanese coast", (105.0, 146.0, 18.0, 46.0), 500),
     "indonesia": ("Indonesia", (94.0, 142.0, -11.5, 7.0), 500),
 }
-DATASETS = {"Production": "prod", "RFA v2": "rfa", "COAST-RP": "coast_rp"}
-MAPPED = ("Production", "RFA v2")
+DATASETS = {"GFM-ST": "prod", "Collings et al.": "rfa", "Dullaart et al.": "coast_rp"}
+MAPPED = ("GFM-ST", "Collings et al.")
 LEVEL_BREAKS = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
 MIN_COUNTRY_POINTS = 50
 MAP_WIDTH_MM = 62  # one map column at 180 mm with the density column beside it
@@ -87,7 +87,7 @@ def _scale_bar(ax, km: float) -> None:
 
 
 def area_correlation(nodes: pd.DataFrame) -> pd.DataFrame:
-    """Fit of RFA v2 on production levels per area and ZOOM_RPS (rfa_figures.fit_stats)."""
+    """Fit of Collings et al. on GFM-ST levels per area and ZOOM_RPS (rfa_figures.fit_stats)."""
     rows = []
     for key, (label, bounds, _) in AREAS.items():
         sub = nodes[in_area(nodes, bounds)]
@@ -129,8 +129,8 @@ def figure_area(nodes: pd.DataFrame, key: str, fits: pd.DataFrame, points: str, 
         dens.append(ax)
         fit = fits[(fits.area == label) & (fits.return_period == f"RP{rp}")].iloc[0]
         rf.density_panel(ax, sub[f"prod_rp{rp}_m"], sub[f"rfa_rp{rp}_m"], xlim, ylim, fit)
-        ax.set_xlabel("Production (m)")
-        ax.set_ylabel("RFA v2 (m)")
+        ax.set_xlabel("GFM-ST (m)")
+        ax.set_ylabel("Collings et al. (m)")
         rf.panel_letters(ax, "abcdef"[3 * i + 2], fontsize=8, label=f"RP{rp}")
     cb = fig.colorbar(sc, ax=maps, orientation="horizontal", fraction=0.04, pad=0.04, extend="both", shrink=0.7,
                       ticks=LEVEL_BREAKS)
@@ -176,9 +176,9 @@ def main() -> None:
         figure_area(nodes, key, fits, points, path)
         a = areas[areas.area == label].set_index(["return_period", "dataset"])
         lead = "; ".join(
-            f"RP{rp}: production median {a.at[(f'RP{rp}', 'Production'), 'median_m']:.2f} m (max "
-            f"{a.at[(f'RP{rp}', 'Production'), 'max_m']:.2f} m), RFA v2 median {a.at[(f'RP{rp}', 'RFA v2'), 'median_m']:.2f} m "
-            f"(max {a.at[(f'RP{rp}', 'RFA v2'), 'max_m']:.2f} m)" for rp in ZOOM_RPS)
+            f"RP{rp}: GFM-ST median {a.at[(f'RP{rp}', 'GFM-ST'), 'median_m']:.2f} m (max "
+            f"{a.at[(f'RP{rp}', 'GFM-ST'), 'max_m']:.2f} m), Collings et al. median {a.at[(f'RP{rp}', 'Collings et al.'), 'median_m']:.2f} m "
+            f"(max {a.at[(f'RP{rp}', 'Collings et al.'), 'max_m']:.2f} m)" for rp in ZOOM_RPS)
         f = fits[fits.area == label].set_index("return_period")
         fit_lead = "; ".join(f"RP{rp} r = {f.at[f'RP{rp}', 'pearson_r']:.2f}, ρ = {f.at[f'RP{rp}', 'spearman_rho']:.2f}"
                              for rp in ZOOM_RPS)
@@ -186,17 +186,17 @@ def main() -> None:
         rf.write_caption(path, [
             f"Storm-tide levels in the {label} area — {lead}.",
             nc.datasets_note(rfa_levels, points) + " " + nc.nodes_note(len(nodes), n_all, points),
-            f"(a, b) Production and RFA v2 at RP100; (d, e) at RP1000. Each dot is one {points[:-1]}, higher levels "
+            f"(a, b) GFM-ST and Collings et al. at RP100; (d, e) at RP1000. Each dot is one {points[:-1]}, higher levels "
             f"drawn on top; one sequential scale for all maps, arrows beyond {LEVEL_BREAKS[0]:g} and "
             f"{LEVEL_BREAKS[-1]:g} m. Area {lon0:g}° to {lon1:g}° E, {lat0:g}° to {lat1:g}° N; Lambert azimuthal "
             f"equal-area projection centred on the area; scale bar {bar_km:g} km.",
-            f"(c, f) RFA v2 against production at the same {points}, RP100 and RP1000 ({fit_lead}): "
+            f"(c, f) Collings et al. against GFM-ST at the same {points}, RP100 and RP1000 ({fit_lead}): "
             + rf.count_classes_note(points) + "; axes from 0 m to the highest level of each "
-            "dataset at either return period; dashed grey: 1:1; black: least-squares line of RFA v2 on production "
+            "dataset at either return period; dashed grey: 1:1; black: least-squares line of Collings et al. on GFM-ST "
             "over all finite pairs (r: Pearson correlation, ρ: Spearman rank correlation). Fits and counts in "
             f"tables/regional_correlation{sfx}.csv.",
             f"Levels per area and per country ({MIN_COUNTRY_POINTS} {points} or more; median, 95th percentile, "
-            f"maximum and where it lies, COAST-RP for reference): tables/regional_levels{sfx}.csv and "
+            f"maximum and where it lies, Dullaart et al. for reference): tables/regional_levels{sfx}.csv and "
             f"tables/regional_levels_by_country{sfx}.csv.",
         ])
     log.info("tables in %s, figures in %s", tables, figures)

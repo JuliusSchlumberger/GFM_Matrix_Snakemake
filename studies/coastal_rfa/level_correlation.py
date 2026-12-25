@@ -1,8 +1,8 @@
-"""Correlation of COAST-RP, production and RFA v2 levels per pair across return periods (fig08).
+"""Correlation of Dullaart et al., GFM-ST and Collings et al. levels per pair across return periods (fig08).
 
 Per pair, the joint density of the two datasets' levels at the tile nodes (or stations) at each TABLE_RPS
 return period with the 1:1 line and a least-squares line, and the fit statistics across return periods.
-Inputs as node_comparison (RFA v2: the published levels, datum converted, unless --rfa-levels is given).
+Inputs as node_comparison (Collings et al.: the published levels, datum converted, unless --rfa-levels is given).
 Writes <study>/tables/level_correlation*.csv and <study>/figures/fig08*.
 
 Usage:
@@ -24,11 +24,11 @@ import rfa_paths as sp  # noqa: E402
 
 log = logging.getLogger(__name__)
 RPS = nc.TABLE_RPS
-DATASET_NAMES = {"prod": "Production", "rfa": "RFA v2", "coast_rp": "COAST-RP"}
+DATASET_NAMES = {"prod": "GFM-ST", "rfa": "Collings et al.", "coast_rp": "Dullaart et al."}
 FIGURES = {
-    "fig08a_production_vs_coast_rp": "Production − COAST-RP",
-    "fig08b_rfa_vs_production": "RFA v2 − production",
-    "fig08c_rfa_vs_coast_rp": "RFA v2 − COAST-RP",
+    "fig08a_production_vs_coast_rp": "GFM-ST − Dullaart et al.",
+    "fig08b_rfa_vs_production": "Collings et al. − GFM-ST",
+    "fig08c_rfa_vs_coast_rp": "Collings et al. − Dullaart et al.",
 }
 # statistic column: (label, Okabe-Ito colour, marker)
 STATISTICS = {

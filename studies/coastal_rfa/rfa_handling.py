@@ -1,4 +1,4 @@
-"""How the coastal_rfa source turns RFA v2 into boundary forcing: coverage (fig01), smoothing and hydrographs (fig02).
+"""How the coastal_rfa source turns Collings et al. into boundary forcing: coverage (fig01), smoothing and hydrographs (fig02).
 
 Coverage: the tile nodes (node_comparison.tile_nodes) against the RFA points the source keeps
 (rfa_modifications.source_points: within coast_km of the product's points, outliers left out); a node
@@ -6,7 +6,7 @@ with no kept point within 3 sigma gets no level from the source, and the tile se
 mean over the nearest points with a level covers it. Smoothing: RP100 at the tile nodes for a range of
 Gaussian sigmas (0: the nearest kept point within node_comparison.COAST_KM), each node against its
 nearest other node. Hydrographs: the built source's hydrographs (the product's rebuild with the surge
-scaled to the RFA peak, under boundary_conditions.coastal_rfa.product_dir) against production's at the
+scaled to the Collings et al. peak, under boundary_conditions.coastal_rfa.product_dir) against GFM-ST's at the
 product points inside a tile's search box.
 Writes <study>/tables/coverage.csv, forcing_smoothing.csv, forcing_hydrographs.csv and
 <study>/figures/fig01_coverage, fig02_forcing.
@@ -50,7 +50,7 @@ UTM_EPSG = 32610
 # line: label, Okabe-Ito colour, line style, marker
 SMOOTH_STYLES = {"jump_p99_m": ("Step between neighbouring nodes", "#0072B2", "-", "o"),
                  "change_p99_m": ("Change made to the levels", "#E69F00", "--", "D")}
-HYDROGRAPH_STYLES = {"Production": ("#D55E00", "--"), "RFA v2 source": ("#0072B2", "-")}
+HYDROGRAPH_STYLES = {"GFM-ST": ("#D55E00", "--"), "Collings et al., modified": ("#0072B2", "-")}
 
 
 def nearest_km(points: pd.DataFrame, lon, lat) -> np.ndarray:
@@ -179,10 +179,10 @@ def figure_coverage(nodes: pd.DataFrame, km: np.ndarray, no_level_km: float, all
     pts, ok = all_points[inside], used[inside.to_numpy()]
     ax.scatter(pts.lon[~ok], pts.lat[~ok], s=1.5, marker="x", color="#56B4E9", linewidths=0.4, transform=rf.PC,
                rasterized=True, zorder=2, label="RFA point left out")
-    ax.scatter(pts.lon[ok], pts.lat[ok], s=1.0, color=rf.DATASET_STYLES["RFA v2"]["color"], linewidths=0,
+    ax.scatter(pts.lon[ok], pts.lat[ok], s=1.0, color=rf.DATASET_STYLES["Collings et al."]["color"], linewidths=0,
                transform=rf.PC, rasterized=True, zorder=3, label="RFA point used")
     bay = nodes[nodes.lon.between(SF_BAY[0], SF_BAY[2]) & nodes.lat.between(SF_BAY[1], SF_BAY[3])]
-    ax.scatter(bay.lon, bay.lat, s=6, marker="s", facecolor="none", edgecolor=rf.DATASET_STYLES["Production"]["color"],
+    ax.scatter(bay.lon, bay.lat, s=6, marker="s", facecolor="none", edgecolor=rf.DATASET_STYLES["GFM-ST"]["color"],
                linewidths=0.6, transform=rf.PC, zorder=4, label="Tile node")
     _scale_bar(ax, 20.0)
     ax.legend(frameon=False, fontsize=6, loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=3, markerscale=2.5,
@@ -220,8 +220,8 @@ def figure_forcing(smooth: pd.DataFrame, sigma_km: float, hydro: dict | None, pa
     b = b[b["n"] >= MIN_BIN]
     lim = (PEAK_BINS[0], PEAK_BINS[-1])
     ax.plot(lim, lim, color="#E69F00", ls="--", lw=1.0, label="Whole series shifted")
-    ax.fill_between(b.x, b.q25, b.q75, color=HYDROGRAPH_STYLES["RFA v2 source"][0], alpha=0.2, linewidth=0)
-    ax.plot(b.x, b["median"], color=HYDROGRAPH_STYLES["RFA v2 source"][0], lw=1.2, label="Surge rescaled (source)")
+    ax.fill_between(b.x, b.q25, b.q75, color=HYDROGRAPH_STYLES["Collings et al., modified"][0], alpha=0.2, linewidth=0)
+    ax.plot(b.x, b["median"], color=HYDROGRAPH_STYLES["Collings et al., modified"][0], lw=1.2, label="Surge rescaled (source)")
     ax.axhline(0, color="0.6", lw=0.5)
     ax.axvline(0, color="0.6", lw=0.5)
     ax.set_xlim(*lim)
@@ -244,7 +244,7 @@ def figure_forcing(smooth: pd.DataFrame, sigma_km: float, hydro: dict | None, pa
 
 
 def hydrograph_comparison(cfg: dict, support_lon: np.ndarray, support_lat: np.ndarray) -> dict:
-    """The built source's RP HYDROGRAPH_RP hydrographs against production's at the points tiles can use."""
+    """The built source's RP HYDROGRAPH_RP hydrographs against GFM-ST's at the points tiles can use."""
     import geopandas as gpd
 
     bc = cfg["boundary_conditions"]
@@ -261,7 +261,7 @@ def hydrograph_comparison(cfg: dict, support_lon: np.ndarray, support_lat: np.nd
     is_station = ~pd.Series(point_ids[rows]).str.startswith("node_").to_numpy()
     k = example_row(peak_diff, is_station)
     example = {"station_id": point_ids[rows[k]]}
-    for name, hyd_path in (("Production", prod_hyd), ("RFA v2 source", rfa_hyd)):
+    for name, hyd_path in (("GFM-ST", prod_hyd), ("Collings et al., modified", rfa_hyd)):
         with xr.open_dataset(hyd_path) as ds:
             series = ds[GENERATOR_VARIABLE].sel(return_period=HYDROGRAPH_RP).isel(stations=int(rows[k]))
             example[name] = series.values.astype(np.float64)
@@ -335,14 +335,14 @@ def main() -> None:
     path = figures / "fig02_forcing"
     figure_forcing(smooth, settings["sigma_km"], hydro, path)
     s = smooth.set_index("sigma_km")
-    lead = (f"The source smooths RFA v2 with a {settings['sigma_km']:g} km Gaussian, which cuts the 99th-percentile "
+    lead = (f"The source smooths Collings et al. with a {settings['sigma_km']:g} km Gaussian, which cuts the 99th-percentile "
             f"step between neighbouring tile nodes from {s.at[0.0, 'jump_p99_m']:.2f} m to "
             f"{s.at[settings['sigma_km'], 'jump_p99_m']:.2f} m at RP{SMOOTH_RP} for a 99th-percentile change of "
             f"{s.at[settings['sigma_km'], 'change_p99_m']:.2f} m")
     if hydro is None:
         lead += "."
     else:
-        lead += (f", and rescales production's surge to the RFA peak, so the ±72 h mean level moves by a median "
+        lead += (f", and rescales GFM-ST's surge to the Collings et al. peak, so the ±72 h mean level moves by a median "
                  f"{100 * hydro['ratio']:.0f} % of the peak difference (where the peak moves by more than 0.25 m) "
                  "instead of all of it.")
     rf.write_caption(path, [
@@ -362,7 +362,7 @@ def hydrograph_caption(hydro: dict) -> list[str]:
     example = hydro["example"]
     prod_hyd, rfa_hyd = hydro["paths"]
     return [
-        f"(b) The built source's RP{HYDROGRAPH_RP} hydrographs against production's at the {hydro['n_points']} product "
+        f"(b) The built source's RP{HYDROGRAPH_RP} hydrographs against GFM-ST's at the {hydro['n_points']} product "
         "points inside a tile's search box: change of the ±72 h mean level against the change of the peak, "
         f"median (blue line) and 25–75 % (band) per {PEAK_BINS[1] - PEAK_BINS[0]:g} m bin with {MIN_BIN} points or "
         "more; the band shows spread between points, not uncertainty; dashed orange: what "
@@ -370,9 +370,9 @@ def hydrograph_caption(hydro: dict) -> list[str]:
         "with the surge scaled so the peak meets the RFA level; tide and negative surge stay. Bins in "
         "tables/forcing_hydrographs.csv.",
         f"(c) RP{HYDROGRAPH_RP} hydrograph at station {example['station_id']}, whose peak difference is the "
-        f"{100 * EXAMPLE_QUANTILE:.0f}th percentile over the stations: production (vermilion, dashed) and the RFA v2 "
+        f"{100 * EXAMPLE_QUANTILE:.0f}th percentile over the stations: GFM-ST (vermilion, dashed) and the Collings et al. "
         "source (blue, solid).",
-        f"Production: {prod_hyd}; RFA v2 source: {rfa_hyd}.",
+        f"GFM-ST: {prod_hyd}; Collings et al., modified: {rfa_hyd}.",
     ]
 
 

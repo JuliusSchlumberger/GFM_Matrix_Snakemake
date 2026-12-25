@@ -1,18 +1,18 @@
-"""Answer how COAST-RP, production and RFA v2 agree on the coastline nodes, where and why they differ.
+"""Answer how Dullaart et al., GFM-ST and Collings et al. agree on the coastline nodes, where and why they differ.
 
 With --points stations, the same at the product's COAST-RP/GTSM stations instead (outputs suffixed
-_stations): COAST-RP and production there are the station's own levels.
+_stations): Dullaart et al. and GFM-ST there are the station's own levels.
 
 Agreement at RP2, 10, 50, 100 and 1000; regions and drivers at RP100; in local mean sea level.
 Only nodes a tile can use: inside some tile's station search box (bbox + station_search_buffer_deg,
 at least station_search_min_size_deg, as boundaries.station_search_bounds), before the
-ocean-connectivity filter. Production: the storm-tide product's
-node levels (with wave setup); COAST-RP: the nearest product station's COAST-RP level (no setup);
-RFA v2: the published levels of the nearest RFA point within COAST_KM, datum converted as the
+ocean-connectivity filter. GFM-ST: the storm-tide product's
+node levels (with wave setup); Dullaart et al.: the nearest product station's Dullaart et al. level (no setup);
+Collings et al.: the published levels of the nearest RFA point within COAST_KM, datum converted as the
 coastal_rfa source does (no smoothing, outlier removal or tail repair); with --rfa-levels, the built
 coastal_rfa source's node levels instead.
-Explanatory classes: production's TC dominance at RP100 and wave exposure (setup blend weight, 0
-sheltered to 1 exposed); for RFA v2 - production also the nearest RFA point's setup flag and record
+Explanatory classes: GFM-ST's TC dominance at RP100 and wave exposure (setup blend weight, 0
+sheltered to 1 exposed); for Collings et al. - GFM-ST also the nearest RFA point's setup flag and record
 type and how the RFA level was found. Regions: Natural Earth
 states and provinces (10m, cartopy), each node to the nearest.
 Writes <study>/tables/node_*.csv and <study>/figures/fig04_node_agreement, fig06_rfa_production
@@ -44,7 +44,7 @@ from boundaries import station_search_bounds  # noqa: E402
 
 log = logging.getLogger(__name__)
 RP = 100
-TABLE_RPS = (2, 10, 50, 100, 1000)  # in RFA v2, the storm-tide product and COAST-RP
+TABLE_RPS = (2, 10, 50, 100, 1000)  # in Collings et al., the storm-tide product and Dullaart et al.
 COAST_KM = 5.0
 AGREE_M = 0.25
 MIN_REGION_NODES = 200
@@ -55,9 +55,9 @@ EXPOSURE_CLASSES = {"sheltered": (-np.inf, 0.1), "moderate": (0.1, 0.5), "expose
 EXPOSURE_LETTERS = {"sheltered": "S", "moderate": "M", "exposed": "E"}
 # One colour and marker per pair, in every panel (Okabe-Ito).
 PAIRS = {
-    "Production − COAST-RP": ("prod", "coast_rp", {"color": "#E69F00", "marker": "s"}),
-    "RFA v2 − production": ("rfa", "prod", {"color": "#0072B2", "marker": "o"}),
-    "RFA v2 − COAST-RP": ("rfa", "coast_rp", {"color": "#009E73", "marker": "^"}),
+    "GFM-ST − Dullaart et al.": ("prod", "coast_rp", {"color": "#E69F00", "marker": "s"}),
+    "Collings et al. − GFM-ST": ("rfa", "prod", {"color": "#0072B2", "marker": "o"}),
+    "Collings et al. − Dullaart et al.": ("rfa", "coast_rp", {"color": "#009E73", "marker": "^"}),
 }
 
 
@@ -117,8 +117,8 @@ def node_inputs(product_dir: Path, rfa_levels: Path | None, rfa: tuple[pd.DataFr
                 points: str = "nodes") -> pd.DataFrame:
     """One row per coastline node (or station): levels at TABLE_RPS of the three datasets and the classes.
 
-    RFA v2: the published `rfa` (points, levels) at the points, or the levels file `rfa_levels` if given.
-    COAST-RP: a node takes its nearest station's.
+    Collings et al.: the published `rfa` (points, levels) at the points, or the levels file `rfa_levels` if given.
+    Dullaart et al.: a node takes its nearest station's.
     """
     nodes = pd.read_parquet(product_dir / POINT_FILES[points], columns=[
         "lon", "lat", "wave_exposure", *[f"tc_dominant_rp{rp}" for rp in TABLE_RPS],
@@ -194,12 +194,12 @@ def datasets_note(rfa_levels: Path | None, points: str = "nodes") -> str:
            "coastal_rfa source does (no smoothing, outlier removal or tail repair)" if rfa_levels is None else
            "the pipeline's coastal_rfa source (2 km smoothing, falling tails repaired, datum converted)")
     if points == "nodes":
-        own = ("Production: the storm-tide product's coastline-node levels (with wave setup); COAST-RP: the nearest "
-               "product station's COAST-RP level (no setup)")
+        own = ("GFM-ST: the storm-tide product's coastline-node levels (with wave setup); Dullaart et al.: the nearest "
+               "product station's Dullaart et al. level (no setup)")
     else:
-        own = ("Production: the storm-tide product's station levels (with wave setup); COAST-RP: the station's "
-               "COAST-RP level (no setup)")
-    return f"{own}; RFA v2: {rfa}. All in local mean sea level."
+        own = ("GFM-ST: the storm-tide product's station levels (with wave setup); Dullaart et al.: the station's "
+               "Dullaart et al. level (no setup)")
+    return f"{own}; Collings et al.: {rfa}. All in local mean sea level."
 
 
 def add_rfa_point_classes(nodes: pd.DataFrame, points: pd.DataFrame) -> None:
@@ -242,11 +242,11 @@ def pair_tables(nodes: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def driver_table(nodes: pd.DataFrame) -> pd.DataFrame:
-    """RFA v2 - production at RP by each explanatory class."""
-    d = diff(nodes, "RFA v2 − production")
+    """Collings et al. - GFM-ST at RP by each explanatory class."""
+    d = diff(nodes, "Collings et al. − GFM-ST")
     factors = {
         "TC-dominated at RP100": nodes.tc_dominant_rp100.map({True: "yes", False: "no"}),
-        "Wave exposure (production)": nodes.exposure_class,
+        "Wave exposure (GFM-ST)": nodes.exposure_class,
         "Setup flag of nearest RFA point": nodes.rfa_setup,
         "Record type of nearest RFA point": nodes.rfa_record_type,
         "RFA level found": nodes.rfa_support.map({"rfa": "within 6 km (3 sigma)",
@@ -264,8 +264,8 @@ def driver_table(nodes: pd.DataFrame) -> pd.DataFrame:
 
 
 def region_table(nodes: pd.DataFrame, min_points: int | None = None) -> pd.DataFrame:
-    """Per region (min_points or more, default MIN_REGION_NODES): RFA v2 - production at RP and its attributes."""
-    d = diff(nodes, "RFA v2 − production")
+    """Per region (min_points or more, default MIN_REGION_NODES): Collings et al. - GFM-ST at RP and its attributes."""
+    d = diff(nodes, "Collings et al. − GFM-ST")
     df = nodes.assign(d=d, abs_d=np.abs(d), tc=nodes.tc_dominant_rp100.astype(float),
                       rfa_setup_yes=(nodes.rfa_setup == "yes").astype(float),
                       rfa_gesla=(nodes.rfa_record_type == "gesla").astype(float))
@@ -280,9 +280,9 @@ def region_table(nodes: pd.DataFrame, min_points: int | None = None) -> pd.DataF
 
 
 def ranked_regions(regions: pd.DataFrame) -> pd.DataFrame:
-    """N_RANKED regions where RFA v2 is highest, lowest and closest to production (smallest median |d|)."""
-    return pd.concat([regions.nlargest(N_RANKED, "median_m").assign(group="RFA v2 higher"),
-                      regions.nsmallest(N_RANKED, "median_m").assign(group="RFA v2 lower"),
+    """N_RANKED regions where Collings et al. is highest, lowest and closest to GFM-ST (smallest median |d|)."""
+    return pd.concat([regions.nlargest(N_RANKED, "median_m").assign(group="Collings et al. higher"),
+                      regions.nsmallest(N_RANKED, "median_m").assign(group="Collings et al. lower"),
                       regions.nsmallest(N_RANKED, "median_abs_m").assign(group="closest")])
 
 
@@ -348,7 +348,7 @@ def figure_agreement(overall: pd.DataFrame, by_class: pd.DataFrame, path: Path) 
 def figure_rfa_production(ranked: pd.DataFrame, drivers: pd.DataFrame, path: Path, points: str = "nodes") -> None:
     from matplotlib.lines import Line2D
 
-    st = PAIRS["RFA v2 − production"][2]
+    st = PAIRS["Collings et al. − GFM-ST"][2]
     fig, (ax, bx) = rf.plt.subplots(1, 2, figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 128 / 25.4),
                                     gridspec_kw={"width_ratios": [1.0, 1.0], "wspace": 0.95})
     handles = [Line2D([], [], ls="none", color=st["color"], marker=st["marker"], ms=4, label="median"),
@@ -371,7 +371,7 @@ def figure_rfa_production(ranked: pd.DataFrame, drivers: pd.DataFrame, path: Pat
                    color="0.3", fontweight="bold")
         a.axvline(0, color="0.6", linewidth=0.5)
         a.set_ylim(y.min() - 1, 1.0)  # room above the first group header for the panel letter
-        a.set_xlabel(f"RFA v2 − production at RP{RP} (m)")
+        a.set_xlabel(f"Collings et al. − GFM-ST at RP{RP} (m)")
         a.legend(handles=handles, frameon=False, fontsize=6, loc="upper center", bbox_to_anchor=(0.5, -0.1),
                  ncol=2, handlelength=1.5, columnspacing=1.2)
     rf.panel_letters(ax, "a", fontsize=9, label="Regions, ranked")
@@ -412,39 +412,39 @@ def main() -> None:
 
     rf.apply_style()
     stamp = (f"Product: {product_dir} (modified {os.path.getmtime(product_dir / 'node_levels.parquet'):.0f}); "
-             f"RFA v2: {rfa_levels or sp.rfa_path()}.")
+             f"Collings et al.: {rfa_levels or sp.rfa_path()}.")
     datasets = datasets_note(rfa_levels, points) + " " + nodes_note(len(nodes), n_all, points)
     r100 = overall[overall.return_period == f"RP{RP}"].set_index("pair")
     path = figures / f"fig04_node_agreement{sfx}"
     figure_agreement(overall, by_class, path)
     rf.write_caption(path, [
-        f"Production and RFA v2 are centred on each other at every return period, both above COAST-RP; at RP{RP} "
+        f"GFM-ST and Collings et al. are centred on each other at every return period, both above Dullaart et al.; at RP{RP} "
         + ", ".join(f"{p} agree within ±{AGREE_M:g} m at {100 * r100.at[p, 'share_within_agree']:.0f} % of the {points}"
                     for p in PAIRS) + ".",
         datasets,
         f"(a) Difference per return period over all {points}: median (marker), 25–75 % (thick bar) and 5–95 % "
         f"(thin line). (b) Share of {points} within ±{AGREE_M:g} m.",
-        "(c–g) The same per class at each return period: production's TC dominance at RP100 (no TC, TC) and its "
+        "(c–g) The same per class at each return period: GFM-ST's TC dominance at RP100 (no TC, TC) and its "
         "wave exposure (setup blend weight; S sheltered ≤ 0.1, M moderate 0.1–0.5, E exposed > 0.5); median "
         "(marker) and 25–75 % (bar), shared y axis.",
-        "Orange squares: production − COAST-RP; blue circles: RFA v2 − production; green triangles: RFA v2 − "
-        "COAST-RP.",
+        "Orange squares: GFM-ST − Dullaart et al.; blue circles: Collings et al. − GFM-ST; green triangles: Collings et al. − "
+        "Dullaart et al.",
         stamp,
     ])
     path = figures / f"fig06_rfa_production{sfx}"
     figure_rfa_production(ranked, drivers, path, points)
     rf.write_caption(path, [
-        f"RFA v2 and production differ most in {ranked[ranked.group == 'RFA v2 higher'].region.iloc[0]} (RFA higher) "
-        f"and {ranked[ranked.group == 'RFA v2 lower'].region.iloc[0]} (RFA lower) and agree closest in "
+        f"Collings et al. and GFM-ST differ most in {ranked[ranked.group == 'Collings et al. higher'].region.iloc[0]} (Collings et al. higher) "
+        f"and {ranked[ranked.group == 'Collings et al. lower'].region.iloc[0]} (Collings et al. lower) and agree closest in "
         f"{ranked[ranked.group == 'closest'].region.iloc[0]}; panel (b) shows which {unit} classes carry the "
         "differences.",
         datasets,
-        f"(a) RFA v2 − production at RP{RP} per state or province (Natural Earth 10m admin-1, each {unit} to the "
+        f"(a) Collings et al. − GFM-ST at RP{RP} per state or province (Natural Earth 10m admin-1, each {unit} to the "
         f"nearest; {min_region} {points} or more): the {N_RANKED} with the highest and the lowest median and the "
         f"{N_RANKED} with the smallest median absolute difference; median (circle) and 25–75 % (bar). The attributes "
         "that may explain each (TC share, wave exposure, RFA setup and gauge shares) are in "
         f"tables/node_rfa_production_regions{sfx}.csv.",
-        f"(b) The same over all {points} per class: production's TC dominance and wave exposure, the setup flag and "
+        f"(b) The same over all {points} per class: GFM-ST's TC dominance and wave exposure, the setup flag and "
         f"record type of the nearest RFA point (within {COAST_KM:g} km; gesla: regional curves from tide gauges, "
         f"gtsm: from GTSM, non_r: no region), whether an RFA point lay within 6 km (3 sigma) of the {unit}; "
         "a factor with one class only is left out.",
