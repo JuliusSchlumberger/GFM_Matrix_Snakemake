@@ -73,7 +73,7 @@ local_validation.yml's).
   production's update does; and whether the attenuation model needs a change. Open: why SFINCS floods more on tile 58 (Lake Maracaibo), forced at the same
   coast.
 
-- [ ] **#89** SFINCS overshoot with advection off: the sweep's rescan leaves 18 of 1,591 runs flagged, none above 0.6 % of its flood (docs/findings/sfincs_instability.md, "Advection-off sweep"). Open: whether `MAX_SEABED_SLOPE` (sfincs_tiles/build_elevation.py:39) is still needed (a sweep subset without it); single-cell boundary spikes on the 10-13 m swing tiles (779 8.8 m, 844, 784, 296) only mentioned.
+- [ ] **#89** SFINCS overshoot with advection off: the sweep's rescan leaves 18 of 1,591 runs flagged, none above 0.6 % of its flood (docs/findings/sfincs_instability.md, "Advection-off sweep"). Open: whether `MAX_SEABED_SLOPE` (sfincs_tiles/build_elevation.py:39) is still needed: test set up as variant V4 on 23 sweep tiles, HPC plan hpc/plans/seabed_slope_test.yml (docs/findings/sfincs_instability.md, "Reproduce"), not run yet; single-cell boundary spikes on the 10-13 m swing tiles (779 8.8 m, 844, 784, 296) only mentioned.
 
 - [ ] **#92** SFINCS walls off every tile side where land, a lake or a river reaches it (msk 1 next to the grid edge or
   no-data: no flux), and scoring covers that land (`sfincs_tiles/compute_calibration_result.py:114`). Three

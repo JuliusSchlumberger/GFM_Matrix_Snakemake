@@ -192,8 +192,8 @@ def figure_coverage(nodes: pd.DataFrame, km: np.ndarray, no_level_km: float, all
     rf.plt.close(fig)
 
 
-def figure_forcing(smooth: pd.DataFrame, sigma_km: float, peak_diff: np.ndarray, mean_diff: np.ndarray,
-                   example: dict, path: Path) -> None:
+def figure_forcing(smooth: pd.DataFrame, sigma_km: float, hydro: dict | None, path: Path) -> None:
+    """Draw fig02; `hydro` (peak_diff, mean_diff, example) None: panel (a) only, at the same size."""
     fig, axes = rf.plt.subplots(1, 3, figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 78 / 25.4),
                                 gridspec_kw={"wspace": 0.5})
     ax = axes[0]
@@ -208,8 +208,15 @@ def figure_forcing(smooth: pd.DataFrame, sigma_km: float, peak_diff: np.ndarray,
     ax.legend(frameon=False, fontsize=6, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=1, handlelength=2.0)
     rf.panel_letters(ax, "a", fontsize=9)
 
+    if hydro is None:
+        for ax in axes[1:]:
+            fig.delaxes(ax)
+        rf.save_figure(fig, path)
+        rf.plt.close(fig)
+        return
+    example = hydro["example"]
     ax = axes[1]
-    b = rf.binned_median(peak_diff, mean_diff, PEAK_BINS)
+    b = rf.binned_median(hydro["peak_diff"], hydro["mean_diff"], PEAK_BINS)
     b = b[b["n"] >= MIN_BIN]
     lim = (PEAK_BINS[0], PEAK_BINS[-1])
     ax.plot(lim, lim, color="#E69F00", ls="--", lw=1.0, label="Whole series shifted")
@@ -236,9 +243,39 @@ def figure_forcing(smooth: pd.DataFrame, sigma_km: float, peak_diff: np.ndarray,
     rf.plt.close(fig)
 
 
+def hydrograph_comparison(cfg: dict, support_lon: np.ndarray, support_lat: np.ndarray) -> dict:
+    """The built source's RP HYDROGRAPH_RP hydrographs against production's at the points tiles can use."""
+    import geopandas as gpd
+
+    bc = cfg["boundary_conditions"]
+    with xr.open_dataset(sp.production_levels_path()) as ds:
+        point_ids = ds.station_id.values.astype(str)
+    allp = pd.DataFrame({"lon": support_lon, "lat": support_lat})
+    rows = np.flatnonzero(nc.in_tile_search(allp, gpd.read_file(cfg["tile_grid"]["path"]),
+                                            bc["station_search_buffer_deg"], bc["station_search_min_size_deg"]))
+    rfa_hyd = Path(bc["coastal_rfa"]["product_dir"]) / PRODUCT_HYDROGRAPHS_FILENAME
+    prod_hyd = sp.production_hydrographs_path()
+    p_peak, p_mean = hydrograph_stats(prod_hyd, HYDROGRAPH_RP, rows)
+    r_peak, r_mean = hydrograph_stats(rfa_hyd, HYDROGRAPH_RP, rows)
+    peak_diff, mean_diff = r_peak - p_peak, r_mean - p_mean
+    is_station = ~pd.Series(point_ids[rows]).str.startswith("node_").to_numpy()
+    k = example_row(peak_diff, is_station)
+    example = {"station_id": point_ids[rows[k]]}
+    for name, hyd_path in (("Production", prod_hyd), ("RFA v2 source", rfa_hyd)):
+        with xr.open_dataset(hyd_path) as ds:
+            series = ds[GENERATOR_VARIABLE].sel(return_period=HYDROGRAPH_RP).isel(stations=int(rows[k]))
+            example[name] = series.values.astype(np.float64)
+            example["hours"] = series.time.values / np.timedelta64(1, "h")
+    bins = rf.binned_median(peak_diff, mean_diff, PEAK_BINS).assign(return_period=f"RP{HYDROGRAPH_RP}")
+    return {"peak_diff": peak_diff, "mean_diff": mean_diff, "example": example, "bins": bins, "n_points": len(rows),
+            "ratio": mean_level_ratio(peak_diff, mean_diff), "paths": (prod_hyd, rfa_hyd)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", default=None, help="tables/ and figures/ go here (default: <study>)")
+    parser.add_argument("--without-hydrographs", action="store_true",
+                        help="leave out fig02 (b, c), which need the coastal_rfa source built on the current product")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     out = Path(args.out_dir) if args.out_dir else sp.study_dir()
@@ -247,7 +284,6 @@ def main() -> None:
     figures.mkdir(parents=True, exist_ok=True)
 
     cfg = sp.config()
-    bc = cfg["boundary_conditions"]
     settings = rm.source_settings()
     no_level_km = 3.0 * settings["sigma_km"]
     nodes, n_all = nc.tile_nodes(sp.product_dir(), None, "nodes")
@@ -270,28 +306,9 @@ def main() -> None:
     smooth = smoothing_table(pts, lev[:, cr.RFA_RPS.index(SMOOTH_RP)], lon, lat)
     smooth.to_csv(tables / "forcing_smoothing.csv", index=False)
 
-    import geopandas as gpd
-    with xr.open_dataset(sp.production_levels_path()) as ds:
-        point_ids = ds.station_id.values.astype(str)
-    allp = pd.DataFrame({"lon": support_lon, "lat": support_lat})
-    rows = np.flatnonzero(nc.in_tile_search(allp, gpd.read_file(cfg["tile_grid"]["path"]),
-                                            bc["station_search_buffer_deg"], bc["station_search_min_size_deg"]))
-    rfa_hyd = Path(bc["coastal_rfa"]["product_dir"]) / PRODUCT_HYDROGRAPHS_FILENAME
-    prod_hyd = sp.production_hydrographs_path()
-    p_peak, p_mean = hydrograph_stats(prod_hyd, HYDROGRAPH_RP, rows)
-    r_peak, r_mean = hydrograph_stats(rfa_hyd, HYDROGRAPH_RP, rows)
-    peak_diff, mean_diff = r_peak - p_peak, r_mean - p_mean
-    is_station = ~pd.Series(point_ids[rows]).str.startswith("node_").to_numpy()
-    k = example_row(peak_diff, is_station)
-    example = {"station_id": point_ids[rows[k]]}
-    for name, hyd_path in (("Production", prod_hyd), ("RFA v2 source", rfa_hyd)):
-        with xr.open_dataset(hyd_path) as ds:
-            series = ds[GENERATOR_VARIABLE].sel(return_period=HYDROGRAPH_RP).isel(stations=int(rows[k]))
-            example[name] = series.values.astype(np.float64)
-            example["hours"] = series.time.values / np.timedelta64(1, "h")
-    b = rf.binned_median(peak_diff, mean_diff, PEAK_BINS)
-    ratio = mean_level_ratio(peak_diff, mean_diff)
-    b.assign(return_period=f"RP{HYDROGRAPH_RP}").to_csv(tables / "forcing_hydrographs.csv", index=False)
+    hydro = None if args.without_hydrographs else hydrograph_comparison(cfg, support_lon, support_lat)
+    if hydro is not None:
+        hydro["bins"].to_csv(tables / "forcing_hydrographs.csv", index=False)
 
     rf.apply_style()
     path = figures / "fig01_coverage"
@@ -316,21 +333,36 @@ def main() -> None:
     ])
 
     path = figures / "fig02_forcing"
-    figure_forcing(smooth, settings["sigma_km"], peak_diff, mean_diff, example, path)
+    figure_forcing(smooth, settings["sigma_km"], hydro, path)
     s = smooth.set_index("sigma_km")
+    lead = (f"The source smooths RFA v2 with a {settings['sigma_km']:g} km Gaussian, which cuts the 99th-percentile "
+            f"step between neighbouring tile nodes from {s.at[0.0, 'jump_p99_m']:.2f} m to "
+            f"{s.at[settings['sigma_km'], 'jump_p99_m']:.2f} m at RP{SMOOTH_RP} for a 99th-percentile change of "
+            f"{s.at[settings['sigma_km'], 'change_p99_m']:.2f} m")
+    if hydro is None:
+        lead += "."
+    else:
+        lead += (f", and rescales production's surge to the RFA peak, so the ±72 h mean level moves by a median "
+                 f"{100 * hydro['ratio']:.0f} % of the peak difference (where the peak moves by more than 0.25 m) "
+                 "instead of all of it.")
     rf.write_caption(path, [
-        f"The source smooths RFA v2 with a {settings['sigma_km']:g} km Gaussian, which cuts the 99th-percentile step "
-        f"between neighbouring tile nodes from {s.at[0.0, 'jump_p99_m']:.2f} m to "
-        f"{s.at[settings['sigma_km'], 'jump_p99_m']:.2f} m at RP{SMOOTH_RP} for a 99th-percentile change of "
-        f"{s.at[settings['sigma_km'], 'change_p99_m']:.2f} m, and rescales production's surge to the RFA peak, so the "
-        f"±72 h mean level moves by a median {100 * ratio:.0f} % of the peak difference (where the peak moves by more "
-        "than 0.25 m) instead of all of it.",
+        lead,
         f"(a) RP{SMOOTH_RP} at the tile nodes for Gaussian sigmas {', '.join(f'{v:g}' for v in SIGMAS_KM)} km (great "
         f"circle, cut at 3 sigma; 0: the nearest kept RFA point within {nc.COAST_KM:g} km), on the kept points with "
         f"falling tails repaired ({counts['falling']} curves): 99th percentile of the step between each node and its "
         f"nearest other node within {PAIR_KM:g} km (blue, solid, circles) and of the change against sigma 0 "
         "(orange, dashed, diamonds); dotted line: the sigma the source uses. Values in tables/forcing_smoothing.csv.",
-        f"(b) The built source's RP{HYDROGRAPH_RP} hydrographs against production's at the {len(rows)} product "
+        *([] if hydro is None else hydrograph_caption(hydro)),
+        sp.production_stamp(),
+    ])
+    log.info("tables in %s, figures in %s", tables, figures)
+
+
+def hydrograph_caption(hydro: dict) -> list[str]:
+    example = hydro["example"]
+    prod_hyd, rfa_hyd = hydro["paths"]
+    return [
+        f"(b) The built source's RP{HYDROGRAPH_RP} hydrographs against production's at the {hydro['n_points']} product "
         "points inside a tile's search box: change of the ±72 h mean level against the change of the peak, "
         f"median (blue line) and 25–75 % (band) per {PEAK_BINS[1] - PEAK_BINS[0]:g} m bin with {MIN_BIN} points or "
         "more; the band shows spread between points, not uncertainty; dashed orange: what "
@@ -341,8 +373,7 @@ def main() -> None:
         f"{100 * EXAMPLE_QUANTILE:.0f}th percentile over the stations: production (vermilion, dashed) and the RFA v2 "
         "source (blue, solid).",
         f"Production: {prod_hyd}; RFA v2 source: {rfa_hyd}.",
-    ])
-    log.info("tables in %s, figures in %s", tables, figures)
+    ]
 
 
 if __name__ == "__main__":

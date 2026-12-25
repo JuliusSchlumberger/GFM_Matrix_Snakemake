@@ -411,6 +411,19 @@ python local_numerics_test.py variants RP100/1141:V0,V1b ... RP100/980:V0,V1b --
 python plot_variant_overshoot.py RP100/1117 RP100/1034 RP100/1029 RP100/1141 --models-dir <scratch>/models --out-dir <study>/microtidal/quicklook
 ```
 
+Seabed without the slope cap (V4 against V0, both advection off): the 18 tiles flagged in the
+advection-off sweep and the controls 518, 926, 54, 221 and 996. On the HPC,
+`python hpc/harness.py run --plan hpc/plans/seabed_slope_test.yml` runs them (`seabed_slope_jobs.py`:
+models in `<study>/seabed_slope/models`, `<study>/seabed_slope/results.csv`). Locally, `rebuild` and
+`variants` run in hydromt-sfincs-dev, `evaluate` with `--out-dir <study>/seabed_slope`:
+
+```bash
+TILES="779 844 296 784 845 1117 373 985 423 368 541 635 986 1093 601 310 1054 930 518 926 54 221 996"
+python rebuild_local_models.py $(for t in $TILES; do echo RP100/$t; done) --base-dir-name sfincs_comparison --models-dir <scratch>/models
+python local_numerics_test.py variants $(for t in $TILES; do echo RP100/$t:V0,V4; done) --base-dir-name sfincs_comparison --models-dir <scratch>/models
+python local_numerics_test.py run <scratch>/models/RP100_*/V0 <scratch>/models/RP100_*/V4 --models-dir <scratch>/models --sfincs-exe <sfincs.exe>
+```
+
 V3 rebuilds the forcing from the storm-tide product named in the test's resolved config. It stops if
 the rebuild differs from the kept `sfincs.bzs` by more than 2 mm, which happens once the product or
 `build_coast_forcing` has changed.

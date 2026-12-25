@@ -218,5 +218,8 @@ def test_rfa_handling_smoothing_damps_a_setup_step_and_hydrograph_helpers_hold(t
                "RFA v2 source": 1.5 * np.exp(-(hours / 10) ** 2)}
     rng = np.random.default_rng(2)
     peak_diff = rng.normal(0, 0.5, 500)
-    rh.figure_forcing(smooth, 2.0, peak_diff, 0.3 * peak_diff, example, tmp_path / "fig02")
+    rh.figure_forcing(smooth, 2.0, {"peak_diff": peak_diff, "mean_diff": 0.3 * peak_diff, "example": example},
+                      tmp_path / "fig02")
+    rh.figure_forcing(smooth, 2.0, None, tmp_path / "fig02_without_hydrographs")
+    assert (tmp_path / "fig02_without_hydrographs.png").exists()
     assert (tmp_path / "fig02.png").exists()

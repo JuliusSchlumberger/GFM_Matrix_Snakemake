@@ -1,12 +1,14 @@
 """Rerun calibration SFINCS models locally with other numerics or forcing, and score them.
 
 Variants of a rebuilt model (rebuild_local_models.py), all at the tile's own scenario:
-- V0: the HPC setup (theta 1, advection 1);
+- V0: the kept setup (the RP test: theta 1, advection 1; the sweep: advection 0);
 - V1a: theta 0.9 (momentum smoothing, de Almeida et al. 2012);
 - V1b: advection 0 (local inertia, Bates et al. 2010);
 - V1c: V1a and V1b together;
 - V3: each forcing point's seed capped at its stations' own level (capped_forcing), HPC numerics;
-- V3c: V3 with V1c's numerics.
+- V3c: V3 with V1c's numerics;
+- V4: advection 0 on a seabed without build_elevation's 1:50 slope cap (uncapped_seabed; its
+  `variants` stage runs in hydromt-sfincs-dev).
 Stages: variants (run folders sharing the base model's files by hard link), run (SFINCS in each
 folder, a few at once; writes run.json), evaluate (results.csv: overshoot and spikes per run against
 its own forcing, flood change against the tile's V0 and V0 against the HPC run; labels: overshoot_maps).
@@ -31,8 +33,9 @@ from instability_paths import CONFIG, LOCAL_RUNS_DIR_NAME, data_root, parse_run,
 from overshoot_maps import OVER_LIMIT_M, SPIKE_M, excess_above, point_spikes, read_forcing, read_peak_map
 
 NUMERICS = {"V0": {}, "V1a": {"theta": "0.9"}, "V1b": {"advection": "0"}, "V1c": {"theta": "0.9", "advection": "0"},
-            "V3": {}, "V3c": {"theta": "0.9", "advection": "0"}}
+            "V3": {}, "V3c": {"theta": "0.9", "advection": "0"}, "V4": {"advection": "0"}}
 CAPPED_FORCING = {"V3", "V3c"}
+UNCAPPED_SEABED = {"V4"}
 LINKED = ("sfincs.bnd", "sfincs.msk", "sfincs.ind", "sfincs.ini", "sfincs_subgrid.nc")
 REBUILD_TOLERANCE_M = 0.002
 
@@ -56,8 +59,20 @@ def make_variant(run_dir: Path, scenario: str, tile: str, variant: str, models_d
     if (run / "sfincs.inp").exists():
         return run
     run.mkdir(parents=True, exist_ok=True)
-    for name in LINKED:
-        os.link(base / name, run / name)
+    if variant in UNCAPPED_SEABED:
+        import shutil
+
+        import uncapped_seabed  # needs hydromt_sfincs
+
+        # Copies, not links: the subgrid build opens the model read-write.
+        for name in ("sfincs.inp", "sfincs.msk", "sfincs.ind"):
+            shutil.copy2(base / name, run / name)
+        uncapped_seabed.build_uncapped_subgrid(run_dir, scenario, tile, base, run, data_root(config_path))
+        for name in ("sfincs.bnd", "sfincs.ini"):
+            os.link(base / name, run / name)
+    else:
+        for name in LINKED:
+            os.link(base / name, run / name)
     (run / "sfincs.inp").write_text(set_inp_values((base / "sfincs.inp").read_text(), NUMERICS[variant]), newline="\n")
     if variant not in CAPPED_FORCING:
         os.link(base / "sfincs.bzs", run / "sfincs.bzs")
@@ -80,14 +95,21 @@ def _log(log_path: Path, msg: str) -> None:
         f.write(f"{datetime.now():%m-%d %H:%M:%S} {msg}\n")
 
 
-def run_sfincs(run_dir: Path, exe: Path, threads: int, log_path: Path) -> None:
+def sfincs_command(run_dir: Path, exe: Path | None, container_cmd: str | None, image: str | None) -> list[str]:
+    """Return the command starting SFINCS in `run_dir`: the executable, or the image as run_final_tile.sh runs it."""
+    if image:
+        return [container_cmd or "apptainer", "exec", "-B", f"{run_dir}:/mnt/data", image, "sfincs"]
+    return [str(exe)]
+
+
+def run_sfincs(run_dir: Path, cmd: list[str], threads: int, log_path: Path) -> None:
     if (run_dir / "run.json").exists():
         return
     _log(log_path, f"start {run_dir.parent.name}/{run_dir.name} ({threads} threads)")
     t0 = time.time()
     env = {**os.environ, "OMP_NUM_THREADS": str(threads)}
     with (run_dir / "sfincs_stdout.log").open("w") as out:
-        rc = subprocess.run([str(exe)], cwd=run_dir, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
+        rc = subprocess.run(cmd, cwd=run_dir, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
     seconds = time.time() - t0
     ok = rc == 0 and (run_dir / "sfincs_map.nc").exists()
     (run_dir / "run.json").write_text(json.dumps({"rc": rc, "seconds": round(seconds), "threads": threads, "ok": ok}))
@@ -146,6 +168,8 @@ def main() -> None:
     p.add_argument("--config", default=str(CONFIG))
     p.add_argument("--base-dir-name", help="a calibration run under paths.root (default: the RP test)")
     p.add_argument("--sfincs-exe", type=Path, help="run: the SFINCS executable")
+    p.add_argument("--sfincs-image", help="run: a SFINCS container image instead of --sfincs-exe")
+    p.add_argument("--container-cmd", default="apptainer", help="run: the container runtime of --sfincs-image")
     p.add_argument("--parallel", type=int, default=2, help="run: runs at once")
     p.add_argument("--threads", type=int, default=2, help="run: OpenMP threads per run")
     p.add_argument("--out-dir", type=Path, help="evaluate: default <study>/local_runs")
@@ -159,11 +183,13 @@ def main() -> None:
                 scenario, tile = parse_run(run)
                 print(make_variant(dirs[scenario], scenario, tile, v, args.models_dir, args.config))
     elif args.stage == "run":
-        if args.sfincs_exe is None or not args.sfincs_exe.exists():
-            raise SystemExit("run needs --sfincs-exe pointing at the SFINCS executable")
+        if not args.sfincs_image and (args.sfincs_exe is None or not args.sfincs_exe.exists()):
+            raise SystemExit("run needs --sfincs-exe pointing at the SFINCS executable, or --sfincs-image")
         log_path = args.models_dir / "queue.log"
         with ThreadPoolExecutor(args.parallel) as ex:
-            list(ex.map(lambda d: run_sfincs(Path(d), args.sfincs_exe, args.threads, log_path), args.items))
+            list(ex.map(lambda d: run_sfincs(Path(d), sfincs_command(Path(d).resolve(), args.sfincs_exe,
+                                                                     args.container_cmd, args.sfincs_image),
+                                             args.threads, log_path), args.items))
         _log(log_path, "queue finished")
         failed = [d for d in args.items if not json.loads((Path(d) / "run.json").read_text())["ok"]]
         if failed:
