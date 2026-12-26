@@ -15,7 +15,7 @@ Explanatory classes: GFM-ST's TC dominance at RP100 and wave exposure (setup ble
 sheltered to 1 exposed); for Collings et al. - GFM-ST also the nearest RFA point's setup flag and record
 type and how the RFA level was found. Regions: Natural Earth
 states and provinces (10m, cartopy), each node to the nearest.
-Writes <study>/tables/node_*.csv and <study>/figures/fig04_node_agreement, fig06_rfa_production
+Writes <study>/tables/node_*.csv and <study>/figures/fig04_node_agreement, fig06_rfa_production, fig09a-c maps
 (node_attribution.py draws fig05).
 
 Usage:
@@ -47,6 +47,20 @@ RP = 100
 TABLE_RPS = (2, 10, 50, 100, 1000)  # in Collings et al., the storm-tide product and Dullaart et al.
 COAST_KM = 5.0
 AGREE_M = 0.25
+AGREEMENT_BREAKS_M = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, np.inf]
+AGREEMENT_LABELS = ("≤ 0.25 m", "0.25–0.5 m", "0.5–1 m", "1–2 m", "2–4 m", "> 4 m")
+AGREEMENT_CMAP = "viridis_r"  # light (yellow) = close agreement
+CLASS_RPS = (10, 100, 1000)
+RP_STYLES = {10: ("#BCBDDC", "o"), 100: ("#807DBA", "s"), 1000: ("#3F007D", "^")}  # Purples, light = short RP
+SCATTER_PAIR = "Collings et al. − GFM-ST"
+MAP_BREAKS_M = [-4.0, -2.0, -1.0, -0.5, -0.25, 0.25, 0.5, 1.0, 2.0, 4.0]
+MAP_CELL_DEG = 3.0  # as fig05
+MAP_FIGURES = {
+    "fig09a_production_minus_coast_rp": "GFM-ST − Dullaart et al.",
+    "fig09b_rfa_minus_production": "Collings et al. − GFM-ST",
+    "fig09c_rfa_minus_coast_rp": "Collings et al. − Dullaart et al.",
+}
+DATASET_NAMES = {"prod": "GFM-ST", "rfa": "Collings et al.", "coast_rp": "Dullaart et al."}
 MIN_REGION_NODES = 200
 MIN_REGION_STATIONS = 20
 POINT_FILES = {"nodes": "node_levels.parquet", "stations": "levels.parquet"}
@@ -291,56 +305,105 @@ def _range_rows(ax, y, rows: pd.DataFrame, style: dict) -> None:
     ax.plot(rows.median_m, y, ls="none", color=style["color"], marker=style["marker"], ms=4)
 
 
-def figure_agreement(overall: pd.DataFrame, by_class: pd.DataFrame, path: Path) -> None:
-    fig = rf.plt.figure(figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 140 / 25.4))
-    rows = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.1], hspace=0.45)
-    top = rows[0].subgridspec(1, 2, width_ratios=[1.6, 1.0], wspace=0.3)
-    grid = rows[1].subgridspec(1, len(TABLE_RPS), wspace=0.12)
-    ax = fig.add_subplot(top[0])
-    sx = fig.add_subplot(top[1])
-    x0 = np.arange(len(TABLE_RPS))
-    offsets = dict(zip(PAIRS, (-0.2, 0.0, 0.2)))
-    for pair, (_, _, st) in PAIRS.items():
-        rows = overall[overall.pair == pair].set_index("return_period").loc[[f"RP{rp}" for rp in TABLE_RPS]]
-        x = x0 + offsets[pair]
-        ax.vlines(x, rows.p05_m, rows.p95_m, color=st["color"], linewidth=0.6)
-        ax.errorbar(x, rows.median_m, yerr=[rows.median_m - rows.p25_m, rows.p75_m - rows.median_m], ls="none",
-                    color=st["color"], marker=st["marker"], ms=4, elinewidth=2.0, capsize=0, label=pair)
-        sx.plot(x0, 100 * rows.share_within_agree, color=st["color"], marker=st["marker"], ms=4, linewidth=1.0)
-    ax.axhline(0, color="0.6", linewidth=0.5)
-    ticks = [f"{rp}" for rp in TABLE_RPS]
-    ax.set_xticks(x0, ticks)
-    ax.set_xlabel("Return period (years)")
-    ax.set_ylabel("Difference (m)")
-    ax.legend(frameon=False, loc="upper left", fontsize=7)
-    rf.panel_letters(ax, "a", fontsize=9)
-    sx.set_xticks(x0, ticks)
-    sx.set_ylim(0, 100)
-    sx.set_xlabel("Return period (years)")
-    sx.set_ylabel(f"Nodes within ±{AGREE_M:g} m (%)")
-    rf.panel_letters(sx, "b", fontsize=9)
+def agreement_table(nodes: pd.DataFrame) -> pd.DataFrame:
+    """Share of points per |difference| class (AGREEMENT_BREAKS_M) for each pair and TABLE_RPS."""
+    rows = []
+    for pair in PAIRS:
+        for rp in TABLE_RPS:
+            d = np.abs(diff(nodes, pair, rp))
+            d = d[np.isfinite(d)]
+            counts = np.histogram(d, AGREEMENT_BREAKS_M)[0]
+            rows += [{"pair": pair, "return_period": f"RP{rp}", "abs_difference": label, "n": int(c),
+                      "share": c / len(d)} for label, c in zip(AGREEMENT_LABELS, counts)]
+    return pd.DataFrame(rows)
 
+
+def _agreement_bars(ax, agreement: pd.DataFrame, pair: str) -> None:
+    colors = rf.plt.get_cmap(AGREEMENT_CMAP)(np.linspace(0.0, 1.0, len(AGREEMENT_LABELS)))
+    sub = agreement[agreement.pair == pair]
+    x = np.arange(len(CLASS_RPS))
+    bottom = np.zeros(len(CLASS_RPS))
+    for label, color in zip(AGREEMENT_LABELS, colors):
+        share = 100 * sub[sub.abs_difference == label].set_index("return_period").share.reindex(
+            [f"RP{rp}" for rp in CLASS_RPS]).to_numpy()
+        ax.bar(x, share, bottom=bottom, width=0.7, color=color, linewidth=0, label=label)
+        bottom += share
+    ax.set_xticks(x, [f"RP{rp}" for rp in CLASS_RPS])
+    ax.set_ylim(0, 100)
+
+
+def figure_agreement(nodes: pd.DataFrame, agreement: pd.DataFrame, by_class: pd.DataFrame, path: Path,
+                     points: str = "nodes") -> None:
+    fig = rf.plt.figure(figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 215 / 25.4))
+    rows = fig.add_gridspec(3, 1, height_ratios=[0.8, 1.0, 1.0], hspace=0.6)
+    grid = rows[0].subgridspec(1, len(PAIRS), wspace=0.22)
+    bars = [fig.add_subplot(grid[0])]
+    bars += [fig.add_subplot(grid[k], sharex=bars[0], sharey=bars[0]) for k in range(1, len(PAIRS))]
+    for k, (ax, pair) in enumerate(zip(bars, PAIRS)):
+        _agreement_bars(ax, agreement, pair)
+        if k:
+            ax.tick_params(labelleft=False)
+        rf.panel_letters(ax, "abc"[k], fontsize=9)
+    bars[0].set_ylabel(f"Share of {points} (%)")
+    bars[1].legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=len(AGREEMENT_LABELS),
+                   fontsize=7, title="Absolute difference", title_fontsize=7)
+
+    grid = rows[1].subgridspec(1, len(PAIRS), wspace=0.12)
     groups = [(tc, cls) for tc in (False, True) for cls in EXPOSURE_CLASSES]
     xg = np.arange(len(groups))
+    offsets = dict(zip(CLASS_RPS, (-0.24, 0.0, 0.24)))
     axes = [fig.add_subplot(grid[0])]
-    axes += [fig.add_subplot(grid[k], sharey=axes[0]) for k in range(1, len(TABLE_RPS))]
-    for k, (bx, rp) in enumerate(zip(axes, TABLE_RPS)):
-        sub_rp = by_class[by_class.return_period == f"RP{rp}"]
-        for pair, (_, _, st) in PAIRS.items():
-            sub = sub_rp[sub_rp.pair == pair].set_index(["tc_dominated", "exposure"]).loc[groups]
-            bx.errorbar(xg + offsets[pair] * 1.2, sub.median_m, yerr=[sub.median_m - sub.p25_m,
-                        sub.p75_m - sub.median_m], ls="none", color=st["color"], marker=st["marker"], ms=3,
-                        elinewidth=0.9, capsize=0)
+    axes += [fig.add_subplot(grid[k], sharey=axes[0]) for k in range(1, len(PAIRS))]
+    for k, (bx, pair) in enumerate(zip(axes, PAIRS)):
+        sub_pair = by_class[by_class.pair == pair]
+        for rp in CLASS_RPS:
+            color, marker = RP_STYLES[rp]
+            sub = sub_pair[sub_pair.return_period == f"RP{rp}"].set_index(["tc_dominated", "exposure"]).loc[groups]
+            bx.errorbar(xg + offsets[rp], sub.median_m, yerr=[sub.median_m - sub.p25_m, sub.p75_m - sub.median_m],
+                        ls="none", color=color, marker=marker, ms=3, elinewidth=0.9, capsize=0, label=f"RP{rp}")
         bx.axhline(0, color="0.6", linewidth=0.5)
         bx.axvline(2.5, color="0.8", linewidth=0.5)
         bx.set_xticks(xg, [EXPOSURE_LETTERS[cls] for _, cls in groups])
         for x, text in ((1, "no TC"), (4, "TC")):
-            bx.text(x, -0.2, text, transform=bx.get_xaxis_transform(), ha="center", va="top", fontsize=7,
+            bx.text(x, 0.98, text, transform=bx.get_xaxis_transform(), ha="center", va="top", fontsize=7,
                     color="0.3")
         if k:
             bx.tick_params(labelleft=False)
-        rf.panel_letters(bx, "cdefg"[k], fontsize=9, label=f"RP{rp}")
+        rf.panel_letters(bx, "def"[k], fontsize=9)
+    lo, hi = axes[0].get_ylim()
+    axes[0].set_ylim(lo, hi + 0.12 * (hi - lo))  # room for the TC headers
     axes[0].set_ylabel("Difference (m)")
+    axes[1].legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=len(CLASS_RPS), fontsize=7)
+
+    a, b, _ = PAIRS[SCATTER_PAIR]
+    xlim = rf.level_limits(*[nodes[f"{b}_rp{rp}_m"] for rp in CLASS_RPS])
+    ylim = rf.level_limits(*[nodes[f"{a}_rp{rp}_m"] for rp in CLASS_RPS])
+    grid = rows[2].subgridspec(1, len(CLASS_RPS), wspace=0.35)
+    for k, rp in enumerate(CLASS_RPS):
+        cx = fig.add_subplot(grid[k])
+        x, y = nodes[f"{b}_rp{rp}_m"], nodes[f"{a}_rp{rp}_m"]
+        rf.density_panel(cx, x, y, xlim, ylim, rf.fit_stats(x, y))
+        cx.set_xlabel(f"{DATASET_NAMES[b]} (m)")
+        if not k:
+            cx.set_ylabel(f"{DATASET_NAMES[a]} (m)")
+        rf.panel_letters(cx, "ghi"[k], fontsize=9)
+    rf.save_figure(fig, path)
+    rf.plt.close(fig)
+
+
+def _pair_letters(letters: str) -> str:
+    return ", ".join(f"{pair} ({letter})" for letter, pair in zip(letters, PAIRS))
+
+
+def figure_difference_map(nodes: pd.DataFrame, pair: str, path: Path) -> None:
+    fig = rf.plt.figure(figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 112 / 25.4))
+    ax = fig.add_axes([0.0, 0.17, 1.0, 0.8], projection=rf.MAP_PROJ)
+    sc = rf.global_map(ax, nodes.lon, nodes.lat, diff(nodes, pair, RP), MAP_BREAKS_M, rf.DIFF_CMAP, cbar=False,
+                       s=16, cell_deg=MAP_CELL_DEG)
+    cax = fig.add_axes([0.15, 0.1, 0.7, 0.03])
+    cb = fig.colorbar(sc, cax=cax, orientation="horizontal", extend="both", ticks=MAP_BREAKS_M)
+    cb.set_ticklabels([f"{v:g}".replace("-", "−") for v in MAP_BREAKS_M])
+    cb.set_label(f"{pair} at RP{RP} (m)")
     rf.save_figure(fig, path)
     rf.plt.close(fig)
 
@@ -405,6 +468,8 @@ def main() -> None:
     overall, by_class = pair_tables(nodes)
     drivers, regions = driver_table(nodes), region_table(nodes, min_region)
     ranked = ranked_regions(regions).reset_index()
+    agreement = agreement_table(nodes)
+    agreement.to_csv(tables / f"node_pairs_agreement{sfx}.csv", index=False)
     overall.to_csv(tables / f"node_pairs{sfx}.csv", index=False)
     by_class.to_csv(tables / f"node_pairs_by_class{sfx}.csv", index=False)
     drivers.to_csv(tables / f"node_rfa_production_drivers{sfx}.csv", index=False)
@@ -414,23 +479,48 @@ def main() -> None:
     stamp = (f"Product: {product_dir} (modified {os.path.getmtime(product_dir / 'node_levels.parquet'):.0f}); "
              f"Collings et al.: {rfa_levels or sp.rfa_path()}.")
     datasets = datasets_note(rfa_levels, points) + " " + nodes_note(len(nodes), n_all, points)
-    r100 = overall[overall.return_period == f"RP{RP}"].set_index("pair")
+    share = agreement.set_index(["pair", "return_period", "abs_difference"]).share
+    agree = AGREEMENT_LABELS[0]
+    falls = all(share[(p, f"RP{TABLE_RPS[-1]}", agree)] < share[(p, f"RP{TABLE_RPS[0]}", agree)] for p in PAIRS)
+    scatter_fits = {rp: rf.fit_stats(nodes[f"{PAIRS[SCATTER_PAIR][1]}_rp{rp}_m"], nodes[f"{PAIRS[SCATTER_PAIR][0]}_rp{rp}_m"])
+                    for rp in CLASS_RPS}
     path = figures / f"fig04_node_agreement{sfx}"
-    figure_agreement(overall, by_class, path)
+    figure_agreement(nodes, agreement, by_class, path, points)
     rf.write_caption(path, [
-        f"GFM-ST and Collings et al. are centred on each other at every return period, both above Dullaart et al.; at RP{RP} "
-        + ", ".join(f"{p} agree within ±{AGREE_M:g} m at {100 * r100.at[p, 'share_within_agree']:.0f} % of the {points}"
-                    for p in PAIRS) + ".",
+        f"Agreement within {AGREEMENT_BREAKS_M[1]:g} m {'falls from RP2 to RP1000 for every pair' if falls else 'varies with return period'}; at RP{RP} "
+        + ", ".join(f"{p} agree within {AGREEMENT_BREAKS_M[1]:g} m at {100 * share[(p, f'RP{RP}', agree)]:.0f} % "
+                    f"of the {points}" for p in PAIRS)
+        + f", and Collings et al. spread most against GFM-ST at RP{CLASS_RPS[-1]} (r = "
+        f"{scatter_fits[CLASS_RPS[-1]]['pearson_r']:.2f} against {scatter_fits[CLASS_RPS[0]]['pearson_r']:.2f} at "
+        f"RP{CLASS_RPS[0]}).",
         datasets,
-        f"(a) Difference per return period over all {points}: median (marker), 25–75 % (thick bar) and 5–95 % "
-        f"(thin line). (b) Share of {points} within ±{AGREE_M:g} m.",
-        "(c–g) The same per class at each return period: GFM-ST's TC dominance at RP100 (no TC, TC) and its "
-        "wave exposure (setup blend weight; S sheltered ≤ 0.1, M moderate 0.1–0.5, E exposed > 0.5); median "
-        "(marker) and 25–75 % (bar), shared y axis.",
-        "Orange squares: GFM-ST − Dullaart et al.; blue circles: Collings et al. − GFM-ST; green triangles: Collings et al. − "
-        "Dullaart et al.",
+        f"(a–c) Share of the {points} per absolute difference class for " + _pair_letters("abc") + ", one bar per "
+        f"return period (RP{CLASS_RPS[0]}, RP{CLASS_RPS[1]}, RP{CLASS_RPS[2]}): ≤ 0.25, 0.25–0.5, 0.5–1, 1–2, 2–4 and > 4 m, light yellow (close) to "
+        f"dark purple (far apart). Shares at every return period in tables/node_pairs_agreement{sfx}.csv.",
+        "(d–f) Difference for " + _pair_letters("def") + ", per class of GFM-ST's TC dominance at RP100 (no TC, TC) and "
+        "its wave exposure (setup blend weight; S sheltered ≤ 0.1, M moderate 0.1–0.5, E exposed > 0.5); median "
+        f"(marker) and 25–75 % (bar), shared y axis; light purple circles RP{CLASS_RPS[0]}, mid purple squares "
+        f"RP{CLASS_RPS[1]}, dark purple triangles RP{CLASS_RPS[2]}.",
+        f"(g–i) {DATASET_NAMES[PAIRS[SCATTER_PAIR][0]]} against "
+        f"{DATASET_NAMES[PAIRS[SCATTER_PAIR][1]]} at RP{CLASS_RPS[0]} (g), RP{CLASS_RPS[1]} (h) and RP{CLASS_RPS[2]} (i), shared axes: "
+        f"{rf.count_classes_note(points)}; dashed grey: 1:1; black: least-squares line; r: Pearson, ρ: Spearman.",
         stamp,
     ])
+    for name, pair in MAP_FIGURES.items():
+        path = figures / f"{name}{sfx}"
+        figure_difference_map(nodes, pair, path)
+        d = diff(nodes, pair, RP)
+        d = d[np.isfinite(d)]
+        rf.write_caption(path, [
+            f"{pair} at RP{RP}: within ±{MAP_BREAKS_M[5]:g} m at {100 * np.mean(np.abs(d) <= MAP_BREAKS_M[5]):.0f} % "
+            f"of the {points}, beyond ±{MAP_BREAKS_M[-1]:g} m at {100 * np.mean(np.abs(d) > MAP_BREAKS_M[-1]):.1f} %; "
+            f"{pair.split(' − ')[0]} higher at {100 * np.mean(d > 0):.0f} %.",
+            datasets,
+            f"Median difference of the {points} per {MAP_CELL_DEG:g}° x {MAP_CELL_DEG:g}° cell, larger absolute "
+            "differences drawn on top (cells as fig05), in classes ±0.25, ±0.5, ±1, ±2, ±4 m and beyond ±4 m (arrows); red: the first "
+            "dataset higher, blue: lower, white: within ±0.25 m. Equal Earth projection (EPSG:8857).",
+            stamp,
+        ])
     path = figures / f"fig06_rfa_production{sfx}"
     figure_rfa_production(ranked, drivers, path, points)
     rf.write_caption(path, [

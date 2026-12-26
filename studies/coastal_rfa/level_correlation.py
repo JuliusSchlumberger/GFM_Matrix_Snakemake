@@ -24,7 +24,7 @@ import rfa_paths as sp  # noqa: E402
 
 log = logging.getLogger(__name__)
 RPS = nc.TABLE_RPS
-DATASET_NAMES = {"prod": "GFM-ST", "rfa": "Collings et al.", "coast_rp": "Dullaart et al."}
+DATASET_NAMES = nc.DATASET_NAMES
 FIGURES = {
     "fig08a_production_vs_coast_rp": "GFM-ST − Dullaart et al.",
     "fig08b_rfa_vs_production": "Collings et al. − GFM-ST",

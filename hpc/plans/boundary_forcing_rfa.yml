@@ -54,7 +54,7 @@ preamble: |
     stage clean_study clean_study "$(gfm_hpc config production --hpc --key paths.investigations_root)/coastal_rfa" \
       || return 1
     # fig01-fig02 (rfa_handling: coverage, smoothing, hydrographs of the built RFA source), fig03
-    # (rfa_modifications), fig04 and fig06 (node_comparison), fig05 (node_attribution), fig07
+    # (rfa_modifications), fig04, fig06 and fig09 (node_comparison), fig05 (node_attribution), fig07
     # (regional_zoom), fig08 (level_correlation)
     if (( rfa_ok )); then stage rfa_handling "$PY" studies/coastal_rfa/rfa_handling.py || true; fi
     for points in nodes stations; do

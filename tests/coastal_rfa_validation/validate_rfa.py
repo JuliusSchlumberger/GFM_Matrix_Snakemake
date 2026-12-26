@@ -38,6 +38,31 @@ def test_node_comparison_summarises_pairs_per_class_and_ranks_regions() -> None:
     assert dict(zip(ranked.group, ranked.region)) == {"Collings et al. higher": "B", "Collings et al. lower": "C", "closest": "C"}
 
 
+def test_node_agreement_classes_add_up_and_figures_render(tmp_path) -> None:
+    import node_comparison as nc
+
+    rng = np.random.default_rng(4)
+    n = 3000
+    nodes = pd.DataFrame({"lon": rng.uniform(-180, 180, n), "lat": rng.uniform(-60, 70, n),
+                          "tc_dominant_rp100": rng.random(n) < 0.3,
+                          "exposure_class": nc.exposure_class(rng.random(n))})
+    for i, rp in enumerate(nc.TABLE_RPS):
+        base = rng.gamma(2.0, 1.0, n) + 0.3 * i
+        nodes[f"prod_rp{rp}_m"] = base
+        nodes[f"coast_rp_rp{rp}_m"] = base - rng.normal(0.2, 0.3, n)
+        nodes[f"rfa_rp{rp}_m"] = base + rng.normal(0.0, 0.5 + i, n)
+    nodes.loc[0, "coast_rp_rp100_m"] = np.nan
+    agreement = nc.agreement_table(nodes)
+    totals = agreement.groupby(["pair", "return_period"]).share.sum()
+    assert np.allclose(totals, 1.0) and len(totals) == len(nc.PAIRS) * len(nc.TABLE_RPS)
+    assert agreement.groupby(["pair", "return_period"]).n.sum().min() == n - 1  # NaN left out
+    _, by_class = nc.pair_tables(nodes)
+    nc.rf.apply_style()
+    nc.figure_agreement(nodes, agreement, by_class, tmp_path / "fig04")
+    nc.figure_difference_map(nodes, "Collings et al. − GFM-ST", tmp_path / "fig09b")
+    assert (tmp_path / "fig04.png").exists() and (tmp_path / "fig09b.png").exists()
+
+
 def test_node_comparison_keeps_only_nodes_inside_a_tile_search_box() -> None:
     import geopandas as gpd
     import node_comparison as nc
