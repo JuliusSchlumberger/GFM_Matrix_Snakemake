@@ -59,6 +59,8 @@ listed under [Reproduce](#reproduce).
   - **V3:** each boundary point's seed level capped at the level of its blended station hydrograph,
     with HPC numerics.
   - **V3c:** V3 with V1c's numerics.
+  - **V4:** advection 0 on a seabed without `build_elevation.py`'s 1:50 slope cap (raw GEBCO below
+    the MSL-10 m floor), against V0 = the sweep setup (advection 0, capped seabed).
 
 ## Return-period test scan (1,500 runs, SFINCS 2.4.0 on the HPC)
 
@@ -326,6 +328,33 @@ The numbers in the HPC run, V0 and V1b columns are over-limit cells.
   - The earlier test left the same kind of cell on Pohnpei with advection off: 2 cells, 0.5-0.8 m above
     the forcing ([sfincs_calibration.md](sfincs_calibration.md#advection-overshoot-deep-water-against-steep-land)).
 
+## Seabed slope cap (23 tiles, RP100, advection off)
+
+The 1:50 cap on the seabed (`MAX_SEABED_SLOPE`, sfincs_tiles/build_elevation.py:39) was added against
+the advection overshoot. With advection off, the test asks whether it still does anything. Tiles: the 18
+flagged in the advection-off sweep plus 5 controls, rebuilt from `sfincs_comparison` and run on the HPC
+(SFINCS 2.4.0). Without the cap the seabed is 2.6-3.0 m lower at the median subgrid pixel and up to
+9.3 m lower near the shore; ~100,000 seabed pixels per tile were raised by the cap.
+
+- **Reproduction:** every rebuilt capped subgrid matches the kept one to 0.0 mm, and V0 matches the
+  HPC sweep run on every tile (median dz 0, p99 below 2e-6 m).
+- **Flood:** unchanged. Gained plus lost wet cells are at most 10 per tile, except 845 (+49/-17 of
+  171,205); median dz is 0 on every tile and p99 at most 0.025 m. The wet-on-land count drops on some
+  tiles (1093 -4.6 %, 1117 -5.4 %) only because "land" is bed level ≥ 0 and the uncapped bed is lower;
+  the wet cells themselves are the same.
+- **Overshoot, all 23 tiles:** over-limit cells 39 (V0) to 103 (V4), over-limit spike cells 27 to 57.
+  - *Better (4):* 373 (9 cells, max 0.97 m to 2 cells, 0.63 m), 779 (max 8.8 to 7.2 m), 784 (2.2 to
+    1.7 m), 844 (4.4 to 3.5 m): the 10-13 m swing tiles; the peak excess drops, but the count of
+    over-limit cells does not change.
+  - *Worse (8):* 845 (max 1.6 to 8.3 m), 930 (1 to 41 cells), 635 (1 to 13), 1117 (7 to 21, max 1.5 to
+    1.8 m), 996 (0 to 2, 1.25 m), 985 (0.8 to 1.3 m), 1093 (1 to 2, spikes 5 to 18), 601 (1 to 3).
+  - *Mixed (1):* 368 (4 to 2 cells, max 0.69 to 0.83 m).
+  - *Unchanged (10):* 54, 221, 296, 310, 423, 518, 541, 926, 986, 1054 (excess changes ≤ 0.06 m,
+    same count).
+- **Verdict:** keep the cap. Without advection it no longer prevents a systematic instability, but
+  removing it adds more spikes than it takes away and leaves the flood the SFINCS comparison scores
+  unchanged. It stays as a stabilising choice for the steep, poorly resolved GEBCO shelf, not as a fit.
+
 ## Why advection, and why off
 
 - **What advection does.** The advection term carries momentum along with the flow. Where a fast,
@@ -358,8 +387,7 @@ References:
   839; there only V1c and V3c were, so "advection off is enough" is inferred.
 - **Cliff-foot residue:** with advection off, 5 of 1,591 sweep runs have over-limit cells more than
   1 km from the boundary (1117 among them); none affects more than 0.6 % of its flood.
-- **Seabed slope:** whether `build_elevation.py`'s `MAX_SEABED_SLOPE` (1:50), added against the same
-  overshoot, is still needed with advection off is untested.
+- **Seabed slope:** the cap was tested on 23 tiles at RP100 only, all with advection off.
 - **SFINCS version:** the local runs used SFINCS 2.3.0 and the HPC uses 2.4.0. V0 matches the HPC to
   within 21 wet cells, so the versions agree on this setup.
 - **Spike measure:** a spike stands out from its wet neighbours. A level cell at a sharp terrain step
