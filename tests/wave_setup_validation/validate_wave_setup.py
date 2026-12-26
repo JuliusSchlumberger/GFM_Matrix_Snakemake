@@ -82,8 +82,32 @@ def test_exposure_is_the_fetch_seen_from_the_storm_directions() -> None:
     f[:ws.N_DIRECTIONS // 2] = 1.0  # open to the east half
     east, west = np.zeros(ws.N_DIRECTIONS), np.zeros(ws.N_DIRECTIONS)
     east[_direction(90)], west[_direction(270)] = 1.0, 1.0
-    assert ws.exposure(east, f) == 1.0 and ws.exposure(west, f) == 0.0
-    assert ws.exposure(0.5 * (east + west), f) == pytest.approx(0.5)
+    assert ws.exposure(east, f) == pytest.approx(1.0, abs=0.01) and ws.exposure(west, f) == pytest.approx(0.0, abs=0.01)
+    assert ws.exposure(0.5 * (east + west), f) == pytest.approx(1.0, abs=0.01)
+    assert ws.exposure(np.zeros(ws.N_DIRECTIONS), f) == 0.0
+    rows = ws.exposure(np.vstack([east, west]), f)
+    assert rows.shape == (2,) and rows[0] > rows[1]
+
+
+def test_exposure_needs_more_than_one_open_sector() -> None:
+    gap = np.zeros(ws.N_DIRECTIONS)
+    gap[_direction(90)] = 1.0
+    east = np.zeros(ws.N_DIRECTIONS)
+    east[_direction(90)] = 1.0
+    assert ws.exposure(east, gap) < 0.5
+    assert ws.exposure(east, gap, s=0) == 1.0
+
+
+def test_spread_keeps_the_mean_and_unit_range() -> None:
+    f = np.random.default_rng(0).random((50, ws.N_DIRECTIONS))
+    g = ws.spread(f)
+    assert np.allclose(g.mean(axis=1), f.mean(axis=1)) and g.min() >= -1e-12 and g.max() <= 1 + 1e-12
+
+
+def test_storm_mask_takes_the_largest_shares_first() -> None:
+    d = np.zeros(ws.N_DIRECTIONS)
+    d[[3, 4, 20]] = [0.6, 0.35, 0.05]
+    assert set(np.flatnonzero(ws.storm_mask(d))) == {3, 4}
 
 
 def test_station_waves_read_the_store_on_the_record_axis(tmp_path) -> None:

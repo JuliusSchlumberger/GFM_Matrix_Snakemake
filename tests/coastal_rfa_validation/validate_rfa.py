@@ -56,9 +56,12 @@ def test_node_agreement_classes_add_up_and_figures_render(tmp_path) -> None:
     totals = agreement.groupby(["pair", "return_period"]).share.sum()
     assert np.allclose(totals, 1.0) and len(totals) == len(nc.PAIRS) * len(nc.TABLE_RPS)
     assert agreement.groupby(["pair", "return_period"]).n.sum().min() == n - 1  # NaN left out
-    _, by_class = nc.pair_tables(nodes)
+    nodes["rfa_setup"] = np.where(rng.random(n) < 0.4, "yes", "no")
+    nodes.loc[:9, "rfa_setup"] = None
+    by_setup = nc.setup_table(nodes)
+    assert by_setup.groupby(["pair", "return_period"]).n.sum().min() == n - 10  # no flag within COAST_KM left out (the NaN row among them)
     nc.rf.apply_style()
-    nc.figure_agreement(nodes, agreement, by_class, tmp_path / "fig04")
+    nc.figure_agreement(nodes, agreement, by_setup, tmp_path / "fig04")
     nc.figure_difference_map(nodes, "Collings et al. − GFM-ST", tmp_path / "fig09b")
     assert (tmp_path / "fig04.png").exists() and (tmp_path / "fig09b.png").exists()
 

@@ -2,9 +2,9 @@
 
 Setup at a high water is SETUP_FRACTION x the deep-water significant wave height Hs of the nearest
 ERA5 wave cell (Dean and Walton, 2010; the 20 % rule of Collings et al., 2024), with no de-shoaling.
-Exposure e in [0, 1] scales it per point: the storm-direction distribution of the extreme high waters
-(`storm_directions`, from ERA5's mean wave direction) times the point's fetch factor in each direction,
-min(fetch / FETCH_KM, 1) on open water (`fetch_factors`, Gaussian-smoothed along the water).
+Exposure e in [0, 1] scales it per point: how open the point is to the directions the extreme high waters'
+waves come from (`storm_directions`, from ERA5's mean wave direction), the largest fetch factor
+min(fetch / FETCH_KM, 1) (`fetch_factors`, Gaussian-smoothed along the water) over those directions.
 Entry points: `fetch_factors`, `storm_directions`, `build_wave_store`, `station_wave`.
 """
 
@@ -35,6 +35,8 @@ NO_WATER_KM = 1.0  # a point with no water this close is not on the coast: no fe
 SMOOTH_SIGMA_KM = 5.0
 SMOOTH_RADIUS_KM = 15.0
 SMOOTH_NEIGHBOURS = 48  # ~25 points lie within SMOOTH_RADIUS_KM on the 2.4 km node spacing
+SPREAD_S = 10  # cos^2s(dθ/2) directional spreading, ~±25° (Longuet-Higgins et al., 1963)
+STORM_COVERAGE = 0.9  # the storm directions: the largest shares that hold this much of the storm share
 EXPOSURE_BLOCK_DEG = 1.0
 EXPOSURE_CHUNK = 256  # points per ray batch: chunk x directions x steps cell lookups in memory
 # ERA5 variables of the wave store: name -> scale of its uint16 encoding. swh: significant height of wind
@@ -160,9 +162,35 @@ def storm_directions(mwd_deg: np.ndarray, hs_m: np.ndarray) -> np.ndarray:
     return p / p.sum() if p.sum() > 0 else p
 
 
-def exposure(directions: np.ndarray, factors: np.ndarray) -> np.ndarray:
-    """Wave exposure e = sum over directions of storm share x fetch factor (rows of both, or one of each)."""
-    return np.sum(np.asarray(directions) * np.asarray(factors), axis=-1)
+def spread(factors: np.ndarray, s: float = SPREAD_S) -> np.ndarray:
+    """Fetch factors seen by waves spread cos^2s(dθ/2) around each direction (last axis, circular)."""
+    n = factors.shape[-1]
+    kernel = np.cos(np.radians(np.arange(n) * 360.0 / n) / 2.0) ** (2 * s)
+    kernel /= kernel.sum()
+    return np.real(np.fft.ifft(np.fft.fft(factors, axis=-1) * np.fft.fft(kernel), axis=-1))
+
+
+def storm_mask(directions: np.ndarray, coverage: float = STORM_COVERAGE) -> np.ndarray:
+    """Directions holding `coverage` of each row's storm share, largest first (all False without any)."""
+    order = np.argsort(-directions, axis=-1)
+    ranked = np.take_along_axis(directions, order, axis=-1)
+    keep = (np.cumsum(ranked, axis=-1) - ranked < coverage) & (ranked > 0)
+    mask = np.zeros_like(keep)
+    np.put_along_axis(mask, order, keep, axis=-1)
+    return mask
+
+
+def exposure(directions: np.ndarray, factors: np.ndarray, s: float = SPREAD_S,
+             coverage: float = STORM_COVERAGE) -> np.ndarray:
+    """Wave exposure e: the largest spread fetch factor over the storm directions (rows of both, or one of each).
+
+    Max rather than storm-share mean: a coast open to the directions the extreme waves come from gets full
+    setup however the share splits among them. The spreading keeps a single open or blocked 10° sector
+    from setting e. 0 without storm directions.
+    """
+    directions, factors = np.asarray(directions, dtype=float), np.asarray(factors, dtype=float)
+    f = spread(factors, s) if s > 0 else factors
+    return np.where(storm_mask(directions, coverage), f, 0.0).max(axis=-1)
 
 
 def _cell_series(path: Path, n_hours: int) -> dict[str, np.ndarray]:

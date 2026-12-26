@@ -17,8 +17,8 @@ part and the tide are held.
 Wave setup (WAVE_SETUP): where a station has an ERA5 wave cell, a second model is fitted to its
 setup skew surges, S + SETUP_FRACTION x Hs at each high water (`setup_sample`), with a GPD shape
 pooled from their own profiles as the surge shape is. A station or node takes the quantile blend
-(1 - e) x surge model + e x setup model, e its wave exposure: the storm directions of the setup series'
-extremes times the point's fetch factor per direction (`wave_setup.exposure`). The setup is thus part of
+(1 - e) x surge model + e x setup model, e its wave exposure: the point's largest fetch factor over the
+storm directions of the setup series' extremes (`wave_setup.exposure`). The setup is thus part of
 the surge and its hydrograph; the band blends the two models' offsets alike. The TC level at each RP
 gains e x SETUP_FRACTION x the ERA5 cyclone peak Hs of that RP, from a GPD on the cyclone peaks with a
 pooled shape (`tc_hs_at_rps`).

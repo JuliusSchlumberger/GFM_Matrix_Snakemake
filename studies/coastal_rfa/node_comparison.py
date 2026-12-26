@@ -67,6 +67,7 @@ POINT_FILES = {"nodes": "node_levels.parquet", "stations": "levels.parquet"}
 N_RANKED = 8
 EXPOSURE_CLASSES = {"sheltered": (-np.inf, 0.1), "moderate": (0.1, 0.5), "exposed": (0.5, np.inf)}
 EXPOSURE_LETTERS = {"sheltered": "S", "moderate": "M", "exposed": "E"}
+SETUP_FLAGS = ("no", "yes")  # nearest RFA point's setup flag; nodes without one within COAST_KM left out
 # One colour and marker per pair, in every panel (Okabe-Ito).
 PAIRS = {
     "GFM-ST − Dullaart et al.": ("prod", "coast_rp", {"color": "#E69F00", "marker": "s"}),
@@ -300,6 +301,20 @@ def ranked_regions(regions: pd.DataFrame) -> pd.DataFrame:
                       regions.nsmallest(N_RANKED, "median_abs_m").assign(group="closest")])
 
 
+def setup_table(nodes: pd.DataFrame) -> pd.DataFrame:
+    """Difference summaries per pair, TABLE_RPS, TC dominance and the nearest RFA point's setup flag."""
+    rows = []
+    for p in PAIRS:
+        for rp in TABLE_RPS:
+            d = diff(nodes, p, rp)
+            for tc in (False, True):
+                for flag in SETUP_FLAGS:
+                    sel = (nodes.tc_dominant_rp100.to_numpy() == tc) & (nodes.rfa_setup.to_numpy() == flag)
+                    rows.append({"pair": p, "return_period": f"RP{rp}", "tc_dominated": tc, "rfa_setup": flag,
+                                 **summarise(d[sel])})
+    return pd.DataFrame(rows)
+
+
 def _range_rows(ax, y, rows: pd.DataFrame, style: dict) -> None:
     ax.hlines(y, rows.p25_m, rows.p75_m, color=style["color"], linewidth=1.5)
     ax.plot(rows.median_m, y, ls="none", color=style["color"], marker=style["marker"], ms=4)
@@ -332,7 +347,7 @@ def _agreement_bars(ax, agreement: pd.DataFrame, pair: str) -> None:
     ax.set_ylim(0, 100)
 
 
-def figure_agreement(nodes: pd.DataFrame, agreement: pd.DataFrame, by_class: pd.DataFrame, path: Path,
+def figure_agreement(nodes: pd.DataFrame, agreement: pd.DataFrame, by_setup: pd.DataFrame, path: Path,
                      points: str = "nodes") -> None:
     fig = rf.plt.figure(figsize=(rf.DOUBLE_COLUMN_MM / 25.4, 215 / 25.4))
     rows = fig.add_gridspec(3, 1, height_ratios=[0.8, 1.0, 1.0], hspace=0.6)
@@ -349,22 +364,22 @@ def figure_agreement(nodes: pd.DataFrame, agreement: pd.DataFrame, by_class: pd.
                    fontsize=7, title="Absolute difference", title_fontsize=7)
 
     grid = rows[1].subgridspec(1, len(PAIRS), wspace=0.12)
-    groups = [(tc, cls) for tc in (False, True) for cls in EXPOSURE_CLASSES]
+    groups = [(tc, flag) for tc in (False, True) for flag in SETUP_FLAGS]
     xg = np.arange(len(groups))
     offsets = dict(zip(CLASS_RPS, (-0.24, 0.0, 0.24)))
     axes = [fig.add_subplot(grid[0])]
     axes += [fig.add_subplot(grid[k], sharey=axes[0]) for k in range(1, len(PAIRS))]
     for k, (bx, pair) in enumerate(zip(axes, PAIRS)):
-        sub_pair = by_class[by_class.pair == pair]
+        sub_pair = by_setup[by_setup.pair == pair]
         for rp in CLASS_RPS:
             color, marker = RP_STYLES[rp]
-            sub = sub_pair[sub_pair.return_period == f"RP{rp}"].set_index(["tc_dominated", "exposure"]).loc[groups]
+            sub = sub_pair[sub_pair.return_period == f"RP{rp}"].set_index(["tc_dominated", "rfa_setup"]).loc[groups]
             bx.errorbar(xg + offsets[rp], sub.median_m, yerr=[sub.median_m - sub.p25_m, sub.p75_m - sub.median_m],
                         ls="none", color=color, marker=marker, ms=3, elinewidth=0.9, capsize=0, label=f"RP{rp}")
         bx.axhline(0, color="0.6", linewidth=0.5)
-        bx.axvline(2.5, color="0.8", linewidth=0.5)
-        bx.set_xticks(xg, [EXPOSURE_LETTERS[cls] for _, cls in groups])
-        for x, text in ((1, "no TC"), (4, "TC")):
+        bx.axvline(1.5, color="0.8", linewidth=0.5)
+        bx.set_xticks(xg, [flag for _, flag in groups])
+        for x, text in ((0.5, "no TC"), (2.5, "TC")):
             bx.text(x, 0.98, text, transform=bx.get_xaxis_transform(), ha="center", va="top", fontsize=7,
                     color="0.3")
         if k:
@@ -373,7 +388,8 @@ def figure_agreement(nodes: pd.DataFrame, agreement: pd.DataFrame, by_class: pd.
     lo, hi = axes[0].get_ylim()
     axes[0].set_ylim(lo, hi + 0.12 * (hi - lo))  # room for the TC headers
     axes[0].set_ylabel("Difference (m)")
-    axes[1].legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=len(CLASS_RPS), fontsize=7)
+    axes[1].set_xlabel("Setup flag of the nearest RFA point")
+    axes[1].legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.27), ncol=len(CLASS_RPS), fontsize=7)
 
     a, b, _ = PAIRS[SCATTER_PAIR]
     xlim = rf.level_limits(*[nodes[f"{b}_rp{rp}_m"] for rp in CLASS_RPS])
@@ -466,6 +482,8 @@ def main() -> None:
     nodes, n_all = tile_nodes(product_dir, rfa_levels, points)
     add_regions(nodes)
     overall, by_class = pair_tables(nodes)
+    by_setup = setup_table(nodes)
+    by_setup.to_csv(tables / f"node_pairs_by_setup{sfx}.csv", index=False)
     drivers, regions = driver_table(nodes), region_table(nodes, min_region)
     ranked = ranked_regions(regions).reset_index()
     agreement = agreement_table(nodes)
@@ -485,7 +503,7 @@ def main() -> None:
     scatter_fits = {rp: rf.fit_stats(nodes[f"{PAIRS[SCATTER_PAIR][1]}_rp{rp}_m"], nodes[f"{PAIRS[SCATTER_PAIR][0]}_rp{rp}_m"])
                     for rp in CLASS_RPS}
     path = figures / f"fig04_node_agreement{sfx}"
-    figure_agreement(nodes, agreement, by_class, path, points)
+    figure_agreement(nodes, agreement, by_setup, path, points)
     rf.write_caption(path, [
         f"Agreement within {AGREEMENT_BREAKS_M[1]:g} m {'falls from RP2 to RP1000 for every pair' if falls else 'varies with return period'}; at RP{RP} "
         + ", ".join(f"{p} agree within {AGREEMENT_BREAKS_M[1]:g} m at {100 * share[(p, f'RP{RP}', agree)]:.0f} % "
@@ -498,8 +516,8 @@ def main() -> None:
         f"return period (RP{CLASS_RPS[0]}, RP{CLASS_RPS[1]}, RP{CLASS_RPS[2]}): ≤ 0.25, 0.25–0.5, 0.5–1, 1–2, 2–4 and > 4 m, light yellow (close) to "
         f"dark purple (far apart). Shares at every return period in tables/node_pairs_agreement{sfx}.csv.",
         "(d–f) Difference for " + _pair_letters("def") + ", per class of GFM-ST's TC dominance at RP100 (no TC, TC) and "
-        "its wave exposure (setup blend weight; S sheltered ≤ 0.1, M moderate 0.1–0.5, E exposed > 0.5); median "
-        f"(marker) and 25–75 % (bar), shared y axis; light purple circles RP{CLASS_RPS[0]}, mid purple squares "
+        f"the setup flag of the nearest RFA point within {COAST_KM:g} km (no, yes; {points} without one left out); "
+        f"median (marker) and 25–75 % (bar), shared y axis; values in tables/node_pairs_by_setup{sfx}.csv; light purple circles RP{CLASS_RPS[0]}, mid purple squares "
         f"RP{CLASS_RPS[1]}, dark purple triangles RP{CLASS_RPS[2]}.",
         f"(g–i) {DATASET_NAMES[PAIRS[SCATTER_PAIR][0]]} against "
         f"{DATASET_NAMES[PAIRS[SCATTER_PAIR][1]]} at RP{CLASS_RPS[0]} (g), RP{CLASS_RPS[1]} (h) and RP{CLASS_RPS[2]} (i), shared axes: "

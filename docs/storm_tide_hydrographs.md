@@ -224,11 +224,13 @@ rule of Collings et al., 2024), with no de-shoaling (`src/wave_setup.py`, switch
   fetch to the first land (OSM land polygons on 100 m cells) as min(fetch / 50 km, 1) (50 km as Collings
   et al., 2024), averaged per bearing over the points within 15 km along the water (Gaussian, σ 5 km); a
   point with no water within 1 km has none. Storm directions: ERA5's mean wave direction at the high waters
-  above the GPD threshold of the station's setup series, weighted by their Hs. e = Σ storm share × fetch
-  factor over the bearings; a node takes its stations' storm directions at their blend weights and its own
-  fetch factors. A coast open to the storms gets full setup; a coast in their lee, an estuary or a lagoon
-  little or none. ERA5's direction is that of the offshore wave cell: refraction near shore turns waves
-  shore-normal, so on open coasts e is somewhat low.
+  above the GPD threshold of the station's setup series, weighted by their Hs; the storm directions are the
+  bearings with the largest shares that together hold 90 % of it. e = the largest fetch factor over the
+  storm directions, after spreading the fetch factors over direction with cos²⁰(Δθ/2) (~±25°, the
+  directional spread of wind sea), so that a single open or blocked 10° bearing does not set e. A node takes
+  its stations' storm directions at their blend weights and its own fetch factors. A coast open to any of
+  the storm directions gets full setup; a coast in their lee, an estuary or a lagoon little or none; a
+  point without storm directions (no ERA5 wave cell within 100 km, mostly under winter sea ice) none.
 - **Blend.** A station's model is the quantile blend (1 − e) × surge model + e × setup model; a node blends
   its stations' surge and setup models alike at its own e. The setup is thus part of the surge: it lifts the
   RP levels and the surge part of the hydrograph (§3.4 scales the surge to the level), and decays inland with
