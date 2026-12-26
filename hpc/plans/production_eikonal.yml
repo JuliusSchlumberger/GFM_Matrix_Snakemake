@@ -1,6 +1,7 @@
 # Production on the full grid (every RP x SLR, postprocessing, exposure, flood totals) with the land-cover
-# eikonal, each tile at its own best friction_scale_factor against SFINCS (eikonal_landcover_best_per_tile).
-# Outputs: <data_root>/main_production__eikonal_landcover_best_per_tile and its figures folder; tile inputs:
+# eikonal and the volume cap, each tile at its own best friction_scale_factor against SFINCS
+# (eikonal_landcover_cap_best_per_tile).
+# Outputs: <data_root>/main_production__eikonal_landcover_cap_best_per_tile and its figures folder; tile inputs:
 # production's. It starts by itself once full_rerun.yml's sfincs_sweep has scored its tiles.
 #
 # Start it any time during the sweep, from a second checkout whose config_hpc.yml has its own paths.code_root:
@@ -19,7 +20,7 @@ env:
 preamble: |
   PY="$GFM_HARNESS_PYTHON"
   gfm_hpc() { "$PY" hpc/gfm_hpc.py "$@"; }
-  RUN=eikonal_landcover_best_per_tile
+  RUN=eikonal_landcover_cap_best_per_tile
 
 steps:
   # Waits on this host (no job) for the calibrated values, which the sweep's post job writes first,

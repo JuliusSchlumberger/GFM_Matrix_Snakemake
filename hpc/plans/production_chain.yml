@@ -1,0 +1,93 @@
+# After the boundary forcing build (boundary_forcing_rfa.yml forcing_and_review), in one run: production's tile
+# inputs on the new forcing (full_rerun.yml materialize, production_preprocess, check_production_inputs) -> the
+# SFINCS sweep from its reset (full_rerun.yml reset_sfincs, sfincs_sweep) -> the return-period test from its reset
+# (rp_test.yml, adopting the new sweep's RP100 SFINCS runs) -> production with the volume cap, each tile at its
+# best parameter, with postprocessing and exposure (production_eikonal.yml).
+# Each step after wait_forcing runs that plan's own controller, with its own core budget and state (`status --plan
+# <it>` shows its jobs), one plan at a time; this plan queues no job itself. wait_forcing polls the forcing plan's
+# state on this host and goes on once forcing_and_review has ended with its product stage done; a failed review
+# stage after it is reported, not waited on. The sweep's reset deletes the current sweep (sfincs_comparison but
+# its _archive/): it first waits for seabed_slope_test.yml, which reads it.
+# Start it with no controller of full_rerun.yml, rp_test.yml, production_eikonal.yml or
+# hydrographs_rp_test_sweep.yml running. A step's resume continues its plan where it stopped; after a failed step
+# there, `retry` that step in its own plan, then `retry` this plan's step.
+#   python hpc/harness.py run --plan hpc/plans/production_chain.yml --allow-destructive
+name: production_chain
+max_cores: 0  # a job of its own would be refused: the plans it runs keep their own budgets
+partition_cores: {}
+# Gitignored site files (docs/hpc.md, "Site setup").
+requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
+preamble: |
+  PY="$GFM_HARNESS_PYTHON"
+  harness() { "$PY" hpc/harness.py "$@"; }
+  states() { dirname "$GFM_HARNESS_STATE_DIR"; }  # every plan's state dir sits beside this one's
+  # Steps of plan $1 to run again at its next `run`; a step its state never held is pending anyway.
+  rearm() {
+    local plan=$1 step out
+    shift
+    for step in "$@"; do
+      if ! out=$(harness retry --plan "$plan" "$step" 2>&1); then
+        case "$out" in *"never-started step"*) ;; *) printf '%s\n' "$out" >&2; return 1 ;; esac
+      fi
+      printf '%s\n' "$out"
+    done
+  }
+  # Wait until step $2 of the plan whose state dir is $1 has ended; prints its final status.
+  wait_ended() {
+    local status
+    while :; do
+      status=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["status"])' \
+        "$1/steps.json" "$2" 2>/dev/null) || status=unreadable
+      case "$status" in done|failed|interrupted|awaiting_decision) echo "$status"; return 0 ;; esac
+      sleep 300
+    done
+  }
+  INPUT_STEPS="materialize production_preprocess check_production_inputs"
+
+steps:
+  - id: wait_forcing
+    run: |
+      F="$(states)/boundary_forcing_rfa"
+      [ -f "$F/steps.json" ] || { echo "no $F/steps.json: boundary_forcing_rfa.yml has not run"; exit 1; }
+      STATUS=$(wait_ended "$F" forcing_and_review)
+      [ -f "$F/stage_forcing_and_review_product.done" ] \
+        || { echo "forcing_and_review is $STATUS without its product stage: finish it, then retry this step"; exit 1; }
+      echo "boundary forcing built (forcing_and_review is $STATUS)"
+      [ "$STATUS" = done ] || echo "WARNING: a stage after the product failed: $F/logs/forcing_and_review*"
+
+  # Snakemake rebuilds every boundaries.gpkg older than the new scenario NetCDFs (rerun-triggers mtime).
+  - id: production_inputs
+    after: [wait_forcing]
+    run: |
+      rearm hpc/plans/full_rerun.yml $INPUT_STEPS
+      harness run --plan hpc/plans/full_rerun.yml --only $INPUT_STEPS
+    resume: harness run --plan hpc/plans/full_rerun.yml --only $INPUT_STEPS
+
+  - id: sfincs_sweep
+    after: [production_inputs]
+    destructive: true
+    run: |
+      S="$(states)/seabed_slope_test"
+      if [ -f "$S/steps.json" ]; then
+        echo "seabed_slope_test: $(wait_ended "$S" seabed_slope)"
+      fi
+      rearm hpc/plans/full_rerun.yml reset_sfincs sfincs_sweep
+      harness run --plan hpc/plans/full_rerun.yml --allow-destructive --only reset_sfincs sfincs_sweep
+    resume: harness run --plan hpc/plans/full_rerun.yml --allow-destructive --only reset_sfincs sfincs_sweep
+
+  # reset_rp_test archives the last comparison and deletes the test's runs, forced with the earlier boundary
+  # forcing; the draw and the characteristics stay.
+  - id: rp_test
+    after: [sfincs_sweep]
+    destructive: true
+    run: |
+      rearm hpc/plans/rp_test.yml reset_rp_test rp_test
+      harness run --plan hpc/plans/rp_test.yml --allow-destructive
+    resume: harness run --plan hpc/plans/rp_test.yml --allow-destructive
+
+  - id: production
+    after: [rp_test]
+    run: |
+      rearm hpc/plans/production_eikonal.yml wait_for_sweep tile_parameters production_run
+      harness run --plan hpc/plans/production_eikonal.yml
+    resume: harness run --plan hpc/plans/production_eikonal.yml

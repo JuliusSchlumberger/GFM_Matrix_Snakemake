@@ -11,6 +11,7 @@ checked -> rp_test.yml at its gate -> SFINCS sweep -> choose_parameters -> local
 production_run), then `hpc/plans/case_studies_rerun.yml` (the Bangkok subset; the global-input twins are
 local_validation.yml's).
 
+- [ ] **#266** Production is `eikonal_landcover_cap_best_per_tile` (hpc/plans/production_eikonal.yml:23, run by hpc/plans/production_chain.yml); the plans that read production still name the uncapped `eikonal_landcover_best_per_tile`: local_validation.yml:31, local_rerun.yml:19, local_wales_sf_bay.yml:22, production_validation.yml:17, case_studies_rerun.yml:23. Switch them before they run on the new production.
 - [ ] **#200** The production postprocess and exposure analysis rerun builds the design depth at `protection.extra_design_waterlevel_names` (SLR_-1000; `snakemake_workflow/config/config.yml:445`) and so reruns every exposure-fraction chunk (its design inputs change); `exposure_protect_SLR_-1000_*` then lets `analysis/compute_uncertainty_budget.py` write the dem_bias and dem_noise rows (skipped, exit 1, until then).
 
 ## Review leftovers
