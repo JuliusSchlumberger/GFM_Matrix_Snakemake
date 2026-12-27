@@ -9,7 +9,7 @@
 # validation and case-study plans (local_validation.yml, case_studies_rerun.yml) read this run's results and factors.
 #   python hpc/harness.py run --plan hpc/plans/production_eikonal.yml
 name: production_eikonal
-max_cores: 200
+max_cores: 244  # 240 for this plan's jobs: 10 hop-0 simulate jobs of 24 cores (config_hpc.yml wave_tiers)
 reserve_cores: 4  # the sweep's post job, which may still run
 partition_cores: {}
 # Gitignored site files (docs/hpc.md, "Site setup"), and this plan's code under paths.code_root.

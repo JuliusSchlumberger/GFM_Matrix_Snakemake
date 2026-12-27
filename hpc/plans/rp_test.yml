@@ -1,6 +1,6 @@
-# Return-period test (TODO #75) under one 200-core budget: characteristics of every selectable hop-0 tile ->
+# Return-period test (TODO #75) under one 240-core budget: characteristics of every selectable hop-0 tile ->
 # every drawn tile at RP10, RP100 and RP500 at SLR_0 (SFINCS, straight_line, eikonal_uniform and
-# eikonal_landcover, no volume cap) in 50 four-core jobs, ending with compare_return_periods.py, pooled
+# eikonal_landcover, no volume cap) in 60 four-core jobs, ending with compare_return_periods.py, pooled
 # with the draw's design weights.
 # reset_rp_test empties the scenario folders first, so every run is redone; it keeps the draw and the
 # characteristics, and moves the scenario tables and the last comparison to sfincs_rp_test/_archive/.
@@ -10,7 +10,7 @@
 # Steps marked destructive run only with --allow-destructive. Run the harness with the gfm env's python:
 #   python hpc/harness.py run --plan hpc/plans/rp_test.yml --allow-destructive
 name: rp_test
-max_cores: 200
+max_cores: 240
 partition_cores: {}
 # Gitignored site files (docs/hpc.md, "Site setup").
 requires: [snakemake_workflow/config/config_hpc.yml, snakemake_workflow/config/config_local.yml]
@@ -63,5 +63,5 @@ steps:
   # level, the SLR_0 runs do not (TODO #94).
   - id: rp_test
     after: [characteristics, reset_rp_test]
-    run: gfm_hpc sfincs rp-test --phase B --n-jobs 50 --no-inputs --slr-scenarios --submit
-    resume: gfm_hpc sfincs rp-test --phase B --n-jobs 50 --no-inputs --slr-scenarios --submit
+    run: gfm_hpc sfincs rp-test --phase B --n-jobs 60 --no-inputs --slr-scenarios --submit
+    resume: gfm_hpc sfincs rp-test --phase B --n-jobs 60 --no-inputs --slr-scenarios --submit

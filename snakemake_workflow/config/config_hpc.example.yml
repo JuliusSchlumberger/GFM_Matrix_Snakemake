@@ -64,11 +64,11 @@ hpc:
   # (analysis/summarize_run_timings.py).
   wave_tiers:
     - hops: [0]
-      n_nodes: 6
+      n_nodes: 10           # 240 cores, the responsible-use ceiling above
       partition: "24vcpu"
       cpus_per_task: 24
       mem: "168G"           # 7G/vcpu, same headroom ratio as profiles.default
-      time: "2-00:00:00"    # 4 x ~12h worst case (627 tiles/batch x 45 scenarios / 24-way / ~0.6min)
+      time: "2-00:00:00"    # ~7h worst case (376 tiles/batch x 45 scenarios / 24-way / ~0.6min)
     - hops: [1, 2]
       n_nodes: 2
       partition: "24vcpu"
