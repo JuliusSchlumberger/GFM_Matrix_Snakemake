@@ -54,6 +54,7 @@ local_validation.yml's).
 
 ## SFINCS calibration
 
+- [ ] **#268** Sweep tiles 585 and 847 ran out of memory in build_elevation.py (585: 2.41 GiB float64 (2, 10864, 14868) array; 847: killed) while sharing a 30 GB job with a second lane. `lane_count` (`sfincs_tiles/generate_calibration_jobs.py:281`) sizes lanes by the solve and input memory only, not the elevation build's. Add the build's peak to the per-lane need, or build in float32.
 - [ ] **#112** (Numbers from the 2026-12 sweep before the 15 Dec rerun; recheck on it.) The worst model-over-predicting tiles of the sweep (`eikonal_landcover_cap_fsf0.25`) flood marsh
   and cropland basins 10-30 km inland: their model-only land is wetland or crop (n 0.035-0.037) on 65 (68 %), 113
   (60 %), 25 (66 % with grass), 270 (54 %), built-up on 717 (89 %); of it 74 100 %, 113 97 %, 65 89 %, 717 58 %,

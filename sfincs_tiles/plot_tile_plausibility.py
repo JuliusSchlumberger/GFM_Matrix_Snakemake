@@ -1200,7 +1200,7 @@ def main() -> None:
     sweep = sweep_table(per_tile, args.min_union_km2)
     if not sweep.empty:
         sweep.to_csv(fig_dir / "sweep_metrics.csv", index=False)
-        selected = {base: float(entries[base]["parameter"]) for base, _, _ in SWEEP_COLUMNS
+        selected = {base: float(entries[base]["parameter"]) for base, _ in SWEEP_COLUMNS
                     if entries.get(base, {}).get("parameter") is not None}
         plot_sweep_metrics(sweep, selected, args.min_union_km2, selection.get("select_by", "CSI"),
                            fig_dir / "sweep_metrics.png")
